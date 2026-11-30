@@ -105,6 +105,7 @@ static Settings modelOne(Settings s = Settings())
 {
     s.model2 = false;
     s.model3 = false;
+    s.model4 = false;
     return s;
 }
 
@@ -1039,11 +1040,155 @@ static void testModel3Rules()
     }
 }
 
+// SBT Model 4, the owner's picture drawn as candles (bullish): Level 1 at 22
+// (103.5), the last bearish candle before the BOS at 25 (the MCOB, zone
+// 100.0..101.4, also Level 2), a fair value gap after it (25's high 101.4 to
+// 27's low 101.6), the BOS at 28 (close 104.4), Level 3 at 30 (106.5), the
+// test of the MCOB at 34 (low 101.2, close 101.6), entry at 35's open, the
+// target at 36.
+static std::vector<Candle> model4Bullish()
+{
+    std::vector<Candle> v = bullish();
+    v[22] = bar(22, 102.2, 103.5, 102.0, 103.0); // 1
+    v[23] = bar(23, 103.0, 103.3, 102.0, 102.2);
+    v[26] = bar(26, 100.3, 101.7, 100.2, 101.6);
+    v[27] = bar(27, 101.6, 102.8, 101.6, 102.7); // the gap's third candle (low 101.6)
+    return v;
+}
+
+static void testModel4(bool bull)
+{
+    const std::vector<Candle> v = bull ? model4Bullish() : mirror(model4Bullish());
+    const auto P = [bull](double p) { return bull ? p : 200 - p; };
+    Run r{Settings()};
+    r.closeAll(v, 29);
+    const Event *armed = findModel(r, "armed", 4);
+    CHECK(armed != nullptr);
+    if (armed) {
+        const Setup &s = armed->setup;
+        CHECK(s.direction == (bull ? Direction::Bullish : Direction::Bearish));
+        CHECK(s.id == std::string("m4:") + (bull ? "bullish:" : "bearish:") + std::to_string(v[22].openTime));
+        CHECK(s.bos.time == v[28].openTime);
+        CHECK(s.demand.time == v[25].openTime); // the MCOB
+        CHECK(s.zoneTime == v[25].openTime);
+        NEAR(bull ? s.zoneTop : s.zoneBottom, P(101.4), 1e-9);
+        NEAR(bull ? s.zoneBottom : s.zoneTop, P(100.0), 1e-9);
+        NEAR(bull ? s.gapBottom : s.gapTop, P(101.4), 1e-9);
+        NEAR(bull ? s.gapTop : s.gapBottom, P(101.6), 1e-9);
+        CHECK(s.gapTime == v[26].openTime);
+        CHECK(std::string(zoneName(s)) == "MCOB zone");
+    }
+    r.closeAll(v, 35);
+    const Event *trig = findModel(r, "triggered", 4);
+    CHECK(trig != nullptr);
+    if (trig) {
+        CHECK(trig->setup.retest.time == v[34].openTime);
+        NEAR(trig->setup.target, P(106.5), 1e-9);
+        // Beyond the MCOB and Level 2 (100.0) by the buffer.
+        CHECK(bull ? trig->setup.stop < 100.0 && trig->setup.stop > 99.0
+                   : trig->setup.stop > 200 - 100.0 && trig->setup.stop < 200 - 99.0);
+    }
+    Candle forming = v[35];
+    forming.closed = false;
+    forming.high = forming.low = forming.close = forming.open;
+    r.form(forming);
+    const Event *in = findModel(r, "entered", 4);
+    CHECK(in != nullptr);
+    if (in) {
+        NEAR(in->setup.entry, P(101.6), 1e-9);
+        CHECK(in->setup.rewardRisk >= 1.5);
+    }
+    r.closeAll(v, v.size());
+    CHECK(findModel(r, "target", 4) != nullptr);
+    CHECK(findModel(r, "stopped", 4) == nullptr);
+}
+
+static void testModel4Rules()
+{
+    for (bool bull : {true, false}) {
+        testModel4(bull);
+        // The model 1 chart: no gap after the last bearish candle (27's low
+        // 101.4 is not above 25's high 101.4), so no Model 4 setup.
+        {
+            Run r{Settings()};
+            r.closeAll(bull ? bullish() : mirror(bullish()), 37);
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+        }
+        // The MCOB is the LAST bearish candle before the BOS (27 here, not
+        // the lowest one at 25); its gap's third candle is the one after the
+        // BOS, so the setup arms when that one closes.
+        {
+            std::vector<Candle> v = model4Bullish();
+            v[27] = bar(27, 101.6, 101.7, 101.0, 101.2); // bearish: the MCOB
+            v[28] = bar(28, 101.2, 104.6, 101.1, 104.4); // BOS
+            v[29] = bar(29, 104.4, 106.0, 102.0, 105.8); // low 102.0 above 27's high 101.7
+            if (!bull)
+                v = mirror(v);
+            const auto P = [bull](double p) { return bull ? p : 200 - p; };
+            Run r{Settings()};
+            r.closeAll(v, 29);
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            r.closeAll(v, 30);
+            const Event *a = findModel(r, "armed", 4);
+            CHECK(a != nullptr);
+            if (a) {
+                CHECK(a->setup.demand.time == v[27].openTime);
+                NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(101.7), 1e-9);
+                NEAR(bull ? a->setup.zoneBottom : a->setup.zoneTop, P(101.0), 1e-9);
+                NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.0), 1e-9);
+            }
+        }
+        // A gap after an earlier bearish candle does not count when the last
+        // one has none.
+        {
+            std::vector<Candle> v = model4Bullish();
+            v[27] = bar(27, 101.9, 102.0, 101.6, 101.7); // bearish, the last one; a gap after 25 (101.4..101.6)
+            v[29] = bar(29, 104.4, 106.0, 101.9, 105.8); // but none after 27: 29's low is under 27's high
+            if (!bull)
+                v = mirror(v);
+            Run r{Settings()};
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "armed", 4) == nullptr);
+        }
+        // The testing candle closes through the MCOB: invalid, no entry.
+        {
+            std::vector<Candle> v = model4Bullish();
+            v[34] = bar(34, 102.2, 102.3, 99.8, 99.9);
+            if (!bull)
+                v = mirror(v);
+            Run r{Settings()};
+            r.closeAll(v, v.size());
+            const Event *e = findModel(r, "invalidated", 4);
+            CHECK(e != nullptr);
+            if (e)
+                CHECK(e->setup.note == (bull ? "a candle closed below the MCOB zone" : "a candle closed above the MCOB zone"));
+            CHECK(findModel(r, "entered", 4) == nullptr);
+        }
+        // Switched off, and alone.
+        {
+            Settings off;
+            off.model4 = false;
+            Run r(off);
+            r.closeAll(bull ? model4Bullish() : mirror(model4Bullish()), 37);
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+            Settings onlyFour;
+            onlyFour.model1 = onlyFour.model2 = onlyFour.model3 = false;
+            Run q(onlyFour);
+            q.closeAll(bull ? model4Bullish() : mirror(model4Bullish()), 37);
+            CHECK(findModel(q, "armed", 1) == nullptr);
+            CHECK(findModel(q, "entered", 4) != nullptr);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
     testModel2Rules();
     testModel3Rules();
+    testModel4Rules();
     testOwnersCharts();
     testBullish();
     testBearish();

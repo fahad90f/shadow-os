@@ -361,7 +361,7 @@ void TradingConfig::reload()
     // The file may ask for less than the window offers (a test does not wait minutes).
     m_modelTimeout = int(clampOr(number("nvidia/timeout_seconds", 180), 2, kTimeoutMax, 180));
     m_modelParallel = int(clampOr(number("nvidia/parallel", 6), 1, 24, 6));
-    // SBT Models 1, 2 and 3, the strategy trades come from.
+    // SBT Models 1, 2, 3 and 4, the strategy trades come from.
     const Trading::Sbt::Settings sd;
     m_sbt = sd;
     m_sbt.swingStrength = int(clampOr(number("sbt/swing_strength", sd.swingStrength), 1, 5, sd.swingStrength));
@@ -374,6 +374,7 @@ void TradingConfig::reload()
     m_sbt.model1 = ini.value(QStringLiteral("sbt/model1"), sd.model1).toBool();
     m_sbt.model2 = ini.value(QStringLiteral("sbt/model2"), sd.model2).toBool();
     m_sbt.model3 = ini.value(QStringLiteral("sbt/model3"), sd.model3).toBool();
+    m_sbt.model4 = ini.value(QStringLiteral("sbt/model4"), sd.model4).toBool();
     m_sbtAiConfirm = ini.value(QStringLiteral("sbt/ai_confirm"), true).toBool();
     m_risk = d;
     m_risk.riskPerTradePct = clampOr(number("risk/risk_per_trade_pct", d.riskPerTradePct), 0.1, 5, d.riskPerTradePct);
@@ -811,7 +812,8 @@ Trading::Sbt::Settings TradingConfig::sbt() const
 bool TradingConfig::setSbt(const QString &name, const QVariant &value)
 {
     if (name == QLatin1String("ai_confirm") || name == QLatin1String("require_pd_array")
-        || name == QLatin1String("model1") || name == QLatin1String("model2") || name == QLatin1String("model3")) {
+        || name == QLatin1String("model1") || name == QLatin1String("model2") || name == QLatin1String("model3")
+        || name == QLatin1String("model4")) {
         store(QStringLiteral("sbt/") + name, value.toBool());
     } else if (name == QLatin1String("zone")) {
         const QString zone = value.toString();

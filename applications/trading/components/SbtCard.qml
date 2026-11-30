@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import org.shadow.ui
 import "Format.js" as Format
 
-// SBT Models 1, 2 and 3 on the selected market: the setup in play (or the structure
+// SBT Models 1, 2, 3 and 4 on the selected market: the setup in play (or the structure
 // being watched), its levels, the retest, the PD arrays that confirm it, and
 // the AI team's review. Bullish setups are drawn in the "up" colour, bearish
 // ones in the "down" colour. Everything here is trading.sbt, from the candles.
@@ -58,7 +58,7 @@ GlowCard {
             spacing: Theme.spaceSm
             NxIcon { name: "target"; size: Theme.iconSmall + 2; color: root.sideTone }
             Label {
-                text: root.has ? qsTr("SBT MODEL %1").arg(root.s.model) : qsTr("SBT MODELS 1 · 2 · 3")
+                text: root.has ? qsTr("SBT MODEL %1").arg(root.s.model) : qsTr("SBT MODELS 1 · 2 · 3 · 4")
                 color: Theme.textPrimary
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.weightSemibold
@@ -112,7 +112,7 @@ GlowCard {
             }
             Cell { label: qsTr("Level 1 · BOS"); value: root.has ? Format.price(root.s.level1.price) : "" }
             Cell { label: qsTr("Level 2"); value: root.has ? Format.price(root.s.level2.price) : "" }
-            Cell { label: root.has && root.s.model >= 2 ? qsTr("Area of 1") : qsTr("Zone"); value: root.has ? Format.price(root.s.zone.bottom) + "–" + Format.price(root.s.zone.top) : "" }
+            Cell { label: root.has && root.s.model === 4 ? qsTr("MCOB") : root.has && root.s.model >= 2 ? qsTr("Area of 1") : qsTr("Zone"); value: root.has ? Format.price(root.s.zone.bottom) + "–" + Format.price(root.s.zone.top) : "" }
             Cell { label: root.has && root.s.level3Confirmed ? qsTr("Level 3 · target") : qsTr("Level 3 (forming)")
                    value: root.has ? Format.price(root.s.target) : ""; valueColor: root.sideTone }
         }

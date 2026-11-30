@@ -1661,6 +1661,40 @@ class AppTest(unittest.TestCase):
             self.assertEqual([t["model"] for t in trades if t["open"]], [3])
             self.stop_server()
 
+    # SBT Model 4: the owner's picture drawn as candles (tests/test_sbt.cpp, model4Bullish()).
+    BULL4 = {"pattern": "sbt4-bull"}
+    BEAR4 = {"pattern": "sbt4-bear"}
+
+    def test_sbt_model4_mcob_with_a_fair_value_gap_is_traded(self):
+        for plan, trend, bull in (({"*": BUY, "market": self.BULL4}, "up", True),
+                                  ({"*": SELL, "market": self.BEAR4}, "down", False)):
+            P = (lambda p: p * self.SCALE) if bull else (lambda p: (200 - p) * self.SCALE)
+            self.setUp()
+            self.serve(plan, trend=trend)
+            # Models 1 and 3 find setups of their own on this chart; Model 4 alone, no key.
+            self.settings(AUTO + "[sbt]\nmodel1=false\nmodel2=false\nmodel3=false\n")
+            out = self.dump("signal")
+            signal = out["signal"]
+            sbt = signal["sbt"]
+            self.assertEqual(signal["strategy"], "SBT Model 4")
+            self.assertEqual((sbt["model"], sbt["zoneName"], sbt["status"]), (4, "MCOB zone", "entered"))
+            self.assertEqual(sbt["direction"], "bullish" if bull else "bearish")
+            self.assertAlmostEqual(sbt["zone"]["bottom" if bull else "top"], P(100.0), delta=0.01)
+            self.assertAlmostEqual(sbt["zone"]["top" if bull else "bottom"], P(101.4), delta=0.01)
+            self.assertAlmostEqual(sbt["gap"]["bottom" if bull else "top"], P(101.4), delta=0.01)
+            self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(101.6), delta=0.01)
+            self.assertTrue(sbt["demand"]["time"])   # the MCOB, marked on the chart
+            self.assertAlmostEqual(sbt["entry"], P(101.6), delta=0.01)
+            self.assertIn("MCOB", signal["reasoning"])
+            p = out["account"]["positions"][0]
+            self.assertEqual(p["side"], "buy" if bull else "sell")
+            self.assertAlmostEqual(p["takeProfit"], P(106.5), delta=0.01)   # the area of 3
+            # The trade remembers its model, so the chart writes BUY 4 / SELL 4.
+            trades = out["market"]["sbtHistory"]["trades"]
+            self.assertEqual([t["model"] for t in trades if t["open"]], [4])
+            self.assertTrue(self.dump("config")["sbt"]["model4"])
+            self.stop_server()
+
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
         out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\n",

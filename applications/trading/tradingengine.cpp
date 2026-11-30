@@ -723,7 +723,7 @@ void TradingEngine::onCandles(const QString &symbol, const QString &interval, co
         Q_EMIT marketReady();
     }
 
-    // A candle just closed. Trades come from SBT Models 1, 2 and 3 (fed above); the AI
+    // A candle just closed. Trades come from SBT Models 1, 2, 3 and 4 (fed above); the AI
     // team is asked about its setups, not about every candle.
     const int closed = closedCount(m_candles);
     const long long newest = closed > 0 ? m_candles[size_t(closed - 1)].openTime : 0;
@@ -1133,7 +1133,7 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         focus = QStringLiteral("work the numbers: the distances from the entry to the stop and to Level 3 in ATR "
                                "units, and the reward/risk.");
     QString prompt = QStringLiteral(
-        "You review a trade setup that the trader's own strategy (SBT Model 1, 2 or 3; the setup's "
+        "You review a trade setup that the trader's own strategy (SBT Model 1, 2, 3 or 4; the setup's "
         "\"strategy\" field says which) found on live exchange data. You do "
         "not look for trades of your own. You check this setup against the strategy's rules and the market snapshot, "
         "and confirm or reject it.\n\n"
@@ -1161,6 +1161,14 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "4) Price comes back to test the area of 1 (the setup's zone).\n"
         "5) The testing candle must not close below the zone (bearish: above it).\n"
         "6) Entry at the next candle's open. 7) Target: the area of 3.\n"
+        "SBT Model 4 (bullish; a bearish setup mirrors it) uses the same 1-2-3 and BOS, then:\n"
+        "3) There is a fair value gap right after the last bearish candle before the BOS (a gap between that "
+        "candle's high and the low of the candle two later; bearish: after the last bullish candle, its low and "
+        "the high two later).\n"
+        "4) That candle is the MCOB; its range is the setup's zone.\n"
+        "5) Price comes back to test the MCOB zone.\n"
+        "6) The testing candle must not close below the zone (bearish: above it).\n"
+        "7) Entry at the next candle's open. 8) Target: the area of 3.\n"
         "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) "
         "are not part of it: when the setup lists some they are extra context, and a setup without any is not "
         "weaker for it.\n\n"

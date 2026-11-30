@@ -70,12 +70,13 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.demandLow) - buffer : std::max(s.zoneTop, s.demandHigh) + buffer;
     if (s.model == 3)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
+    // Model 4 (and 1): beyond the zone (the MCOB) and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
 }
 
 const char *zoneName(const Setup &s)
 {
-    return s.model >= 2 ? "area of 1" : "Level 2 zone";
+    return s.model == 4 ? "MCOB zone" : s.model >= 2 ? "area of 1" : "Level 2 zone";
 }
 
 Engine::Engine(const Settings &settings)
@@ -161,7 +162,10 @@ std::vector<Event> Engine::close(const Candle &input)
                 m.level3 = {c.openTime, c.high, n};
             else if (!bull && c.low < m.level3.price)
                 m.level3 = {c.openTime, c.low, n};
-            armModel3(m, n, n, &events);
+            if (m.model == 4)
+                armModel4(m, &events);
+            else
+                armModel3(m, n, n, &events);
         }
     }
     checkBos(c, &events);
@@ -343,6 +347,34 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             if (!known(m.id) && !armModel3(m, std::max(m_first + 2, l2 + 2), n, events))
                 m_waitingGap.push_back(m);
         }
+        // SBT Model 4: the last bearish candle before the BOS (bearish: the last
+        // bullish one) is the MCOB, and a fair value gap must follow it. When
+        // the gap's third candle is the one after the BOS, it is checked then.
+        if (m_settings.model4) {
+            int mc = -1;
+            for (int i = n - 1; i > one.index; --i) {
+                if (bull ? bearishCandle(at(i)) : bullishCandle(at(i))) {
+                    mc = i;
+                    break;
+                }
+            }
+            Setup m = base;
+            m.model = 4;
+            m.id = m_prefix + "m4:" + directionName(d) + ":" + std::to_string(one.time);
+            if (mc >= 0 && !known(m.id)) {
+                const Candle &x = at(mc);
+                m.demand = {x.openTime, bull ? x.low : x.high, mc};
+                m.demandLow = x.low;
+                m.demandHigh = x.high;
+                m.zoneTime = x.openTime;
+                m.zoneTop = x.high;
+                m.zoneBottom = x.low;
+                if (mc + 2 <= n)
+                    armModel4(m, events);
+                else
+                    m_waitingGap.push_back(m);
+            }
+        }
         if (!m_settings.model1)
             continue;
         Setup s = base;
@@ -407,6 +439,30 @@ bool Engine::armModel3(Setup m, int from, int to, std::vector<Event> *events)
         return true;
     }
     return false;
+}
+
+// Arms a Model 4 setup when the MCOB is followed by a fair value gap: its
+// high below the low of the candle two later (bearish: its low above the
+// high two later). False when there is none.
+bool Engine::armModel4(Setup m, std::vector<Event> *events)
+{
+    const bool bull = m.direction == Direction::Bullish;
+    const int mc = m.demand.index;
+    if (!inWindow(mc) || !inWindow(mc + 2))
+        return false;
+    const Candle &a = at(mc), &c = at(mc + 2);
+    const double bottom = bull ? a.high : c.high;
+    const double top = bull ? c.low : a.low;
+    if (top <= bottom || top - bottom <= m_settings.minGapAtr * m_atr)
+        return false;
+    m.gapTop = top;
+    m.gapBottom = bottom;
+    m.gapTime = at(mc + 1).openTime;
+    m.status = Status::Armed;
+    m.updated = c.openTime;
+    m_setups.push_back(m);
+    emit("armed", m, events);
+    return true;
 }
 
 void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
