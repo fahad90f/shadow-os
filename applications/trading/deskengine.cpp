@@ -538,24 +538,26 @@ QString DeskEngine::liveFacts(const Reading &r) const
                                  .arg(rd.value(QStringLiteral("trend")).toString(),
                                       rd.value(QStringLiteral("structureTrend"), tr("not read yet")).toString()));
         } else if (fact == "signal") {
-            // Trades come from SBT Model 1: what it shows on this market.
+            // Trades come from SBT Models 1 and 2: what they show on this market.
             if (!onChart) {
-                lines.append(tr("SBT Model 1 runs on the chart's market; %1 is not on the chart.").arg(name));
+                lines.append(tr("SBT runs on the chart's market; %1 is not on the chart.").arg(name));
                 continue;
             }
             const QVariantMap current = m_engine->sbt().value(QStringLiteral("current")).toMap();
             if (current.isEmpty()) {
-                lines.append(tr("SBT Model 1 on %1 %2: no setup yet; it is watching for a 1-2-3 with a break of "
+                lines.append(tr("SBT on %1 %2: no setup yet; it is watching for a 1-2-3 with a break of "
                                 "structure.").arg(name, m_engine->interval()));
                 continue;
             }
             const QVariantMap zone = current.value(QStringLiteral("zone")).toMap();
             const QVariantMap review = current.value(QStringLiteral("review")).toMap();
             const QString status = current.value(QStringLiteral("status")).toString();
-            lines.append(tr("SBT Model 1 on %1 %2: %3 setup, %4. Level 1 %5, Level 2 zone %6 – %7, Level 3 %8.")
-                             .arg(name, m_engine->interval(), current.value(QStringLiteral("direction")).toString(), status)
+            lines.append(tr("%1 on %2 %3: %4 setup, %5. Level 1 %6, %7 %8 – %9, Level 3 %10.")
+                             .arg(current.value(QStringLiteral("modelName")).toString(), name, m_engine->interval(),
+                                  current.value(QStringLiteral("direction")).toString(), status)
                              .arg(price(current.value(QStringLiteral("level1")).toMap().value(QStringLiteral("price")).toDouble()),
-                                  price(zone.value(QStringLiteral("bottom")).toDouble()),
+                                  current.value(QStringLiteral("zoneName")).toString())
+                             .arg(price(zone.value(QStringLiteral("bottom")).toDouble()),
                                   price(zone.value(QStringLiteral("top")).toDouble()),
                                   price(current.value(QStringLiteral("target")).toDouble())));
             if (review.value(QStringLiteral("done")).toBool())
@@ -733,10 +735,12 @@ QString DeskEngine::answerSystem() const
         "team concluded (\"team\"). When a claim of the trader disagrees with the live readings, say so plainly.\n"
         "- This is a paper-trading desk. Give a clear view: the bias, the case for and against, where the idea is "
         "wrong (invalidation), and when a trade is discussed: entry, stop, target and reward/risk. Promise nothing.\n"
-        "- The desk trades only by the trader's own strategy, SBT Model 1: a proper 1-2-3 of the external structure, a break of structure "
-        "(a close beyond Level 1), the Level 2 zone (the lowest bearish candle at 2; bearish: the highest bullish "
-        "one), a retest that does not close through the zone, entry at the next candle's open, target Level 3. PD "
-        "arrays are not part of these rules. Neither you nor the other models trade on "
+        "- The desk trades only by the trader's own strategy, SBT Models 1 and 2. Both need a proper 1-2-3 of the "
+        "external structure and a break of structure (a close beyond Level 1). Model 1's zone is the Level 2 zone "
+        "(the lowest bearish candle at 2; bearish: the highest bullish one); Model 2's zone is the area of 1 (the "
+        "Level 1 candle from its high to its body), with a demand candle (bearish: supply) before the BOS whose body "
+        "touches it. Then a retest that does not close through the zone, entry at the next candle's open, target "
+        "Level 3. PD arrays are not part of these rules. Neither you nor the other models trade on "
         "your own view. Judge trade ideas in the strategy's terms, and say what it shows now (\"strategy\" in the "
         "context): a setup in play, its status, its levels, or that there is none.\n"
         "- Be concise: at most 170 words, short paragraphs or bullets. Answer in the language the trader writes in "
@@ -834,7 +838,7 @@ void DeskEngine::startAnswer(qint64 question, bool deep, const QString &market, 
     // The strategy on the chart's market: the setup in play, or what it watches.
     if (!market.isEmpty() && market == m_engine->symbol()) {
         const QVariantMap sbt = m_engine->sbt();
-        QJsonObject strategy{{QStringLiteral("name"), QStringLiteral("SBT Model 1")},
+        QJsonObject strategy{{QStringLiteral("name"), QStringLiteral("SBT Models 1 and 2")},
                              {QStringLiteral("interval"), m_engine->interval()}};
         const QVariantMap current = sbt.value(QStringLiteral("current")).toMap();
         if (current.isEmpty())
@@ -845,7 +849,7 @@ void DeskEngine::startAnswer(qint64 question, bool deep, const QString &market, 
         context.insert(QStringLiteral("strategy"), strategy);
     } else if (!market.isEmpty()) {
         context.insert(QStringLiteral("strategy"),
-                       QJsonObject{{QStringLiteral("name"), QStringLiteral("SBT Model 1")},
+                       QJsonObject{{QStringLiteral("name"), QStringLiteral("SBT Models 1 and 2")},
                                    {QStringLiteral("setup"), QStringLiteral("not read: the strategy runs on the chart's market")}});
     }
 
@@ -902,7 +906,7 @@ void DeskEngine::maybeStartTeam(const QString &market)
         m_teamAsked = true;
         m_teamMarket = market;
         m_teamSince = nowMs();
-        note(QStringLiteral("team"), tr("Asked the analysis team to review the SBT Model 1 setup on %1 in the "
+        note(QStringLiteral("team"), tr("Asked the analysis team to review the SBT setup on %1 in the "
                                         "background; its verdict will appear here when it is in.")
                                          .arg(TradingEngine::displayName(market)),
              market);

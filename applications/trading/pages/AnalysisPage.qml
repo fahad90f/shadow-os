@@ -24,7 +24,7 @@ NxPage {
         text: qsTr("Review setup now")
         iconName: "refresh"
         busy: trading.analyzing
-        // Only a setup of SBT Model 1 that is still in play can be reviewed.
+        // Only an SBT setup (Model 1 or 2) that is still in play can be reviewed.
         enabled: !trading.analyzing && trading.sbt.current.id !== undefined
                  && ["armed", "triggered", "entered"].indexOf(trading.sbt.current.status) >= 0
         onClicked: trading.analyzeNow()
@@ -39,7 +39,7 @@ NxPage {
         icon: "radar"
         title: trading.analyzing ? qsTr("Reviewing the setup…") : qsTr("No setup yet")
         message: page.readings.taValid === true
-            ? qsTr("Trades come from SBT Model 1. The analysts review each setup it finds against its rules, as soon as the setup appears, or when you choose Review setup now.")
+            ? qsTr("Trades come from SBT Models 1 and 2. The analysts review each setup they find against their rules, as soon as the setup appears, or when you choose Review setup now.")
             : qsTr("Waiting for price history.")
     }
 

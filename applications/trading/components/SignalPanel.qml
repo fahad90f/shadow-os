@@ -45,10 +45,11 @@ ColumnLayout {
             return signalData.note
         var side = action === "buy" ? qsTr("bullish") : qsTr("bearish")
         var review = signalData.sbt ? signalData.sbt.review : undefined
+        var model = signalData.sbt && signalData.sbt.modelName ? signalData.sbt.modelName : qsTr("SBT")
         if (!review || !review.done)
-            return qsTr("SBT Model 1 %1 entry · by the rules").arg(side)
-        return review.confirmed ? qsTr("SBT Model 1 %1 entry · AI team confirmed, %2 of %3").arg(side).arg(review.agreeing).arg(review.voters)
-                                : qsTr("SBT Model 1 %1 entry · AI team did not confirm").arg(side)
+            return qsTr("%1 %2 entry · by the rules").arg(model).arg(side)
+        return review.confirmed ? qsTr("%1 %2 entry · AI team confirmed, %3 of %4").arg(model).arg(side).arg(review.agreeing).arg(review.voters)
+                                : qsTr("%1 %2 entry · AI team did not confirm").arg(model).arg(side)
     }
 
     spacing: Theme.spaceSm
@@ -98,9 +99,10 @@ ColumnLayout {
                                 ? qsTr("Analyzing…  •  so far %1 (%2 of %3 answered)").arg(String(forming.leaning).toUpperCase())
                                       .arg(forming.answered).arg(forming.asked)
                                 : qsTr("Reviewing the SBT setup…  •  each analyst checks it against the rules…"))
-                            : root.ready ? qsTr("%1 %2  •  SBT Model 1  •  %3").arg(root.signalData.symbolName)
-                                  .arg(root.signalData.interval).arg(Format.clock(root.signalData.time))
-                            : root.readings.taValid === true ? qsTr("Ready  •  SBT Model 1 reads every closed candle")
+                            : root.ready ? qsTr("%1 %2  •  %3  •  %4").arg(root.signalData.symbolName)
+                                  .arg(root.signalData.interval).arg(root.signalData.strategy || qsTr("SBT"))
+                                  .arg(Format.clock(root.signalData.time))
+                            : root.readings.taValid === true ? qsTr("Ready  •  SBT Models 1 and 2 read every closed candle")
                             : qsTr("Waiting for price history…")
                         color: Theme.textMuted
                         font.pixelSize: Theme.fontSizeSmall
@@ -366,7 +368,7 @@ ColumnLayout {
                             enabled: !trading.analyzing && inPlay
                             onClicked: trading.analyzeNow()
                             ToolTip.visible: hovered && !inPlay
-                            ToolTip.text: qsTr("There is no SBT Model 1 setup in play to review.")
+                            ToolTip.text: qsTr("There is no SBT setup in play to review.")
                         }
                     }
                     RowLayout {

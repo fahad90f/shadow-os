@@ -82,12 +82,26 @@ NxPage {
 
     // The strategy every trade comes from.
     NxSection {
-        title: qsTr("Strategy: SBT Model 1")
+        title: qsTr("Strategy: SBT Models 1 and 2")
         NxRow {
             icon: "target"
-            title: qsTr("SBT Model 1 decides the trades")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. The AI models do not trade on their own view; they review the setups this strategy finds.")
-            NxBadge { text: qsTr("In use"); kind: "success" }
+            title: qsTr("SBT Model 1")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. The AI models do not trade on their own view; they review the setups the strategy finds.")
+            Switch {
+                checked: trading.sbtSettings.model1
+                onToggled: page.setSbt("model1", checked)
+                Accessible.name: qsTr("SBT Model 1")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 2")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. A retest of the area that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the area and the demand (supply) candle.")
+            Switch {
+                checked: trading.sbtSettings.model2
+                onToggled: page.setSbt("model2", checked)
+                Accessible.name: qsTr("SBT Model 2")
+            }
         }
         NxRow {
             icon: "users"

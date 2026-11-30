@@ -59,6 +59,7 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 import math
 import struct
 import sys
@@ -175,6 +176,18 @@ SBT_BULL = [
     (101.6, 103.0, 101.5, 102.9),                                                              # 35, the entry candle
 ]
 SBT_START = 20   # the template's first candle, counted as in tests/test_sbt.cpp
+# SBT Model 2 (tests/test_sbt.cpp, model2Bullish()): Level 1 at 22 (area of 1
+# 103.0..103.5), Level 2 at 25, the demand candle at 29, the BOS at 30, Level 3
+# at 32, the test of the area at 36, the entry candle 37.
+SBT2_BULL = [
+    (100.0, 101.6, 99.9, 101.5), (101.5, 102.4, 101.4, 102.2), (102.2, 103.5, 102.0, 103.0),  # 20-22, Level 1
+    (103.0, 103.3, 102.0, 102.2), (102.2, 102.4, 101.0, 101.2), (101.2, 101.4, 100.0, 100.3),  # 23-25, Level 2
+    (100.3, 101.6, 100.2, 101.5), (101.5, 102.8, 101.4, 102.7), (102.7, 103.4, 102.6, 103.2),  # 26-28
+    (103.2, 103.3, 102.9, 103.0), (103.0, 104.8, 102.95, 104.6), (104.6, 106.0, 104.4, 105.8),  # 29 demand, 30 BOS
+    (105.8, 107.0, 105.6, 106.8), (106.8, 106.9, 105.8, 106.0), (106.0, 106.1, 104.8, 105.0),  # 32 Level 3
+    (105.0, 105.1, 103.8, 104.0), (104.0, 104.1, 103.3, 103.6), (103.6, 105.0, 103.5, 104.9),  # 36 test, 37 entry
+]
+PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear")
 
 
 def sbt_template(k, last):
@@ -182,18 +195,21 @@ def sbt_template(k, last):
     with 'last' the k of the stage's forming candle; None when no pattern is drawn."""
     market = scenario().get("market", {})
     pattern = market.get("pattern")
-    if pattern not in ("sbt-bull", "sbt-bear"):
+    if pattern not in PATTERNS:
         return None
     stage = market.get("stage", "retest")
-    forming_at = {"armed": 34, "bos": 28}.get(stage, 35)   # the template index of the forming candle
+    two = pattern.startswith("sbt2")
+    template, end = (SBT2_BULL, 37) if two else (SBT_BULL, 35)
+    # The template index of the forming candle.
+    forming_at = ({"armed": 36} if two else {"armed": 34, "bos": 28}).get(stage, end)
     t = k - last + forming_at
     if t < SBT_START:
         bar = (100.0, 100.6, 99.6, 100.3) if t % 2 == 0 else (100.3, 100.6, 99.6, 100.0)
     else:
-        bar = SBT_BULL[min(t, 35) - SBT_START]
-        if stage == "invalid" and t == 34:
-            bar = (102.2, 102.3, 99.5, 99.8)              # closes through the zone
-    if pattern == "sbt-bear":
+        bar = template[min(t, end) - SBT_START]
+        if stage == "invalid" and t == (36 if two else 34):
+            bar = (104.0, 104.1, 102.7, 102.8) if two else (102.2, 102.3, 99.5, 99.8)  # closes through the zone
+    if pattern.endswith("-bear"):
         o, h, l, c = bar
         bar = (200 - o, 200 - l, 200 - h, 200 - c)
     return bar
@@ -201,7 +217,7 @@ def sbt_template(k, last):
 
 def pattern_on(step_ms):
     market = scenario().get("market", {})
-    return market.get("pattern") in ("sbt-bull", "sbt-bear") and \
+    return market.get("pattern") in PATTERNS and \
         step_ms == INTERVAL_MS.get(market.get("pattern_interval", "15m"))
 
 
@@ -224,7 +240,7 @@ def pattern_candle(symbol, k, step_ms, now_ms):
 def current_price(symbol, now_ms):
     """The price now: the pattern's forming candle when a pattern is drawn, else the made-up path."""
     market = scenario().get("market", {})
-    if market.get("pattern") in ("sbt-bull", "sbt-bear"):
+    if market.get("pattern") in PATTERNS:
         step = INTERVAL_MS.get(market.get("pattern_interval", "15m"))
         return float(pattern_candle(symbol, now_ms // step, step, now_ms)[4])
     return level(symbol, now_ms / 60_000, 60_000) * (1 + market.get("move_pct", 0) / 100)
@@ -665,9 +681,11 @@ def chat(body, attempt=0):
     mark = "Your seat on the analysis team: "
     notes["seat"] = system[system.index(mark) + len(mark):].split(".", 1)[0] if mark in system else ""
     notes.update(review_notes(user))
-    # An SBT Model 1 setup the application asks the model to review: its direction.
-    if "SBT Model 1 setup to review:" in user:
-        tail = user.split("SBT Model 1 setup to review:\n", 1)[1]
+    # An SBT setup the application asks the model to review: its model and direction.
+    review_mark = re.search(r"SBT Model (\d) setup to review:\n", user)
+    if review_mark:
+        notes["sbt_model"] = int(review_mark.group(1))
+        tail = user[review_mark.end():]
         try:
             notes["sbt"] = json.JSONDecoder().raw_decode(tail)[0].get("direction", "")
         except ValueError:

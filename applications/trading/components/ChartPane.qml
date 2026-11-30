@@ -17,7 +17,7 @@ import "Format.js" as Format
 GlowCard {
     id: root
 
-    // The shapes the chart draws for SBT Model 1. Bullish in the "up" colour,
+    // The shapes the chart draws for SBT Models 1 and 2. Bullish in the "up" colour,
     // bearish in the "down" colour; PD arrays dashed, in their own colours.
     // The setup being watched or traded now, drawn as in the strategy's own
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
@@ -88,7 +88,12 @@ GlowCard {
         var tone = s.direction === "bullish" ? Theme.success : Theme.danger
         var end = s.entryTime > 0 ? s.entryTime : (s.retest && s.retest.time ? s.retest.time : 0)
         shapes.push({ kind: "zone", top: s.zone.top, bottom: s.zone.bottom, from: s.zone.time, to: end, color: tone,
-                      label: qsTr("Level 2 zone") })
+                      label: s.model === 2 ? qsTr("Area of 1 (Model 2)") : qsTr("Level 2 zone") })
+        // Model 2: the demand (supply) candle whose body touches the area of 1.
+        if (s.model === 2 && s.demand && s.demand.time)
+            shapes.push({ kind: "mark", price: s.direction === "bullish" ? s.demand.low : s.demand.high, from: s.demand.time,
+                          color: tone, label: s.direction === "bullish" ? qsTr("Demand") : qsTr("Supply"),
+                          below: s.direction === "bullish" })
         shapes.push({ kind: "line", price: s.level1.price, from: s.level1.time, to: s.bos.time, color: Theme.textSecondary,
                       label: "1", dashed: true })
         shapes.push({ kind: "line", price: s.level2.price, from: s.level2.time, to: end, color: Theme.textSecondary,
@@ -261,7 +266,7 @@ GlowCard {
                 slowColor: "transparent"
                 bandColor: "transparent"
                 entryColor: Theme.textPrimary
-                // SBT Model 1: the setup's zone, levels and marks, and the PD arrays in play.
+                // SBT Models 1 and 2: the setup's zone, levels and marks, and the PD arrays in play.
                 overlay: root.historyShapes(trading.sbtHistory).concat(root.sbtOverlay(trading.sbt, trading.sbtSettings.require_pd_array === true))
                 font.family: Theme.fontUi
                 font.pixelSize: Theme.fontSizeCaption
@@ -358,8 +363,8 @@ GlowCard {
                 : root.tradingViewDown
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
-                ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. SBT Model 1's setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Model 1 reads (%1), its setup in play and its past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
+                ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
+                : qsTr("Strategy chart: the candles SBT Models 1 and 2 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

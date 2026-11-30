@@ -63,6 +63,19 @@ const char *pdName(PdKind kind, bool bullish)
     return "fvg";
 }
 
+double plannedStop(const Setup &s, double buffer)
+{
+    const bool bull = s.direction == Direction::Bullish;
+    if (s.model == 2)
+        return bull ? std::min(s.zoneBottom, s.demandLow) - buffer : std::max(s.zoneTop, s.demandHigh) + buffer;
+    return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
+}
+
+const char *zoneName(const Setup &s)
+{
+    return s.model == 2 ? "area of 1" : "Level 2 zone";
+}
+
 Engine::Engine(const Settings &settings)
     : m_settings(settings)
 {
@@ -251,18 +264,62 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         (bull ? m_legLow : m_legHigh) = Point(); // a leg of the other side ends here
         if (!real || l2 < 0 || n - one.index < 2 || !inWindow(one.index) || l2 <= one.index)
             continue;
-        Setup s;
-        s.direction = d;
-        s.id = m_prefix + directionName(d) + ":" + std::to_string(one.time);
-        bool known = false;
-        for (const Setup &other : m_setups)
-            known = known || other.id == s.id;
-        if (known)
+        Setup base;
+        base.direction = d;
+        base.level1 = one;
+        base.bos = {c.openTime, c.close, n};
+        base.updated = c.openTime;
+        base.level2 = {at(l2).openTime, bull ? at(l2).low : at(l2).high, l2};
+        base.level3 = {c.openTime, bull ? c.high : c.low, n};
+        const auto known = [this](const std::string &id) {
+            for (const Setup &other : m_setups) {
+                if (other.id == id)
+                    return true;
+            }
+            return false;
+        };
+        // SBT Model 2: the area of 1 (the Level 1 candle from its extreme to
+        // its body) and the last opposite candle before the BOS whose body
+        // touches it: a demand candle (bullish setup) or a supply candle.
+        if (m_settings.model2) {
+            // The area of 1: bullish, the Level 1 candle from its high down to
+            // the top of its body; bearish, from its low up to the bottom of its body.
+            const Candle &oc = at(one.index);
+            const double areaTop = bull ? oc.high : std::min(oc.open, oc.close);
+            const double areaBottom = bull ? std::max(oc.open, oc.close) : oc.low;
+            int dc = -1;
+            for (int i = n - 1; i > l2; --i) {
+                const Candle &x = at(i);
+                if (bull ? !bearishCandle(x) : !bullishCandle(x))
+                    continue;
+                // Its body touches the area of 1 (and so the candle overlaps it).
+                if (std::max(x.open, x.close) >= areaBottom && std::min(x.open, x.close) <= areaTop) {
+                    dc = i;
+                    break;
+                }
+            }
+            Setup m = base;
+            m.model = 2;
+            m.id = m_prefix + "m2:" + directionName(d) + ":" + std::to_string(one.time);
+            if (dc >= 0 && !known(m.id)) {
+                const Candle &x = at(dc);
+                m.zoneTime = oc.openTime;
+                m.zoneTop = areaTop;
+                m.zoneBottom = areaBottom;
+                m.demand = {x.openTime, bull ? x.low : x.high, dc};
+                m.demandLow = x.low;
+                m.demandHigh = x.high;
+                m.status = Status::Armed;
+                m_setups.push_back(m);
+                emit("armed", m, events);
+            }
+        }
+        if (!m_settings.model1)
             continue;
-        s.level1 = one;
-        s.bos = {c.openTime, c.close, n};
-        s.updated = c.openTime;
-        s.level2 = {at(l2).openTime, bull ? at(l2).low : at(l2).high, l2};
+        Setup s = base;
+        s.id = m_prefix + directionName(d) + ":" + std::to_string(one.time);
+        if (known(s.id))
+            continue;
         // The zone: the lowest bearish candle (bullish setup) or the highest
         // bullish candle (bearish setup) between Level 1 and the BOS.
         int z = -1;
@@ -273,7 +330,6 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             if (z < 0 || (bull ? x.low < at(z).low : x.high > at(z).high))
                 z = i;
         }
-        s.level3 = {c.openTime, bull ? c.high : c.low, n};
         if (z < 0) {
             s.status = Status::Invalidated;
             s.note = bull ? "no bearish candle at Level 2" : "no bullish candle at Level 2";
@@ -318,7 +374,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     // A close through the zone ends it, retest or not.
     if (bull ? c.close < s.zoneBottom : c.close > s.zoneTop) {
         s.status = Status::Invalidated;
-        s.note = bull ? "a candle closed below the Level 2 zone" : "a candle closed above the Level 2 zone";
+        s.note = std::string(bull ? "a candle closed below the " : "a candle closed above the ") + zoneName(s);
         s.outcomeTime = c.openTime;
         emit("invalidated", s, events);
         return;
@@ -328,8 +384,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.confirmations = confirmationsFor(s, c);
         s.target = s.level3.price;
         // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
-        const double buffer = m_settings.stopBufferAtr * m_atr;
-        s.stop = bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
+        s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
         const double risk = bull ? c.close - s.stop : s.stop - c.close;
         s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
         if (m_settings.requirePdArray && s.confirmations.empty()) {

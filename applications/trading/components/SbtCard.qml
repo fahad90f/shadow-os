@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import org.shadow.ui
 import "Format.js" as Format
 
-// SBT Model 1 on the selected market: the setup in play (or the structure
+// SBT Models 1 and 2 on the selected market: the setup in play (or the structure
 // being watched), its levels, the retest, the PD arrays that confirm it, and
 // the AI team's review. Bullish setups are drawn in the "up" colour, bearish
 // ones in the "down" colour. Everything here is trading.sbt, from the candles.
@@ -21,7 +21,7 @@ GlowCard {
     function statusText(x) {
         switch (x.status) {
         case "armed": return x.intrabar ? qsTr("ARMED · price in the zone now (counts when the candle closes)")
-                                        : x.level3Confirmed ? qsTr("ARMED · waiting for the retest of the Level 2 zone")
+                                        : x.level3Confirmed ? qsTr("ARMED · waiting for the retest of the %1").arg(x.zoneName || qsTr("Level 2 zone"))
                                                             : qsTr("ARMED · Level 3 still forming")
         case "triggered": return qsTr("RETEST CONFIRMED at %1 · entry at the next candle's open").arg(Format.clock(x.retest.time))
         case "entered": return x.pending ? qsTr("ENTRY · waiting for the AI team's review")
@@ -44,8 +44,8 @@ GlowCard {
     tone: sideTone
     glow: has && (s.status === "triggered" || s.status === "entered")
     Accessible.role: Accessible.Grouping
-    Accessible.name: has ? qsTr("SBT Model 1, %1 setup: %2").arg(s.direction).arg(statusText(s))
-                         : qsTr("SBT Model 1: no setup")
+    Accessible.name: has ? qsTr("%1, %2 setup: %3").arg(s.modelName).arg(s.direction).arg(statusText(s))
+                         : qsTr("SBT: no setup")
 
     ColumnLayout {
         id: body
@@ -58,7 +58,7 @@ GlowCard {
             spacing: Theme.spaceSm
             NxIcon { name: "target"; size: Theme.iconSmall + 2; color: root.sideTone }
             Label {
-                text: qsTr("SBT MODEL 1")
+                text: root.has ? qsTr("SBT MODEL %1").arg(root.s.model) : qsTr("SBT MODELS 1 + 2")
                 color: Theme.textPrimary
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.weightSemibold
@@ -112,7 +112,7 @@ GlowCard {
             }
             Cell { label: qsTr("Level 1 · BOS"); value: root.has ? Format.price(root.s.level1.price) : "" }
             Cell { label: qsTr("Level 2"); value: root.has ? Format.price(root.s.level2.price) : "" }
-            Cell { label: qsTr("Zone"); value: root.has ? Format.price(root.s.zone.bottom) + "–" + Format.price(root.s.zone.top) : "" }
+            Cell { label: root.has && root.s.model === 2 ? qsTr("Area of 1") : qsTr("Zone"); value: root.has ? Format.price(root.s.zone.bottom) + "–" + Format.price(root.s.zone.top) : "" }
             Cell { label: root.has && root.s.level3Confirmed ? qsTr("Level 3 · target") : qsTr("Level 3 (forming)")
                    value: root.has ? Format.price(root.s.target) : ""; valueColor: root.sideTone }
         }

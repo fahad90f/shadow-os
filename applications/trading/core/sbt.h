@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-// The trader's own strategy, "SBT Model 1", in one engine for both
+// The trader's own strategy, "SBT Model 1" (and Model 2 below), in one engine for both
 // directions. Plain C++17, no Qt: every rule is unit-tested with only a
 // compiler (tests/test_sbt.cpp).
 //
@@ -34,6 +34,18 @@
 //  7. Entry at the OPEN of the next candle; target Level 3; the stop below
 //     the zone and Level 2 by a fraction of the ATR. Entered only when
 //     reward/risk meets the minimum.
+//
+// SBT Model 2 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
+//  1. a proper 1-2-3; 2. a BOS;
+//  3. the AREA OF 1 (the Level 1 candle from its high down to its body)
+//     overlaps a DEMAND CANDLE: the last bearish candle before the BOS (for a
+//     bearish setup a supply candle: the last bullish one);
+//  4. the body of that candle touches the area of 1;
+//  5. wait for the market to come back and test the area of 1 (the zone);
+//  6. the testing candle must not close below the zone;
+//  7. entry at the next candle's open; 8. target the area of 3.
+// The stop sits below the zone and the demand candle by the same ATR buffer
+// as Model 1's (the model's own pictures show no stop).
 //
 // Only closed candles decide. The forming candle is used for two things: the
 // open of the entry candle, and an "intrabar" note that price is in the zone
@@ -97,7 +109,11 @@ struct Point
 
 struct Setup
 {
-    std::string id;           // "<prefix>bullish:<time of Level 1>": one setup per structure
+    std::string id;           // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
+    int model = 1;            // SBT Model 1 (Level 2 zone) or 2 (area of 1 with a demand/supply candle)
+    Point demand;             // Model 2: the demand (supply) candle, its time and its low (high)
+    double demandLow = 0;     // Model 2: that candle's range
+    double demandHigh = 0;
     Direction direction = Direction::Bullish;
     Point level1;
     Point level2;
@@ -128,6 +144,8 @@ struct Settings
     bool zoneBody = false;        // zone = low..open of the bearish candle instead of its whole range
     double stopBufferAtr = 0.25;  // the stop beyond the zone, in ATRs
     double minRewardRisk = 1.5;
+    bool model1 = true;           // SBT Model 1: the Level 2 zone
+    bool model2 = true;           // SBT Model 2: the area of 1 with a demand (supply) candle
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -148,6 +166,12 @@ struct Swing
     Point point;
     bool high = false;
 };
+
+// The stop of a setup before its entry: beyond its zone and, for Model 1,
+// Level 2, for Model 2 the demand (supply) candle, by 'buffer'.
+double plannedStop(const Setup &s, double buffer);
+// "Level 2 zone" or "area of 1".
+const char *zoneName(const Setup &s);
 
 class Engine
 {

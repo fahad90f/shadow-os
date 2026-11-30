@@ -774,9 +774,152 @@ static void testExternalStructure()
     testExternalNotInternal(mirror(internalSwings()), false);
 }
 
+// SBT Model 2, the owner's picture drawn as candles (bullish): Level 1 at 22
+// (high 103.5, body top 103.0: the area of 1 is 103.0..103.5), Level 2 at 25
+// (100.0), a rally that stops under Level 1 at 28, the demand candle at 29
+// (bearish, body 103.0..103.2 touching the area of 1), the BOS at 30 (close
+// 104.6 above 103.5), Level 3 at 32 (107.0), the test of the area at 36 (low
+// 103.3, close 103.6 above the zone), entry at 37's open, the target at 38.
+static std::vector<Candle> model2Bullish()
+{
+    std::vector<Candle> v;
+    for (int i = 0; i < 20; ++i)
+        v.push_back(i % 2 == 0 ? bar(i, 100.0, 100.6, 99.6, 100.3) : bar(i, 100.3, 100.6, 99.6, 100.0));
+    v.push_back(bar(20, 100.0, 101.6, 99.9, 101.5));
+    v.push_back(bar(21, 101.5, 102.4, 101.4, 102.2));
+    v.push_back(bar(22, 102.2, 103.5, 102.0, 103.0)); // 1: the area of 1 is 103.0..103.5
+    v.push_back(bar(23, 103.0, 103.3, 102.0, 102.2));
+    v.push_back(bar(24, 102.2, 102.4, 101.0, 101.2));
+    v.push_back(bar(25, 101.2, 101.4, 100.0, 100.3)); // 2
+    v.push_back(bar(26, 100.3, 101.6, 100.2, 101.5));
+    v.push_back(bar(27, 101.5, 102.8, 101.4, 102.7));
+    v.push_back(bar(28, 102.7, 103.4, 102.6, 103.2)); // up to the area of 1, no close above 103.5
+    v.push_back(bar(29, 103.2, 103.3, 102.9, 103.0)); // the demand candle: its body touches the area
+    v.push_back(bar(30, 103.0, 104.8, 102.95, 104.6)); // BOS
+    v.push_back(bar(31, 104.6, 106.0, 104.4, 105.8));
+    v.push_back(bar(32, 105.8, 107.0, 105.6, 106.8)); // 3
+    v.push_back(bar(33, 106.8, 106.9, 105.8, 106.0));
+    v.push_back(bar(34, 106.0, 106.1, 104.8, 105.0));
+    v.push_back(bar(35, 105.0, 105.1, 103.8, 104.0));
+    v.push_back(bar(36, 104.0, 104.1, 103.3, 103.6)); // the test: into the area, closes above it
+    v.push_back(bar(37, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(38, 104.9, 107.2, 104.8, 107.0)); // the area of 3 reached
+    return v;
+}
+
+static const Event *findModel(const Run &r, const std::string &kind, int model)
+{
+    for (const Event &e : r.events) {
+        if (e.kind == kind && e.setup.model == model)
+            return &e;
+    }
+    return nullptr;
+}
+
+static void testModel2(bool bull)
+{
+    const std::vector<Candle> v = bull ? model2Bullish() : mirror(model2Bullish());
+    const auto P = [bull](double p) { return bull ? p : 200 - p; };
+    Run r;
+    r.closeAll(v, 37);
+    const Event *armed = findModel(r, "armed", 2);
+    CHECK(armed != nullptr);
+    if (armed) {
+        const Setup &s = armed->setup;
+        CHECK(s.direction == (bull ? Direction::Bullish : Direction::Bearish));
+        CHECK(s.id == std::string("m2:") + (bull ? "bullish:" : "bearish:") + std::to_string(v[22].openTime));
+        NEAR(s.level1.price, P(103.5), 1e-9);
+        NEAR(s.level2.price, P(100.0), 1e-9);
+        CHECK(s.bos.time == v[30].openTime);
+        // The zone is the area of 1.
+        NEAR(bull ? s.zoneTop : s.zoneBottom, P(103.5), 1e-9);
+        NEAR(bull ? s.zoneBottom : s.zoneTop, P(103.0), 1e-9);
+        CHECK(s.zoneTime == v[22].openTime);
+        CHECK(s.demand.time == v[29].openTime);
+        CHECK(std::string(zoneName(s)) == "area of 1");
+    }
+    const Event *trig = findModel(r, "triggered", 2);
+    CHECK(trig != nullptr);
+    if (trig) {
+        CHECK(trig->setup.retest.time == v[36].openTime);
+        NEAR(trig->setup.target, P(107.0), 1e-9);
+        // Below the zone and the demand candle (102.9) by the buffer.
+        CHECK(bull ? trig->setup.stop < 102.9 && trig->setup.stop > 102.0
+                   : trig->setup.stop > 200 - 102.9 && trig->setup.stop < 200 - 102.0);
+    }
+    Candle forming = v[37];
+    forming.closed = false;
+    forming.high = forming.low = forming.close = forming.open;
+    r.form(forming);
+    const Event *in = findModel(r, "entered", 2);
+    CHECK(in != nullptr);
+    if (in) {
+        NEAR(in->setup.entry, P(103.6), 1e-9);
+        CHECK(in->setup.rewardRisk >= 1.5);
+    }
+    r.closeAll(v, v.size());
+    CHECK(findModel(r, "target", 2) != nullptr);
+    CHECK(findModel(r, "stopped", 2) == nullptr);
+    // Model 1 sees the same structure with its own zone at Level 2, never tested here.
+    const Event *one = findModel(r, "armed", 1);
+    CHECK(one != nullptr);
+    if (one)
+        NEAR(bull ? one->setup.zoneBottom : one->setup.zoneTop, P(100.0), 1e-9);
+    CHECK(findModel(r, "entered", 1) == nullptr);
+}
+
+static void testModel2Rules()
+{
+    for (bool bull : {true, false}) {
+        testModel2(bull);
+        // No demand candle whose body touches the area of 1: no Model 2 setup.
+        {
+            std::vector<Candle> v = model2Bullish();
+            v[28] = bar(28, 102.7, 102.95, 102.6, 102.9);
+            v[29] = bar(29, 102.9, 102.95, 102.5, 102.6); // bearish, body 102.6..102.9 under 103.0
+            if (!bull)
+                v = mirror(v);
+            Run r;
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "armed", 2) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+        }
+        // The testing candle closes beyond the zone: invalid, no entry.
+        {
+            std::vector<Candle> v = model2Bullish();
+            v[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
+            if (!bull)
+                v = mirror(v);
+            Run r;
+            r.closeAll(v, v.size());
+            const Event *e = findModel(r, "invalidated", 2);
+            CHECK(e != nullptr);
+            if (e)
+                CHECK(e->setup.note == (bull ? "a candle closed below the area of 1" : "a candle closed above the area of 1"));
+            CHECK(findModel(r, "entered", 2) == nullptr);
+        }
+        // Each model can be switched off.
+        {
+            Settings off;
+            off.model2 = false;
+            Run r(off);
+            r.closeAll(bull ? model2Bullish() : mirror(model2Bullish()), 39);
+            CHECK(findModel(r, "armed", 2) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+            Settings onlyTwo;
+            onlyTwo.model1 = false;
+            Run q(onlyTwo);
+            q.closeAll(bull ? model2Bullish() : mirror(model2Bullish()), 39);
+            CHECK(findModel(q, "armed", 1) == nullptr);
+            CHECK(findModel(q, "armed", 2) != nullptr);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
+    testModel2Rules();
     testOwnersCharts();
     testBullish();
     testBearish();

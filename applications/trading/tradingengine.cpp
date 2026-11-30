@@ -723,7 +723,7 @@ void TradingEngine::onCandles(const QString &symbol, const QString &interval, co
         Q_EMIT marketReady();
     }
 
-    // A candle just closed. Trades come from SBT Model 1 (fed above); the AI
+    // A candle just closed. Trades come from SBT Models 1 and 2 (fed above); the AI
     // team is asked about its setups, not about every candle.
     const int closed = closedCount(m_candles);
     const long long newest = closed > 0 ? m_candles[size_t(closed - 1)].openTime : 0;
@@ -1133,7 +1133,8 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         focus = QStringLiteral("work the numbers: the distances from the entry to the stop and to Level 3 in ATR "
                                "units, and the reward/risk.");
     QString prompt = QStringLiteral(
-        "You review a trade setup that the trader's own strategy, SBT Model 1, found on live exchange data. You do "
+        "You review a trade setup that the trader's own strategy (SBT Model 1 or SBT Model 2; the setup's "
+        "\"strategy\" field says which) found on live exchange data. You do "
         "not look for trades of your own. You check this setup against the strategy's rules and the market snapshot, "
         "and confirm or reject it.\n\n"
         "SBT Model 1 (bullish; a bearish setup mirrors it):\n"
@@ -1146,7 +1147,15 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "5) The testing candle must not close below the zone (bearish: above it).\n"
         "6) Entry at the next candle's open.\n"
         "7) Target: Level 3.\n"
-        "These 7 rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) "
+        "SBT Model 2 (bullish; a bearish setup mirrors it) uses the same 1-2-3 and BOS (rules 1 and 2), then:\n"
+        "3) The area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body) "
+        "overlaps a demand candle: the last bearish candle before the BOS (bearish: a supply candle, the last "
+        "bullish one).\n"
+        "4) The body of that demand candle touches the area of 1.\n"
+        "5) Price comes back to test the area of 1 (the setup's zone).\n"
+        "6) The testing candle must not close below the zone (bearish: above it).\n"
+        "7) Entry at the next candle's open. 8) Target: the area of 3.\n"
+        "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) "
         "are not part of it: when the setup lists some they are extra context, and a setup without any is not "
         "weaker for it.\n\n"
         "- The setup's numbers were computed from the candles by these rules. Check that they agree with the "
@@ -1342,13 +1351,13 @@ bool TradingEngine::analyzeNow()
         return false;
     const Sbt::Setup *setup = reviewable();
     if (!setup) {
-        log(QStringLiteral("info"), tr("No SBT Model 1 setup on %1 %2 to review yet: the strategy is watching for a "
+        log(QStringLiteral("info"), tr("No SBT setup on %1 %2 to review yet: the strategy is watching for a "
                                        "1-2-3 with a break of structure.").arg(symbolName(), m_config->interval()));
         return false;
     }
     if (!aiAvailable()) {
         log(QStringLiteral("info"), tr("No AI model can review the setup (no NVIDIA API key, or every model is "
-                                       "switched off). SBT Model 1 trades by its rules alone."));
+                                       "switched off). SBT trades by its rules alone."));
         return false;
     }
     return startReview(QString::fromStdString(setup->id));
@@ -1387,7 +1396,7 @@ bool TradingEngine::startReview(const QString &id)
     const QString user = QStringLiteral("Market snapshot:\n")
         + QString::fromUtf8(QJsonDocument(snapshot(m_ta, haveHigher ? &higher : nullptr, m_smc))
                                 .toJson(QJsonDocument::Compact))
-        + QStringLiteral("\n\nSBT Model 1 setup to review:\n")
+        + QStringLiteral("\n\nSBT Model %1 setup to review:\n").arg(setup->model)
         + QString::fromUtf8(QJsonDocument(setupJson(*setup)).toJson(QJsonDocument::Compact));
     m_analysisQuestion = user;
     QByteArray picture; // rendered once, and only if a model that reads pictures takes part
@@ -1420,8 +1429,9 @@ bool TradingEngine::startReview(const QString &id)
         m_models->ask(q);
     }
 
-    log(QStringLiteral("info"), tr("Asked the AI team to review the %1 SBT Model 1 setup on %2.")
-                                    .arg(QLatin1String(Sbt::directionName(setup->direction)), symbolName()));
+    log(QStringLiteral("info"), tr("Asked the AI team to review the %1 SBT Model %2 setup on %3.")
+                                    .arg(QLatin1String(Sbt::directionName(setup->direction))).arg(setup->model)
+                                    .arg(symbolName()));
     m_signal.insert(QStringLiteral("stage"), QStringLiteral("first"));
     m_signal.remove(QStringLiteral("provisional"));
     refreshSignal();
@@ -2124,7 +2134,7 @@ QVariantMap TradingEngine::signalMap(const Signal &signal, const RiskDecision &d
         {QStringLiteral("lead"), qs(signal.lead)},
         {QStringLiteral("leadName"), signal.lead.empty() ? QString()
                                          : signal.lead == "rules" ? tr("Rules")
-                                         : signal.lead == "sbt" ? tr("SBT Model 1 rules") : m_config->memberName(qs(signal.lead))},
+                                         : signal.lead == "sbt" ? tr("SBT rules") : m_config->memberName(qs(signal.lead))},
         {QStringLiteral("reasoning"), qs(signal.reasoning)}, {QStringLiteral("note"), qs(signal.note)},
         {QStringLiteral("verdicts"), verdicts},
         // The analysis team: how its members called it, and what their review changed.
@@ -2489,6 +2499,7 @@ QJsonObject TradingEngine::dumpConfig() const
             {QStringLiteral("modelTimeout"), modelTimeout()}, {QStringLiteral("modelParallel"), m_config->modelParallel()},
             {QStringLiteral("risk"), QJsonObject::fromVariantMap(riskSettings())},
             {QStringLiteral("paper"), QJsonObject::fromVariantMap(paperSettings())},
+            {QStringLiteral("sbt"), QJsonObject::fromVariantMap(sbtSettings())},
             {QStringLiteral("panel"), panel},
             {QStringLiteral("priceSource"), QJsonObject::fromVariantMap(priceSource())},
             {QStringLiteral("tradingViewSymbol"), tradingViewSymbol()},

@@ -2,7 +2,7 @@
 //
 // The strategy chart: TradingView's Lightweight Charts library (shipped with
 // the application, web/lightweight-charts.standalone.production.js) drawing
-// the candles the strategy reads, the SBT Model 1 setup in play, and the past
+// the candles the strategy reads, the SBT setup in play (Model 1 or 2), and the past
 // trades: where each one entered, its take profit and stop loss (a short line
 // from the entry) and which of the two was reached. Nothing here fetches anything;
 // the application hands the page its data:
@@ -197,6 +197,10 @@
                     segment(z0, Math.min(Math.max(end, z0 + step), last), s.zone.top, tone, false);
                     segment(z0, Math.min(Math.max(end, z0 + step), last), s.zone.bottom, tone, false);
                 }
+                // Model 2: the demand (supply) candle whose body touches the area of 1.
+                if (s.model === 2 && s.demand && s.demand.time)
+                    mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
+                           shape: 'square', text: bullish ? 'Demand' : 'Supply' });
                 if (s.level3 && s.level3.price) {
                     var l3 = bar(s.level3.time);
                     mark({ time: l3, position: bullish ? 'aboveBar' : 'belowBar', color: tone, shape: 'circle', text: '3' });

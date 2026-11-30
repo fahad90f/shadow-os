@@ -1576,6 +1576,62 @@ class AppTest(unittest.TestCase):
         self.assertTrue(all(e.get("system") for e in asked))
         self.assertEqual(sorted({e["seat"] for e in asked if e["seat"]}), sorted(SEATS))
 
+    # SBT Model 2: the owner's picture drawn as candles (tests/test_sbt.cpp, model2Bullish()).
+    BULL2 = {"pattern": "sbt2-bull"}
+    BEAR2 = {"pattern": "sbt2-bear"}
+
+    def test_sbt_model2_area_of_1_with_a_demand_candle_is_traded(self):
+        self.serve({"*": BUY, "market": self.BULL2})
+        self.key = TEST_KEY
+        self.settings(AUTO)
+        out = self.dump("signal")
+        signal = out["signal"]
+        sbt = signal["sbt"]
+        self.assertEqual(signal["strategy"], "SBT Model 2")
+        self.assertEqual((sbt["model"], sbt["modelName"], sbt["zoneName"]), (2, "SBT Model 2", "area of 1"))
+        self.assertEqual((sbt["direction"], sbt["status"]), ("bullish", "entered"))
+        self.assertAlmostEqual(sbt["level1"]["price"], 103.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(sbt["level2"]["price"], 100.0 * self.SCALE, delta=0.01)
+        # The zone is the area of 1: the Level 1 candle from its high to its body.
+        self.assertAlmostEqual(sbt["zone"]["top"], 103.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(sbt["zone"]["bottom"], 103.0 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(sbt["demand"]["low"], 102.9 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(sbt["entry"], 103.6 * self.SCALE, delta=0.01)  # the open after the test
+        self.assertTrue(sbt["review"]["done"] and sbt["review"]["confirmed"])
+        self.assertTrue(sbt["traded"])
+        p = out["account"]["positions"][0]
+        self.assertEqual(p["side"], "buy")
+        self.assertAlmostEqual(p["takeProfit"], 107.0 * self.SCALE, delta=0.01)   # the area of 3
+        self.assertLess(p["stop"], 102.9 * self.SCALE)                             # under the demand candle
+        self.assertGreater(p["stop"], 102.0 * self.SCALE)
+        # The models were asked about the Model 2 setup, with its rules.
+        reviewed = {e.get("sbt_model") for e in self.sbt_requests() if e.get("sbt")}
+        self.assertIn(2, reviewed)
+        self.assertTrue(any("Model 2" in a["text"] for a in out["account"]["activity"]))
+
+    def test_sbt_model2_bearish_and_its_switch(self):
+        self.serve({"*": SELL, "market": self.BEAR2}, trend="down")
+        self.settings(AUTO)   # no key: the rules alone
+        out = self.dump("signal")
+        sbt = out["signal"]["sbt"]
+        self.assertEqual((sbt["model"], sbt["direction"], sbt["status"]), (2, "bearish", "entered"))
+        self.assertAlmostEqual(sbt["zone"]["bottom"], (200 - 103.5) * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(sbt["zone"]["top"], (200 - 103.0) * self.SCALE, delta=0.01)
+        p = out["account"]["positions"][0]
+        self.assertEqual(p["side"], "sell")
+        self.assertAlmostEqual(p["takeProfit"], (200 - 107.0) * self.SCALE, delta=0.01)
+        self.assertGreater(p["stop"], (200 - 102.9) * self.SCALE)
+        config = self.dump("config")
+        self.assertEqual((config["sbt"]["model1"], config["sbt"]["model2"]), (True, True))
+
+    def test_sbt_model2_can_be_switched_off(self):
+        self.serve({"*": BUY, "market": self.BULL2})
+        self.settings(AUTO + "[sbt]\nmodel2=false\n")
+        out = self.dump("signal")
+        self.assertNotEqual(out["signal"].get("sbt", {}).get("model"), 2)
+        self.assertEqual(out["account"]["positions"], [])   # Model 1's Level 2 zone is never tested here
+        self.assertFalse(self.dump("config")["sbt"]["model2"])
+
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
         out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\n",

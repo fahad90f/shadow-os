@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SBT Model 1 in the trading engine: the trader's strategy is where every
+// SBT Models 1 and 2 in the trading engine: the trader's strategy is where every
 // trade comes from. The candles of the selected market go to the SBT engine
 // (core/sbt.h) as they close; its setups are reviewed by the AI team against
 // the strategy's rules while they wait for their retest; an entry is placed
@@ -42,6 +42,18 @@ bool open(const Sbt::Setup &s)
     return !Sbt::finished(s.status);
 }
 
+// "SBT Model 1" or "SBT Model 2".
+QString modelName(const Sbt::Setup &s)
+{
+    return QStringLiteral("SBT Model %1").arg(s.model);
+}
+
+// "Level 2 zone" or "area of 1".
+QString zoneOf(const Sbt::Setup &s)
+{
+    return QString::fromLatin1(Sbt::zoneName(s));
+}
+
 } // namespace
 
 const Sbt::Setup *TradingEngine::sbtSetup(const QString &id) const
@@ -59,10 +71,28 @@ const Sbt::Setup *TradingEngine::currentSetup() const
 {
     const std::vector<Sbt::Setup> &all = m_sbt.setups();
     for (Sbt::Status want : {Sbt::Status::Entered, Sbt::Status::Triggered, Sbt::Status::Armed}) {
+        const Sbt::Setup *found = nullptr;
         for (auto it = all.rbegin(); it != all.rend(); ++it) {
-            if (it->status == want && !(want == Sbt::Status::Entered && it->historical))
-                return &*it;
+            if (it->status != want || (want == Sbt::Status::Entered && it->historical))
+                continue;
+            if (!found) {
+                found = &*it;
+                continue;
+            }
+            // Models 1 and 2 on the same structure, both waiting: the one whose
+            // zone is nearer to the price is the one the market reaches first.
+            if (want == Sbt::Status::Armed && it->level1.time == found->level1.time && it->direction == found->direction
+                && !m_candles.empty()) {
+                const double price = m_candles.back().close;
+                const auto distance = [price](const Sbt::Setup &x) {
+                    return price > x.zoneTop ? price - x.zoneTop : price < x.zoneBottom ? x.zoneBottom - price : 0.0;
+                };
+                if (distance(*it) < distance(*found))
+                    found = &*it;
+            }
         }
+        if (found)
+            return found;
     }
     return all.empty() ? nullptr : &all.back();
 }
@@ -129,11 +159,11 @@ void TradingEngine::feedSbt()
     if (replay) {
         m_sbt.setLive(true);
         if (gap)
-            log(QStringLiteral("info"), tr("SBT Model 1: candles were missing on %1; what happened meanwhile was read "
+            log(QStringLiteral("info"), tr("SBT: candles were missing on %1; what happened meanwhile was read "
                                            "as history and is not traded.").arg(symbolName()));
         else if (!m_sbt.setups().empty())
             log(QStringLiteral("info"),
-                tr("SBT Model 1 read %1 %2: %n setup(s) in the history.", nullptr, int(m_sbt.setups().size()))
+                tr("SBT read %1 %2: %n setup(s) in the history.", nullptr, int(m_sbt.setups().size()))
                     .arg(symbolName(), m_config->interval()));
     }
     const Candle &last = m_candles.back();
@@ -165,7 +195,8 @@ bool TradingEngine::sbtSettingsDiffer() const
     const Sbt::Settings a = m_sbt.settings(), b = m_config->sbt();
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
-        || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles;
+        || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
+        || a.model1 != b.model1 || a.model2 != b.model2;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -179,30 +210,29 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
         const QString id = qs(s.id);
         if (e.kind == "armed") {
             log(QStringLiteral("signal"),
-                tr("SBT Model 1, %1 %2: Level 1 %3, Level 2 %4, BOS at %5. Waiting for the retest of the Level 2 "
-                   "zone %6 – %7.")
-                    .arg(name, dir).arg(s.level1.price, 0, 'g', 8).arg(s.level2.price, 0, 'g', 8)
-                    .arg(s.bos.price, 0, 'g', 8).arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8));
+                tr("%1, %2 %3: Level 1 %4, Level 2 %5, BOS at %6. Waiting for the retest of the %7 %8 – %9.")
+                    .arg(modelName(s), name, dir).arg(s.level1.price, 0, 'g', 8).arg(s.level2.price, 0, 'g', 8)
+                    .arg(s.bos.price, 0, 'g', 8).arg(zoneOf(s)).arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8));
             // The team reviews it while it waits, so an entry need not wait for the team.
             if (m_config->autoAnalyze() && aiAvailable() && !m_analyzing)
                 startReview(id);
         } else if (e.kind == "triggered") {
             log(QStringLiteral("signal"),
-                tr("SBT Model 1, %1 %2: the zone was retested and the candle closed %3 it. Entry at the next "
-                   "candle's open; target Level 3 %4.")
-                    .arg(name, dir, s.direction == Sbt::Direction::Bullish ? tr("above") : tr("below"))
+                tr("%1, %2 %3: the %4 was retested and the candle closed %5 it. Entry at the next "
+                   "candle's open; target Level 3 %6.")
+                    .arg(modelName(s), name, dir, zoneOf(s), s.direction == Sbt::Direction::Bullish ? tr("above") : tr("below"))
                     .arg(s.target, 0, 'g', 8));
         } else if (e.kind == "entered") {
             onSbtEntry(s);
         } else if (e.kind == "invalidated" || e.kind == "skipped" || e.kind == "expired") {
             m_pendingEntries.remove(id);
-            log(QStringLiteral("info"), tr("SBT Model 1, %1 %2 setup %3: %4.")
-                                            .arg(name, dir, e.kind == "invalidated" ? tr("invalidated")
+            log(QStringLiteral("info"), tr("%1, %2 %3 setup %4: %5.")
+                                            .arg(modelName(s), name, dir, e.kind == "invalidated" ? tr("invalidated")
                                                             : e.kind == "skipped" ? tr("not taken") : tr("expired"),
                                                  qs(s.note)));
         } else if ((e.kind == "target" || e.kind == "stopped") && !s.historical) {
-            log(QStringLiteral("info"), tr("SBT Model 1, %1 %2 setup: %3.")
-                                            .arg(name, dir, e.kind == "target" ? tr("Level 3 reached")
+            log(QStringLiteral("info"), tr("%1, %2 %3 setup: %4.")
+                                            .arg(modelName(s), name, dir, e.kind == "target" ? tr("Level 3 reached")
                                                                                : tr("the stop was reached")));
         }
     }
@@ -217,8 +247,8 @@ void TradingEngine::onSbtEntry(const Sbt::Setup &s)
         const Review r = m_reviews.value(id);
         if (!r.done) {
             m_pendingEntries.insert(id);
-            log(QStringLiteral("info"), tr("SBT Model 1 entry on %1: waiting for the AI team to confirm the setup.")
-                                            .arg(symbolName()));
+            log(QStringLiteral("info"), tr("%1 entry on %2: waiting for the AI team to confirm the setup.")
+                                            .arg(modelName(s), symbolName()));
             if (!r.running && !m_analyzing && !startReview(id)) {
                 // The team cannot be asked (no price history to show it): not traded.
                 m_pendingEntries.remove(id);
@@ -253,8 +283,7 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     // Before the retest the levels are the plan: entry at the zone, the stop
     // beyond it, the target at Level 3 as it stands.
     const double buffer = m_config->sbt().stopBufferAtr * m_sbt.atr();
-    sig.stop = s.stop > 0 ? s.stop
-                          : (bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer);
+    sig.stop = s.stop > 0 ? s.stop : Sbt::plannedStop(s, buffer);
     sig.takeProfit = s.target > 0 ? s.target : s.level3.price;
     sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : (bull ? s.zoneTop : s.zoneBottom);
     sig.rewardRisk = rewardRisk(actionOf(s), sig.entry, sig.stop, sig.takeProfit);
@@ -288,12 +317,16 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
         std::string pd;
         for (const Sbt::PdArray &a : s.confirmations)
             pd += std::string(pd.empty() ? "" : ", ") + Sbt::pdName(a.kind, a.bullish);
-        sig.reasoning = std::string("SBT Model 1, ") + Sbt::directionName(s.direction) + ": 1-2-3 with a BOS beyond Level 1, "
-            + (s.retest.index >= 0 ? "the Level 2 zone retested" : "waiting for the retest of the Level 2 zone")
+        const std::string zone = Sbt::zoneName(s);
+        sig.reasoning = "SBT Model " + std::to_string(s.model) + ", " + Sbt::directionName(s.direction)
+            + ": 1-2-3 with a BOS beyond Level 1"
+            + (s.model == 2 ? std::string(s.direction == Sbt::Direction::Bullish ? ", a demand candle" : ", a supply candle")
+                                  + " whose body touches the area of 1, " : std::string(", "))
+            + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
     }
     switch (s.status) {
-    case Sbt::Status::Armed: sig.note = "Setup armed: waiting for the retest of the Level 2 zone."; break;
+    case Sbt::Status::Armed: sig.note = "Setup armed: waiting for the retest of the " + std::string(Sbt::zoneName(s)) + "."; break;
     case Sbt::Status::Triggered: sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case Sbt::Status::Entered: break;
     case Sbt::Status::Target: sig.note = "Level 3 was reached."; break;
@@ -348,8 +381,8 @@ void TradingEngine::executeSbt(const QString &id)
         decision = evaluate(signal, accountView(m_analysisSymbol, now), risk, now);
     }
     log(QStringLiteral("signal"),
-        tr("SBT Model 1 %1 on %2 %3: entry %4, stop %5, target Level 3 %6, reward/risk %7.")
-            .arg(signal.action == Action::Buy ? tr("BUY") : tr("SELL"), symbolName(), m_analysisInterval)
+        tr("%1 %2 on %3 %4: entry %5, stop %6, target Level 3 %7, reward/risk %8.")
+            .arg(modelName(s), signal.action == Action::Buy ? tr("BUY") : tr("SELL"), symbolName(), m_analysisInterval)
             .arg(signal.entry, 0, 'g', 8).arg(signal.stop, 0, 'g', 8).arg(signal.takeProfit, 0, 'g', 8)
             .arg(signal.rewardRisk, 0, 'f', 2));
     if (!decision.allowed) {
@@ -400,6 +433,12 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
     }
     return {
         {QStringLiteral("id"), id},
+        {QStringLiteral("model"), s.model},
+        {QStringLiteral("modelName"), modelName(s)},
+        {QStringLiteral("zoneName"), zoneOf(s)},
+        {QStringLiteral("demand"), s.model == 2 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
+                                                               {QStringLiteral("low"), s.demandLow},
+                                                               {QStringLiteral("high"), s.demandHigh}} : QVariantMap()},
         {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
         {QStringLiteral("status"), QLatin1String(Sbt::statusName(s.status))},
         {QStringLiteral("note"), qs(s.note)},
@@ -433,7 +472,7 @@ QJsonObject TradingEngine::setupJson(const Sbt::Setup &s) const
     // What the models need, not the desk's bookkeeping.
     for (const char *key : {"review", "traded", "pending", "outcome", "historical", "updated", "id", "intrabar"})
         o.remove(QLatin1String(key));
-    o.insert(QStringLiteral("strategy"), QStringLiteral("SBT Model 1"));
+    o.insert(QStringLiteral("strategy"), modelName(s));
     o.insert(QStringLiteral("atr"), m_sbt.atr());
     if (s.stop <= 0) {
         const Signal planned = signalFor(s);
@@ -465,7 +504,7 @@ QVariantMap TradingEngine::sbt() const
     };
     const Sbt::Setup *current = currentSetup();
     return {
-        {QStringLiteral("strategy"), QStringLiteral("SBT Model 1")},
+        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1 and 2")},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -488,7 +527,9 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("swing_strength"), s.swingStrength},
             {QStringLiteral("stop_buffer_atr"), s.stopBufferAtr},
             {QStringLiteral("pd_distance_atr"), s.pdDistanceAtr},
-            {QStringLiteral("max_wait_candles"), s.maxArmedCandles}};
+            {QStringLiteral("max_wait_candles"), s.maxArmedCandles},
+            {QStringLiteral("model1"), s.model1},
+            {QStringLiteral("model2"), s.model2}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
@@ -514,7 +555,7 @@ void TradingEngine::refreshSignal()
     QVariantMap map;
     if (!s) {
         Signal none;
-        none.note = "No SBT Model 1 setup yet: watching for a 1-2-3 with a break of structure.";
+        none.note = "No SBT setup yet: watching for a 1-2-3 with a break of structure.";
         map = signalMap(none, RiskDecision());
         map.insert(QStringLiteral("state"), m_sbtKey.isEmpty() ? QStringLiteral("none") : QStringLiteral("ready"));
     } else {
@@ -531,7 +572,7 @@ void TradingEngine::refreshSignal()
         map.insert(QStringLiteral("placeable"), s->status == Sbt::Status::Entered && !placed && !m_traded.contains(id)
                                                     && m_lastDecisionFor == id && decision.allowed);
     }
-    map.insert(QStringLiteral("strategy"), QStringLiteral("SBT Model 1"));
+    map.insert(QStringLiteral("strategy"), s ? modelName(*s) : QStringLiteral("SBT"));
     map.insert(QStringLiteral("time"), double(m_lastSignalAt > 0 ? m_lastSignalAt : now));
     map.insert(QStringLiteral("symbol"), m_config->symbol());
     map.insert(QStringLiteral("symbolName"), symbolName());
