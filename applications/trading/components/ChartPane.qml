@@ -10,7 +10,8 @@ import "Format.js" as Format
 // views, both TradingView's (where the web view is installed):
 //  - the strategy chart: TradingView's Lightweight Charts library drawing the
 //    candles the strategy reads, the SBT setup in play and the past trades
-//    (entry, take profit, stop loss);
+//    (where each entered; no take profit or stop loss lines), with Shift +
+//    click or drag to measure (pips, points, %, candles);
 //  - FOREX.com's own chart of the market on TradingView (FOREXCOM:XAUUSD …).
 // Without the web view, the built-in chart draws the same candles, setup and
 // past trades.
@@ -23,8 +24,8 @@ GlowCard {
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
     // not drawn. PD arrays only when the extra PD filter is switched on (they
     // are not one of the 7 rules).
-    // The past trades: where each entered (BUY or SELL), its take profit and
-    // stop loss (a short line from the entry), and which of the two was reached.
+    // The past trades: where each entered (BUY 1, SELL 7A …). No take profit or
+    // stop loss is drawn on the chart.
     // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
     function modelLabel(model) {
         return model === 71 ? "7A" : model === 72 ? "7B" : model === 81 ? "8A" : model === 82 ? "8B" : String(model)
@@ -34,23 +35,14 @@ GlowCard {
     }
     function historyShapes(history) {
         var shapes = []
-        var span = 12 * trading.intervalMs
-        var stubEnd = function (start, end) { return end > 0 ? Math.min(end, start + span) : start + span }
         var list = (history.setups || []).slice(-60)
         var entries = {}
         for (var i = 0; i < list.length; i++) {
             var h = list[i]
             var bull = h.direction === "bullish"
-            var end = stubEnd(h.entryTime, h.result === "open" ? 0 : h.exitTime)
             entries[h.entryTime] = true
             shapes.push({ kind: "mark", price: h.entry, from: h.entryTime, color: bull ? Theme.success : Theme.danger,
                           label: root.sideLabel(bull, h.model), below: !bull })
-            shapes.push({ kind: "line", price: h.target, from: h.entryTime, to: end, color: Theme.alpha(Theme.success, 0.75), dashed: true, label: "" })
-            shapes.push({ kind: "line", price: h.stop, from: h.entryTime, to: end, color: Theme.alpha(Theme.danger, 0.75), dashed: true, label: "" })
-            if (h.result === "target")
-                shapes.push({ kind: "mark", price: h.target, from: h.exitTime, color: Theme.success, label: qsTr("TP") })
-            else if (h.result === "stop")
-                shapes.push({ kind: "mark", price: h.stop, from: h.exitTime, color: Theme.danger, label: qsTr("SL"), below: true })
         }
         // The paper account's own trades the strategy's list does not have.
         var step = trading.intervalMs
@@ -61,18 +53,8 @@ GlowCard {
             if (entries[at] || entries[at - step] || entries[at + step])
                 continue
             var buy = t.side === "buy"
-            var stop = stubEnd(t.entryTime, t.open ? 0 : t.exitTime)
             shapes.push({ kind: "mark", price: t.entry, from: t.entryTime, color: Theme.accent,
                           label: root.sideLabel(buy, t.model), below: !buy })
-            if (t.target > 0)
-                shapes.push({ kind: "line", price: t.target, from: t.entryTime, to: stop, color: Theme.alpha(Theme.success, 0.75), dashed: true, label: "" })
-            if (t.stop > 0)
-                shapes.push({ kind: "line", price: t.stop, from: t.entryTime, to: stop, color: Theme.alpha(Theme.danger, 0.75), dashed: true, label: "" })
-            if (!t.open)
-                shapes.push({ kind: "mark", price: t.exit, from: t.exitTime,
-                              color: t.reason === "take_profit" ? Theme.success : t.reason === "stop_loss" ? Theme.danger : Theme.textSecondary,
-                              label: t.reason === "take_profit" ? qsTr("TP") : t.reason === "stop_loss" ? qsTr("SL") : qsTr("Exit"),
-                              below: t.reason === "stop_loss" })
         }
         return shapes
     }
@@ -280,8 +262,9 @@ GlowCard {
                 visible: root.builtIn && root.quote.close !== undefined
                 source: trading
                 entry: root.holding ? root.position.entry : root.showLevels ? root.signalData.entry : 0
-                stop: root.holding ? root.position.stop : root.showLevels ? root.signalData.stop : 0
-                target: root.holding ? root.position.takeProfit : root.showLevels ? root.signalData.takeProfit : 0
+                // No take profit or stop loss lines on the chart.
+                stop: 0
+                target: 0
                 entryLabel: root.holding
                     ? qsTr("%1  %2").arg(root.labels.action(root.position.side)).arg(Format.signedMoney(root.position.pnl))
                     : ""
@@ -393,7 +376,7 @@ GlowCard {
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
                 ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
+                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 read (%1), the setup in play and the past trades: BUY or SELL where each entered. Shift + click or drag measures the move in pips, points and percent. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

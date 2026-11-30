@@ -440,12 +440,18 @@ two nor changed).
     (Lightweight Charts 5.2.1, Apache-2.0, compiled into the application:
     nothing is fetched) drawing the candles SBT Model 1 reads, the setup in
     play (1, 2 with its zone, BOS, 3 and the entry) and the **past trades**:
-    BUY or SELL where each entered, its take profit (green) and stop loss
-    (red) as a short line from the entry, and TP or SL where one was
-    reached. The past trades are the strategy's entries over every candle
-    loaded, worked out in order as they would have been seen, and the paper
-    account's own trades on the market (with the stop and target they had).
-    An open position adds its Entry, SL and TP lines. Moving the chart to
+    BUY or SELL where each entered (BUY 1, SELL 7A …). No take profit or
+    stop loss is drawn, on this chart or the built-in one. The past trades
+    are the strategy's entries over every candle loaded, worked out in
+    order as they would have been seen, and the paper account's own trades
+    on the market. An open position adds its Entry line.
+    **Measure, as on TradingView**: Shift + drag (or Shift + click, move,
+    click) draws a box from one point to another with the move in price and
+    percent, in **pips and points** (a point is the price's last decimal, a
+    pip ten points: 0.01 / 0.10 on gold, 0.001 / 0.01 on silver and the yen
+    pairs, 0.00001 / 0.0001 on EUR/USD) and the candles and time between;
+    blue when the price went up, red when it went down. A click or Esc
+    clears it; it follows the chart when it is moved or zoomed. Moving the chart to
     its left edge loads older candles. The chart carries TradingView's
     attribution link, as the library's licence asks.
 

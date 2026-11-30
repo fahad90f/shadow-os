@@ -2,10 +2,12 @@
 //
 // The strategy chart: TradingView's Lightweight Charts library (shipped with
 // the application, web/lightweight-charts.standalone.production.js) drawing
-// the candles the strategy reads, the SBT setup in play (Model 1 or 2), and the past
-// trades: where each one entered, its take profit and stop loss (a short line
-// from the entry) and which of the two was reached. Nothing here fetches anything;
-// the application hands the page its data:
+// the candles the strategy reads, the SBT setup in play, and the past trades:
+// where each one entered (BUY 1, SELL 7A …). No take profit or stop loss is
+// drawn. Shift + click (or Shift + drag) measures, as on TradingView: the
+// price difference in pips and points, the percentage and the candles between
+// two points; a click or Esc clears it. Nothing here fetches anything; the
+// application hands the page its data:
 //
 //   shadow.apply({full, key, candles: [[time s, open, high, low, close], ...]})
 //   shadow.overlay({intervalMs, sbt, history, position})
@@ -23,6 +25,7 @@
     var lines = [];       // the open position's price lines
     var precision = 5;
     var askedOlder = false;
+    var stepSeconds = 900;  // the candles' interval, for the measure's time span
 
     // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
     function modelLabel(m) { return m === 71 ? '7A' : m === 72 ? '7B' : m === 81 ? '8A' : m === 82 ? '8B' : String(m); }
@@ -56,6 +59,7 @@
             borderVisible: false
         });
         markers = LC.createSeriesMarkers(candles, []);
+        attachMeasure();
         chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
             if (!range || askedOlder || state.first === 0)
                 return;
@@ -67,6 +71,167 @@
     }
 
     function seconds(ms) { return Math.floor(ms / 1000); }
+
+    // ---- the measure: Shift + click (or drag), as on TradingView --------------
+    // A point is a candle (logical index) and a price. A pip is ten points, a
+    // point the price's last decimal: 0.10 and 0.01 on gold, 0.01 and 0.001 on
+    // silver and the yen pairs, 0.0001 and 0.00001 on EUR/USD.
+    var measure = { from: null, to: null, active: false, moved: false, box: null, label: null };
+
+    function pointAt(e) {
+        var r = document.getElementById('chart').getBoundingClientRect();
+        var x = e.clientX - r.left, y = e.clientY - r.top;
+        var logical = chart.timeScale().coordinateToLogical(x);
+        var price = candles.coordinateToPrice(y);
+        if (logical === null || price === null)
+            return null;
+        return { logical: logical, price: price, x: x, y: y };
+    }
+
+    function measureElements() {
+        if (measure.box)
+            return;
+        measure.box = document.createElement('div');
+        measure.box.style.cssText = 'position:absolute;pointer-events:none;display:none;box-sizing:border-box;'
+            + 'border:1px solid;z-index:5';
+        measure.label = document.createElement('div');
+        measure.label.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:6;padding:4px 8px;'
+            + 'border-radius:4px;font:12px/1.35 ' + (theme.font || 'sans-serif') + ';color:#fff;white-space:nowrap;'
+            + 'text-align:center';
+        document.body.appendChild(measure.box);
+        document.body.appendChild(measure.label);
+    }
+
+    function clearMeasure() {
+        measure.from = measure.to = null;
+        measure.active = false;
+        if (measure.box) {
+            measure.box.style.display = 'none';
+            measure.label.style.display = 'none';
+        }
+    }
+
+    function duration(secs) {
+        var d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60);
+        return d > 0 ? d + 'd ' + h + 'h' : h > 0 ? h + 'h ' + m + 'm' : m + 'm';
+    }
+
+    // The difference between the two points, as the label shows it.
+    function measureText(a, b) {
+        var point = Math.pow(10, -precision), pip = 10 * point;
+        var diff = b.price - a.price;
+        var sign = diff > 0 ? '+' : diff < 0 ? '\u2212' : '';
+        var abs = Math.abs(diff);
+        var pct = a.price !== 0 ? abs / Math.abs(a.price) * 100 : 0;
+        var bars = Math.round(b.logical) - Math.round(a.logical);
+        return sign + abs.toFixed(precision) + ' (' + sign + pct.toFixed(2) + '%)\n'
+            + sign + (abs / pip).toFixed(1) + ' pips \u00b7 ' + sign + Math.round(abs / point) + ' points\n'
+            + Math.abs(bars) + ' bars, ' + duration(Math.abs(bars) * stepSeconds);
+    }
+
+    function drawMeasure() {
+        if (!measure.from || !measure.to || !measure.box)
+            return;
+        var ts = chart.timeScale();
+        var x1 = ts.logicalToCoordinate(measure.from.logical), x2 = ts.logicalToCoordinate(measure.to.logical);
+        var y1 = candles.priceToCoordinate(measure.from.price), y2 = candles.priceToCoordinate(measure.to.price);
+        if (x1 === null || x2 === null || y1 === null || y2 === null)
+            return;
+        var r = document.getElementById('chart').getBoundingClientRect();
+        var upward = measure.to.price >= measure.from.price;
+        var colour = upward ? (theme.measureUp || '#2962ff') : (theme.down || '#ef4444');
+        var left = r.left + Math.min(x1, x2), top = r.top + Math.min(y1, y2);
+        var box = measure.box.style;
+        box.display = 'block';
+        box.left = left + 'px';
+        box.top = top + 'px';
+        box.width = Math.max(1, Math.abs(x2 - x1)) + 'px';
+        box.height = Math.max(1, Math.abs(y2 - y1)) + 'px';
+        box.borderColor = colour;
+        box.background = upward ? 'rgba(41,98,255,0.18)' : 'rgba(239,68,68,0.18)';
+        var label = measure.label;
+        label.style.display = 'block';
+        label.style.background = colour;
+        label.textContent = measureText(measure.from, measure.to);
+        label.style.whiteSpace = 'pre';
+        // Under the box when the price went up, over it when it went down.
+        var width = label.offsetWidth, height = label.offsetHeight;
+        var lx = left + Math.abs(x2 - x1) / 2 - width / 2;
+        var ly = upward ? top - height - 6 : top + Math.abs(y2 - y1) + 6;
+        lx = Math.max(r.left + 2, Math.min(lx, r.right - width - 2));
+        ly = Math.max(r.top + 2, Math.min(ly, r.bottom - height - 2));
+        label.style.left = lx + 'px';
+        label.style.top = ly + 'px';
+    }
+
+    function attachMeasure() {
+        var el = document.getElementById('chart');
+        measureElements();
+        // Capturing, so the chart does not pan while Shift is held for a measure.
+        el.addEventListener('mousedown', function (e) {
+            if (e.button !== 0)
+                return;
+            if (measure.active) {
+                // The second click of Shift + click, click.
+                var end = pointAt(e);
+                if (end)
+                    measure.to = end;
+                measure.active = false;
+                drawMeasure();
+                e.stopPropagation();
+                e.preventDefault();
+                return;
+            }
+            if (!e.shiftKey) {
+                if (measure.from)
+                    clearMeasure();
+                return;
+            }
+            var start = pointAt(e);
+            if (!start)
+                return;
+            measure.from = start;
+            measure.to = start;
+            measure.active = true;
+            measure.moved = false;
+            drawMeasure();
+            e.stopPropagation();
+            e.preventDefault();
+        }, true);
+        el.addEventListener('mousemove', function (e) {
+            if (!measure.active)
+                return;
+            var p = pointAt(e);
+            if (!p)
+                return;
+            if (Math.abs(p.x - measure.from.x) > 3 || Math.abs(p.y - measure.from.y) > 3)
+                measure.moved = true;
+            measure.to = p;
+            drawMeasure();
+        }, true);
+        window.addEventListener('mouseup', function (e) {
+            // A drag ends where the button is let go; a click keeps measuring
+            // until the next click.
+            if (measure.active && measure.moved) {
+                var p = pointAt(e);
+                if (p)
+                    measure.to = p;
+                measure.active = false;
+                drawMeasure();
+            }
+        }, true);
+        window.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape')
+                clearMeasure();
+        });
+        // The box follows the chart when it is moved, zoomed or rescaled.
+        var follow = function () {
+            if (measure.from && measure.to)
+                drawMeasure();
+            window.requestAnimationFrame(follow);
+        };
+        window.requestAnimationFrame(follow);
+    }
 
     // A horizontal piece of line from t0 to t1 (seconds), on the candles' times.
     function segment(t0, t1, price, color, dashed) {
@@ -102,6 +267,15 @@
                 var added = state.first > 0 && rows.length > 0 && rows[0].time < state.first
                     ? rows.filter(function (r) { return r.time < state.first; }).length : 0;
                 candles.setData(rows);
+                if (newMarket)
+                    clearMeasure();
+                else if (added > 0) {
+                    // Older candles in front move every candle's index.
+                    if (measure.from)
+                        measure.from.logical += added;
+                    if (measure.to && measure.to !== measure.from)
+                        measure.to.logical += added;
+                }
                 if (newMarket && rows.length > 0) {
                     chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, rows.length - 160),
                                                                to: rows.length + 6 });
@@ -129,13 +303,11 @@
                 return;
             }
             var step = Math.max(60, seconds(o.intervalMs || 900000));
+            stepSeconds = step;
             var first = state.first, last = state.last;
             var marks = [];
             var up = theme.up || '#22c55e', down = theme.down || '#ef4444';
             var bar = function (ms) { var t = seconds(ms); return t - (t % step); };
-            // A past trade's take profit and stop loss: a short piece of line
-            // from its entry (a dozen candles, or up to where it ended).
-            var stub = function (t0, t1) { return Math.min(Math.max(t1, t0 + step), t0 + 12 * step, last); };
             var onChart = function (t) { return t >= first && t <= last; };
             var seen = {};
             var mark = function (m) {
@@ -146,23 +318,16 @@
                 marks.push(m);
             };
 
-            // ---- the past trades: entry, take profit, stop loss -------------
+            // ---- the past trades: where each entered -------------------------
             var history = o.history || {};
             var entries = (history.setups || []).slice(-60);
             var entryTimes = {};
             entries.forEach(function (h) {
                 var bull = h.direction === 'bullish';
                 var t0 = bar(h.entryTime);
-                var t1 = h.result === 'open' ? last : bar(h.exitTime);
                 entryTimes[t0] = true;
                 mark({ time: t0, position: bull ? 'belowBar' : 'aboveBar', color: bull ? up : down,
                        shape: bull ? 'arrowUp' : 'arrowDown', text: side(bull, h.model) });
-                segment(Math.max(t0, first), stub(t0, t1), h.target, up, true);
-                segment(Math.max(t0, first), stub(t0, t1), h.stop, down, true);
-                if (h.result === 'target')
-                    mark({ time: t1, position: 'atPriceMiddle', price: h.target, color: up, shape: 'circle', text: 'TP' });
-                else if (h.result === 'stop')
-                    mark({ time: t1, position: 'atPriceMiddle', price: h.stop, color: down, shape: 'circle', text: 'SL' });
             });
             // The paper account's own trades, where the strategy's list has no
             // entry on the same candle.
@@ -171,16 +336,8 @@
                 var t0 = bar(t.entryTime);
                 if (entryTimes[t0] || entryTimes[t0 - step] || entryTimes[t0 + step])
                     return;
-                var t1 = t.open ? last : bar(t.exitTime);
                 mark({ time: t0, position: buy ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
                        shape: buy ? 'arrowUp' : 'arrowDown', text: side(buy, t.model) });
-                segment(Math.max(t0, first), stub(t0, t1), t.target, up, true);
-                segment(Math.max(t0, first), stub(t0, t1), t.stop, down, true);
-                if (!t.open) {
-                    var tp = t.reason === 'take_profit', sl = t.reason === 'stop_loss';
-                    mark({ time: t1, position: 'atPriceMiddle', price: t.exit, color: tp ? up : sl ? down : (theme.text || '#a9b1c2'),
-                           shape: 'circle', text: tp ? 'TP' : sl ? 'SL' : 'Exit' });
-                }
             });
 
             // ---- the setup in play ------------------------------------------
@@ -243,18 +400,11 @@
                            shape: bullish ? 'arrowUp' : 'arrowDown', text: side(bullish, s.model) });
             }
 
-            // ---- the open position: its own lines ---------------------------
+            // ---- the open position: its entry (no take profit or stop loss) --
             var p = o.position;
-            if (p && p.id !== undefined) {
+            if (p && p.id !== undefined)
                 lines.push(candles.createPriceLine({ price: p.entry, color: theme.text || '#e5e7eb', lineWidth: 1,
                     lineStyle: LC.LineStyle.Solid, axisLabelVisible: true, title: 'Entry' }));
-                if (p.stop > 0)
-                    lines.push(candles.createPriceLine({ price: p.stop, color: down, lineWidth: 1,
-                        lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, title: 'SL' }));
-                if (p.takeProfit > 0)
-                    lines.push(candles.createPriceLine({ price: p.takeProfit, color: up, lineWidth: 1,
-                        lineStyle: LC.LineStyle.Dashed, axisLabelVisible: true, title: 'TP' }));
-            }
 
             marks.sort(function (a, b) { return a.time - b.time; });
             markers.setMarkers(marks);

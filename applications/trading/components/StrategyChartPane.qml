@@ -4,7 +4,8 @@ import QtWebEngine
 
 // The strategy chart: TradingView's Lightweight Charts library, compiled into
 // the application, drawing the candles the strategy reads, the SBT Model 1 or 2
-// setup in play and the past trades (entry, take profit, stop loss). The page
+// setup in play and the past trades (where each entered), and the Shift +
+// click measure (pips, points, %, candles). The page
 // fetches nothing; this view hands it the data (web/strategy-chart.js). Only
 // loaded where the Qt WebEngine QML module is installed.
 WebEngineView {
