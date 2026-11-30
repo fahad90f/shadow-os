@@ -1783,6 +1783,29 @@ class AppTest(unittest.TestCase):
                     self.assertTrue(self.dump("config")["sbt"]["model" + label.lower()])
                     self.stop_server()
 
+    def test_models_1_to_5_do_not_apply_to_a_mitigated_zone_unless_switched_off(self):
+        # Model 7A's chart: its area of 2 (Model 1's Level 2 zone) was tested again
+        # before the BOS. With the trader's conditions (on by default) Model 1 does
+        # not apply; switched off, Model 1 trades the zone.
+        names = ("model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10")
+        only_one = "[sbt]\n" + "".join(f"{n}=false\n" for n in names)
+        for conditions in (True, False):
+            with self.subTest(conditions=conditions):
+                self.setUp()
+                self.serve({"*": BUY, "market": {"pattern": "sbt7a-bull"}}, trend="up")
+                self.settings(AUTO + only_one + ("" if conditions else "conditions=false\n"))
+                out = self.dump("signal")
+                self.assertEqual(self.dump("config")["sbt"]["conditions"], conditions)
+                setups = [h for h in out["market"]["sbtHistory"]["setups"] if h["model"] == 1]
+                if conditions:
+                    self.assertEqual(out["account"]["positions"], [])
+                    self.assertNotEqual(out["signal"]["sbt"].get("status"), "entered")
+                else:
+                    self.assertEqual(out["signal"]["sbt"]["status"], "entered")
+                    self.assertEqual(out["signal"]["strategy"], "SBT Model 1")
+                    self.assertEqual(out["account"]["positions"][0]["side"], "buy")
+                self.stop_server()
+
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
         out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\n",

@@ -1660,7 +1660,6 @@ static void testModels7and8and9()
                 r.closeAll(M(v), v.size());
                 for (int m : {71, 72, 81, 82, 9})
                     CHECK(findModel(r, "armed", m) == nullptr);
-                CHECK(findModel(r, "armed", 1) != nullptr);
             }
         }
     }
@@ -1784,6 +1783,95 @@ static void testModel10()
     }
 }
 
+// The trader's conditions when Models 1 to 5 do not apply.
+static void testConditions()
+{
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        const auto noteOf = [](const Run &r, int model, const std::string &kind) {
+            const Event *e = findModel(r, kind, model);
+            return e ? e->setup.note : std::string("(none)");
+        };
+        Settings off;
+        off.conditions = false;
+        // 1. The PD array already mitigated: Model 7A's chart, whose area of 2
+        // (Model 1's zone) was tested again before the BOS.
+        {
+            Run r{Settings()};
+            r.closeAll(M(model7aBullish()), 40); // (40 closes above Level 3: a new structure)
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            CHECK(noteOf(r, 1, "invalidated") == "the Level 2 zone was already tested before the BOS (mitigated)");
+            CHECK(findModel(r, "entered", 71) != nullptr); // Model 7A is the one for it
+            Run q(off);
+            q.closeAll(M(model7aBullish()), 41);
+            CHECK(findModel(q, "armed", 1) != nullptr);
+        }
+        // 1. The MCOB tested again before the BOS (28 dips back into it).
+        {
+            std::vector<Candle> v = model4Bullish();
+            v.resize(28);
+            v.push_back(bar(28, 102.7, 103.0, 101.3, 102.9)); // back in the MCOB, no close above Level 1
+            v.push_back(bar(29, 102.9, 104.6, 102.8, 104.4)); // BOS
+            v.push_back(bar(30, 104.4, 106.0, 104.2, 105.8));
+            Run r{Settings()};
+            r.closeAll(M(v), v.size());
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            CHECK(noteOf(r, 4, "invalidated") == "the MCOB zone was already tested before the BOS (mitigated)");
+            Run q(off);
+            q.closeAll(M(v), v.size());
+            CHECK(findModel(q, "armed", 4) != nullptr);
+        }
+        // 3. A second test: 29 reached the zone while making a new high (the
+        // first test); the test at 34 is the second one.
+        {
+            std::vector<Candle> v = bullish();
+            v[29] = bar(29, 104.4, 106.0, 101.3, 105.8);
+            Run r{modelOne()};
+            r.closeAll(M(v), v.size());
+            CHECK(findModel(r, "triggered", 1) == nullptr);
+            CHECK(noteOf(r, 1, "invalidated") == "the market came back to the Level 2 zone a second time");
+            Settings one = modelOne();
+            one.conditions = false;
+            Run q(one);
+            q.closeAll(M(v), v.size());
+            CHECK(findModel(q, "triggered", 1) != nullptr);
+        }
+        // 4. The old area of 1 becomes the new area of 2: after Model 1's
+        // structure (area of 1 103.2..103.5, Level 3 at 30), the pullback's
+        // lowest bearish candle at 33 (103.1..103.8) overlaps it, then the
+        // BOS above 30 at 36.
+        {
+            std::vector<Candle> v = bullish();
+            v.resize(32);
+            v.push_back(bar(32, 104.2, 104.4, 103.4, 103.6));
+            v.push_back(bar(33, 103.6, 103.8, 103.1, 103.3)); // the new area of 2
+            v.push_back(bar(34, 103.3, 104.8, 103.2, 104.6));
+            v.push_back(bar(35, 104.6, 106.0, 104.5, 105.8));
+            v.push_back(bar(36, 105.8, 107.4, 105.7, 107.2)); // BOS above 106.5
+            Run r{modelOne()};
+            r.closeAll(M(v), v.size());
+            const std::string second = std::string(bull ? "bullish:" : "bearish:") + std::to_string(v[30].openTime);
+            bool found = false;
+            for (const Event &e : r.events) {
+                if (e.setup.model == 1 && e.setup.id == second) {
+                    found = true;
+                    CHECK(e.kind == "invalidated");
+                    CHECK(e.setup.note == "the area of 2 overlaps the previous structure's area of 1");
+                }
+            }
+            CHECK(found);
+            Settings one = modelOne();
+            one.conditions = false;
+            Run q(one);
+            q.closeAll(M(v), v.size());
+            bool armed = false;
+            for (const Event &e : q.events)
+                armed = armed || (e.kind == "armed" && e.setup.id == second);
+            CHECK(armed);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
@@ -1793,6 +1881,7 @@ int main()
     testModel5Rules();
     testModels7and8and9();
     testModel10();
+    testConditions();
     testOwnersCharts();
     testBullish();
     testBearish();

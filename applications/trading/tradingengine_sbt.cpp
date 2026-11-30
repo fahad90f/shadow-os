@@ -210,7 +210,7 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
-        || a.model10 != b.model10;
+        || a.model10 != b.model10 || a.conditions != b.conditions;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -584,7 +584,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model8a"), s.model8a},
             {QStringLiteral("model8b"), s.model8b},
             {QStringLiteral("model9"), s.model9},
-            {QStringLiteral("model10"), s.model10}};
+            {QStringLiteral("model10"), s.model10},
+            {QStringLiteral("conditions"), s.conditions}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)

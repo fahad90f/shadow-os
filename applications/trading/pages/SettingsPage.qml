@@ -194,6 +194,16 @@ NxPage {
             }
         }
         NxRow {
+            icon: "shield"
+            title: qsTr("When Models 1–5 do not apply")
+            subtitle: qsTr("Your four conditions: 1) the PD array is already mitigated (the zone was tested before the break of structure); 2) there is no PD array (Models 2–5 arm only with theirs); 3) the market comes back to the level a second time (only the first test counts); 4) the old area of 1 became the new area of 2 (the area of 2 overlaps the previous structure's area of 1). Such a setup is shown as invalidated with the reason; Models 7A–10 are the ones for these markets.")
+            Switch {
+                checked: trading.sbtSettings.conditions
+                onToggled: page.setSbt("conditions", checked)
+                Accessible.name: qsTr("When Models 1 to 5 do not apply")
+            }
+        }
+        NxRow {
             icon: "users"
             title: qsTr("AI team confirms each setup")
             subtitle: qsTr("The analysis team reviews every setup against the rules while it waits for its retest, and an entry is placed only when the team confirms it. Off, or without an NVIDIA key: the rules alone decide.")

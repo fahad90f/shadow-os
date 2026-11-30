@@ -329,6 +329,65 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             }
             return false;
         };
+        // The area of 1 (Models 2, 3 and 5): bullish, the Level 1 candle from
+        // its high down to the top of its body; bearish, from its low up to
+        // the bottom of its body. A candle is on it when its range touches it.
+        const Candle &oneCandle = at(one.index);
+        const double oneTop = bull ? oneCandle.high : std::min(oneCandle.open, oneCandle.close);
+        const double oneBottom = bull ? std::max(oneCandle.open, oneCandle.close) : oneCandle.low;
+        const auto onArea = [&](const Candle &x) { return x.high >= oneBottom && x.low <= oneTop; };
+        // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
+        // lowest bearish candle (bullish setup) or the highest bullish candle
+        // (bearish setup) between Level 1 and the BOS.
+        int z = -1;
+        for (int i = one.index + 1; i < n; ++i) {
+            const Candle &x = at(i);
+            if (bull ? !bearishCandle(x) : !bullishCandle(x))
+                continue;
+            if (z < 0 || (bull ? x.low < at(z).low : x.high > at(z).high))
+                z = i;
+        }
+        double zTop = 0, zBottom = 0;
+        if (z >= 0) {
+            const Candle &zc = at(z);
+            if (bull) {
+                zBottom = zc.low;
+                zTop = m_settings.zoneBody ? std::max(zc.open, zc.close) : zc.high;
+            } else {
+                zTop = zc.high;
+                zBottom = m_settings.zoneBody ? std::min(zc.open, zc.close) : zc.low;
+            }
+        }
+        // When Models 1 to 5 do not apply (the trader's conditions; Models
+        // 7A to 10 are for these markets). 4: the area of 2 overlaps the
+        // previous structure's area of 1 on the same side (the old area of 1
+        // became the new area of 2: both demands overlap).
+        Area &previous = bull ? m_previousOneBull : m_previousOneBear;
+        const Area prev = previous;
+        previous = Area{oneTop, oneBottom, true};
+        const bool conditions = m_settings.conditions;
+        std::string overlap;
+        if (conditions && prev.valid && z >= 0 && zTop >= prev.bottom && zBottom <= prev.top)
+            overlap = "the area of 2 overlaps the previous structure's area of 1";
+        // 1: a zone already tested before the BOS (price left it and came
+        // back into it) is mitigated.
+        const auto mitigated = [&](int zoneIndex, double top, double bottom) {
+            bool left = false;
+            for (int i = zoneIndex + 1; i < n; ++i) {
+                const bool in = bull ? at(i).low <= top : at(i).high >= bottom;
+                if (!in)
+                    left = true;
+                else if (left)
+                    return true;
+            }
+            return false;
+        };
+        const auto notApplied = [](Setup &m, const std::string &why) {
+            if (!why.empty() && m.status != Status::Invalidated) {
+                m.status = Status::Invalidated;
+                m.note = why;
+            }
+        };
         // SBT Model 2: the area of 1 (the Level 1 candle from its extreme to
         // its body) and the last opposite candle before the BOS whose body
         // touches it: a demand candle (bullish setup) or a supply candle.
@@ -360,9 +419,8 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 m.demand = {x.openTime, bull ? x.low : x.high, dc};
                 m.demandLow = x.low;
                 m.demandHigh = x.high;
-                m.status = Status::Armed;
-                m_setups.push_back(m);
-                emit("armed", m, events);
+                notApplied(m, overlap);
+                add(m, events);
             }
         }
         // SBT Model 3: a fair value gap of the move through Level 1 that
@@ -376,19 +434,13 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             m.zoneTime = oc.openTime;
             m.zoneTop = bull ? oc.high : std::min(oc.open, oc.close);
             m.zoneBottom = bull ? std::max(oc.open, oc.close) : oc.low;
+            notApplied(m, overlap);
             if (!known(m.id) && !armModel3(m, std::max(m_first + 2, l2 + 2), n, events))
                 m_waitingGap.push_back(m);
         }
         // SBT Model 4: the last bearish candle before the BOS (bearish: the last
         // bullish one) is the MCOB, and a fair value gap must follow it. When
         // the gap's third candle is the one after the BOS, it is checked then.
-        // The area of 1 (Models 2, 3 and 5): bullish, the Level 1 candle from
-        // its high down to the top of its body; bearish, from its low up to
-        // the bottom of its body. A candle is on it when its range touches it.
-        const Candle &oneCandle = at(one.index);
-        const double oneTop = bull ? oneCandle.high : std::min(oneCandle.open, oneCandle.close);
-        const double oneBottom = bull ? std::max(oneCandle.open, oneCandle.close) : oneCandle.low;
-        const auto onArea = [&](const Candle &x) { return x.high >= oneBottom && x.low <= oneTop; };
         if (m_settings.model4) {
             int mc = -1;
             for (int i = n - 1; i > one.index; --i) {
@@ -411,6 +463,9 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 m.zoneTime = x.openTime;
                 m.zoneTop = x.high;
                 m.zoneBottom = x.low;
+                notApplied(m, overlap);
+                if (conditions && mitigated(mc, x.high, x.low))
+                    notApplied(m, "the MCOB zone was already tested before the BOS (mitigated)");
                 if (mc + 2 <= n)
                     armModel4(m, events);
                 else
@@ -440,32 +495,13 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 m.zoneTime = x.openTime;
                 m.zoneTop = x.high;
                 m.zoneBottom = x.low;
+                notApplied(m, overlap);
+                if (conditions && mitigated(sc, x.high, x.low))
+                    notApplied(m, "the SCOB zone was already tested before the BOS (mitigated)");
                 if (sc + 2 <= n)
                     armModel4(m, events);
                 else
                     m_waitingGap.push_back(m);
-            }
-        }
-        // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
-        // lowest bearish candle (bullish setup) or the highest bullish candle
-        // (bearish setup) between Level 1 and the BOS.
-        int z = -1;
-        for (int i = one.index + 1; i < n; ++i) {
-            const Candle &x = at(i);
-            if (bull ? !bearishCandle(x) : !bullishCandle(x))
-                continue;
-            if (z < 0 || (bull ? x.low < at(z).low : x.high > at(z).high))
-                z = i;
-        }
-        double zTop = 0, zBottom = 0;
-        if (z >= 0) {
-            const Candle &zc = at(z);
-            if (bull) {
-                zBottom = zc.low;
-                zTop = m_settings.zoneBody ? std::max(zc.open, zc.close) : zc.high;
-            } else {
-                zTop = zc.high;
-                zBottom = m_settings.zoneBody ? std::min(zc.open, zc.close) : zc.low;
             }
         }
         const auto arm = [&](Setup m) {
@@ -622,8 +658,21 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         s.zoneTime = at(z).openTime;
         s.zoneTop = zTop;
         s.zoneBottom = zBottom;
-        arm(s);
+        notApplied(s, overlap);
+        if (conditions && mitigated(z, zTop, zBottom))
+            notApplied(s, "the Level 2 zone was already tested before the BOS (mitigated)");
+        add(s, events);
     }
+}
+
+// A setup found at a BOS: armed, or, when one of the trader's conditions
+// says the model does not apply, recorded as invalidated with the reason.
+void Engine::add(Setup m, std::vector<Event> *events)
+{
+    if (m.status != Status::Invalidated)
+        m.status = Status::Armed;
+    m_setups.push_back(m);
+    emit(m.status == Status::Invalidated ? "invalidated" : "armed", m, events);
 }
 
 // Arms a Model 3 setup when a fair value gap whose third candle is one of
@@ -645,10 +694,8 @@ bool Engine::armModel3(Setup m, int from, int to, std::vector<Event> *events)
         m.gapTop = top;
         m.gapBottom = bottom;
         m.gapTime = at(i - 1).openTime;
-        m.status = Status::Armed;
         m.updated = c.openTime;
-        m_setups.push_back(m);
-        emit("armed", m, events);
+        add(m, events);
         return true;
     }
     return false;
@@ -671,10 +718,8 @@ bool Engine::armModel4(Setup m, std::vector<Event> *events)
     m.gapTop = top;
     m.gapBottom = bottom;
     m.gapTime = at(mc + 1).openTime;
-    m.status = Status::Armed;
     m.updated = c.openTime;
-    m_setups.push_back(m);
-    emit("armed", m, events);
+    add(m, events);
     return true;
 }
 
@@ -798,7 +843,16 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         emit("invalidated", s, events);
         return;
     }
+    // Condition 3 (Models 1 to 5): only the first test of the zone counts. A
+    // candle that reached it while still making a new extreme was that test.
+    const bool upToFive = s.model >= 1 && s.model <= 5;
+    if (upToFive && m_settings.conditions && reached && newExtreme)
+        s.testedOnce = true;
     if (s.level3Confirmed && reached && !newExtreme) {
+        if (upToFive && m_settings.conditions && s.testedOnce) {
+            end(Status::Invalidated, std::string("the market came back to the ") + zoneName(s) + " a second time");
+            return;
+        }
         // Models 7 and 8: the zone is tested only after the inducement formed.
         if ((s.model == 71 || s.model == 72 || s.model == 81 || s.model == 82) && !s.induced) {
             end(Status::Invalidated, std::string("the ") + zoneName(s) + " was tested before "

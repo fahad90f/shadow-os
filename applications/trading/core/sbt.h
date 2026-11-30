@@ -86,6 +86,21 @@
 // next candle's open. A close below that PD array ends the setup; the stop
 // sits below it; target the area of 3.
 //
+// When Models 1 to 5 do not apply (the trader's conditions, 'conditions'):
+//  1. the PD array is already mitigated: the zone was tested before the BOS
+//     (price left it and came back into it; Models 1, 4 and 5);
+//  2. there is no PD array: Models 2 to 5 arm only with theirs (the demand
+//     candle, the gap, the MCOB, the SCOB), and Model 1's zone is the order
+//     block at Level 2 (the lowest bearish candle before the move to the BOS);
+//     without one, Models 8A to 10 are the ones that apply;
+//  3. the market comes back to the level a second time: only the first test
+//     counts (a candle that reached the zone while making a new extreme was
+//     the first test);
+//  4. the old area of 1 became the new area of 2: the area of 2 overlaps the
+//     previous structure's area of 1 on the same side (both demands overlap).
+// Such a setup is recorded as invalidated with the reason; Models 7A to 10
+// are the ones for these markets.
+//
 // Model numbers: 1 to 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 and 10.
 //
 // SBT Model 5 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
@@ -209,6 +224,7 @@ struct Setup
     double inducementBottom = 0;
     bool pdTouched = false;   // Model 9: the next PD array (gapTop..gapBottom) was reached
     bool closedOutside = false; // Model 9: a candle closed below the area of 1 (bearish: above)
+    bool testedOnce = false;  // Models 1 to 5: the zone was reached once without a retest (condition 3)
     double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
     double gapBottom = 0;
     long long gapTime = 0;    // its middle candle
@@ -257,6 +273,7 @@ struct Settings
     bool model8b = true;          // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
     bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
     bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
+    bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -359,6 +376,16 @@ private:
     std::vector<Setup> m_waitingGap;
     bool armModel3(Setup m, int from, int to, std::vector<Event> *events);
     bool armModel4(Setup m, std::vector<Event> *events);
+    void add(Setup m, std::vector<Event> *events);
+    // The area of 1 of the last structure on each side (condition 4).
+    struct Area
+    {
+        double top = 0;
+        double bottom = 0;
+        bool valid = false;
+    };
+    Area m_previousOneBull;
+    Area m_previousOneBear;
     std::vector<PdArray> m_arrays;
     long long m_formingTime = 0;    // the forming candle last seen
     bool m_live = false;
