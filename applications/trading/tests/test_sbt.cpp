@@ -99,11 +99,20 @@ static std::vector<Candle> mirror(const std::vector<Candle> &v)
     return out;
 }
 
+// Model 1's tests run with Model 1 alone: the other models find setups of
+// their own on the same charts.
+static Settings modelOne(Settings s = Settings())
+{
+    s.model2 = false;
+    s.model3 = false;
+    return s;
+}
+
 struct Run
 {
     std::vector<Event> events;
     Engine engine;
-    explicit Run(const Settings &s = Settings()) : engine(s) { engine.setLive(true); }
+    explicit Run(const Settings &s = modelOne()) : engine(s) { engine.setLive(true); }
     void closeAll(const std::vector<Candle> &v, size_t upTo)
     {
         for (size_t i = 0; i < upTo && i < v.size(); ++i) {
@@ -321,8 +330,7 @@ static void testStopIsBeyondLevel2()
 
 static void testIdsCarryThePrefix()
 {
-    Settings s;
-    Engine e(s);
+    Engine e(modelOne());
     e.setIdPrefix("BTCUSDT:15m:");
     e.setLive(true);
     for (const Candle &c : bullish())
@@ -377,7 +385,7 @@ static void testNoBosWithoutAClose()
 static void testRewardRiskAndPdRequirement()
 {
     {
-        Settings s;
+        Settings s = modelOne();
         s.minRewardRisk = 5;
         Run r(s);
         const std::vector<Candle> v = bullish();
@@ -389,7 +397,7 @@ static void testRewardRiskAndPdRequirement()
         CHECK(r.find("entered") == nullptr);
     }
     {
-        Settings s;
+        Settings s = modelOne();
         s.displacementAtr = 50; // no order blocks or zones
         s.minGapAtr = 50;       // no gaps
         s.requirePdArray = true; // the extra filter, off by default
@@ -434,7 +442,7 @@ static void testHistoryIsNotTraded()
 
 static void testExpiry()
 {
-    Settings s;
+    Settings s = modelOne();
     s.maxArmedCandles = 3;
     Run r(s);
     std::vector<Candle> v = bullish();
@@ -603,7 +611,7 @@ static std::vector<Candle> ownerBullish()
 static void testTheOwnersChart(const std::vector<Candle> &v, bool bull)
 {
     const double top = bull ? 91 : 200 - 78, bottom = bull ? 78 : 200 - 91;
-    Run r; // the default rules, nothing switched off
+    Run r; // Model 1's rules, nothing else switched off
     r.closeAll(v, 25);
     const Event *armed = r.find("armed");
     CHECK(armed != nullptr);
@@ -820,7 +828,7 @@ static void testModel2(bool bull)
 {
     const std::vector<Candle> v = bull ? model2Bullish() : mirror(model2Bullish());
     const auto P = [bull](double p) { return bull ? p : 200 - p; };
-    Run r;
+    Run r{Settings()};
     r.closeAll(v, 37);
     const Event *armed = findModel(r, "armed", 2);
     CHECK(armed != nullptr);
@@ -879,7 +887,7 @@ static void testModel2Rules()
             v[29] = bar(29, 102.9, 102.95, 102.5, 102.6); // bearish, body 102.6..102.9 under 103.0
             if (!bull)
                 v = mirror(v);
-            Run r;
+            Run r{Settings()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 2) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
@@ -890,7 +898,7 @@ static void testModel2Rules()
             v[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
             if (!bull)
                 v = mirror(v);
-            Run r;
+            Run r{Settings()};
             r.closeAll(v, v.size());
             const Event *e = findModel(r, "invalidated", 2);
             CHECK(e != nullptr);
@@ -916,10 +924,126 @@ static void testModel2Rules()
     }
 }
 
+// SBT Model 3, the owner's picture drawn as candles (bullish): Level 1 at 22
+// (area of 1 103.0..103.5), Level 2 at 25, the BOS at 28 (close 104.4), whose
+// own fair value gap (27's high 102.8 to 29's low 103.2) overlaps the area of
+// 1; Level 3 at 30 (106.5), the test of the area at 34 (low 103.2, close
+// 103.6), entry at 35's open, the target at 36.
+static std::vector<Candle> model3Bullish()
+{
+    std::vector<Candle> v;
+    for (int i = 0; i < 20; ++i)
+        v.push_back(i % 2 == 0 ? bar(i, 100.0, 100.6, 99.6, 100.3) : bar(i, 100.3, 100.6, 99.6, 100.0));
+    v.push_back(bar(20, 100.0, 101.6, 99.9, 101.5));
+    v.push_back(bar(21, 101.5, 102.4, 101.4, 102.2));
+    v.push_back(bar(22, 102.2, 103.5, 102.0, 103.0)); // 1: area of 1 103.0..103.5
+    v.push_back(bar(23, 103.0, 103.3, 102.0, 102.2));
+    v.push_back(bar(24, 102.2, 102.4, 101.0, 101.2));
+    v.push_back(bar(25, 101.2, 101.4, 100.0, 100.3)); // 2
+    v.push_back(bar(26, 100.3, 101.6, 100.2, 101.5));
+    v.push_back(bar(27, 101.5, 102.8, 101.4, 102.7)); // the gap's first candle (high 102.8)
+    v.push_back(bar(28, 102.7, 104.6, 102.6, 104.4)); // BOS
+    v.push_back(bar(29, 104.4, 105.4, 103.2, 105.2)); // the gap's third candle (low 103.2): the setup arms
+    v.push_back(bar(30, 105.2, 106.5, 105.0, 106.2)); // 3
+    v.push_back(bar(31, 106.2, 106.3, 105.2, 105.4));
+    v.push_back(bar(32, 105.4, 105.5, 104.3, 104.5));
+    v.push_back(bar(33, 104.5, 104.6, 103.6, 103.8));
+    v.push_back(bar(34, 103.8, 103.9, 103.2, 103.6)); // the test of the area of 1
+    v.push_back(bar(35, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(36, 104.9, 106.8, 104.8, 106.6)); // the area of 3 reached
+    return v;
+}
+
+static void testModel3(bool bull)
+{
+    const std::vector<Candle> v = bull ? model3Bullish() : mirror(model3Bullish());
+    const auto P = [bull](double p) { return bull ? p : 200 - p; };
+    Run r{Settings()};
+    r.closeAll(v, 29);
+    CHECK(findModel(r, "armed", 3) == nullptr); // the BOS candle's gap is not complete yet
+    r.closeAll(v, 30);
+    const Event *armed = findModel(r, "armed", 3);
+    CHECK(armed != nullptr);
+    if (armed) {
+        const Setup &s = armed->setup;
+        CHECK(s.id == std::string("m3:") + (bull ? "bullish:" : "bearish:") + std::to_string(v[22].openTime));
+        CHECK(s.bos.time == v[28].openTime);
+        NEAR(bull ? s.zoneTop : s.zoneBottom, P(103.5), 1e-9);
+        NEAR(bull ? s.zoneBottom : s.zoneTop, P(103.0), 1e-9);
+        NEAR(bull ? s.gapBottom : s.gapTop, P(102.8), 1e-9);
+        NEAR(bull ? s.gapTop : s.gapBottom, P(103.2), 1e-9);
+        CHECK(s.gapTime == v[28].openTime);
+        NEAR(s.level3.price, P(105.4), 1e-9); // the leg so far: the gap's third candle
+        CHECK(std::string(zoneName(s)) == "area of 1");
+    }
+    r.closeAll(v, 35);
+    const Event *trig = findModel(r, "triggered", 3);
+    CHECK(trig != nullptr);
+    if (trig) {
+        CHECK(trig->setup.retest.time == v[34].openTime);
+        NEAR(trig->setup.target, P(106.5), 1e-9);
+        // Beyond the zone and the gap (102.8) by the buffer.
+        CHECK(bull ? trig->setup.stop < 102.8 && trig->setup.stop > 102.0
+                   : trig->setup.stop > 200 - 102.8 && trig->setup.stop < 200 - 102.0);
+    }
+    Candle forming = v[35];
+    forming.closed = false;
+    forming.high = forming.low = forming.close = forming.open;
+    r.form(forming);
+    const Event *in = findModel(r, "entered", 3);
+    CHECK(in != nullptr);
+    if (in)
+        NEAR(in->setup.entry, P(103.6), 1e-9);
+    r.closeAll(v, v.size());
+    CHECK(findModel(r, "target", 3) != nullptr);
+    CHECK(findModel(r, "armed", 2) == nullptr); // no demand candle in this picture
+}
+
+static void testModel3Rules()
+{
+    for (bool bull : {true, false}) {
+        testModel3(bull);
+        // No gap at the area of 1: no Model 3 setup.
+        {
+            std::vector<Candle> v = model3Bullish();
+            v[29] = bar(29, 104.4, 105.4, 102.7, 105.2); // its low under 27's high: no gap
+            if (!bull)
+                v = mirror(v);
+            Run r{Settings()};
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "armed", 3) == nullptr);
+        }
+        // The testing candle closes through the zone: invalid.
+        {
+            std::vector<Candle> v = model3Bullish();
+            v[34] = bar(34, 103.8, 103.9, 102.6, 102.7);
+            if (!bull)
+                v = mirror(v);
+            Run r{Settings()};
+            r.closeAll(v, v.size());
+            const Event *e = findModel(r, "invalidated", 3);
+            CHECK(e != nullptr);
+            if (e)
+                CHECK(e->setup.note == (bull ? "a candle closed below the area of 1" : "a candle closed above the area of 1"));
+            CHECK(findModel(r, "entered", 3) == nullptr);
+        }
+        // Switched off.
+        {
+            Settings off;
+            off.model3 = false;
+            Run r(off);
+            r.closeAll(bull ? model3Bullish() : mirror(model3Bullish()), 37);
+            CHECK(findModel(r, "armed", 3) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
     testModel2Rules();
+    testModel3Rules();
     testOwnersCharts();
     testBullish();
     testBearish();

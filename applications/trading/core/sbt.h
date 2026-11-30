@@ -35,6 +35,16 @@
 //     the zone and Level 2 by a fraction of the ATR. Entered only when
 //     reward/risk meets the minimum.
 //
+// SBT Model 3 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
+//  3. a FAIR VALUE GAP of the move through Level 1 (a gap between the high of
+//     a candle and the low of the candle two later, bearish: low and high)
+//     overlaps the area of 1; it may be the gap the BOS candle itself leaves,
+//     which is complete one candle after the BOS (the setup arms then);
+//  4. wait for the market to test the area of 1 (the zone);
+//  5. the testing candle must not close below the zone;
+//  6. entry at the next candle's open; 7. target the area of 3.
+// The stop sits below the zone and the gap by Model 1's ATR buffer.
+//
 // SBT Model 2 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  1. a proper 1-2-3; 2. a BOS;
 //  3. the AREA OF 1 (the Level 1 candle from its high down to its body)
@@ -110,7 +120,10 @@ struct Point
 struct Setup
 {
     std::string id;           // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
-    int model = 1;            // SBT Model 1 (Level 2 zone) or 2 (area of 1 with a demand/supply candle)
+    int model = 1;            // SBT Model 1 (Level 2 zone), 2 (area of 1 with a demand/supply candle) or 3 (area of 1 with a FVG)
+    double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
+    double gapBottom = 0;
+    long long gapTime = 0;    // its middle candle
     Point demand;             // Model 2: the demand (supply) candle, its time and its low (high)
     double demandLow = 0;     // Model 2: that candle's range
     double demandHigh = 0;
@@ -146,6 +159,7 @@ struct Settings
     double minRewardRisk = 1.5;
     bool model1 = true;           // SBT Model 1: the Level 2 zone
     bool model2 = true;           // SBT Model 2: the area of 1 with a demand (supply) candle
+    bool model3 = true;           // SBT Model 3: the area of 1 with a fair value gap
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -239,6 +253,10 @@ private:
     bool m_extHighReal = false;
     bool m_extLowReal = false;
     std::vector<Setup> m_setups;
+    // Model 3 structures whose gap may be the BOS candle's own: checked when
+    // the next candle closes.
+    std::vector<Setup> m_waitingGap;
+    bool armModel3(Setup m, int from, int to, std::vector<Event> *events);
     std::vector<PdArray> m_arrays;
     long long m_formingTime = 0;    // the forming candle last seen
     bool m_live = false;

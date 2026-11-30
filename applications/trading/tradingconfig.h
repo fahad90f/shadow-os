@@ -143,7 +143,7 @@ public:
     bool deskFollowChart() const { return m_deskFollow; }
     void setDeskFollowChart(bool on);
 
-    // ---- SBT Models 1 and 2 -----------------------------------------------
+    // ---- SBT Models 1, 2 and 3 -----------------------------------------------
     // The trader's strategy: every trade comes from it ([sbt] in the file).
     Trading::Sbt::Settings sbt() const;
     // The AI team must confirm a setup before it is traded (when there is a key).

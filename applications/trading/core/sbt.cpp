@@ -68,12 +68,14 @@ double plannedStop(const Setup &s, double buffer)
     const bool bull = s.direction == Direction::Bullish;
     if (s.model == 2)
         return bull ? std::min(s.zoneBottom, s.demandLow) - buffer : std::max(s.zoneTop, s.demandHigh) + buffer;
+    if (s.model == 3)
+        return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
 }
 
 const char *zoneName(const Setup &s)
 {
-    return s.model == 2 ? "area of 1" : "Level 2 zone";
+    return s.model >= 2 ? "area of 1" : "Level 2 zone";
 }
 
 Engine::Engine(const Settings &settings)
@@ -149,6 +151,19 @@ std::vector<Event> Engine::close(const Candle &input)
         m_extHighReal = m_extLowReal = false;
     }
     updateLegs(c);
+    // Model 3 structures waiting for the BOS candle's own gap: this candle completes it.
+    if (!m_waitingGap.empty()) {
+        std::vector<Setup> waiting;
+        waiting.swap(m_waitingGap);
+        for (Setup &m : waiting) {
+            const bool bull = m.direction == Direction::Bullish;
+            if (c.high > m.level3.price && bull)
+                m.level3 = {c.openTime, c.high, n};
+            else if (!bull && c.low < m.level3.price)
+                m.level3 = {c.openTime, c.low, n};
+            armModel3(m, n, n, &events);
+        }
+    }
     checkBos(c, &events);
     confirmSwing(&events);
     for (Setup &s : m_setups) {
@@ -314,6 +329,20 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 emit("armed", m, events);
             }
         }
+        // SBT Model 3: a fair value gap of the move through Level 1 that
+        // overlaps the area of 1. Gaps complete by now are looked at here; the
+        // BOS candle's own gap when the next candle closes.
+        if (m_settings.model3) {
+            const Candle &oc = at(one.index);
+            Setup m = base;
+            m.model = 3;
+            m.id = m_prefix + "m3:" + directionName(d) + ":" + std::to_string(one.time);
+            m.zoneTime = oc.openTime;
+            m.zoneTop = bull ? oc.high : std::min(oc.open, oc.close);
+            m.zoneBottom = bull ? std::max(oc.open, oc.close) : oc.low;
+            if (!known(m.id) && !armModel3(m, std::max(m_first + 2, l2 + 2), n, events))
+                m_waitingGap.push_back(m);
+        }
         if (!m_settings.model1)
             continue;
         Setup s = base;
@@ -350,6 +379,34 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         m_setups.push_back(s);
         emit("armed", s, events);
     }
+}
+
+// Arms a Model 3 setup when a fair value gap whose third candle is one of
+// 'from'..'to' (engine indexes) overlaps the area of 1. False when none does.
+bool Engine::armModel3(Setup m, int from, int to, std::vector<Event> *events)
+{
+    const bool bull = m.direction == Direction::Bullish;
+    const double minGap = m_settings.minGapAtr * m_atr;
+    for (int i = to; i >= from; --i) {
+        if (!inWindow(i - 2) || !inWindow(i))
+            continue;
+        const Candle &a = at(i - 2), &c = at(i);
+        const double bottom = bull ? a.high : c.high;
+        const double top = bull ? c.low : a.low;
+        if (top - bottom <= std::max(minGap, 0.0) || top <= bottom)
+            continue;
+        if (top < m.zoneBottom || bottom > m.zoneTop)
+            continue; // does not overlap the area of 1
+        m.gapTop = top;
+        m.gapBottom = bottom;
+        m.gapTime = at(i - 1).openTime;
+        m.status = Status::Armed;
+        m.updated = c.openTime;
+        m_setups.push_back(m);
+        emit("armed", m, events);
+        return true;
+    }
+    return false;
 }
 
 void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)

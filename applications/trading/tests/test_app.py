@@ -1583,7 +1583,7 @@ class AppTest(unittest.TestCase):
     def test_sbt_model2_area_of_1_with_a_demand_candle_is_traded(self):
         self.serve({"*": BUY, "market": self.BULL2})
         self.key = TEST_KEY
-        self.settings(AUTO)
+        self.settings(AUTO + "[sbt]\nmodel3=false\n")  # the picture's BOS leaves a gap at 1 too: Model 3 would take it
         out = self.dump("signal")
         signal = out["signal"]
         sbt = signal["sbt"]
@@ -1608,10 +1608,11 @@ class AppTest(unittest.TestCase):
         reviewed = {e.get("sbt_model") for e in self.sbt_requests() if e.get("sbt")}
         self.assertIn(2, reviewed)
         self.assertTrue(any("Model 2" in a["text"] for a in out["account"]["activity"]))
+        self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [2])
 
     def test_sbt_model2_bearish_and_its_switch(self):
         self.serve({"*": SELL, "market": self.BEAR2}, trend="down")
-        self.settings(AUTO)   # no key: the rules alone
+        self.settings(AUTO + "[sbt]\nmodel3=false\n")   # no key: the rules alone
         out = self.dump("signal")
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["model"], sbt["direction"], sbt["status"]), (2, "bearish", "entered"))
@@ -1622,15 +1623,43 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(p["takeProfit"], (200 - 107.0) * self.SCALE, delta=0.01)
         self.assertGreater(p["stop"], (200 - 102.9) * self.SCALE)
         config = self.dump("config")
-        self.assertEqual((config["sbt"]["model1"], config["sbt"]["model2"]), (True, True))
+        self.assertEqual((config["sbt"]["model1"], config["sbt"]["model2"], config["sbt"]["model3"]), (True, True, False))
 
     def test_sbt_model2_can_be_switched_off(self):
         self.serve({"*": BUY, "market": self.BULL2})
-        self.settings(AUTO + "[sbt]\nmodel2=false\n")
+        self.settings(AUTO + "[sbt]\nmodel2=false\nmodel3=false\n")
         out = self.dump("signal")
         self.assertNotEqual(out["signal"].get("sbt", {}).get("model"), 2)
         self.assertEqual(out["account"]["positions"], [])   # Model 1's Level 2 zone is never tested here
         self.assertFalse(self.dump("config")["sbt"]["model2"])
+
+    # SBT Model 3: the owner's picture drawn as candles (tests/test_sbt.cpp, model3Bullish()).
+    BULL3 = {"pattern": "sbt3-bull"}
+    BEAR3 = {"pattern": "sbt3-bear"}
+
+    def test_sbt_model3_area_of_1_with_a_fair_value_gap_is_traded(self):
+        for plan, trend, bull in (({"*": BUY, "market": self.BULL3}, "up", True),
+                                  ({"*": SELL, "market": self.BEAR3}, "down", False)):
+            P = (lambda p: p * self.SCALE) if bull else (lambda p: (200 - p) * self.SCALE)
+            self.setUp()
+            self.serve(plan, trend=trend)
+            self.settings(AUTO + "[sbt]\nmodel1=false\nmodel2=false\n")  # no key: the rules alone
+            out = self.dump("signal")
+            signal = out["signal"]
+            sbt = signal["sbt"]
+            self.assertEqual(signal["strategy"], "SBT Model 3")
+            self.assertEqual((sbt["model"], sbt["zoneName"], sbt["status"]), (3, "area of 1", "entered"))
+            self.assertEqual(sbt["direction"], "bullish" if bull else "bearish")
+            self.assertAlmostEqual(sbt["gap"]["bottom" if bull else "top"], P(102.8), delta=0.01)
+            self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(103.2), delta=0.01)
+            self.assertAlmostEqual(sbt["entry"], P(103.6), delta=0.01)
+            p = out["account"]["positions"][0]
+            self.assertEqual(p["side"], "buy" if bull else "sell")
+            self.assertAlmostEqual(p["takeProfit"], P(106.5), delta=0.01)   # the area of 3
+            # The trade remembers its model, so the chart writes BUY 3 / SELL 3.
+            trades = out["market"]["sbtHistory"]["trades"]
+            self.assertEqual([t["model"] for t in trades if t["open"]], [3])
+            self.stop_server()
 
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
@@ -1638,7 +1667,8 @@ class AppTest(unittest.TestCase):
                        moves=[(1, dict(plan, market=dict(self.BULL, move_pct=6.0)))])
         history = out["market"]["sbtHistory"]
         self.assertGreaterEqual(history["candles"], 290)
-        entries = [h for h in history["setups"] if h["direction"] == "bullish"]
+        # Model 1's entry (Model 3 finds one of its own at the area of 1 on this chart, in the history).
+        entries = [h for h in history["setups"] if h["direction"] == "bullish" and h["model"] == 1]
         self.assertTrue(entries, history)
         h = entries[-1]
         self.assertAlmostEqual(h["entry"], 101.6 * self.SCALE, delta=0.01)
@@ -1727,7 +1757,7 @@ class AppTest(unittest.TestCase):
         self.key = TEST_KEY
         self.settings(AUTO)
         out = self.dump("signal")
-        bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish"]
+        bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
         self.assertEqual(len(bull), 1)
         self.assertEqual(bull[0]["status"], "invalidated")
         self.assertEqual(bull[0]["note"], "a candle closed below the Level 2 zone")

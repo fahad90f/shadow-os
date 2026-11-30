@@ -17,7 +17,7 @@ import "Format.js" as Format
 GlowCard {
     id: root
 
-    // The shapes the chart draws for SBT Models 1 and 2. Bullish in the "up" colour,
+    // The shapes the chart draws for SBT Models 1, 2 and 3. Bullish in the "up" colour,
     // bearish in the "down" colour; PD arrays dashed, in their own colours.
     // The setup being watched or traded now, drawn as in the strategy's own
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
@@ -25,6 +25,10 @@ GlowCard {
     // are not one of the 7 rules).
     // The past trades: where each entered (BUY or SELL), its take profit and
     // stop loss (a short line from the entry), and which of the two was reached.
+    // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
+    function sideLabel(bull, model) {
+        return (bull ? qsTr("BUY") : qsTr("SELL")) + (model > 0 ? " " + model : "")
+    }
     function historyShapes(history) {
         var shapes = []
         var span = 12 * trading.intervalMs
@@ -37,7 +41,7 @@ GlowCard {
             var end = stubEnd(h.entryTime, h.result === "open" ? 0 : h.exitTime)
             entries[h.entryTime] = true
             shapes.push({ kind: "mark", price: h.entry, from: h.entryTime, color: bull ? Theme.success : Theme.danger,
-                          label: bull ? qsTr("BUY") : qsTr("SELL"), below: !bull })
+                          label: root.sideLabel(bull, h.model), below: !bull })
             shapes.push({ kind: "line", price: h.target, from: h.entryTime, to: end, color: Theme.alpha(Theme.success, 0.75), dashed: true, label: "" })
             shapes.push({ kind: "line", price: h.stop, from: h.entryTime, to: end, color: Theme.alpha(Theme.danger, 0.75), dashed: true, label: "" })
             if (h.result === "target")
@@ -56,7 +60,7 @@ GlowCard {
             var buy = t.side === "buy"
             var stop = stubEnd(t.entryTime, t.open ? 0 : t.exitTime)
             shapes.push({ kind: "mark", price: t.entry, from: t.entryTime, color: Theme.accent,
-                          label: buy ? qsTr("BUY") : qsTr("SELL"), below: !buy })
+                          label: root.sideLabel(buy, t.model), below: !buy })
             if (t.target > 0)
                 shapes.push({ kind: "line", price: t.target, from: t.entryTime, to: stop, color: Theme.alpha(Theme.success, 0.75), dashed: true, label: "" })
             if (t.stop > 0)
@@ -88,7 +92,11 @@ GlowCard {
         var tone = s.direction === "bullish" ? Theme.success : Theme.danger
         var end = s.entryTime > 0 ? s.entryTime : (s.retest && s.retest.time ? s.retest.time : 0)
         shapes.push({ kind: "zone", top: s.zone.top, bottom: s.zone.bottom, from: s.zone.time, to: end, color: tone,
-                      label: s.model === 2 ? qsTr("Area of 1 (Model 2)") : qsTr("Level 2 zone") })
+                      label: s.model >= 2 ? qsTr("Area of 1 (Model %1)").arg(s.model) : qsTr("Level 2 zone") })
+        // Model 3: the fair value gap that overlaps the area of 1.
+        if (s.model === 3 && s.gap && s.gap.time)
+            shapes.push({ kind: "zone", top: s.gap.top, bottom: s.gap.bottom, from: s.gap.time, to: end,
+                          color: Theme.alpha(Theme.accentBlue, 0.8), label: qsTr("FVG"), dashed: true })
         // Model 2: the demand (supply) candle whose body touches the area of 1.
         if (s.model === 2 && s.demand && s.demand.time)
             shapes.push({ kind: "mark", price: s.direction === "bullish" ? s.demand.low : s.demand.high, from: s.demand.time,
@@ -107,7 +115,7 @@ GlowCard {
             shapes.push({ kind: "mark", price: s.retest.price, from: s.retest.time, color: tone, label: "" })
         if (s.entryTime > 0 && !root.holding)
             shapes.push({ kind: "mark", price: s.entry, from: s.entryTime, color: Theme.textPrimary,
-                          label: s.direction === "bullish" ? qsTr("BUY") : qsTr("SELL") })
+                          label: root.sideLabel(s.direction === "bullish", s.model) })
         return shapes
     }
 
@@ -266,7 +274,7 @@ GlowCard {
                 slowColor: "transparent"
                 bandColor: "transparent"
                 entryColor: Theme.textPrimary
-                // SBT Models 1 and 2: the setup's zone, levels and marks, and the PD arrays in play.
+                // SBT Models 1, 2 and 3: the setup's zone, levels and marks, and the PD arrays in play.
                 overlay: root.historyShapes(trading.sbtHistory).concat(root.sbtOverlay(trading.sbt, trading.sbtSettings.require_pd_array === true))
                 font.family: Theme.fontUi
                 font.pixelSize: Theme.fontSizeCaption
@@ -364,7 +372,7 @@ GlowCard {
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
                 ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Models 1 and 2 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
+                : qsTr("Strategy chart: the candles SBT Models 1, 2 and 3 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

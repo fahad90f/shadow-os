@@ -24,6 +24,9 @@
     var precision = 5;
     var askedOlder = false;
 
+    // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
+    function side(bull, model) { return (bull ? 'BUY' : 'SELL') + (model > 0 ? ' ' + model : ''); }
+
     function priceFormat() {
         return { type: 'price', precision: precision, minMove: Math.pow(10, -precision) };
     }
@@ -152,7 +155,7 @@
                 var t1 = h.result === 'open' ? last : bar(h.exitTime);
                 entryTimes[t0] = true;
                 mark({ time: t0, position: bull ? 'belowBar' : 'aboveBar', color: bull ? up : down,
-                       shape: bull ? 'arrowUp' : 'arrowDown', text: bull ? 'BUY' : 'SELL' });
+                       shape: bull ? 'arrowUp' : 'arrowDown', text: side(bull, h.model) });
                 segment(Math.max(t0, first), stub(t0, t1), h.target, up, true);
                 segment(Math.max(t0, first), stub(t0, t1), h.stop, down, true);
                 if (h.result === 'target')
@@ -169,7 +172,7 @@
                     return;
                 var t1 = t.open ? last : bar(t.exitTime);
                 mark({ time: t0, position: buy ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
-                       shape: buy ? 'arrowUp' : 'arrowDown', text: buy ? 'BUY' : 'SELL' });
+                       shape: buy ? 'arrowUp' : 'arrowDown', text: side(buy, t.model) });
                 segment(Math.max(t0, first), stub(t0, t1), t.target, up, true);
                 segment(Math.max(t0, first), stub(t0, t1), t.stop, down, true);
                 if (!t.open) {
@@ -201,6 +204,15 @@
                 if (s.model === 2 && s.demand && s.demand.time)
                     mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
                            shape: 'square', text: bullish ? 'Demand' : 'Supply' });
+                // Model 3: the fair value gap that overlaps the area of 1.
+                if (s.model === 3 && s.gap && s.gap.time) {
+                    var g0 = Math.max(bar(s.gap.time), first);
+                    var g1 = Math.min(Math.max(end, g0 + step), last);
+                    segment(g0, g1, s.gap.top, theme.accent || '#8b5cf6', true);
+                    segment(g0, g1, s.gap.bottom, theme.accent || '#8b5cf6', true);
+                    mark({ time: bar(s.gap.time), position: bullish ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
+                           shape: 'square', text: 'FVG' });
+                }
                 if (s.level3 && s.level3.price) {
                     var l3 = bar(s.level3.time);
                     mark({ time: l3, position: bullish ? 'aboveBar' : 'belowBar', color: tone, shape: 'circle', text: '3' });
@@ -208,7 +220,7 @@
                 }
                 if (s.entryTime > 0)
                     mark({ time: bar(s.entryTime), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
-                           shape: bullish ? 'arrowUp' : 'arrowDown', text: bullish ? 'BUY' : 'SELL' });
+                           shape: bullish ? 'arrowUp' : 'arrowDown', text: side(bullish, s.model) });
             }
 
             // ---- the open position: its own lines ---------------------------

@@ -82,7 +82,7 @@ NxPage {
 
     // The strategy every trade comes from.
     NxSection {
-        title: qsTr("Strategy: SBT Models 1 and 2")
+        title: qsTr("Strategy: SBT Models 1, 2 and 3")
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
@@ -101,6 +101,16 @@ NxPage {
                 checked: trading.sbtSettings.model2
                 onToggled: page.setSbt("model2", checked)
                 Accessible.name: qsTr("SBT Model 2")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 3")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the area and the gap.")
+            Switch {
+                checked: trading.sbtSettings.model3
+                onToggled: page.setSbt("model3", checked)
+                Accessible.name: qsTr("SBT Model 3")
             }
         }
         NxRow {

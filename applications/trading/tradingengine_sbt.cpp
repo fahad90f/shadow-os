@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SBT Models 1 and 2 in the trading engine: the trader's strategy is where every
+// SBT Models 1, 2 and 3 in the trading engine: the trader's strategy is where every
 // trade comes from. The candles of the selected market go to the SBT engine
 // (core/sbt.h) as they close; its setups are reviewed by the AI team against
 // the strategy's rules while they wait for their retest; an entry is placed
@@ -48,6 +48,14 @@ QString modelName(const Sbt::Setup &s)
     return QStringLiteral("SBT Model %1").arg(s.model);
 }
 
+// The model a paper trade came from: its reasoning starts "[SBT Model N]"
+// (0: not from the strategy, or an older trade).
+int modelOfTrade(const std::string &reasoning)
+{
+    static const std::string tag = "[SBT Model ";
+    return reasoning.rfind(tag, 0) == 0 && reasoning.size() > tag.size() ? reasoning[tag.size()] - '0' : 0;
+}
+
 // "Level 2 zone" or "area of 1".
 QString zoneOf(const Sbt::Setup &s)
 {
@@ -79,7 +87,7 @@ const Sbt::Setup *TradingEngine::currentSetup() const
                 found = &*it;
                 continue;
             }
-            // Models 1 and 2 on the same structure, both waiting: the one whose
+            // Two models on the same structure, both waiting: the one whose
             // zone is nearer to the price is the one the market reaches first.
             if (want == Sbt::Status::Armed && it->level1.time == found->level1.time && it->direction == found->direction
                 && !m_candles.empty()) {
@@ -196,7 +204,7 @@ bool TradingEngine::sbtSettingsDiffer() const
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
-        || a.model1 != b.model1 || a.model2 != b.model2;
+        || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -321,7 +329,8 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
         sig.reasoning = "SBT Model " + std::to_string(s.model) + ", " + Sbt::directionName(s.direction)
             + ": 1-2-3 with a BOS beyond Level 1"
             + (s.model == 2 ? std::string(s.direction == Sbt::Direction::Bullish ? ", a demand candle" : ", a supply candle")
-                                  + " whose body touches the area of 1, " : std::string(", "))
+                                  + " whose body touches the area of 1, "
+               : s.model == 3 ? std::string(", a fair value gap overlapping the area of 1, ") : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
     }
@@ -389,7 +398,10 @@ void TradingEngine::executeSbt(const QString &id)
         outcome = tr("Not traded. %1").arg(qs(decision.reason));
         log(QStringLiteral("risk"), outcome);
     } else if (m_config->autoTrade()) {
-        const QString error = execute(signal, decision);
+        // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….
+        Signal placed = signal;
+        placed.reasoning = "[SBT Model " + std::to_string(s.model) + "] " + signal.reasoning;
+        const QString error = execute(placed, decision);
         traded = error.isEmpty();
         outcome = traded ? tr("Placed on the paper account.") : tr("Not placed: %1").arg(error);
         if (traded)
@@ -436,6 +448,9 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("model"), s.model},
         {QStringLiteral("modelName"), modelName(s)},
         {QStringLiteral("zoneName"), zoneOf(s)},
+        {QStringLiteral("gap"), s.model == 3 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
+                                                            {QStringLiteral("top"), s.gapTop},
+                                                            {QStringLiteral("bottom"), s.gapBottom}} : QVariantMap()},
         {QStringLiteral("demand"), s.model == 2 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
                                                                {QStringLiteral("low"), s.demandLow},
                                                                {QStringLiteral("high"), s.demandHigh}} : QVariantMap()},
@@ -504,7 +519,7 @@ QVariantMap TradingEngine::sbt() const
     };
     const Sbt::Setup *current = currentSetup();
     return {
-        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1 and 2")},
+        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1, 2 and 3")},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -529,7 +544,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("pd_distance_atr"), s.pdDistanceAtr},
             {QStringLiteral("max_wait_candles"), s.maxArmedCandles},
             {QStringLiteral("model1"), s.model1},
-            {QStringLiteral("model2"), s.model2}};
+            {QStringLiteral("model2"), s.model2},
+            {QStringLiteral("model3"), s.model3}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
@@ -688,6 +704,7 @@ QVariantMap TradingEngine::buildSbtHistory() const
         for (const Sbt::PdArray &a : s.confirmations)
             pd.append(QLatin1String(Sbt::pdName(a.kind, a.bullish)));
         setups.append(QVariantMap{
+            {QStringLiteral("model"), s.model},
             {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
             {QStringLiteral("result"), result},
             {QStringLiteral("entry"), s.entry}, {QStringLiteral("entryTime"), double(s.entryTime)},
@@ -711,6 +728,7 @@ QVariantMap TradingEngine::buildSbtHistory() const
                                   {QStringLiteral("stop"), t.stop}, {QStringLiteral("target"), t.takeProfit},
                                   {QStringLiteral("exit"), t.exit}, {QStringLiteral("exitTime"), double(t.closedAt)},
                                   {QStringLiteral("pnl"), t.pnl}, {QStringLiteral("reason"), qs(t.reason)},
+                                  {QStringLiteral("model"), modelOfTrade(t.reasoning)},
                                   {QStringLiteral("open"), false}});
     }
     for (const Position &p : m_account.positions()) {
@@ -719,6 +737,7 @@ QVariantMap TradingEngine::buildSbtHistory() const
         trades.append(QVariantMap{{QStringLiteral("side"), p.isLong ? QStringLiteral("buy") : QStringLiteral("sell")},
                                   {QStringLiteral("entry"), p.entry}, {QStringLiteral("entryTime"), double(p.openedAt)},
                                   {QStringLiteral("stop"), p.stop}, {QStringLiteral("target"), p.takeProfit},
+                                  {QStringLiteral("model"), modelOfTrade(p.reasoning)},
                                   {QStringLiteral("open"), true}});
     }
     const int closed = targets + stops;

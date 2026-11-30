@@ -102,7 +102,7 @@ ColumnLayout {
                             : root.ready ? qsTr("%1 %2  •  %3  •  %4").arg(root.signalData.symbolName)
                                   .arg(root.signalData.interval).arg(root.signalData.strategy || qsTr("SBT"))
                                   .arg(Format.clock(root.signalData.time))
-                            : root.readings.taValid === true ? qsTr("Ready  •  SBT Models 1 and 2 read every closed candle")
+                            : root.readings.taValid === true ? qsTr("Ready  •  SBT Models 1, 2 and 3 read every closed candle")
                             : qsTr("Waiting for price history…")
                         color: Theme.textMuted
                         font.pixelSize: Theme.fontSizeSmall

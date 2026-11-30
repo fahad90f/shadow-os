@@ -187,7 +187,18 @@ SBT2_BULL = [
     (105.8, 107.0, 105.6, 106.8), (106.8, 106.9, 105.8, 106.0), (106.0, 106.1, 104.8, 105.0),  # 32 Level 3
     (105.0, 105.1, 103.8, 104.0), (104.0, 104.1, 103.3, 103.6), (103.6, 105.0, 103.5, 104.9),  # 36 test, 37 entry
 ]
-PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear")
+# SBT Model 3 (tests/test_sbt.cpp, model3Bullish()): Level 1 at 22 (area of 1
+# 103.0..103.5), the BOS at 28 whose own gap (27's high to 29's low) overlaps
+# it, Level 3 at 30, the test at 34, the entry candle 35.
+SBT3_BULL = [
+    (100.0, 101.6, 99.9, 101.5), (101.5, 102.4, 101.4, 102.2), (102.2, 103.5, 102.0, 103.0),  # 20-22, Level 1
+    (103.0, 103.3, 102.0, 102.2), (102.2, 102.4, 101.0, 101.2), (101.2, 101.4, 100.0, 100.3),  # 23-25, Level 2
+    (100.3, 101.6, 100.2, 101.5), (101.5, 102.8, 101.4, 102.7), (102.7, 104.6, 102.6, 104.4),  # 27-28 the gap, BOS
+    (104.4, 105.4, 103.2, 105.2), (105.2, 106.5, 105.0, 106.2), (106.2, 106.3, 105.2, 105.4),  # 30 Level 3
+    (105.4, 105.5, 104.3, 104.5), (104.5, 104.6, 103.6, 103.8), (103.8, 103.9, 103.2, 103.6),  # 34 the test
+    (103.6, 105.0, 103.5, 104.9),                                                              # 35 entry
+]
+PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear", "sbt3-bull", "sbt3-bear")
 
 
 def sbt_template(k, last):
@@ -198,17 +209,18 @@ def sbt_template(k, last):
     if pattern not in PATTERNS:
         return None
     stage = market.get("stage", "retest")
-    two = pattern.startswith("sbt2")
-    template, end = (SBT2_BULL, 37) if two else (SBT_BULL, 35)
+    two, three = pattern.startswith("sbt2"), pattern.startswith("sbt3")
+    template, end = (SBT2_BULL, 37) if two else (SBT3_BULL, 35) if three else (SBT_BULL, 35)
     # The template index of the forming candle.
-    forming_at = ({"armed": 36} if two else {"armed": 34, "bos": 28}).get(stage, end)
+    forming_at = ({"armed": 36} if two else {"armed": 34} if three else {"armed": 34, "bos": 28}).get(stage, end)
     t = k - last + forming_at
     if t < SBT_START:
         bar = (100.0, 100.6, 99.6, 100.3) if t % 2 == 0 else (100.3, 100.6, 99.6, 100.0)
     else:
         bar = template[min(t, end) - SBT_START]
         if stage == "invalid" and t == (36 if two else 34):
-            bar = (104.0, 104.1, 102.7, 102.8) if two else (102.2, 102.3, 99.5, 99.8)  # closes through the zone
+            bar = (104.0, 104.1, 102.7, 102.8) if two else (103.8, 103.9, 102.6, 102.7) if three \
+                else (102.2, 102.3, 99.5, 99.8)  # closes through the zone
     if pattern.endswith("-bear"):
         o, h, l, c = bar
         bar = (200 - o, 200 - l, 200 - h, 200 - c)
