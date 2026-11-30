@@ -212,8 +212,48 @@ SBT4_BULL[7] = (101.6, 102.8, 101.6, 102.7)
 # after it (29's high 103.3 to 31's low 104.4); the test at 36 dips to 103.1.
 SBT5_BULL = list(SBT2_BULL)
 SBT5_BULL[16] = (104.0, 104.1, 103.1, 103.6)
+# SBT Models 7A, 7B, 8A, 8B and 9 (tests/test_sbt.cpp, model7aBullish() …):
+# the same start to Level 2 at 25, each up to its entry candle.
+WARM_TO_25 = [
+    (100.0, 101.6, 99.9, 101.5), (101.5, 102.4, 101.4, 102.2), (102.2, 103.5, 102.0, 103.0),  # 20-22, Level 1
+    (103.0, 103.3, 102.0, 102.2), (102.2, 102.4, 101.0, 101.2), (101.2, 101.4, 100.0, 100.3),  # 23-25, Level 2
+]
+RALLY_TO_29 = WARM_TO_25 + [
+    (100.3, 103.3, 100.2, 103.1), (103.1, 103.6, 102.8, 103.3), (103.3, 104.2, 103.2, 104.0),  # 26-28, BOS at 28
+    (104.0, 105.5, 103.7, 105.3),
+]
+EXTRA = {
+    # 7A: the area of 2 tested at 28, BOS 30, Level 3 32, support 34/35, test 38, entry 39.
+    "sbt7a": (WARM_TO_25 + [
+        (100.3, 101.8, 100.2, 101.7), (101.7, 102.2, 101.6, 101.8), (101.8, 101.9, 101.0, 101.3),
+        (101.3, 102.8, 101.2, 102.7), (102.7, 104.6, 102.6, 104.4), (104.4, 106.0, 104.2, 105.8),
+        (105.8, 106.5, 105.0, 105.2), (105.2, 105.6, 104.0, 104.2), (104.2, 104.4, 103.0, 103.2),
+        (103.2, 104.8, 103.1, 104.6), (104.6, 104.7, 103.4, 103.6), (103.6, 103.7, 102.4, 102.6),
+        (102.6, 102.7, 101.2, 101.6), (101.6, 103.0, 101.5, 102.9)], 39),
+    # 7B: the area of 2 tested at 28, IDM OB 30, BOS 32, Level 3 34, test 38, entry 39.
+    "sbt7b": (WARM_TO_25 + [
+        (100.3, 101.8, 100.2, 101.7), (101.7, 102.2, 101.6, 101.8), (101.8, 101.9, 101.0, 101.3),
+        (101.3, 102.6, 101.2, 102.5), (102.5, 102.6, 101.9, 102.0), (102.0, 103.0, 101.95, 102.9),
+        (102.9, 104.6, 102.8, 104.4), (104.4, 106.0, 104.2, 105.8), (105.8, 106.5, 105.0, 105.2),
+        (105.2, 105.6, 104.0, 104.2), (104.2, 104.4, 103.0, 103.2), (103.2, 103.4, 102.0, 102.2),
+        (102.2, 102.3, 101.2, 101.6), (101.6, 103.0, 101.5, 102.9)], 39),
+    # 8A: Level 3 30, support 32/33, test 36, entry 37.
+    "sbt8a": (RALLY_TO_29 + [
+        (105.3, 106.5, 105.1, 106.2), (106.2, 106.3, 104.9, 105.0), (105.0, 105.1, 104.2, 104.4),
+        (104.4, 105.4, 104.3, 105.2), (105.2, 105.3, 104.5, 104.6), (104.6, 104.7, 103.8, 103.9),
+        (103.9, 104.0, 103.2, 103.6), (103.6, 105.0, 103.5, 104.9)], 37),
+    # 8B: IDM OB 30, Level 3 31, test 35, entry 36.
+    "sbt8b": (RALLY_TO_29 + [
+        (105.3, 105.4, 104.6, 104.8), (104.8, 106.6, 104.7, 106.4), (106.4, 106.5, 105.4, 105.6),
+        (105.6, 105.7, 104.4, 104.5), (104.5, 104.6, 103.9, 104.0), (104.0, 104.1, 103.2, 103.6),
+        (103.6, 105.0, 103.5, 104.9)], 36),
+    # 9: Level 3 30 (107.0), a wick into the PD array (101.4..102.8) at 34 closing in the area of 1, entry 35.
+    "sbt9": (RALLY_TO_29 + [
+        (105.3, 107.0, 105.1, 106.6), (106.6, 106.7, 104.9, 105.0), (105.0, 105.1, 104.2, 104.4),
+        (104.4, 104.5, 103.7, 103.8), (103.8, 103.9, 102.6, 103.2), (103.2, 104.8, 103.1, 104.7)], 35),
+}
 PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear", "sbt3-bull", "sbt3-bear", "sbt4-bull", "sbt4-bear",
-            "sbt5-bull", "sbt5-bear")
+            "sbt5-bull", "sbt5-bear") + tuple(k + side for k in EXTRA for side in ("-bull", "-bear"))
 
 
 def sbt_template(k, last):
@@ -225,7 +265,9 @@ def sbt_template(k, last):
         return None
     stage = market.get("stage", "retest")
     two, three = pattern.startswith("sbt2") or pattern.startswith("sbt5"), pattern.startswith("sbt3")
-    if two:
+    if pattern.split("-")[0] in EXTRA:
+        template, end = EXTRA[pattern.split("-")[0]]
+    elif two:
         template, end = (SBT5_BULL if pattern.startswith("sbt5") else SBT2_BULL), 37
     else:
         template, end = (SBT3_BULL, 35) if three else (SBT4_BULL, 35) if pattern.startswith("sbt4") else (SBT_BULL, 35)
@@ -712,9 +754,10 @@ def chat(body, attempt=0):
     notes["seat"] = system[system.index(mark) + len(mark):].split(".", 1)[0] if mark in system else ""
     notes.update(review_notes(user))
     # An SBT setup the application asks the model to review: its model and direction.
-    review_mark = re.search(r"SBT Model (\d) setup to review:\n", user)
+    review_mark = re.search(r"SBT Model (\w+) setup to review:\n", user)
     if review_mark:
-        notes["sbt_model"] = int(review_mark.group(1))
+        label = review_mark.group(1)
+        notes["sbt_model"] = int(label) if label.isdigit() else label
         tail = user[review_mark.end():]
         try:
             notes["sbt"] = json.JSONDecoder().raw_decode(tail)[0].get("direction", "")

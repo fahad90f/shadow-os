@@ -35,6 +35,48 @@
 //     the zone and Level 2 by a fraction of the ATR. Entered only when
 //     reward/risk meets the minimum.
 //
+// SBT Models 7A and 7B (bullish; bearish mirrors them): the zone is the AREA
+// OF 2 (Model 1's zone: the lowest bearish candle at Level 2), and
+//  2. that demand was already tested before the BOS (price left it and came
+//     back into it);
+//  3. 7A: after Level 3 the market creates a SUPPORT above the area of 2 (the
+//     pullback's low, confirmed by a candle closing above the high of the
+//     candle that made it) to induce buyers to buy early; 7B: before the BOS
+//     the market created an IDM ORDER BLOCK above the area of 2 (a bearish
+//     candle whose high a later candle closed above);
+//  4. the market breaks that support (order block) and tests the area of 2;
+//     a test before the inducement formed ends the setup;
+//  5. the testing candle must not close below the zone;
+//  6. entry at the next candle's open; 7. target the area of 3.
+// The stop sits below the zone and Level 2, as in Model 1.
+//
+// SBT Models 8A and 8B (bullish; bearish mirrors them): the zone is the AREA
+// OF 1, and
+//  2. no PD array is on the area of 1 or overlaps it (no fair value gap,
+//     order block or demand zone, and no bearish candle on it between Level 2
+//     and the BOS; a gap the BOS candle leaves on it ends the setup);
+//  3. 8A: after Level 3 the market creates a SUPPORT above the area of 1 (as
+//     in 7A); 8B: after the BOS the market creates an IDM ORDER BLOCK above
+//     the area of 1 (a bearish candle in the leg to Level 3, whose high a
+//     candle making a new high closed above);
+//  4. the market breaks it and tests the area of 1;
+//  5. the testing candle must not close below the zone;
+//  6. entry at the next candle's open; 7. target the area of 3.
+// The stop sits below the area of 1.
+//
+// SBT Model 9 (bullish; bearish mirrors it): the zone is the area of 1, no PD
+// array on it (as in Model 8) and no inducement (neither 8A's support nor
+// 8B's order block forms; when one does, the setup ends). The NEXT PD ARRAY
+// below the area of 1 (the nearest unbroken one above Level 2) is waited for:
+//  1st condition: a candle wicks into it and closes within the area of 1:
+//     entry at the next candle's open;
+//  2nd condition: a candle touches it and closes below the area of 1: entry
+//     only after a candle closes back in the area of 1, at the next open.
+// A close below the PD array ends the setup; the stop sits below it; target
+// the area of 3.
+//
+// Model numbers: 1 to 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B) and 9.
+//
 // SBT Model 5 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  3. a FAIR VALUE GAP right after the last bearish candle on the area of 1
 //     (the Level 1 candle from its high down to its body; that candle's
@@ -145,7 +187,17 @@ struct Setup
     std::string id;           // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
     int model = 1;            // SBT Model 1 (Level 2 zone), 2 (area of 1 with a demand/supply candle), 3 (area of 1
                               // with a FVG), 4 (the MCOB: the last opposite candle before the BOS, a FVG after it)
-                              // or 5 (the SCOB: the same on the area of 1)
+                              // 5 (the SCOB: the same on the area of 1), 71 (7A), 72 (7B), 81 (8A), 82 (8B) or 9
+    // Models 7A, 8A, 8B and 9: what the pullback is watched for (engine indexes).
+    int pullbackIndex = -1;   // the pullback's lowest candle so far (bearish: highest), above the zone
+    int obCandidate = -1;     // the last opposite candle above the zone, not yet an order block
+    bool induced = false;     // Models 7 and 8: the inducement formed (Model 9: it ends the setup)
+    bool inducedByOb = false; // it is an order block (7B, 8B), not a support (7A, 8A)
+    Point inducement;         // its candle: the support's low (bearish: the resistance's high), or the IDM OB's
+    double inducementTop = 0;
+    double inducementBottom = 0;
+    bool pdTouched = false;   // Model 9: the next PD array (gapTop..gapBottom) was reached
+    bool closedOutside = false; // Model 9: a candle closed below the area of 1 (bearish: above)
     double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
     double gapBottom = 0;
     long long gapTime = 0;    // its middle candle
@@ -188,6 +240,11 @@ struct Settings
     bool model3 = true;           // SBT Model 3: the area of 1 with a fair value gap
     bool model4 = true;           // SBT Model 4: the MCOB with a fair value gap after it
     bool model5 = true;           // SBT Model 5: the SCOB (on the area of 1) with a fair value gap after it
+    bool model7a = true;          // SBT Model 7A: the area of 2 after a support that induces buyers
+    bool model7b = true;          // SBT Model 7B: the area of 2 after an IDM order block
+    bool model8a = true;          // SBT Model 8A: the area of 1 (no PD array) after a support
+    bool model8b = true;          // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
+    bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -212,8 +269,12 @@ struct Swing
 // The stop of a setup before its entry: beyond its zone and, for Model 1,
 // Level 2, for Model 2 the demand (supply) candle, by 'buffer'.
 double plannedStop(const Setup &s, double buffer);
-// "Level 2 zone" or "area of 1".
+// "Level 2 zone", "area of 1", "area of 2", "MCOB zone" or "SCOB zone".
 const char *zoneName(const Setup &s);
+// The model as the trader names it: "1" to "5", "7A", "7B", "8A", "8B", "9".
+std::string modelLabel(int model);
+// The model number of a label ("7A": 71); 0 when there is none.
+int modelOfLabel(const std::string &label);
 
 class Engine
 {

@@ -161,14 +161,51 @@ real ones.
    of 1 it is a SCOB, and the setup is Model 5's (not both); with Model 5
    switched off, Model 4 takes it. The chart marks the SCOB and the gap.
 
-   **BUY 1 / SELL 2 / BUY 3 / SELL 4 / BUY 5**: every entry on the charts carries the number
+   **SBT Models 7A and 7B** (`sbt/model7a`, `sbt/model7b`, on by default),
+   bullish and bearish, trade the **area of 2** (Model 1's zone, the lowest
+   bearish candle at Level 2):
+   1. a proper 1-2-3; the demand at the area of 2 was **already tested
+      before the BOS** (price left it and came back into it);
+   2. **7A**: after Level 3 the market creates a **support** above the area
+      of 2 to induce buyers to buy early (the pullback's low, confirmed by a
+      candle closing above the high of the candle that made it); **7B**:
+      before the BOS the market created an **IDM order block** above it (a
+      bearish candle whose high a later candle closed above);
+   3. the market breaks that support (order block) and tests the area of 2;
+      a test before the inducement formed ends the setup;
+   4. the testing candle must not close below the zone; entry at the next
+      candle's open, target the area of 3; the stop below the zone and
+      Level 2.
+
+   **SBT Models 8A and 8B** (`sbt/model8a`, `sbt/model8b`) trade the **area
+   of 1** when **no PD array is on it or overlaps it** (no fair value gap,
+   order block or demand zone, no bearish candle on it between Level 2 and
+   the BOS; a gap the BOS candle leaves on it ends the setup): **8A** after
+   a support above the area of 1, **8B** after an IDM order block above it
+   in the leg to Level 3 (a bearish candle whose high a candle making a new
+   high closed above), broken, and the test of the area of 1. The stop sits
+   below the area of 1.
+
+   **SBT Model 9** (`sbt/model9`): the area of 1 with no PD array on it and
+   **no inducement** (when a support or an IDM order block forms, the setup
+   ends: it is Model 8's). The **next PD array** below the area of 1 (the
+   nearest unbroken one above Level 2) is waited for: **1st condition**, a
+   candle wicks into it and closes within the area of 1: entry at the next
+   open; **2nd condition**, a candle touches it and closes below the area
+   of 1: entry only after a candle closes back in the area, at the next
+   open. A close below the PD array ends the setup; the stop sits below it;
+   target the area of 3. The chart draws the PD array, and for Models 7 and
+   8 the support (resistance) or the IDM order block.
+
+   **BUY 1 / SELL 2 / BUY 3 / SELL 4 / BUY 5 / SELL 7A / BUY 8B / SELL 9**: every entry on the charts carries the number
    of the model it came from (the strategy's past entries, the current
    setup's entry, and the paper account's trades, which keep their model in
    their reasoning, "[SBT Model 3] …"). Several models can take the same
    structure: their zones differ (Model 1 at Level 2, Models 2 and 3 at
-   Level 1, Model 4 at the MCOB, Model 5 at the SCOB), so the market
-   usually reaches Model 2's, 3's or 5's first; with one position per
-   market the risk rules let only one of them trade.
+   Level 1, Model 4 at the MCOB, Model 5 at the SCOB, Models 7A and 7B at
+   the area of 2, 8A, 8B and 9 at the area of 1), so the market usually
+   reaches Model 2's, 3's or 5's first; with one position per market the
+   risk rules let only one of them trade.
 4. **The AI team reviews each setup** (it does not look for trades). As
    soon as a setup is armed (structure, BOS, zone known; waiting for the
    retest), every model on the panel gets the market snapshot (the last 40
@@ -249,7 +286,8 @@ are not drawn. The PD arrays in play (FVG blue, order blocks violet, demand
 green, supply red, dashed) are drawn only with the PD filter on. The strategy's settings are under
 *Settings → Strategy: SBT Model 1* (`[sbt]` in the file: `ai_confirm`,
 `require_pd_array`, `zone=wick|body`, `stop_buffer_atr`,
-`pd_distance_atr`, `max_wait_candles`, `model1`, `model2`, `model3`, `model4`, `model5`).
+`pd_distance_atr`, `max_wait_candles`, `model1`, `model2`, `model3`, `model4`, `model5`, `model7a`, `model7b`,
+`model8a`, `model8b`, `model9`).
 
 ## The AI Desk
 
@@ -559,7 +597,7 @@ prints the conversation, the analysis, the status and a timed event log).
 |---|---|---|
 | `tests/test_skills.cpp` | indicators and patterns against hand-worked values (3276 checks) | build command in the file's header; plain `g++`, sanitizers |
 | `tests/test_core.cpp` | consensus, rule-based analyst, risk rules, paper account, markets priced in another currency (346 checks) | as above |
-| `tests/test_sbt.cpp` | SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), reward/risk and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13794 checks) | `tests/run-unit.sh sbt` |
+| `tests/test_sbt.cpp` | SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles, bullish and bearish (the area of 2 tested before the BOS, the support or IDM order block, the test, the entry, the target, the stop; a test with no inducement, the area of 2 not tested, no PD array on the area of 1, the BOS candle's gap on it, Model 9's 1st and 2nd conditions, an inducement ending Model 9, a close below its PD array, switched off; the labels 7A … 9); SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), reward/risk and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (16145 checks) | `tests/run-unit.sh sbt` |
 | `tests/test_desk.cpp` | the desk's reading of messages (markets, levels and the numbers that are not levels, observations, intent, Roman Urdu questions) and its analysis state (books per market, merging, plan and reward/risk, levels against the live price) (134 checks) | `tests/run-unit.sh desk` |
 | `tests/test_app.py` | the real binary against `tests/fake_services.py` (62 tests): the watchlist and markets the data service does not list, adding and removing markets, the forex markets (the other service's requests and stream, what is offered, a dollar-base pair counted in dollars, switching kinds, recorded answers and messages of the real service), an open position staying on show after a hold, models that are slow or fail once (asked again, left out after two tries, only so many at a time), the live stream (prices, a stop hit between two polls, a stream that drops or is switched off, recorded messages of the real service), older candles back to the start of history, the panel and its skill briefs, the analysis team's seats and its review (a changed call, a failed review, review off, a team of one), signals, trade placement, stops and targets as the price moves, the candle-close loop, manual placing and closing, halts, key handling, failing models, bad files; and the AI Desk (9 tests): messages accepted at once and built on (the answer sees the earlier messages, the model reads each message once), messages taken while a slow answer is written (two answers under way, a double send is one message, the chart following the conversation), live facts and no key, level alerts from the live price, the team started for a trade question and its call forming, a model's reading adding what the quick reading missed, stopping an answer, the conversation surviving a restart, gold found where it is listed | `SHADOW_TRADING_BIN=… python3 -B tests/test_app.py` |
 

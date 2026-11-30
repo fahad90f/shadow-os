@@ -25,7 +25,7 @@ class QNetworkAccessManager;
 class QTimer;
 class TradingConfig;
 
-// Shadow Trading's engine: live prices in, the trader's strategy (SBT Models 1 to 5,
+// Shadow Trading's engine: live prices in, the trader's strategy (SBT Models 1–5, 7A, 7B, 8A, 8B and 9,
 // core/sbt.h) finding setups in them, the AI team reviewing each setup
 // against the strategy's rules, the risk rules, and the paper account that
 // the orders go to. Exposed to QML as "trading". The models do not look for
@@ -77,10 +77,10 @@ class TradingEngine : public QObject
     Q_PROPERTY(QVariantMap readings READ readings NOTIFY chartChanged)
 
     Q_PROPERTY(bool analyzing READ analyzing NOTIFY signalChanged)
-    // SBT Models 1 to 5 on the selected market: setups, PD arrays, the structure watched.
+    // SBT Models 1–5, 7A, 7B, 8A, 8B and 9 on the selected market: setups, PD arrays, the structure watched.
     Q_PROPERTY(QVariantMap sbt READ sbt NOTIFY signalChanged)
     Q_PROPERTY(QVariantMap sbtSettings READ sbtSettings NOTIFY settingsChanged)
-    // SBT Models 1 to 5 run over every candle the chart has loaded: where their
+    // SBT Models 1–5, 7A, 7B, 8A, 8B and 9 run over every candle the chart has loaded: where their
     // setups entered and how they ended, by the rules (never traded), plus the
     // paper account's own trades on this market.
     Q_PROPERTY(QVariantMap sbtHistory READ sbtHistory NOTIFY sbtHistoryChanged)
@@ -337,7 +337,7 @@ private:
     void applyReview(const Trading::Verdict &final);
     void finishAnalysis();
     void publishProvisional();
-    // SBT Models 1 to 5 (tradingengine_sbt.cpp).
+    // SBT Models 1–5, 7A, 7B, 8A, 8B and 9 (tradingengine_sbt.cpp).
     struct Review { bool running = false; bool done = false; bool confirmed = false; Trading::Signal result; qint64 time = 0; };
     void feedSbt();
     void handleSbt(const std::vector<Trading::Sbt::Event> &events);
@@ -427,7 +427,7 @@ private:
     struct AnalystState { QString state; QString detail; qint64 ms = 0; };
     QHash<QString, AnalystState> m_analystState;
 
-    // SBT Models 1 to 5
+    // SBT Models 1–5, 7A, 7B, 8A, 8B and 9
     Trading::Sbt::Engine m_sbt;
     QString m_sbtKey;                 // "SYMBOL:interval" the engine has read
     QHash<QString, Review> m_reviews; // by setup id

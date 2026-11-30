@@ -25,7 +25,8 @@
     var askedOlder = false;
 
     // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
-    function side(bull, model) { return (bull ? 'BUY' : 'SELL') + (model > 0 ? ' ' + model : ''); }
+    function modelLabel(m) { return m === 71 ? '7A' : m === 72 ? '7B' : m === 81 ? '8A' : m === 82 ? '8B' : String(m); }
+    function side(bull, model) { return (bull ? 'BUY' : 'SELL') + (model > 0 ? ' ' + modelLabel(model) : ''); }
 
     function priceFormat() {
         return { type: 'price', precision: precision, minMove: Math.pow(10, -precision) };
@@ -205,17 +206,32 @@
                     mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
                            shape: 'square', text: bullish ? 'Demand' : 'Supply' });
                 // Model 4: the MCOB, the last opposite candle before the BOS; Model 5: the SCOB, the same on the area of 1.
-                if (s.model >= 4 && s.demand && s.demand.time)
+                if ((s.model === 4 || s.model === 5) && s.demand && s.demand.time)
                     mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
                            shape: 'square', text: s.model === 5 ? 'SCOB' : 'MCOB' });
-                // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB (SCOB).
-                if (s.model >= 3 && s.gap && s.gap.time) {
+                // Models 7 and 8: the inducement, a support (resistance) or an IDM order block.
+                if (s.inducement && s.inducement.time) {
+                    var i0 = Math.max(bar(s.inducement.time), first);
+                    var i1 = Math.min(Math.max(end, i0 + step), last);
+                    var violet = theme.accent || '#8b5cf6';
+                    if (s.inducement.orderBlock) {
+                        segment(i0, i1, s.inducement.top, violet, true);
+                        segment(i0, i1, s.inducement.bottom, violet, true);
+                    } else {
+                        segment(i0, i1, s.inducement.price, violet, true);
+                    }
+                    mark({ time: bar(s.inducement.time), position: bullish ? 'belowBar' : 'aboveBar', color: violet,
+                           shape: 'square', text: s.inducement.orderBlock ? 'IDM OB' : bullish ? 'Support' : 'Resistance' });
+                }
+                // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB
+                // (SCOB); Model 9: the next PD array below the area of 1.
+                if (s.gap && s.gap.time) {
                     var g0 = Math.max(bar(s.gap.time), first);
                     var g1 = Math.min(Math.max(end, g0 + step), last);
                     segment(g0, g1, s.gap.top, theme.accent || '#8b5cf6', true);
                     segment(g0, g1, s.gap.bottom, theme.accent || '#8b5cf6', true);
                     mark({ time: bar(s.gap.time), position: bullish ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
-                           shape: 'square', text: 'FVG' });
+                           shape: 'square', text: s.model === 9 ? 'PD array' : 'FVG' });
                 }
                 if (s.level3 && s.level3.price) {
                     var l3 = bar(s.level3.time);

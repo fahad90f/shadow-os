@@ -1389,8 +1389,9 @@ class AppTest(unittest.TestCase):
         # structure. That new setup, with nobody asking, is reviewed by the
         # team; the candles that closed before it started nothing.
         market = self.live_bos()
-        out = self.act("", {"*": BUY, "market": market}, "[engine]\nauto_trade=true\n[market]\ninterval=1m\n",
-                       seconds=72)
+        # Model 1's setup alone: Models 8A, 8B and 9 arm on the area of 1 of this break too.
+        out = self.act("", {"*": BUY, "market": market}, "[engine]\nauto_trade=true\n[market]\ninterval=1m\n"
+                       "[sbt]\nmodel8a=false\nmodel8b=false\nmodel9=false\n", seconds=72)
         self.assertEqual(out["signal"]["interval"], "1m")
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["direction"], sbt["status"]), ("bullish", "armed"))
@@ -1730,6 +1731,54 @@ class AppTest(unittest.TestCase):
             self.assertEqual([t["model"] for t in trades if t["open"]], [5])
             self.assertTrue(self.dump("config")["sbt"]["model5"])
             self.stop_server()
+
+    # SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles (tests/test_sbt.cpp).
+    # (pattern, model number, label, zone bottom, zone top, entry, target, inducement)
+    LATER_MODELS = (
+        ("sbt7a", 71, "7A", "area of 2", 100.0, 101.4, 101.6, 106.5, "support"),
+        ("sbt7b", 72, "7B", "area of 2", 100.0, 101.4, 101.6, 106.5, "order_block"),
+        ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.6, 106.5, "support"),
+        ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.6, 106.6, "order_block"),
+        ("sbt9", 9, "9", "area of 1", 103.0, 103.5, 103.2, 107.0, None),
+    )
+
+    def test_sbt_models_7_8_and_9_are_traded_with_their_labels(self):
+        names = ("model1", "model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9")
+        for pattern, model, label, zone, low, high, entry, target, inducement in self.LATER_MODELS:
+            for bull in (True, False):
+                with self.subTest(model=label, bull=bull):
+                    P = (lambda p: p * self.SCALE) if bull else (lambda p: (200 - p) * self.SCALE)
+                    self.setUp()
+                    plan = {"*": BUY if bull else SELL, "market": {"pattern": pattern + ("-bull" if bull else "-bear")}}
+                    self.serve(plan, trend="up" if bull else "down")
+                    # This model alone, no key: the rules alone.
+                    only = "".join(f"{n}={'true' if n == 'model' + label.lower() else 'false'}\n" for n in names)
+                    self.settings(AUTO + "[sbt]\n" + only)
+                    out = self.dump("signal")
+                    signal = out["signal"]
+                    sbt = signal["sbt"]
+                    self.assertEqual(signal["strategy"], "SBT Model " + label)
+                    self.assertEqual((sbt["model"], sbt["label"], sbt["zoneName"], sbt["status"]),
+                                     (model, label, zone, "entered"))
+                    self.assertEqual(sbt["direction"], "bullish" if bull else "bearish")
+                    self.assertAlmostEqual(sbt["zone"]["bottom" if bull else "top"], P(low), delta=0.01)
+                    self.assertAlmostEqual(sbt["zone"]["top" if bull else "bottom"], P(high), delta=0.01)
+                    self.assertAlmostEqual(sbt["entry"], P(entry), delta=0.01)
+                    self.assertTrue(signal["reasoning"].startswith(f"SBT Model {label}, "), signal["reasoning"])
+                    if inducement:
+                        self.assertEqual(sbt["inducement"]["orderBlock"], inducement == "order_block")
+                    else:
+                        self.assertFalse(sbt["inducement"])
+                        self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(102.8), delta=0.01)  # the next PD array
+                    p = out["account"]["positions"][0]
+                    self.assertEqual(p["side"], "buy" if bull else "sell")
+                    self.assertAlmostEqual(p["takeProfit"], P(target), delta=0.01)   # the area of 3
+                    self.assertTrue(p["reasoning"].startswith(f"[SBT Model {label}] "))
+                    # The trade remembers its model, so the chart writes BUY 7A / SELL 8B ….
+                    trades = out["market"]["sbtHistory"]["trades"]
+                    self.assertEqual([t["model"] for t in trades if t["open"]], [model])
+                    self.assertTrue(self.dump("config")["sbt"]["model" + label.lower()])
+                    self.stop_server()
 
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}

@@ -39,7 +39,7 @@ NxPage {
         icon: "radar"
         title: trading.analyzing ? qsTr("Reviewing the setup…") : qsTr("No setup yet")
         message: page.readings.taValid === true
-            ? qsTr("Trades come from SBT Models 1 to 5. The analysts review each setup they find against their rules, as soon as the setup appears, or when you choose Review setup now.")
+            ? qsTr("Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B and 9. The analysts review each setup they find against their rules, as soon as the setup appears, or when you choose Review setup now.")
             : qsTr("Waiting for price history.")
     }
 

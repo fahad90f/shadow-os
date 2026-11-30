@@ -70,15 +70,44 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.demandLow) - buffer : std::max(s.zoneTop, s.demandHigh) + buffer;
     if (s.model == 3)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
-    if (s.model == 5)
+    if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    // Model 4 (and 1): beyond the zone (the MCOB) and Level 2.
+    if (s.model == 9) // beyond the next PD array
+        return bull ? s.gapBottom - buffer : s.gapTop + buffer;
+    // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
 }
 
 const char *zoneName(const Setup &s)
 {
-    return s.model == 5 ? "SCOB zone" : s.model == 4 ? "MCOB zone" : s.model >= 2 ? "area of 1" : "Level 2 zone";
+    switch (s.model) {
+    case 1: return "Level 2 zone";
+    case 4: return "MCOB zone";
+    case 5: return "SCOB zone";
+    case 71:
+    case 72: return "area of 2";
+    default: return "area of 1";
+    }
+}
+
+std::string modelLabel(int model)
+{
+    switch (model) {
+    case 71: return "7A";
+    case 72: return "7B";
+    case 81: return "8A";
+    case 82: return "8B";
+    default: return std::to_string(model);
+    }
+}
+
+int modelOfLabel(const std::string &label)
+{
+    for (int m : {1, 2, 3, 4, 5, 71, 72, 81, 82, 9}) {
+        if (modelLabel(m) == label)
+            return m;
+    }
+    return 0;
 }
 
 Engine::Engine(const Settings &settings)
@@ -416,14 +445,9 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                     m_waitingGap.push_back(m);
             }
         }
-        if (!m_settings.model1)
-            continue;
-        Setup s = base;
-        s.id = m_prefix + directionName(d) + ":" + std::to_string(one.time);
-        if (known(s.id))
-            continue;
-        // The zone: the lowest bearish candle (bullish setup) or the highest
-        // bullish candle (bearish setup) between Level 1 and the BOS.
+        // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
+        // lowest bearish candle (bullish setup) or the highest bullish candle
+        // (bearish setup) between Level 1 and the BOS.
         int z = -1;
         for (int i = one.index + 1; i < n; ++i) {
             const Candle &x = at(i);
@@ -432,6 +456,130 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             if (z < 0 || (bull ? x.low < at(z).low : x.high > at(z).high))
                 z = i;
         }
+        double zTop = 0, zBottom = 0;
+        if (z >= 0) {
+            const Candle &zc = at(z);
+            if (bull) {
+                zBottom = zc.low;
+                zTop = m_settings.zoneBody ? std::max(zc.open, zc.close) : zc.high;
+            } else {
+                zTop = zc.high;
+                zBottom = m_settings.zoneBody ? std::min(zc.open, zc.close) : zc.low;
+            }
+        }
+        const auto arm = [&](Setup m) {
+            m.status = Status::Armed;
+            m_setups.push_back(m);
+            emit("armed", m, events);
+        };
+        // SBT Models 7A and 7B: the area of 2, already tested before the BOS
+        // (price left it and came back into it).
+        if ((m_settings.model7a || m_settings.model7b) && z >= 0) {
+            bool left = false, tested = false;
+            for (int i = z + 1; i < n && !tested; ++i) {
+                const bool in = bull ? at(i).low <= zTop : at(i).high >= zBottom;
+                if (!in)
+                    left = true;
+                else if (left)
+                    tested = true;
+            }
+            Setup m = base;
+            m.zoneTime = at(z).openTime;
+            m.zoneTop = zTop;
+            m.zoneBottom = zBottom;
+            if (tested && m_settings.model7a) {
+                m.model = 71;
+                m.id = m_prefix + "m7a:" + directionName(d) + ":" + std::to_string(one.time);
+                if (!known(m.id))
+                    arm(m);
+            }
+            if (tested && m_settings.model7b) {
+                // The IDM order block: an opposite candle above the area of 2,
+                // before the BOS, whose high (bearish: low) a later candle
+                // closed beyond; the one nearest the area.
+                int ob = -1;
+                for (int i = z + 1; i < n; ++i) {
+                    const Candle &x = at(i);
+                    if (bull ? !bearishCandle(x) : !bullishCandle(x))
+                        continue;
+                    if (bull ? x.low <= zTop : x.high >= zBottom)
+                        continue;
+                    bool taken = false;
+                    for (int k = i + 1; k <= n && !taken; ++k)
+                        taken = bull ? at(k).close > x.high : at(k).close < x.low;
+                    if (taken && (ob < 0 || (bull ? x.low < at(ob).low : x.high > at(ob).high)))
+                        ob = i;
+                }
+                m.model = 72;
+                m.id = m_prefix + "m7b:" + directionName(d) + ":" + std::to_string(one.time);
+                if (ob >= 0 && !known(m.id)) {
+                    const Candle &x = at(ob);
+                    m.induced = m.inducedByOb = true;
+                    m.inducement = {x.openTime, bull ? x.low : x.high, ob};
+                    m.inducementTop = x.high;
+                    m.inducementBottom = x.low;
+                    arm(m);
+                }
+            }
+        }
+        // SBT Models 8A, 8B and 9: the area of 1 with no PD array on it or
+        // overlapping it: no fair value gap, order block or demand (supply)
+        // zone of the setup's side from around Level 1 on, and no opposite
+        // candle on it between Level 2 and the BOS (Models 2 and 5).
+        if (m_settings.model8a || m_settings.model8b || m_settings.model9) {
+            bool pd = false;
+            for (const PdArray &a : m_arrays) {
+                if (a.bullish == bull && !a.broken && a.index >= one.index - 2
+                    && a.top >= oneBottom && a.bottom <= oneTop)
+                    pd = true;
+            }
+            for (int i = l2 + 1; i < n && !pd; ++i)
+                pd = (bull ? bearishCandle(at(i)) : bullishCandle(at(i))) && onArea(at(i));
+            Setup m = base;
+            m.zoneTime = oneCandle.openTime;
+            m.zoneTop = oneTop;
+            m.zoneBottom = oneBottom;
+            if (!pd && m_settings.model8a) {
+                m.model = 81;
+                m.id = m_prefix + "m8a:" + directionName(d) + ":" + std::to_string(one.time);
+                if (!known(m.id))
+                    arm(m);
+            }
+            if (!pd && m_settings.model8b) {
+                m.model = 82;
+                m.id = m_prefix + "m8b:" + directionName(d) + ":" + std::to_string(one.time);
+                if (!known(m.id))
+                    arm(m);
+            }
+            if (!pd && m_settings.model9) {
+                // The next PD array: the nearest unbroken one of the setup's
+                // side below the area of 1 (bearish: above), not beyond Level 2.
+                const PdArray *next = nullptr;
+                for (const PdArray &a : m_arrays) {
+                    if (a.bullish != bull || a.broken || (a.kind == PdKind::FairValueGap && a.filled) || a.index < l2 - 3)
+                        continue;
+                    if (bull ? (a.top >= oneBottom || a.bottom < base.level2.price)
+                             : (a.bottom <= oneTop || a.top > base.level2.price))
+                        continue;
+                    if (!next || (bull ? a.top > next->top : a.bottom < next->bottom))
+                        next = &a;
+                }
+                m.model = 9;
+                m.id = m_prefix + "m9:" + directionName(d) + ":" + std::to_string(one.time);
+                if (next && !known(m.id)) {
+                    m.gapTop = next->top;
+                    m.gapBottom = next->bottom;
+                    m.gapTime = next->time;
+                    arm(m);
+                }
+            }
+        }
+        if (!m_settings.model1)
+            continue;
+        Setup s = base;
+        s.id = m_prefix + directionName(d) + ":" + std::to_string(one.time);
+        if (known(s.id))
+            continue;
         if (z < 0) {
             s.status = Status::Invalidated;
             s.note = bull ? "no bearish candle at Level 2" : "no bullish candle at Level 2";
@@ -439,18 +587,10 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             emit("invalidated", s, events);
             continue;
         }
-        const Candle &zc = at(z);
-        s.zoneTime = zc.openTime;
-        if (bull) {
-            s.zoneBottom = zc.low;
-            s.zoneTop = m_settings.zoneBody ? std::max(zc.open, zc.close) : zc.high;
-        } else {
-            s.zoneTop = zc.high;
-            s.zoneBottom = m_settings.zoneBody ? std::min(zc.open, zc.close) : zc.low;
-        }
-        s.status = Status::Armed;
-        m_setups.push_back(s);
-        emit("armed", s, events);
+        s.zoneTime = at(z).openTime;
+        s.zoneTop = zTop;
+        s.zoneBottom = zBottom;
+        arm(s);
     }
 }
 
@@ -525,6 +665,97 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.level3Confirmed = true;
     }
     s.updated = c.openTime;
+    const bool nine = s.model == 9;
+    const auto end = [&](Status status, const std::string &why) {
+        s.status = status;
+        s.note = why;
+        s.outcomeTime = c.openTime;
+        emit(statusName(status), s, events);
+    };
+    // Models 8A, 8B and 9: a fair value gap the BOS candle leaves on the area
+    // of 1 is a PD array there (complete now, one candle after the BOS).
+    if ((s.model == 81 || s.model == 82 || nine) && n == s.bos.index + 1 && inWindow(n - 2)) {
+        const Candle &a = at(n - 2);
+        const double bottom = bull ? a.high : c.high, top = bull ? c.low : a.low;
+        if (top > bottom && top >= s.zoneBottom && bottom <= s.zoneTop) {
+            end(Status::Invalidated, "a fair value gap is on the area of 1");
+            return;
+        }
+    }
+    // The inducement: a support (bearish: a resistance) the pullback makes
+    // above the zone (7A, 8A), or an IDM order block above it in the leg to
+    // Level 3 (8B). Model 9 watches for both: either one ends it. Only a
+    // candle that does not reach the zone can confirm one.
+    const bool wantSupport = s.model == 71 || s.model == 81 || nine;
+    const bool wantOb = s.model == 82 || nine;
+    const bool aboveZone = bull ? c.low > s.zoneTop : c.high < s.zoneBottom;
+    if (!s.induced && wantSupport) {
+        if (newExtreme) {
+            s.pullbackIndex = -1;
+        } else {
+            if (s.pullbackIndex >= 0 && inWindow(s.pullbackIndex) && !reached) {
+                const Candle &p = at(s.pullbackIndex);
+                if (bull ? c.close > p.high : c.close < p.low) {
+                    s.induced = true;
+                    s.inducedByOb = false;
+                    s.inducement = {p.openTime, bull ? p.low : p.high, s.pullbackIndex};
+                    s.inducementTop = p.high;
+                    s.inducementBottom = p.low;
+                }
+            }
+            if (!s.induced && aboveZone
+                && (s.pullbackIndex < 0 || !inWindow(s.pullbackIndex)
+                    || (bull ? c.low < at(s.pullbackIndex).low : c.high > at(s.pullbackIndex).high)))
+                s.pullbackIndex = n;
+        }
+    }
+    if (!s.induced && wantOb) {
+        if (s.obCandidate >= 0 && inWindow(s.obCandidate) && newExtreme) {
+            const Candle &x = at(s.obCandidate);
+            if (bull ? c.close > x.high : c.close < x.low) {
+                s.induced = s.inducedByOb = true;
+                s.inducement = {x.openTime, bull ? x.low : x.high, s.obCandidate};
+                s.inducementTop = x.high;
+                s.inducementBottom = x.low;
+            }
+        }
+        if (!s.induced && aboveZone && (bull ? bearishCandle(c) : bullishCandle(c)))
+            s.obCandidate = n;
+    }
+    if (nine) {
+        if (s.induced) {
+            end(Status::Invalidated, std::string(s.inducedByOb ? "an order block" : bull ? "a support" : "a resistance")
+                                         + " formed above the area of 1: an inducement (Model 8)");
+            return;
+        }
+        if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
+            end(Status::Invalidated, std::string(bull ? "a candle closed below" : "a candle closed above") + " the next PD array");
+            return;
+        }
+        const bool touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
+        const bool outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
+        if (s.level3Confirmed && !newExtreme) {
+            s.pdTouched = s.pdTouched || touch;
+            if (outside) {
+                s.closedOutside = true;
+            } else if (s.pdTouched && (touch || s.closedOutside)) {
+                // 1st condition: the wick into the PD array closed within the
+                // area of 1; 2nd: a close back in the area after closing beyond it.
+                s.retest = {c.openTime, c.close, n};
+                s.confirmations = confirmationsFor(s, c);
+                s.target = s.level3.price;
+                s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
+                const double risk = bull ? c.close - s.stop : s.stop - c.close;
+                s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
+                s.status = Status::Triggered;
+                emit("triggered", s, events);
+                return;
+            }
+        }
+        if (n - s.bos.index > m_settings.maxArmedCandles)
+            end(Status::Expired, "no test of the next PD array within " + std::to_string(m_settings.maxArmedCandles) + " candles");
+        return;
+    }
     // A close through the zone ends it, retest or not.
     if (bull ? c.close < s.zoneBottom : c.close > s.zoneTop) {
         s.status = Status::Invalidated;
@@ -534,6 +765,14 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         return;
     }
     if (s.level3Confirmed && reached && !newExtreme) {
+        // Models 7 and 8: the zone is tested only after the inducement formed.
+        if ((s.model == 71 || s.model == 72 || s.model == 81 || s.model == 82) && !s.induced) {
+            end(Status::Invalidated, std::string("the ") + zoneName(s) + " was tested before "
+                                         + (s.model == 72 || s.model == 82 ? "an order block"
+                                            : bull ? "a support" : "a resistance")
+                                         + " formed above it");
+            return;
+        }
         s.retest = {c.openTime, c.close, n};
         s.confirmations = confirmationsFor(s, c);
         s.target = s.level3.price;

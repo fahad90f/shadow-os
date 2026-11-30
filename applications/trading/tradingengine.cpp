@@ -723,7 +723,7 @@ void TradingEngine::onCandles(const QString &symbol, const QString &interval, co
         Q_EMIT marketReady();
     }
 
-    // A candle just closed. Trades come from SBT Models 1 to 5 (fed above); the AI
+    // A candle just closed. Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B and 9 (fed above); the AI
     // team is asked about its setups, not about every candle.
     const int closed = closedCount(m_candles);
     const long long newest = closed > 0 ? m_candles[size_t(closed - 1)].openTime : 0;
@@ -1133,7 +1133,7 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         focus = QStringLiteral("work the numbers: the distances from the entry to the stop and to Level 3 in ATR "
                                "units, and the reward/risk.");
     QString prompt = QStringLiteral(
-        "You review a trade setup that the trader's own strategy (SBT Model 1, 2, 3, 4 or 5; the setup's "
+        "You review a trade setup that the trader's own strategy (SBT Model 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B or 9; the setup's "
         "\"strategy\" field says which) found on live exchange data. You do "
         "not look for trades of your own. You check this setup against the strategy's rules and the market snapshot, "
         "and confirm or reject it.\n\n"
@@ -1176,6 +1176,27 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "5) Price comes back to test the SCOB zone.\n"
         "6) The testing candle must not close below the zone (bearish: above it).\n"
         "7) Entry at the next candle's open. 8) Target: the area of 3.\n"
+        "SBT Models 7A and 7B (bullish; a bearish setup mirrors them) use the same 1-2-3, then:\n"
+        "2) The demand at the area of 2 (the lowest bearish candle at Level 2, the setup's zone) was already tested "
+        "before the BOS.\n"
+        "3) 7A: after Level 3 the market creates a support above the area of 2 to induce buyers to buy early. 7B: "
+        "before the BOS the market created an order block (IDM OB) above the area of 2 for the same purpose.\n"
+        "4) The market breaks that support (order block) and tests the area of 2.\n"
+        "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3.\n"
+        "SBT Models 8A and 8B (bullish; a bearish setup mirrors them) use the same 1-2-3, then:\n"
+        "2) No PD array is on the area of 1 or overlaps it (the setup's zone is the area of 1).\n"
+        "3) 8A: the market creates a support above the area of 1 to induce buyers to buy early. 8B: the market creates "
+        "an order block (IDM OB) above the area of 1 for the same purpose.\n"
+        "4) The market breaks it and tests the area of 1.\n"
+        "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3.\n"
+        "SBT Model 9 (bullish; a bearish setup mirrors it) uses the same 1-2-3, then:\n"
+        "2) No PD array on the area of 1 or overlapping it, and no inducement; wait for the next PD array below the "
+        "area of 1 (the setup's \"gap\").\n"
+        "3) 1st condition: a candle wicks into that PD array and closes within the area of 1: buy at the next "
+        "candle's open.\n"
+        "4) 2nd condition: a candle touches the PD array and closes below the area of 1: buy only after a candle "
+        "closes back in the area of 1, at the next open.\n"
+        "5) Target: the area of 3.\n"
         "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) "
         "are not part of it: when the setup lists some they are extra context, and a setup without any is not "
         "weaker for it.\n\n"
@@ -1417,7 +1438,7 @@ bool TradingEngine::startReview(const QString &id)
     const QString user = QStringLiteral("Market snapshot:\n")
         + QString::fromUtf8(QJsonDocument(snapshot(m_ta, haveHigher ? &higher : nullptr, m_smc))
                                 .toJson(QJsonDocument::Compact))
-        + QStringLiteral("\n\nSBT Model %1 setup to review:\n").arg(setup->model)
+        + QStringLiteral("\n\nSBT Model %1 setup to review:\n").arg(qs(Sbt::modelLabel(setup->model)))
         + QString::fromUtf8(QJsonDocument(setupJson(*setup)).toJson(QJsonDocument::Compact));
     m_analysisQuestion = user;
     QByteArray picture; // rendered once, and only if a model that reads pictures takes part
@@ -1451,7 +1472,7 @@ bool TradingEngine::startReview(const QString &id)
     }
 
     log(QStringLiteral("info"), tr("Asked the AI team to review the %1 SBT Model %2 setup on %3.")
-                                    .arg(QLatin1String(Sbt::directionName(setup->direction))).arg(setup->model)
+                                    .arg(QLatin1String(Sbt::directionName(setup->direction)), qs(Sbt::modelLabel(setup->model)))
                                     .arg(symbolName()));
     m_signal.insert(QStringLiteral("stage"), QStringLiteral("first"));
     m_signal.remove(QStringLiteral("provisional"));
@@ -1758,7 +1779,7 @@ QString TradingEngine::placeSuggestedTrade()
         return qs(decision.reason);
     // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….
     if (const Sbt::Setup *setup = sbtSetup(m_lastDecisionFor))
-        signal.reasoning = "[SBT Model " + std::to_string(setup->model) + "] " + signal.reasoning;
+        signal.reasoning = "[SBT Model " + Sbt::modelLabel(setup->model) + "] " + signal.reasoning;
     const QString error = execute(signal, decision);
     if (error.isEmpty()) {
         m_traded.insert(m_lastDecisionFor);

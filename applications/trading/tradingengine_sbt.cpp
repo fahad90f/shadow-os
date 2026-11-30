@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SBT Models 1 to 5 in the trading engine: the trader's strategy is where every
+// SBT Models 1–5, 7A, 7B, 8A, 8B and 9 in the trading engine: the trader's strategy is where every
 // trade comes from. The candles of the selected market go to the SBT engine
 // (core/sbt.h) as they close; its setups are reviewed by the AI team against
 // the strategy's rules while they wait for their retest; an entry is placed
@@ -42,18 +42,21 @@ bool open(const Sbt::Setup &s)
     return !Sbt::finished(s.status);
 }
 
-// "SBT Model 1" or "SBT Model 2".
+// "SBT Model 1", "SBT Model 7A".
 QString modelName(const Sbt::Setup &s)
 {
-    return QStringLiteral("SBT Model %1").arg(s.model);
+    return QStringLiteral("SBT Model %1").arg(qs(Sbt::modelLabel(s.model)));
 }
 
-// The model a paper trade came from: its reasoning starts "[SBT Model N]"
+// The model a paper trade came from: its reasoning starts "[SBT Model 7A]"
 // (0: not from the strategy, or an older trade).
 int modelOfTrade(const std::string &reasoning)
 {
     static const std::string tag = "[SBT Model ";
-    return reasoning.rfind(tag, 0) == 0 && reasoning.size() > tag.size() ? reasoning[tag.size()] - '0' : 0;
+    const size_t end = reasoning.find(']');
+    if (reasoning.rfind(tag, 0) != 0 || end == std::string::npos || end <= tag.size())
+        return 0;
+    return Sbt::modelOfLabel(reasoning.substr(tag.size(), end - tag.size()));
 }
 
 // "Level 2 zone" or "area of 1".
@@ -205,7 +208,8 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
-        || a.model5 != b.model5;
+        || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
+        || a.model8b != b.model8b || a.model9 != b.model9;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -327,7 +331,7 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
         for (const Sbt::PdArray &a : s.confirmations)
             pd += std::string(pd.empty() ? "" : ", ") + Sbt::pdName(a.kind, a.bullish);
         const std::string zone = Sbt::zoneName(s);
-        sig.reasoning = "SBT Model " + std::to_string(s.model) + ", " + Sbt::directionName(s.direction)
+        sig.reasoning = "SBT Model " + Sbt::modelLabel(s.model) + ", " + Sbt::directionName(s.direction)
             + ": 1-2-3 with a BOS beyond Level 1"
             + (s.model == 2 ? std::string(s.direction == Sbt::Direction::Bullish ? ", a demand candle" : ", a supply candle")
                                   + " whose body touches the area of 1, "
@@ -338,6 +342,17 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
                : s.model == 5 ? std::string(s.direction == Sbt::Direction::Bullish ? ", the last bearish candle on the area of 1 (the SCOB)"
                                                                                : ", the last bullish candle on the area of 1 (the SCOB)")
                                     + " with a fair value gap after it, "
+               : s.model == 71 || s.model == 72
+                   ? std::string(", the demand at the area of 2 tested before the BOS, ")
+                         + (s.model == 71 ? (s.direction == Sbt::Direction::Bullish ? "a support above it" : "a resistance below it")
+                                          : "an IDM order block above it")
+                         + " to induce early entries, broken, "
+               : s.model == 81 || s.model == 82
+                   ? std::string(", no PD array on the area of 1, ")
+                         + (s.model == 81 ? (s.direction == Sbt::Direction::Bullish ? "a support above it" : "a resistance below it")
+                                          : "an IDM order block above it")
+                         + " to induce early entries, broken, "
+               : s.model == 9 ? std::string(", no PD array on the area of 1 and no inducement, the next PD array tested and a close in the area of 1, ")
                               : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
@@ -408,7 +423,7 @@ void TradingEngine::executeSbt(const QString &id)
     } else if (m_config->autoTrade()) {
         // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….
         Signal placed = signal;
-        placed.reasoning = "[SBT Model " + std::to_string(s.model) + "] " + signal.reasoning;
+        placed.reasoning = "[SBT Model " + Sbt::modelLabel(s.model) + "] " + signal.reasoning;
         const QString error = execute(placed, decision);
         traded = error.isEmpty();
         outcome = traded ? tr("Placed on the paper account.") : tr("Not placed: %1").arg(error);
@@ -456,10 +471,16 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("model"), s.model},
         {QStringLiteral("modelName"), modelName(s)},
         {QStringLiteral("zoneName"), zoneOf(s)},
-        {QStringLiteral("gap"), s.model >= 3 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
+        {QStringLiteral("label"), qs(Sbt::modelLabel(s.model))},
+        {QStringLiteral("inducement"), s.induced ? QVariantMap{{QStringLiteral("time"), double(s.inducement.time)},
+                                                               {QStringLiteral("price"), s.inducement.price},
+                                                               {QStringLiteral("top"), s.inducementTop},
+                                                               {QStringLiteral("bottom"), s.inducementBottom},
+                                                               {QStringLiteral("orderBlock"), s.inducedByOb}} : QVariantMap()},
+        {QStringLiteral("gap"), (s.model >= 3 && s.model <= 5) || s.model == 9 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
                                                             {QStringLiteral("top"), s.gapTop},
                                                             {QStringLiteral("bottom"), s.gapBottom}} : QVariantMap()},
-        {QStringLiteral("demand"), s.model == 2 || s.model >= 4 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
+        {QStringLiteral("demand"), s.model == 2 || s.model == 4 || s.model == 5 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
                                                                {QStringLiteral("low"), s.demandLow},
                                                                {QStringLiteral("high"), s.demandHigh}} : QVariantMap()},
         {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
@@ -527,7 +548,7 @@ QVariantMap TradingEngine::sbt() const
     };
     const Sbt::Setup *current = currentSetup();
     return {
-        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1 to 5")},
+        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B and 9")},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -555,7 +576,12 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model2"), s.model2},
             {QStringLiteral("model3"), s.model3},
             {QStringLiteral("model4"), s.model4},
-            {QStringLiteral("model5"), s.model5}};
+            {QStringLiteral("model5"), s.model5},
+            {QStringLiteral("model7a"), s.model7a},
+            {QStringLiteral("model7b"), s.model7b},
+            {QStringLiteral("model8a"), s.model8a},
+            {QStringLiteral("model8b"), s.model8b},
+            {QStringLiteral("model9"), s.model9}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)

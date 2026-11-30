@@ -82,7 +82,7 @@ NxPage {
 
     // The strategy every trade comes from.
     NxSection {
-        title: qsTr("Strategy: SBT Models 1 to 5")
+        title: qsTr("Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B and 9")
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
@@ -131,6 +131,56 @@ NxPage {
                 checked: trading.sbtSettings.model5
                 onToggled: page.setSbt("model5", checked)
                 Accessible.name: qsTr("SBT Model 5")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 7A")
+            subtitle: qsTr("The area of 2 (Model 1's zone): its demand already tested before the break of structure; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 2. A test before the support forms does not count. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2.")
+            Switch {
+                checked: trading.sbtSettings.model7a
+                onToggled: page.setSbt("model7a", checked)
+                Accessible.name: qsTr("SBT Model 7A")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 7B")
+            subtitle: qsTr("The area of 2, its demand already tested before the break of structure, with an IDM order block above it formed before the break; the market breaks that order block and tests the area of 2. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2.")
+            Switch {
+                checked: trading.sbtSettings.model7b
+                onToggled: page.setSbt("model7b", checked)
+                Accessible.name: qsTr("SBT Model 7B")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 8A")
+            subtitle: qsTr("The area of 1 with no PD array on it or overlapping it; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1.")
+            Switch {
+                checked: trading.sbtSettings.model8a
+                onToggled: page.setSbt("model8a", checked)
+                Accessible.name: qsTr("SBT Model 8A")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 8B")
+            subtitle: qsTr("The area of 1 with no PD array on it; an IDM order block forms above it in the leg to Level 3, and the market breaks it and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1.")
+            Switch {
+                checked: trading.sbtSettings.model8b
+                onToggled: page.setSbt("model8b", checked)
+                Accessible.name: qsTr("SBT Model 8B")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 9")
+            subtitle: qsTr("The area of 1 with no PD array on it and no inducement: a candle that wicks into the next PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            Switch {
+                checked: trading.sbtSettings.model9
+                onToggled: page.setSbt("model9", checked)
+                Accessible.name: qsTr("SBT Model 9")
             }
         }
         NxRow {
