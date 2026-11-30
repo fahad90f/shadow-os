@@ -192,29 +192,16 @@ void Engine::confirmSwing(std::vector<Event> *events)
         m_swings.erase(m_swings.begin(), m_swings.begin() + long(m_swings.size() - 60));
 }
 
-// A proper pullback from a leg's extreme: at least 'minPullbackCandles'
-// closed candles after it, and price as far from it as 'legAtr' ATRs. A
-// smaller move back is internal structure and leaves the leg running.
-bool Engine::properPullback(const Point &extreme, bool high) const
-{
-    const int n = m_count - 1;
-    if (!inWindow(extreme.index) || n - extreme.index < std::max(1, m_settings.minPullbackCandles) || m_atr <= 0)
-        return false;
-    double away = 0;
-    for (int i = extreme.index + 1; i <= n; ++i)
-        away = std::max(away, high ? extreme.price - at(i).low : at(i).high - extreme.price);
-    return away >= m_settings.legAtr * m_atr;
-}
-
-// The leg after a break follows new extremes; a proper pullback ends it, and
-// its extreme becomes the external point.
+// The leg after a break follows new extremes; a valid pullback (a close
+// beyond the far side of the candle that made the extreme) ends it, and its
+// extreme becomes the external point.
 void Engine::updateLegs(const Candle &c)
 {
     const int n = m_count - 1;
     if (m_legHigh.index >= 0) {
         if (c.high > m_legHigh.price) {
             m_legHigh = {c.openTime, c.high, n};
-        } else if (properPullback(m_legHigh, true)) {
+        } else if (inWindow(m_legHigh.index) && c.close < at(m_legHigh.index).low) {
             m_extHigh = m_legHigh;
             m_extHighReal = true;
             m_legHigh = Point();
@@ -223,7 +210,7 @@ void Engine::updateLegs(const Candle &c)
     if (m_legLow.index >= 0) {
         if (c.low < m_legLow.price) {
             m_legLow = {c.openTime, c.low, n};
-        } else if (properPullback(m_legLow, false)) {
+        } else if (inWindow(m_legLow.index) && c.close > at(m_legLow.index).high) {
             m_extLow = m_legLow;
             m_extLowReal = true;
             m_legLow = Point();
@@ -336,18 +323,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         emit("invalidated", s, events);
         return;
     }
-    // Level 2 must hold: a wick past it breaks the structure, retest or not.
-    if (bull ? c.low < s.level2.price : c.high > s.level2.price) {
-        s.status = Status::Invalidated;
-        s.note = bull ? "price went below Level 2" : "price went above Level 2";
-        s.outcomeTime = c.openTime;
-        emit("invalidated", s, events);
-        return;
-    }
-    // With the rejection rule, a testing candle that closes the other way is
-    // not the test yet: the setup waits for one that turns.
-    const bool rejects = !m_settings.requireRejection || (bull ? bullishCandle(c) : bearishCandle(c));
-    if (s.level3Confirmed && reached && !newExtreme && rejects) {
+    if (s.level3Confirmed && reached && !newExtreme) {
         s.retest = {c.openTime, c.close, n};
         s.confirmations = confirmationsFor(s, c);
         s.target = s.level3.price;

@@ -165,9 +165,7 @@ bool TradingEngine::sbtSettingsDiffer() const
     const Sbt::Settings a = m_sbt.settings(), b = m_config->sbt();
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
-        || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
-        || a.legAtr != b.legAtr || a.minPullbackCandles != b.minPullbackCandles
-        || a.requireRejection != b.requireRejection;
+        || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -490,10 +488,7 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("swing_strength"), s.swingStrength},
             {QStringLiteral("stop_buffer_atr"), s.stopBufferAtr},
             {QStringLiteral("pd_distance_atr"), s.pdDistanceAtr},
-            {QStringLiteral("max_wait_candles"), s.maxArmedCandles},
-            {QStringLiteral("leg_atr"), s.legAtr},
-            {QStringLiteral("min_pullback_candles"), s.minPullbackCandles},
-            {QStringLiteral("require_rejection"), s.requireRejection}};
+            {QStringLiteral("max_wait_candles"), s.maxArmedCandles}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
