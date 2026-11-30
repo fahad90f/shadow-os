@@ -82,7 +82,7 @@ NxPage {
 
     // The strategy every trade comes from.
     NxSection {
-        title: qsTr("Strategy: SBT Models 1, 2, 3 and 4")
+        title: qsTr("Strategy: SBT Models 1 to 5")
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
@@ -121,6 +121,16 @@ NxPage {
                 checked: trading.sbtSettings.model4
                 onToggled: page.setSbt("model4", checked)
                 Accessible.name: qsTr("SBT Model 4")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 5")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the SCOB. When Model 4's candle is on the area of 1, the setup is Model 5's.")
+            Switch {
+                checked: trading.sbtSettings.model5
+                onToggled: page.setSbt("model5", checked)
+                Accessible.name: qsTr("SBT Model 5")
             }
         }
         NxRow {

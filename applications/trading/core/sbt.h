@@ -35,6 +35,18 @@
 //     the zone and Level 2 by a fraction of the ATR. Entered only when
 //     reward/risk meets the minimum.
 //
+// SBT Model 5 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
+//  3. a FAIR VALUE GAP right after the last bearish candle on the area of 1
+//     (the Level 1 candle from its high down to its body; that candle's
+//     range touches it), before the BOS (bearish: the last bullish candle on
+//     the area of 1, the Level 1 candle from its low up to its body);
+//  4. that candle is the SCOB, and its range is the zone;
+//  5. wait for the market to test the zone;
+//  6. the testing candle must not close below it;
+//  7. entry at the next candle's open; 8. target the area of 3.
+// The stop sits below the SCOB by Model 1's ATR buffer. When Model 4's MCOB
+// is on the area of 1 it is a SCOB: the setup is Model 5's, not both.
+//
 // SBT Model 4 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  3. a FAIR VALUE GAP right after the last bearish candle before the BOS
 //     (a gap between that candle's high and the low of the candle two
@@ -132,11 +144,13 @@ struct Setup
 {
     std::string id;           // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
     int model = 1;            // SBT Model 1 (Level 2 zone), 2 (area of 1 with a demand/supply candle), 3 (area of 1
-                              // with a FVG) or 4 (the MCOB: the last opposite candle before the BOS, a FVG after it)
+                              // with a FVG), 4 (the MCOB: the last opposite candle before the BOS, a FVG after it)
+                              // or 5 (the SCOB: the same on the area of 1)
     double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
     double gapBottom = 0;
     long long gapTime = 0;    // its middle candle
-    Point demand;             // Model 2: the demand (supply) candle; Model 4: the MCOB (its time and its low, bearish high)
+    Point demand;             // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
+                              // (its time and its low, bearish high)
     double demandLow = 0;     // Model 2: that candle's range
     double demandHigh = 0;
     Direction direction = Direction::Bullish;
@@ -173,6 +187,7 @@ struct Settings
     bool model2 = true;           // SBT Model 2: the area of 1 with a demand (supply) candle
     bool model3 = true;           // SBT Model 3: the area of 1 with a fair value gap
     bool model4 = true;           // SBT Model 4: the MCOB with a fair value gap after it
+    bool model5 = true;           // SBT Model 5: the SCOB (on the area of 1) with a fair value gap after it
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement

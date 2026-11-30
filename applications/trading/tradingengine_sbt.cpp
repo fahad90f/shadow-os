@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SBT Models 1, 2, 3 and 4 in the trading engine: the trader's strategy is where every
+// SBT Models 1 to 5 in the trading engine: the trader's strategy is where every
 // trade comes from. The candles of the selected market go to the SBT engine
 // (core/sbt.h) as they close; its setups are reviewed by the AI team against
 // the strategy's rules while they wait for their retest; an entry is placed
@@ -204,7 +204,8 @@ bool TradingEngine::sbtSettingsDiffer() const
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
-        || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4;
+        || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
+        || a.model5 != b.model5;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -334,6 +335,9 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
                : s.model == 4 ? std::string(s.direction == Sbt::Direction::Bullish ? ", the last bearish candle before the BOS (the MCOB)"
                                                                                : ", the last bullish candle before the BOS (the MCOB)")
                                     + " with a fair value gap after it, "
+               : s.model == 5 ? std::string(s.direction == Sbt::Direction::Bullish ? ", the last bearish candle on the area of 1 (the SCOB)"
+                                                                               : ", the last bullish candle on the area of 1 (the SCOB)")
+                                    + " with a fair value gap after it, "
                               : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
@@ -452,10 +456,10 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("model"), s.model},
         {QStringLiteral("modelName"), modelName(s)},
         {QStringLiteral("zoneName"), zoneOf(s)},
-        {QStringLiteral("gap"), s.model == 3 || s.model == 4 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
+        {QStringLiteral("gap"), s.model >= 3 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
                                                             {QStringLiteral("top"), s.gapTop},
                                                             {QStringLiteral("bottom"), s.gapBottom}} : QVariantMap()},
-        {QStringLiteral("demand"), s.model == 2 || s.model == 4 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
+        {QStringLiteral("demand"), s.model == 2 || s.model >= 4 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
                                                                {QStringLiteral("low"), s.demandLow},
                                                                {QStringLiteral("high"), s.demandHigh}} : QVariantMap()},
         {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
@@ -523,7 +527,7 @@ QVariantMap TradingEngine::sbt() const
     };
     const Sbt::Setup *current = currentSetup();
     return {
-        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1, 2, 3 and 4")},
+        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1 to 5")},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -550,7 +554,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model1"), s.model1},
             {QStringLiteral("model2"), s.model2},
             {QStringLiteral("model3"), s.model3},
-            {QStringLiteral("model4"), s.model4}};
+            {QStringLiteral("model4"), s.model4},
+            {QStringLiteral("model5"), s.model5}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)

@@ -17,7 +17,7 @@ import "Format.js" as Format
 GlowCard {
     id: root
 
-    // The shapes the chart draws for SBT Models 1, 2, 3 and 4. Bullish in the "up" colour,
+    // The shapes the chart draws for SBT Models 1 to 5. Bullish in the "up" colour,
     // bearish in the "down" colour; PD arrays dashed, in their own colours.
     // The setup being watched or traded now, drawn as in the strategy's own
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
@@ -92,16 +92,16 @@ GlowCard {
         var tone = s.direction === "bullish" ? Theme.success : Theme.danger
         var end = s.entryTime > 0 ? s.entryTime : (s.retest && s.retest.time ? s.retest.time : 0)
         shapes.push({ kind: "zone", top: s.zone.top, bottom: s.zone.bottom, from: s.zone.time, to: end, color: tone,
-                      label: s.model === 4 ? qsTr("MCOB (Model 4)")
+                      label: s.model === 5 ? qsTr("SCOB (Model 5)") : s.model === 4 ? qsTr("MCOB (Model 4)")
                            : s.model >= 2 ? qsTr("Area of 1 (Model %1)").arg(s.model) : qsTr("Level 2 zone") })
-        // Model 3: the fair value gap that overlaps the area of 1; Model 4: the one after the MCOB.
-        if ((s.model === 3 || s.model === 4) && s.gap && s.gap.time)
+        // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB (SCOB).
+        if (s.model >= 3 && s.gap && s.gap.time)
             shapes.push({ kind: "zone", top: s.gap.top, bottom: s.gap.bottom, from: s.gap.time, to: end,
                           color: Theme.alpha(Theme.accentBlue, 0.8), label: qsTr("FVG"), dashed: true })
-        // Model 4: the MCOB, the last opposite candle before the BOS.
-        if (s.model === 4 && s.demand && s.demand.time)
+        // Model 4: the MCOB, the last opposite candle before the BOS; Model 5: the SCOB, the same on the area of 1.
+        if (s.model >= 4 && s.demand && s.demand.time)
             shapes.push({ kind: "mark", price: s.direction === "bullish" ? s.demand.low : s.demand.high, from: s.demand.time,
-                          color: tone, label: qsTr("MCOB"), below: s.direction === "bullish" })
+                          color: tone, label: s.model === 5 ? qsTr("SCOB") : qsTr("MCOB"), below: s.direction === "bullish" })
         // Model 2: the demand (supply) candle whose body touches the area of 1.
         if (s.model === 2 && s.demand && s.demand.time)
             shapes.push({ kind: "mark", price: s.direction === "bullish" ? s.demand.low : s.demand.high, from: s.demand.time,
@@ -279,7 +279,7 @@ GlowCard {
                 slowColor: "transparent"
                 bandColor: "transparent"
                 entryColor: Theme.textPrimary
-                // SBT Models 1, 2, 3 and 4: the setup's zone, levels and marks, and the PD arrays in play.
+                // SBT Models 1 to 5: the setup's zone, levels and marks, and the PD arrays in play.
                 overlay: root.historyShapes(trading.sbtHistory).concat(root.sbtOverlay(trading.sbt, trading.sbtSettings.require_pd_array === true))
                 font.family: Theme.fontUi
                 font.pixelSize: Theme.fontSizeCaption
@@ -377,7 +377,7 @@ GlowCard {
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
                 ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Models 1, 2, 3 and 4 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
+                : qsTr("Strategy chart: the candles SBT Models 1 to 5 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

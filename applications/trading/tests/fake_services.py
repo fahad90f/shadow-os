@@ -207,7 +207,13 @@ SBT4_BULL[2] = (102.2, 103.5, 102.0, 103.0)
 SBT4_BULL[3] = (103.0, 103.3, 102.0, 102.2)
 SBT4_BULL[6] = (100.3, 101.7, 100.2, 101.6)
 SBT4_BULL[7] = (101.6, 102.8, 101.6, 102.7)
-PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear", "sbt3-bull", "sbt3-bear", "sbt4-bull", "sbt4-bear")
+# SBT Model 5 (tests/test_sbt.cpp, model5Bullish()): Model 2's chart, whose
+# demand candle at 29 (102.9..103.3, on the area of 1) is the SCOB with a gap
+# after it (29's high 103.3 to 31's low 104.4); the test at 36 dips to 103.1.
+SBT5_BULL = list(SBT2_BULL)
+SBT5_BULL[16] = (104.0, 104.1, 103.1, 103.6)
+PATTERNS = ("sbt-bull", "sbt-bear", "sbt2-bull", "sbt2-bear", "sbt3-bull", "sbt3-bear", "sbt4-bull", "sbt4-bear",
+            "sbt5-bull", "sbt5-bear")
 
 
 def sbt_template(k, last):
@@ -218,9 +224,11 @@ def sbt_template(k, last):
     if pattern not in PATTERNS:
         return None
     stage = market.get("stage", "retest")
-    two, three = pattern.startswith("sbt2"), pattern.startswith("sbt3")
-    template, end = (SBT2_BULL, 37) if two else (SBT3_BULL, 35) if three else \
-        (SBT4_BULL, 35) if pattern.startswith("sbt4") else (SBT_BULL, 35)
+    two, three = pattern.startswith("sbt2") or pattern.startswith("sbt5"), pattern.startswith("sbt3")
+    if two:
+        template, end = (SBT5_BULL if pattern.startswith("sbt5") else SBT2_BULL), 37
+    else:
+        template, end = (SBT3_BULL, 35) if three else (SBT4_BULL, 35) if pattern.startswith("sbt4") else (SBT_BULL, 35)
     # The template index of the forming candle.
     forming_at = ({"armed": 36} if two else {"armed": 34} if three else {"armed": 34, "bos": 28}).get(stage, end)
     t = k - last + forming_at

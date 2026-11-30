@@ -204,12 +204,12 @@
                 if (s.model === 2 && s.demand && s.demand.time)
                     mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
                            shape: 'square', text: bullish ? 'Demand' : 'Supply' });
-                // Model 4: the MCOB, the last opposite candle before the BOS.
-                if (s.model === 4 && s.demand && s.demand.time)
+                // Model 4: the MCOB, the last opposite candle before the BOS; Model 5: the SCOB, the same on the area of 1.
+                if (s.model >= 4 && s.demand && s.demand.time)
                     mark({ time: bar(s.demand.time), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
-                           shape: 'square', text: 'MCOB' });
-                // Model 3: the fair value gap that overlaps the area of 1; Model 4: the one after the MCOB.
-                if ((s.model === 3 || s.model === 4) && s.gap && s.gap.time) {
+                           shape: 'square', text: s.model === 5 ? 'SCOB' : 'MCOB' });
+                // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB (SCOB).
+                if (s.model >= 3 && s.gap && s.gap.time) {
                     var g0 = Math.max(bar(s.gap.time), first);
                     var g1 = Math.min(Math.max(end, g0 + step), last);
                     segment(g0, g1, s.gap.top, theme.accent || '#8b5cf6', true);

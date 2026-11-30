@@ -1583,7 +1583,9 @@ class AppTest(unittest.TestCase):
     def test_sbt_model2_area_of_1_with_a_demand_candle_is_traded(self):
         self.serve({"*": BUY, "market": self.BULL2})
         self.key = TEST_KEY
-        self.settings(AUTO + "[sbt]\nmodel3=false\n")  # the picture's BOS leaves a gap at 1 too: Model 3 would take it
+        # The picture's BOS leaves a gap at 1 too, and its demand candle is a SCOB with a gap after it:
+        # Models 3 and 5 would take it.
+        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel5=false\n")
         out = self.dump("signal")
         signal = out["signal"]
         sbt = signal["sbt"]
@@ -1612,7 +1614,7 @@ class AppTest(unittest.TestCase):
 
     def test_sbt_model2_bearish_and_its_switch(self):
         self.serve({"*": SELL, "market": self.BEAR2}, trend="down")
-        self.settings(AUTO + "[sbt]\nmodel3=false\n")   # no key: the rules alone
+        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel5=false\n")   # no key: the rules alone
         out = self.dump("signal")
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["model"], sbt["direction"], sbt["status"]), (2, "bearish", "entered"))
@@ -1627,7 +1629,7 @@ class AppTest(unittest.TestCase):
 
     def test_sbt_model2_can_be_switched_off(self):
         self.serve({"*": BUY, "market": self.BULL2})
-        self.settings(AUTO + "[sbt]\nmodel2=false\nmodel3=false\n")
+        self.settings(AUTO + "[sbt]\nmodel2=false\nmodel3=false\nmodel5=false\n")
         out = self.dump("signal")
         self.assertNotEqual(out["signal"].get("sbt", {}).get("model"), 2)
         self.assertEqual(out["account"]["positions"], [])   # Model 1's Level 2 zone is never tested here
@@ -1693,6 +1695,40 @@ class AppTest(unittest.TestCase):
             trades = out["market"]["sbtHistory"]["trades"]
             self.assertEqual([t["model"] for t in trades if t["open"]], [4])
             self.assertTrue(self.dump("config")["sbt"]["model4"])
+            self.stop_server()
+
+    # SBT Model 5: the owner's picture drawn as candles (tests/test_sbt.cpp, model5Bullish()).
+    BULL5 = {"pattern": "sbt5-bull"}
+    BEAR5 = {"pattern": "sbt5-bear"}
+
+    def test_sbt_model5_scob_with_a_fair_value_gap_is_traded(self):
+        for plan, trend, bull in (({"*": BUY, "market": self.BULL5}, "up", True),
+                                  ({"*": SELL, "market": self.BEAR5}, "down", False)):
+            P = (lambda p: p * self.SCALE) if bull else (lambda p: (200 - p) * self.SCALE)
+            self.setUp()
+            self.serve(plan, trend=trend)
+            # Model 2 finds the same structure; Model 5 alone (with Model 4 on), no key.
+            self.settings(AUTO + "[sbt]\nmodel1=false\nmodel2=false\nmodel3=false\n")
+            out = self.dump("signal")
+            signal = out["signal"]
+            sbt = signal["sbt"]
+            self.assertEqual(signal["strategy"], "SBT Model 5")
+            self.assertEqual((sbt["model"], sbt["zoneName"], sbt["status"]), (5, "SCOB zone", "entered"))
+            self.assertEqual(sbt["direction"], "bullish" if bull else "bearish")
+            self.assertAlmostEqual(sbt["zone"]["bottom" if bull else "top"], P(102.9), delta=0.01)
+            self.assertAlmostEqual(sbt["zone"]["top" if bull else "bottom"], P(103.3), delta=0.01)
+            self.assertAlmostEqual(sbt["gap"]["bottom" if bull else "top"], P(103.3), delta=0.01)
+            self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(104.4), delta=0.01)
+            self.assertTrue(sbt["demand"]["time"])   # the SCOB, marked on the chart
+            self.assertAlmostEqual(sbt["entry"], P(103.6), delta=0.01)
+            self.assertIn("SCOB", signal["reasoning"])
+            p = out["account"]["positions"][0]
+            self.assertEqual(p["side"], "buy" if bull else "sell")
+            self.assertAlmostEqual(p["takeProfit"], P(107.0), delta=0.01)   # the area of 3
+            # The trade remembers its model, so the chart writes BUY 5 / SELL 5.
+            trades = out["market"]["sbtHistory"]["trades"]
+            self.assertEqual([t["model"] for t in trades if t["open"]], [5])
+            self.assertTrue(self.dump("config")["sbt"]["model5"])
             self.stop_server()
 
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
