@@ -1740,10 +1740,12 @@ class AppTest(unittest.TestCase):
         ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.6, 106.5, "support"),
         ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.6, 106.6, "order_block"),
         ("sbt9", 9, "9", "area of 1", 103.0, 103.5, 103.2, 107.0, None),
+        ("sbt10", 10, "10", "area of 2", 102.6, 103.4, 103.0, 107.5, None),
     )
 
-    def test_sbt_models_7_8_and_9_are_traded_with_their_labels(self):
-        names = ("model1", "model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9")
+    def test_sbt_models_7_8_9_and_10_are_traded_with_their_labels(self):
+        names = ("model1", "model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9",
+                 "model10")
         for pattern, model, label, zone, low, high, entry, target, inducement in self.LATER_MODELS:
             for bull in (True, False):
                 with self.subTest(model=label, bull=bull):
@@ -1769,7 +1771,8 @@ class AppTest(unittest.TestCase):
                         self.assertEqual(sbt["inducement"]["orderBlock"], inducement == "order_block")
                     else:
                         self.assertFalse(sbt["inducement"])
-                        self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(102.8), delta=0.01)  # the next PD array
+                        next_top = 102.3 if model == 10 else 102.8
+                        self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(next_top), delta=0.01)  # the next PD array
                     p = out["account"]["positions"][0]
                     self.assertEqual(p["side"], "buy" if bull else "sell")
                     self.assertAlmostEqual(p["takeProfit"], P(target), delta=0.01)   # the area of 3

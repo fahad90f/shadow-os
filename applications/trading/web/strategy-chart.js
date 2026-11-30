@@ -231,7 +231,7 @@
                     segment(g0, g1, s.gap.top, theme.accent || '#8b5cf6', true);
                     segment(g0, g1, s.gap.bottom, theme.accent || '#8b5cf6', true);
                     mark({ time: bar(s.gap.time), position: bullish ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
-                           shape: 'square', text: s.model === 9 ? 'PD array' : 'FVG' });
+                           shape: 'square', text: s.model === 9 || s.model === 10 ? 'PD array' : 'FVG' });
                 }
                 if (s.level3 && s.level3.price) {
                     var l3 = bar(s.level3.time);

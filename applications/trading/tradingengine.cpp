@@ -723,7 +723,7 @@ void TradingEngine::onCandles(const QString &symbol, const QString &interval, co
         Q_EMIT marketReady();
     }
 
-    // A candle just closed. Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B and 9 (fed above); the AI
+    // A candle just closed. Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 (fed above); the AI
     // team is asked about its setups, not about every candle.
     const int closed = closedCount(m_candles);
     const long long newest = closed > 0 ? m_candles[size_t(closed - 1)].openTime : 0;
@@ -1133,7 +1133,7 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         focus = QStringLiteral("work the numbers: the distances from the entry to the stop and to Level 3 in ATR "
                                "units, and the reward/risk.");
     QString prompt = QStringLiteral(
-        "You review a trade setup that the trader's own strategy (SBT Model 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B or 9; the setup's "
+        "You review a trade setup that the trader's own strategy (SBT Model 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9 or 10; the setup's "
         "\"strategy\" field says which) found on live exchange data. You do "
         "not look for trades of your own. You check this setup against the strategy's rules and the market snapshot, "
         "and confirm or reject it.\n\n"
@@ -1196,6 +1196,14 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "candle's open.\n"
         "4) 2nd condition: a candle touches the PD array and closes below the area of 1: buy only after a candle "
         "closes back in the area of 1, at the next open.\n"
+        "5) Target: the area of 3.\n"
+        "SBT Model 10 (bullish; a bearish setup mirrors it) uses the same 1-2-3, then:\n"
+        "2) A PD array is tested at the area of 2 or overlaps it (the setup's zone is the area of 2), and no "
+        "inducement; wait for the next PD array below the area of 2 (the setup's \"gap\").\n"
+        "3) 1st condition: a candle wicks into that PD array and closes within the area of 2: buy at the next "
+        "candle's open.\n"
+        "4) 2nd condition: a candle touches the PD array and closes below the area of 2: buy only after a candle "
+        "closes back in the area of 2, at the next open.\n"
         "5) Target: the area of 3.\n"
         "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) "
         "are not part of it: when the setup lists some they are extra context, and a setup without any is not "

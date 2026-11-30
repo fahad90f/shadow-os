@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SBT Models 1–5, 7A, 7B, 8A, 8B and 9 in the trading engine: the trader's strategy is where every
+// SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 in the trading engine: the trader's strategy is where every
 // trade comes from. The candles of the selected market go to the SBT engine
 // (core/sbt.h) as they close; its setups are reviewed by the AI team against
 // the strategy's rules while they wait for their retest; an entry is placed
@@ -209,7 +209,8 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
-        || a.model8b != b.model8b || a.model9 != b.model9;
+        || a.model8b != b.model8b || a.model9 != b.model9
+        || a.model10 != b.model10;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -353,6 +354,7 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
                                           : "an IDM order block above it")
                          + " to induce early entries, broken, "
                : s.model == 9 ? std::string(", no PD array on the area of 1 and no inducement, the next PD array tested and a close in the area of 1, ")
+               : s.model == 10 ? std::string(", a PD array tested at the area of 2 and no inducement, the next PD array tested and a close in the area of 2, ")
                               : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
@@ -477,7 +479,7 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
                                                                {QStringLiteral("top"), s.inducementTop},
                                                                {QStringLiteral("bottom"), s.inducementBottom},
                                                                {QStringLiteral("orderBlock"), s.inducedByOb}} : QVariantMap()},
-        {QStringLiteral("gap"), (s.model >= 3 && s.model <= 5) || s.model == 9 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
+        {QStringLiteral("gap"), (s.model >= 3 && s.model <= 5) || s.model == 9 || s.model == 10 ? QVariantMap{{QStringLiteral("time"), double(s.gapTime)},
                                                             {QStringLiteral("top"), s.gapTop},
                                                             {QStringLiteral("bottom"), s.gapBottom}} : QVariantMap()},
         {QStringLiteral("demand"), s.model == 2 || s.model == 4 || s.model == 5 ? QVariantMap{{QStringLiteral("time"), double(s.demand.time)},
@@ -548,7 +550,7 @@ QVariantMap TradingEngine::sbt() const
     };
     const Sbt::Setup *current = currentSetup();
     return {
-        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B and 9")},
+        {QStringLiteral("strategy"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -581,7 +583,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model7b"), s.model7b},
             {QStringLiteral("model8a"), s.model8a},
             {QStringLiteral("model8b"), s.model8b},
-            {QStringLiteral("model9"), s.model9}};
+            {QStringLiteral("model9"), s.model9},
+            {QStringLiteral("model10"), s.model10}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)

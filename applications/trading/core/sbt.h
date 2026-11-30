@@ -75,7 +75,18 @@
 // A close below the PD array ends the setup; the stop sits below it; target
 // the area of 3.
 //
-// Model numbers: 1 to 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B) and 9.
+// SBT Model 10 (bullish; bearish mirrors it): Model 9 at the AREA OF 2
+// (Model 1's zone): a PD array was already tested at the area of 2 (the
+// demand there tested before the BOS) or overlaps it, and there is no
+// inducement above it (7A's support or an IDM order block in the leg to
+// Level 3 ends it). The next PD array below the area of 2 (the nearest
+// unbroken one) is waited for: a wick into it that closes within the area
+// of 2 (1st condition), or, after a candle touched it and closed below the
+// area of 2, a candle that closes back in it (2nd condition); entry at the
+// next candle's open. A close below that PD array ends the setup; the stop
+// sits below it; target the area of 3.
+//
+// Model numbers: 1 to 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 and 10.
 //
 // SBT Model 5 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  3. a FAIR VALUE GAP right after the last bearish candle on the area of 1
@@ -187,7 +198,7 @@ struct Setup
     std::string id;           // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
     int model = 1;            // SBT Model 1 (Level 2 zone), 2 (area of 1 with a demand/supply candle), 3 (area of 1
                               // with a FVG), 4 (the MCOB: the last opposite candle before the BOS, a FVG after it)
-                              // 5 (the SCOB: the same on the area of 1), 71 (7A), 72 (7B), 81 (8A), 82 (8B) or 9
+                              // 5 (the SCOB: the same on the area of 1), 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 or 10
     // Models 7A, 8A, 8B and 9: what the pullback is watched for (engine indexes).
     int pullbackIndex = -1;   // the pullback's lowest candle so far (bearish: highest), above the zone
     int obCandidate = -1;     // the last opposite candle above the zone, not yet an order block
@@ -245,6 +256,7 @@ struct Settings
     bool model8a = true;          // SBT Model 8A: the area of 1 (no PD array) after a support
     bool model8b = true;          // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
     bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
+    bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement

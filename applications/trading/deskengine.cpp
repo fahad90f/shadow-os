@@ -538,7 +538,7 @@ QString DeskEngine::liveFacts(const Reading &r) const
                                  .arg(rd.value(QStringLiteral("trend")).toString(),
                                       rd.value(QStringLiteral("structureTrend"), tr("not read yet")).toString()));
         } else if (fact == "signal") {
-            // Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B and 9: what they show on this market.
+            // Trades come from SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10: what they show on this market.
             if (!onChart) {
                 lines.append(tr("SBT runs on the chart's market; %1 is not on the chart.").arg(name));
                 continue;
@@ -735,7 +735,7 @@ QString DeskEngine::answerSystem() const
         "team concluded (\"team\"). When a claim of the trader disagrees with the live readings, say so plainly.\n"
         "- This is a paper-trading desk. Give a clear view: the bias, the case for and against, where the idea is "
         "wrong (invalidation), and when a trade is discussed: entry, stop, target and reward/risk. Promise nothing.\n"
-        "- The desk trades only by the trader's own strategy, SBT Models 1–5, 7A, 7B, 8A, 8B and 9. All need a proper 1-2-3 of the "
+        "- The desk trades only by the trader's own strategy, SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10. All need a proper 1-2-3 of the "
         "external structure and a break of structure (a close beyond Level 1). Model 1's zone is the Level 2 zone "
         "(the lowest bearish candle at 2; bearish: the highest bullish one); Model 2's zone is the area of 1 (the "
         "Level 1 candle from its high to its body), with a demand candle (bearish: supply) before the BOS whose body "
@@ -745,7 +745,8 @@ QString DeskEngine::answerSystem() const
         "of 1, with a fair value gap right after it. Models 7A/7B trade the area of 2 (its demand already tested before "
         "the BOS) after a support (7A) or an IDM order block (7B) above it induced early buyers and was broken; Models "
         "8A/8B the same at the area of 1 when no PD array is on it; Model 9 the area of 1 with no PD array and no "
-        "inducement: a wick into the next PD array that closes in the area of 1, or a close back in it. Then a retest that does not close through the zone, entry at the next candle's open, target "
+        "inducement: a wick into the next PD array that closes in the area of 1, or a close back in it; Model 10 the same "
+        "at the area of 2 when a PD array there was already tested. Then a retest that does not close through the zone, entry at the next candle's open, target "
         "Level 3. PD arrays are not part of these rules. Neither you nor the other models trade on "
         "your own view. Judge trade ideas in the strategy's terms, and say what it shows now (\"strategy\" in the "
         "context): a setup in play, its status, its levels, or that there is none.\n"
@@ -844,7 +845,7 @@ void DeskEngine::startAnswer(qint64 question, bool deep, const QString &market, 
     // The strategy on the chart's market: the setup in play, or what it watches.
     if (!market.isEmpty() && market == m_engine->symbol()) {
         const QVariantMap sbt = m_engine->sbt();
-        QJsonObject strategy{{QStringLiteral("name"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B and 9")},
+        QJsonObject strategy{{QStringLiteral("name"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")},
                              {QStringLiteral("interval"), m_engine->interval()}};
         const QVariantMap current = sbt.value(QStringLiteral("current")).toMap();
         if (current.isEmpty())
@@ -855,7 +856,7 @@ void DeskEngine::startAnswer(qint64 question, bool deep, const QString &market, 
         context.insert(QStringLiteral("strategy"), strategy);
     } else if (!market.isEmpty()) {
         context.insert(QStringLiteral("strategy"),
-                       QJsonObject{{QStringLiteral("name"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B and 9")},
+                       QJsonObject{{QStringLiteral("name"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")},
                                    {QStringLiteral("setup"), QStringLiteral("not read: the strategy runs on the chart's market")}});
     }
 

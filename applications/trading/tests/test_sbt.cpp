@@ -107,7 +107,7 @@ static Settings modelOne(Settings s = Settings())
     s.model3 = false;
     s.model4 = false;
     s.model5 = false;
-    s.model7a = s.model7b = s.model8a = s.model8b = s.model9 = false;
+    s.model7a = s.model7b = s.model8a = s.model8b = s.model9 = s.model10 = false;
     return s;
 }
 
@@ -1653,7 +1653,7 @@ static void testModels7and8and9()
         // Each can be switched off.
         {
             Settings off;
-            off.model7a = off.model7b = off.model8a = off.model8b = off.model9 = false;
+            off.model7a = off.model7b = off.model8a = off.model8b = off.model9 = off.model10 = false;
             for (const std::vector<Candle> &v : {model7aBullish(), model7bBullish(), model8aBullish(),
                                                  model8bBullish(), model9Bullish()}) {
                 Run r(off);
@@ -1666,6 +1666,124 @@ static void testModels7and8and9()
     }
 }
 
+// SBT Model 10 (bullish): a rally with a fair value gap (20's high 101.6 to
+// 22's low 102.3), Level 1 at 24 (105.5), the area of 2 at 27 (102.6..103.4)
+// tested again at 30 before the BOS at 32, Level 3 at 34 (107.5), a straight
+// pullback (no inducement), 39 wicks into that gap (the next PD array below
+// the area of 2) and closes within the area of 2 (103.0): the 1st condition,
+// entry at 40's open, the target at 41.
+static std::vector<Candle> model10Bullish()
+{
+    std::vector<Candle> v;
+    for (int i = 0; i < 20; ++i)
+        v.push_back(i % 2 == 0 ? bar(i, 100.0, 100.6, 99.6, 100.3) : bar(i, 100.3, 100.6, 99.6, 100.0));
+    v.push_back(bar(20, 100.0, 101.6, 99.9, 101.5));
+    v.push_back(bar(21, 101.5, 102.6, 101.4, 102.4));
+    v.push_back(bar(22, 102.4, 103.6, 102.3, 103.4)); // the gap 101.6..102.3
+    v.push_back(bar(23, 103.4, 104.6, 103.3, 104.4));
+    v.push_back(bar(24, 104.4, 105.5, 104.3, 105.0)); // 1
+    v.push_back(bar(25, 105.0, 105.2, 104.0, 104.2));
+    v.push_back(bar(26, 104.2, 104.3, 103.0, 103.2));
+    v.push_back(bar(27, 103.2, 103.4, 102.6, 102.8)); // 2: the area of 2
+    v.push_back(bar(28, 102.8, 103.9, 102.75, 103.8));
+    v.push_back(bar(29, 103.8, 104.2, 103.5, 104.0)); // away from it
+    v.push_back(bar(30, 104.0, 104.1, 103.0, 103.2)); // back in it: tested before the BOS
+    v.push_back(bar(31, 103.2, 104.8, 103.1, 104.6));
+    v.push_back(bar(32, 104.6, 106.0, 104.5, 105.8)); // BOS
+    v.push_back(bar(33, 105.8, 107.0, 105.7, 106.8));
+    v.push_back(bar(34, 106.8, 107.5, 106.6, 107.2)); // 3
+    v.push_back(bar(35, 107.2, 107.3, 106.2, 106.4));
+    v.push_back(bar(36, 106.4, 106.5, 105.0, 105.2));
+    v.push_back(bar(37, 105.2, 105.3, 104.0, 104.2));
+    v.push_back(bar(38, 104.2, 104.3, 103.6, 103.7));
+    v.push_back(bar(39, 103.7, 103.8, 102.0, 103.0)); // into the gap, closes in the area of 2
+    v.push_back(bar(40, 103.0, 104.6, 102.9, 104.5)); // entry at its open
+    v.push_back(bar(41, 104.5, 107.7, 104.4, 107.6)); // the area of 3 reached
+    return v;
+}
+
+static void testModel10()
+{
+    CHECK(modelLabel(10) == "10" && modelOfLabel("10") == 10);
+    for (bool bull : {true, false}) {
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        {
+            const std::vector<Candle> v = M(model10Bullish());
+            Run r{Settings()};
+            r.closeAll(v, 33);
+            const Event *a = findModel(r, "armed", 10);
+            CHECK(a != nullptr);
+            if (a) {
+                CHECK(a->setup.id == std::string("m10:") + (bull ? "bullish:" : "bearish:") + std::to_string(v[24].openTime));
+                CHECK(std::string(zoneName(a->setup)) == "area of 2");
+                CHECK(a->setup.zoneTime == v[27].openTime);
+                NEAR(bull ? a->setup.zoneBottom : a->setup.zoneTop, P(102.6), 1e-9);
+                NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(103.4), 1e-9);
+                NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.6), 1e-9); // the next PD array
+                NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.3), 1e-9);
+            }
+            // Beyond the PD array (101.6) by the buffer.
+            tradeOf(v, bull, 10, 39, 103.0, 107.5, 100.8, 101.6, r);
+            CHECK(findModel(r, "entered", 71) == nullptr); // no support before the test: not 7A
+        }
+        // The 2nd condition: 39 closes below the area of 2, 40 closes back in it.
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[39] = bar(39, 103.7, 103.8, 102.0, 102.4);
+            v[40] = bar(40, 102.4, 103.2, 102.2, 103.0); // back in the area of 2
+            v[41] = bar(41, 103.0, 104.6, 102.9, 104.5); // entry at its open
+            v.push_back(bar(42, 104.5, 107.7, 104.4, 107.6));
+            const std::vector<Candle> w = M(v);
+            Run r{Settings()};
+            r.closeAll(w, 40);
+            CHECK(findModel(r, "triggered", 10) == nullptr); // closed below the area: wait
+            Run q{Settings()};
+            tradeOf(w, bull, 10, 40, 103.0, 107.5, 100.8, 101.6, q);
+        }
+        // A close below the PD array ends it.
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[39] = bar(39, 103.7, 103.8, 101.0, 101.4);
+            Run r{Settings()};
+            r.closeAll(M(v), v.size());
+            CHECK(invalidNote(r, 10) == (bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array"));
+            CHECK(findModel(r, "entered", 10) == nullptr);
+        }
+        // An inducement (a support above the area of 2) ends it: 7A's setup.
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[37] = bar(37, 105.2, 106.8, 105.1, 106.6); // closes above 36's high: a support at 105.0
+            v[38] = bar(38, 106.6, 106.7, 103.6, 103.7);
+            Run r{Settings()};
+            r.closeAll(M(v), v.size());
+            CHECK(invalidNote(r, 10) == (bull ? "a support formed above the area of 2: an inducement (Model 7)"
+                                              : "a resistance formed above the area of 2: an inducement (Model 7)"));
+            CHECK(findModel(r, "entered", 10) == nullptr);
+        }
+        // No PD array tested at or overlapping the area of 2: no setup.
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[23] = bar(23, 103.4, 104.6, 102.5, 104.4); // no gap over the area of 2 (21's high 102.6)
+            v[29] = bar(29, 103.8, 104.2, 103.4, 104.0); // no gap over it (27's high 103.4)
+            v[30] = bar(30, 104.0, 104.1, 103.5, 103.7); // not back in the area of 2
+            v[31] = bar(31, 103.7, 104.8, 103.6, 104.6);
+            Run r{Settings()};
+            r.closeAll(M(v), 41); // (41 closes above Level 3: a new structure)
+            CHECK(findModel(r, "armed", 10) == nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+        }
+        // Switched off.
+        {
+            Settings off;
+            off.model10 = false;
+            Run r(off);
+            r.closeAll(M(model10Bullish()), 42);
+            CHECK(findModel(r, "armed", 10) == nullptr);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
@@ -1674,6 +1792,7 @@ int main()
     testModel4Rules();
     testModel5Rules();
     testModels7and8and9();
+    testModel10();
     testOwnersCharts();
     testBullish();
     testBearish();

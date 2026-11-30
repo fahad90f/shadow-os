@@ -82,7 +82,7 @@ NxPage {
 
     // The strategy every trade comes from.
     NxSection {
-        title: qsTr("Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B and 9")
+        title: qsTr("Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
@@ -181,6 +181,16 @@ NxPage {
                 checked: trading.sbtSettings.model9
                 onToggled: page.setSbt("model9", checked)
                 Accessible.name: qsTr("SBT Model 9")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("SBT Model 10")
+            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the next PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            Switch {
+                checked: trading.sbtSettings.model10
+                onToggled: page.setSbt("model10", checked)
+                Accessible.name: qsTr("SBT Model 10")
             }
         }
         NxRow {

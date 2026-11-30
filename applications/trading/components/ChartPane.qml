@@ -17,7 +17,7 @@ import "Format.js" as Format
 GlowCard {
     id: root
 
-    // The shapes the chart draws for SBT Models 1–5, 7A, 7B, 8A, 8B and 9. Bullish in the "up" colour,
+    // The shapes the chart draws for SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10. Bullish in the "up" colour,
     // bearish in the "down" colour; PD arrays dashed, in their own colours.
     // The setup being watched or traded now, drawn as in the strategy's own
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
@@ -96,13 +96,13 @@ GlowCard {
         var end = s.entryTime > 0 ? s.entryTime : (s.retest && s.retest.time ? s.retest.time : 0)
         shapes.push({ kind: "zone", top: s.zone.top, bottom: s.zone.bottom, from: s.zone.time, to: end, color: tone,
                       label: s.model === 5 ? qsTr("SCOB (Model 5)") : s.model === 4 ? qsTr("MCOB (Model 4)")
-                           : s.model === 71 || s.model === 72 ? qsTr("Area of 2 (Model %1)").arg(root.modelLabel(s.model))
+                           : s.model === 71 || s.model === 72 || s.model === 10 ? qsTr("Area of 2 (Model %1)").arg(root.modelLabel(s.model))
                            : s.model >= 2 ? qsTr("Area of 1 (Model %1)").arg(root.modelLabel(s.model)) : qsTr("Level 2 zone") })
         // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB (SCOB);
         // Model 9: the next PD array below the area of 1.
         if (s.gap && s.gap.time)
             shapes.push({ kind: "zone", top: s.gap.top, bottom: s.gap.bottom, from: s.gap.time, to: end,
-                          color: Theme.alpha(Theme.accentBlue, 0.8), label: s.model === 9 ? qsTr("PD array") : qsTr("FVG"),
+                          color: Theme.alpha(Theme.accentBlue, 0.8), label: s.model === 9 || s.model === 10 ? qsTr("PD array") : qsTr("FVG"),
                           dashed: true })
         // Models 7 and 8: the inducement, a support (resistance) or an IDM order block.
         if (s.inducement && s.inducement.time) {
@@ -295,7 +295,7 @@ GlowCard {
                 slowColor: "transparent"
                 bandColor: "transparent"
                 entryColor: Theme.textPrimary
-                // SBT Models 1–5, 7A, 7B, 8A, 8B and 9: the setup's zone, levels and marks, and the PD arrays in play.
+                // SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10: the setup's zone, levels and marks, and the PD arrays in play.
                 overlay: root.historyShapes(trading.sbtHistory).concat(root.sbtOverlay(trading.sbt, trading.sbtSettings.require_pd_array === true))
                 font.family: Theme.fontUi
                 font.pixelSize: Theme.fontSizeCaption
@@ -393,7 +393,7 @@ GlowCard {
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
                 ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B and 9 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
+                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 read (%1), the setup in play and the past trades: BUY or SELL where each entered, its take profit (green) and stop loss (red), TP or SL where one was reached. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

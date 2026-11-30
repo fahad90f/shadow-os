@@ -72,7 +72,7 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    if (s.model == 9) // beyond the next PD array
+    if (s.model == 9 || s.model == 10) // beyond the next PD array
         return bull ? s.gapBottom - buffer : s.gapTop + buffer;
     // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
@@ -85,7 +85,8 @@ const char *zoneName(const Setup &s)
     case 4: return "MCOB zone";
     case 5: return "SCOB zone";
     case 71:
-    case 72: return "area of 2";
+    case 72:
+    case 10: return "area of 2";
     default: return "area of 1";
     }
 }
@@ -103,7 +104,7 @@ std::string modelLabel(int model)
 
 int modelOfLabel(const std::string &label)
 {
-    for (int m : {1, 2, 3, 4, 5, 71, 72, 81, 82, 9}) {
+    for (int m : {1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10}) {
         if (modelLabel(m) == label)
             return m;
     }
@@ -474,7 +475,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         };
         // SBT Models 7A and 7B: the area of 2, already tested before the BOS
         // (price left it and came back into it).
-        if ((m_settings.model7a || m_settings.model7b) && z >= 0) {
+        if ((m_settings.model7a || m_settings.model7b || m_settings.model10) && z >= 0) {
             bool left = false, tested = false;
             for (int i = z + 1; i < n && !tested; ++i) {
                 const bool in = bull ? at(i).low <= zTop : at(i).high >= zBottom;
@@ -519,6 +520,37 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                     m.inducementTop = x.high;
                     m.inducementBottom = x.low;
                     arm(m);
+                }
+            }
+            // SBT Model 10: a PD array tested at the area of 2 (the test above)
+            // or one of the setup's side overlapping it, and the next PD array
+            // below it (bearish: above), the nearest unbroken one.
+            if (m_settings.model10) {
+                bool pd = tested;
+                const PdArray *next = nullptr;
+                for (const PdArray &a : m_arrays) {
+                    if (a.bullish != bull || a.broken)
+                        continue;
+                    if (a.top >= zBottom && a.bottom <= zTop)
+                        pd = true;
+                    if (a.kind == PdKind::FairValueGap && a.filled)
+                        continue;
+                    if (bull ? a.top >= zBottom : a.bottom <= zTop)
+                        continue;
+                    if (!next || (bull ? a.top > next->top : a.bottom < next->bottom))
+                        next = &a;
+                }
+                Setup t = base;
+                t.zoneTime = at(z).openTime;
+                t.zoneTop = zTop;
+                t.zoneBottom = zBottom;
+                t.model = 10;
+                t.id = m_prefix + "m10:" + directionName(d) + ":" + std::to_string(one.time);
+                if (pd && next && !known(t.id)) {
+                    t.gapTop = next->top;
+                    t.gapBottom = next->bottom;
+                    t.gapTime = next->time;
+                    arm(t);
                 }
             }
         }
@@ -665,7 +697,8 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.level3Confirmed = true;
     }
     s.updated = c.openTime;
-    const bool nine = s.model == 9;
+    // Models 9 and 10 wait for the next PD array.
+    const bool nine = s.model == 9 || s.model == 10;
     const auto end = [&](Status status, const std::string &why) {
         s.status = status;
         s.note = why;
@@ -674,7 +707,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     };
     // Models 8A, 8B and 9: a fair value gap the BOS candle leaves on the area
     // of 1 is a PD array there (complete now, one candle after the BOS).
-    if ((s.model == 81 || s.model == 82 || nine) && n == s.bos.index + 1 && inWindow(n - 2)) {
+    if ((s.model == 81 || s.model == 82 || s.model == 9) && n == s.bos.index + 1 && inWindow(n - 2)) {
         const Candle &a = at(n - 2);
         const double bottom = bull ? a.high : c.high, top = bull ? c.low : a.low;
         if (top > bottom && top >= s.zoneBottom && bottom <= s.zoneTop) {
@@ -725,7 +758,8 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     if (nine) {
         if (s.induced) {
             end(Status::Invalidated, std::string(s.inducedByOb ? "an order block" : bull ? "a support" : "a resistance")
-                                         + " formed above the area of 1: an inducement (Model 8)");
+                                         + " formed above the " + zoneName(s) + ": an inducement (Model "
+                                         + (s.model == 10 ? "7" : "8") + ")");
             return;
         }
         if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
