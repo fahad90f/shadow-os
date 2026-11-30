@@ -1,0 +1,871 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shadow Trading: the trader's SBT models (Structure Base Trading) as a
+// TradingView strategy. The same rules as the application's own engine
+// (applications/trading/core/sbt.cpp), candle by candle, so TradingView's
+// Strategy Tester gives its report (net profit, win rate, drawdown, list of
+// trades) on the chart's own prices, such as FOREXCOM:XAUUSD.
+//
+// How to use: TradingView -> Pine Editor -> paste this file -> Save -> Add to
+// chart. The report is under "Strategy Tester". Every entry is labelled with
+// its model: BUY 1, SELL 7A, BUY 10 ...
+//
+// Models: 1 (Level 2 zone), 2 (area of 1 + demand candle), 3 (area of 1 +
+// FVG), 4 (MCOB + FVG), 5 (SCOB + FVG), 7A/7B (area of 2 after a support or
+// an IDM order block), 8A/8B (area of 1, no PD array, after a support or an
+// IDM order block), 9 (area of 1, no PD array, no inducement, the next PD
+// array), 10 (the same at the area of 2). The four conditions when Models
+// 1-5 do not apply can be switched off. Entry at the next candle's open,
+// take profit Level 3, stop beyond the zone by a quarter ATR, as in the app.
+//@version=6
+strategy("Shadow SBT Models", shorttitle = "SBT", overlay = true, max_bars_back = 3000,
+     max_labels_count = 500, max_boxes_count = 500, max_lines_count = 500,
+     initial_capital = 10000, currency = currency.USD, pyramiding = 0,
+     default_qty_type = strategy.fixed, default_qty_value = 1)
+
+// ---- settings ---------------------------------------------------------------
+grpM = "SBT models"
+m1 = input.bool(true, "Model 1: Level 2 zone", group = grpM)
+m2 = input.bool(true, "Model 2: area of 1 + demand candle", group = grpM)
+m3 = input.bool(true, "Model 3: area of 1 + FVG", group = grpM)
+m4 = input.bool(true, "Model 4: MCOB + FVG", group = grpM)
+m5 = input.bool(true, "Model 5: SCOB + FVG", group = grpM)
+m7a = input.bool(true, "Model 7A: area of 2 after a support", group = grpM)
+m7b = input.bool(true, "Model 7B: area of 2 after an IDM OB", group = grpM)
+m8a = input.bool(true, "Model 8A: area of 1 (no PD array) after a support", group = grpM)
+m8b = input.bool(true, "Model 8B: area of 1 (no PD array) after an IDM OB", group = grpM)
+m9 = input.bool(true, "Model 9: area of 1, no inducement, next PD array", group = grpM)
+m10 = input.bool(true, "Model 10: area of 2, no inducement, next PD array", group = grpM)
+conds = input.bool(true, "When Models 1-5 do not apply (the 4 conditions)", group = grpM)
+
+grpR = "Rules"
+minRR = input.float(1.5, "Minimum reward/risk", minval = 0.0, step = 0.1, group = grpR)
+bufAtr = input.float(0.25, "Stop beyond the zone (ATR)", minval = 0.0, step = 0.05, group = grpR)
+maxWait = input.int(200, "Wait for the retest (candles)", minval = 10, group = grpR)
+zoneBody = input.bool(false, "Level 2 zone = candle body only", group = grpR)
+minGapAtr = input.float(0.05, "Smallest fair value gap (ATR)", minval = 0.0, step = 0.01, group = grpR)
+dispAtr = input.float(1.2, "Displacement body (ATR)", minval = 0.1, step = 0.1, group = grpR)
+
+grpT = "Trades"
+riskPct = input.float(1.0, "Risk per trade (% of equity)", minval = 0.01, step = 0.1, group = grpT)
+
+grpD = "Drawing"
+showSetups = input.bool(true, "Draw each traded setup (1, 2, BOS, 3, zone)", group = grpD)
+showTable = input.bool(true, "Results per model (table)", group = grpD)
+
+// ---- types --------------------------------------------------------------------
+// A PD array: kind 0 fair value gap, 1 order block, 2 demand (supply) zone.
+type PD
+    int kind
+    bool bull
+    float top
+    float bottom
+    int idx
+    int formed
+    bool broken = false
+    bool filled = false
+
+// A setup. Model numbers: 1-5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9, 10.
+// status: 0 armed, 1 triggered (entry at the next open), 9 finished.
+type Setup
+    int model
+    bool bull
+    int l1i
+    float l1p
+    int l2i
+    float l2p
+    int bosi
+    float bosp
+    int l3i
+    float l3p
+    bool l3c = false
+    float zt = na
+    float zb = na
+    int zi = -1
+    float gt = na
+    float gb = na
+    int gi = -1
+    int di = -1
+    float dl = na
+    float dh = na
+    int status = 0
+    string note = ""
+    bool induced = false
+    bool byOb = false
+    int ii = -1
+    float ip = na
+    float it = na
+    float ib = na
+    int pbi = -1
+    int obi = -1
+    bool pdTouched = false
+    bool closedOut = false
+    bool tested = false
+    float stop = na
+    float target = na
+    float rr = na
+
+// ---- state --------------------------------------------------------------------
+var array<PD> pds = array.new<PD>()
+var array<Setup> setups = array.new<Setup>()
+var array<Setup> waiting = array.new<Setup>()
+var int extHi = -1
+var float extHiP = na
+var bool extHiReal = false
+var int extLo = -1
+var float extLoP = na
+var bool extLoReal = false
+var int legHi = -1
+var float legHiP = na
+var int legLo = -1
+var float legLoP = na
+var bool prevBullOk = false
+var float prevBullTop = na
+var float prevBullBot = na
+var bool prevBearOk = false
+var float prevBearTop = na
+var float prevBearBot = na
+
+// ---- helpers ------------------------------------------------------------------
+hiAt(int i) => high[bar_index - i]
+loAt(int i) => low[bar_index - i]
+opAt(int i) => open[bar_index - i]
+clAt(int i) => close[bar_index - i]
+inWin(int i) => i >= 0 and bar_index - i < 2900
+// The candle against the setup: bearish for a bullish setup, bullish for a bearish one.
+opp(bool bull, int i) => bull ? clAt(i) < opAt(i) : clAt(i) > opAt(i)
+
+modelLabel(int m) =>
+    m == 71 ? "7A" : m == 72 ? "7B" : m == 81 ? "8A" : m == 82 ? "8B" : str.tostring(m)
+
+zoneName(int m) =>
+    m == 1 ? "Level 2 zone" : m == 4 ? "MCOB zone" : m == 5 ? "SCOB zone" : m == 71 or m == 72 or m == 10 ? "area of 2" : "area of 1"
+
+plannedStop(Setup s, float buf) =>
+    float r = na
+    if s.model == 2
+        r := s.bull ? math.min(s.zb, s.dl) - buf : math.max(s.zt, s.dh) + buf
+    else if s.model == 3
+        r := s.bull ? math.min(s.zb, s.gb) - buf : math.max(s.zt, s.gt) + buf
+    else if s.model == 5 or s.model == 81 or s.model == 82
+        r := s.bull ? s.zb - buf : s.zt + buf
+    else if s.model == 9 or s.model == 10
+        r := s.bull ? s.gb - buf : s.gt + buf
+    else
+        r := s.bull ? math.min(s.zb, s.l2p) - buf : math.max(s.zt, s.l2p) + buf
+    r
+
+known(int model, bool bull, int l1i) =>
+    bool found = false
+    for s in setups
+        if s.model == model and s.bull == bull and s.l1i == l1i
+            found := true
+            break
+    found
+
+addSetup(Setup m) =>
+    if m.status != 9
+        m.status := 0
+    array.push(setups, m)
+    true
+
+notApplied(Setup m, string why) =>
+    if why != "" and m.status != 9
+        m.status := 9
+        m.note := why
+    true
+
+// Condition 1: the zone was tested before the BOS (price left it and came back).
+mitigated(bool bull, int zi, float top, float bottom, int n) =>
+    bool left = false
+    bool res = false
+    if zi + 1 <= n - 1
+        for i = zi + 1 to n - 1
+            bool inZone = bull ? loAt(i) <= top : hiAt(i) >= bottom
+            if not inZone
+                left := true
+            else if left
+                res := true
+                break
+    res
+
+// Model 3: a fair value gap whose third candle is one of lo..hi overlapping the area of 1.
+armModel3(Setup m, int lo, int hi, float atrV) =>
+    bool done = false
+    if lo <= hi
+        for k = 0 to hi - lo
+            int i = hi - k
+            if inWin(i - 2) and inWin(i)
+                float bottom = m.bull ? hiAt(i - 2) : hiAt(i)
+                float top = m.bull ? loAt(i) : loAt(i - 2)
+                if top > bottom and top - bottom > math.max(minGapAtr * atrV, 0.0) and not (top < m.zb or bottom > m.zt)
+                    m.gt := top
+                    m.gb := bottom
+                    m.gi := i - 1
+                    addSetup(m)
+                    done := true
+                    break
+    done
+
+// Models 4 and 5: a fair value gap right after the MCOB (SCOB).
+armModel4(Setup m, float atrV) =>
+    bool ok = false
+    int mc = m.di
+    if inWin(mc) and mc + 2 <= bar_index
+        float bottom = m.bull ? hiAt(mc) : hiAt(mc + 2)
+        float top = m.bull ? loAt(mc + 2) : loAt(mc)
+        if top > bottom and top - bottom > minGapAtr * atrV
+            m.gt := top
+            m.gb := bottom
+            m.gi := mc + 1
+            addSetup(m)
+            ok := true
+    ok
+
+trigger(Setup s, float atrV) =>
+    s.target := s.l3p
+    s.stop := plannedStop(s, bufAtr * atrV)
+    float risk = s.bull ? close - s.stop : s.stop - close
+    s.rr := risk > 0 ? (s.bull ? s.target - close : close - s.target) / risk : 0.0
+    s.status := 1
+    true
+
+finish(Setup s, string why) =>
+    s.status := 9
+    s.note := why
+    true
+
+// One closed candle for an armed setup: Level 3, the inducement, the retest.
+advance(Setup s, float atrV) =>
+    int n = bar_index
+    bool bull = s.bull
+    bool newExt = bull ? high > s.l3p : low < s.l3p
+    bool reached = bull ? low <= s.zt : high >= s.zb
+    bool pullback = inWin(s.l3i) and (bull ? close < loAt(s.l3i) : close > hiAt(s.l3i))
+    if newExt
+        s.l3i := n
+        s.l3p := bull ? high : low
+        s.l3c := false
+    else if not s.l3c and (pullback or reached)
+        s.l3c := true
+    bool nine = s.model == 9 or s.model == 10
+    bool fin = false
+    // Models 8A, 8B and 9: the BOS candle's own gap on the area of 1.
+    if (s.model == 81 or s.model == 82 or s.model == 9) and n == s.bosi + 1 and inWin(n - 2)
+        float gb = bull ? hiAt(n - 2) : high
+        float gt = bull ? low : loAt(n - 2)
+        if gt > gb and gt >= s.zb and gb <= s.zt
+            finish(s, "a fair value gap is on the area of 1")
+            fin := true
+    if not fin
+        // The inducement: a support (resistance) the pullback makes above the
+        // zone (7A, 8A, and 9/10 to end them), or an IDM order block in the
+        // leg to Level 3 (8B, 9/10). Only a candle that does not reach the
+        // zone confirms one.
+        bool wantSup = s.model == 71 or s.model == 81 or nine
+        bool wantOb = s.model == 82 or nine
+        bool above = bull ? low > s.zt : high < s.zb
+        if not s.induced and wantSup
+            if newExt
+                s.pbi := -1
+            else
+                if s.pbi >= 0 and inWin(s.pbi) and not reached
+                    if bull ? close > hiAt(s.pbi) : close < loAt(s.pbi)
+                        s.induced := true
+                        s.byOb := false
+                        s.ii := s.pbi
+                        s.ip := bull ? loAt(s.pbi) : hiAt(s.pbi)
+                        s.it := hiAt(s.pbi)
+                        s.ib := loAt(s.pbi)
+                if not s.induced and above
+                    if s.pbi < 0 or not inWin(s.pbi)
+                        s.pbi := n
+                    else if bull ? low < loAt(s.pbi) : high > hiAt(s.pbi)
+                        s.pbi := n
+        if not s.induced and wantOb
+            if s.obi >= 0 and inWin(s.obi) and newExt
+                if bull ? close > hiAt(s.obi) : close < loAt(s.obi)
+                    s.induced := true
+                    s.byOb := true
+                    s.ii := s.obi
+                    s.ip := bull ? loAt(s.obi) : hiAt(s.obi)
+                    s.it := hiAt(s.obi)
+                    s.ib := loAt(s.obi)
+            if not s.induced and above and (bull ? close < open : close > open)
+                s.obi := n
+        if nine
+            if s.induced
+                finish(s, "an inducement formed (Model " + (s.model == 10 ? "7" : "8") + "'s)")
+            else if bull ? close < s.gb : close > s.gt
+                finish(s, "a candle closed beyond the next PD array")
+            else
+                bool touch = bull ? low <= s.gt : high >= s.gb
+                bool outside = bull ? close < s.zb : close > s.zt
+                bool fire = false
+                if s.l3c and not newExt
+                    s.pdTouched := s.pdTouched or touch
+                    if outside
+                        s.closedOut := true
+                    else if s.pdTouched and (touch or s.closedOut)
+                        fire := true
+                if fire
+                    trigger(s, atrV)
+                else if n - s.bosi > maxWait
+                    finish(s, "expired")
+        else
+            if bull ? close < s.zb : close > s.zt
+                finish(s, "a candle closed through the " + zoneName(s.model))
+            else
+                bool upTo5 = s.model >= 1 and s.model <= 5
+                if upTo5 and conds and reached and newExt
+                    s.tested := true
+                if s.l3c and reached and not newExt
+                    if upTo5 and conds and s.tested
+                        finish(s, "a second test of the " + zoneName(s.model))
+                    else if (s.model == 71 or s.model == 72 or s.model == 81 or s.model == 82) and not s.induced
+                        finish(s, "tested before the inducement formed")
+                    else
+                        trigger(s, atrV)
+                else if n - s.bosi > maxWait
+                    finish(s, "expired")
+    true
+
+// ---- PD arrays -----------------------------------------------------------------
+addPd(int kind, bool bull, float top, float bottom, int idx) =>
+    bool dup = false
+    for a in pds
+        if a.kind == kind and a.bull == bull and a.idx == idx
+            dup := true
+            break
+    if not dup
+        array.push(pds, PD.new(kind, bull, top, bottom, idx, bar_index))
+    true
+
+updateArrays() =>
+    for a in pds
+        if a.formed < bar_index
+            if a.bull
+                a.broken := a.broken or close < a.bottom
+                if a.kind == 0
+                    a.filled := a.filled or low <= a.bottom
+            else
+                a.broken := a.broken or close > a.top
+                if a.kind == 0
+                    a.filled := a.filled or high >= a.top
+    true
+
+detectArrays(float atrV) =>
+    int n = bar_index
+    if n >= 5 and atrV > 0
+        // Fair value gaps: candle n-1 left a gap between candles n-2 and n.
+        if low > high[2] and low - high[2] >= minGapAtr * atrV
+            addPd(0, true, low, high[2], n - 1)
+        if high < low[2] and low[2] - high >= minGapAtr * atrV
+            addPd(0, false, low[2], high, n - 1)
+        // A displacement: before it, an order block and a demand (supply) zone.
+        float bd = math.abs(close - open)
+        bool up = close > open and bd >= dispAtr * atrV
+        bool dn = close < open and bd >= dispAtr * atrV
+        if up or dn
+            for k = 1 to 3
+                int j = n - k
+                if up and clAt(j) < opAt(j) and close > hiAt(j)
+                    addPd(1, true, hiAt(j), loAt(j), j)
+                    break
+                if dn and clAt(j) > opAt(j) and close < loAt(j)
+                    addPd(1, false, hiAt(j), loAt(j), j)
+                    break
+            int base = 0
+            float zl = na
+            float zh = na
+            int first = n
+            for k = 1 to 3
+                int j = n - k
+                if math.abs(clAt(j) - opAt(j)) > 0.5 * atrV
+                    break
+                float bodyHi = math.max(opAt(j), clAt(j))
+                float bodyLo = math.min(opAt(j), clAt(j))
+                float lo1 = up ? loAt(j) : bodyLo
+                float hi1 = up ? bodyHi : hiAt(j)
+                zl := base == 0 ? lo1 : math.min(zl, lo1)
+                zh := base == 0 ? hi1 : math.max(zh, hi1)
+                base += 1
+                first := j
+            if base > 0 and zh > zl
+                addPd(2, up, zh, zl, first)
+    true
+
+// ---- drawing ---------------------------------------------------------------------
+drawSetup(Setup s) =>
+    color tone = s.bull ? color.new(#22c55e, 0) : color.new(#ef4444, 0)
+    color muted = color.new(#9aa3b5, 0)
+    color violet = color.new(#8b5cf6, 0)
+    label.new(s.l1i, s.l1p, "1", color = color.new(color.black, 100), textcolor = muted,
+         style = s.bull ? label.style_label_down : label.style_label_up, size = size.small)
+    label.new(s.l2i, s.l2p, "2", color = color.new(color.black, 100), textcolor = muted,
+         style = s.bull ? label.style_label_up : label.style_label_down, size = size.small)
+    line.new(s.l1i, s.l1p, s.bosi, s.l1p, color = muted, style = line.style_dashed)
+    label.new(s.bosi, s.l1p, "BOS", color = color.new(color.black, 100), textcolor = violet,
+         style = s.bull ? label.style_label_down : label.style_label_up, size = size.small)
+    label.new(s.l3i, s.l3p, "3", color = color.new(color.black, 100), textcolor = tone,
+         style = s.bull ? label.style_label_down : label.style_label_up, size = size.small)
+    box.new(s.zi, s.zt, bar_index + 1, s.zb, border_color = tone, bgcolor = color.new(tone, 85),
+         text = zoneName(s.model), text_color = tone, text_size = size.tiny, text_halign = text.align_left)
+    if s.gi >= 0
+        box.new(s.gi, s.gt, bar_index + 1, s.gb, border_color = violet, bgcolor = color.new(violet, 90), border_style = line.style_dashed,
+             text = s.model == 9 or s.model == 10 ? "PD array" : "FVG", text_color = violet, text_size = size.tiny, text_halign = text.align_right)
+    if s.induced
+        if s.byOb
+            box.new(s.ii, s.it, bar_index + 1, s.ib, border_color = violet, bgcolor = color.new(violet, 92), border_style = line.style_dotted,
+                 text = "IDM OB", text_color = violet, text_size = size.tiny, text_halign = text.align_left)
+        else
+            line.new(s.ii, s.ip, bar_index + 1, s.ip, color = violet, style = line.style_dotted)
+            label.new(s.ii, s.ip, s.bull ? "Support" : "Resistance", color = color.new(color.black, 100), textcolor = violet,
+                 style = s.bull ? label.style_label_up : label.style_label_down, size = size.tiny)
+    if s.model == 4 or s.model == 5 or s.model == 2
+        label.new(s.di, s.bull ? s.dl : s.dh, s.model == 4 ? "MCOB" : s.model == 5 ? "SCOB" : s.bull ? "Demand" : "Supply",
+             color = color.new(color.black, 100), textcolor = tone, style = s.bull ? label.style_label_up : label.style_label_down, size = size.tiny)
+    true
+
+// ---- each closed candle, in the engine's order ---------------------------------
+float atrV = nz(ta.atr(14))
+int n = bar_index
+
+// 1. The armed setups.
+for s in setups
+    if s.status == 0 and s.bosi < n
+        advance(s, atrV)
+
+// 2. PD arrays.
+updateArrays()
+detectArrays(atrV)
+
+// 3. The structure starts from the first candle's range.
+if n == 0
+    extHi := 0
+    extHiP := high
+    extLo := 0
+    extLoP := low
+    extHiReal := false
+    extLoReal := false
+
+// 4. The leg after a break; a valid pullback makes its end the external point.
+if legHi >= 0
+    if high > legHiP
+        legHi := n
+        legHiP := high
+    else if inWin(legHi) and close < loAt(legHi)
+        extHi := legHi
+        extHiP := legHiP
+        extHiReal := true
+        legHi := -1
+if legLo >= 0
+    if low < legLoP
+        legLo := n
+        legLoP := low
+    else if inWin(legLo) and close > hiAt(legLo)
+        extLo := legLo
+        extLoP := legLoP
+        extLoReal := true
+        legLo := -1
+
+// 5. Setups waiting for a gap whose third candle is this one.
+if array.size(waiting) > 0
+    array<Setup> w = array.copy(waiting)
+    array.clear(waiting)
+    for m in w
+        if m.bull and high > m.l3p
+            m.l3i := n
+            m.l3p := high
+        else if not m.bull and low < m.l3p
+            m.l3i := n
+            m.l3p := low
+        if m.model == 4 or m.model == 5
+            armModel4(m, atrV)
+        else
+            armModel3(m, n, n, atrV)
+
+// 6. A break of structure: a close beyond Level 1.
+for d = 0 to 1
+    bool bull = d == 0
+    int l1i = bull ? extHi : extLo
+    float l1p = bull ? extHiP : extLoP
+    if l1i >= 0 and (bull ? close > l1p : close < l1p)
+        bool real = bull ? extHiReal : extLoReal
+        if bull
+            extHi := -1
+        else
+            extLo := -1
+        // Level 2: the extreme between Level 1 and the BOS.
+        int l2 = -1
+        int fromI = math.min(l1i + 1, n - 1)
+        if inWin(fromI) and fromI <= n - 1
+            for i = fromI to n - 1
+                if l2 < 0
+                    l2 := i
+                else if bull ? loAt(i) < loAt(l2) : hiAt(i) > hiAt(l2)
+                    l2 := i
+        if l2 >= 0
+            if bull
+                extLo := l2
+                extLoP := loAt(l2)
+                extLoReal := true
+            else
+                extHi := l2
+                extHiP := hiAt(l2)
+                extHiReal := true
+        if bull
+            legHi := n
+            legHiP := high
+            legLo := -1
+        else
+            legLo := n
+            legLoP := low
+            legHi := -1
+        if real and l2 >= 0 and n - l1i >= 2 and inWin(l1i) and l2 > l1i
+            Setup base = Setup.new(model = 0, bull = bull, l1i = l1i, l1p = l1p, l2i = l2,
+                 l2p = bull ? loAt(l2) : hiAt(l2), bosi = n, bosp = close, l3i = n, l3p = bull ? high : low)
+            // The area of 1: the Level 1 candle from its extreme to its body.
+            float oneTop = bull ? hiAt(l1i) : math.min(opAt(l1i), clAt(l1i))
+            float oneBot = bull ? math.max(opAt(l1i), clAt(l1i)) : loAt(l1i)
+            // The Level 2 zone / area of 2: the lowest bearish candle (bearish
+            // setup: the highest bullish one) between Level 1 and the BOS.
+            int z = -1
+            if l1i + 1 <= n - 1
+                for i = l1i + 1 to n - 1
+                    if opp(bull, i)
+                        if z < 0
+                            z := i
+                        else if bull ? loAt(i) < loAt(z) : hiAt(i) > hiAt(z)
+                            z := i
+            float zTop = na
+            float zBot = na
+            if z >= 0
+                if bull
+                    zBot := loAt(z)
+                    zTop := zoneBody ? math.max(opAt(z), clAt(z)) : hiAt(z)
+                else
+                    zTop := hiAt(z)
+                    zBot := zoneBody ? math.min(opAt(z), clAt(z)) : loAt(z)
+            // Condition 4: the area of 2 overlaps the previous structure's area of 1.
+            bool prevOk = bull ? prevBullOk : prevBearOk
+            float prevTop = bull ? prevBullTop : prevBearTop
+            float prevBot = bull ? prevBullBot : prevBearBot
+            if bull
+                prevBullOk := true
+                prevBullTop := oneTop
+                prevBullBot := oneBot
+            else
+                prevBearOk := true
+                prevBearTop := oneTop
+                prevBearBot := oneBot
+            string overlap = conds and prevOk and z >= 0 and zTop >= prevBot and zBot <= prevTop ? "the area of 2 overlaps the previous area of 1" : ""
+
+            // Model 2: the last opposite candle before the BOS whose body touches the area of 1.
+            if m2 and not known(2, bull, l1i)
+                int dc = -1
+                if n - 1 >= l2 + 1
+                    for k = 0 to n - 1 - (l2 + 1)
+                        int i = n - 1 - k
+                        if opp(bull, i) and math.max(opAt(i), clAt(i)) >= oneBot and math.min(opAt(i), clAt(i)) <= oneTop
+                            dc := i
+                            break
+                if dc >= 0
+                    Setup m = base.copy()
+                    m.model := 2
+                    m.zi := l1i
+                    m.zt := oneTop
+                    m.zb := oneBot
+                    m.di := dc
+                    m.dl := loAt(dc)
+                    m.dh := hiAt(dc)
+                    notApplied(m, overlap)
+                    addSetup(m)
+            // Model 3: a fair value gap over the area of 1 (the BOS candle's own: next candle).
+            if m3 and not known(3, bull, l1i)
+                Setup m = base.copy()
+                m.model := 3
+                m.zi := l1i
+                m.zt := oneTop
+                m.zb := oneBot
+                notApplied(m, overlap)
+                if not armModel3(m, math.max(l2 + 2, 2), n, atrV)
+                    array.push(waiting, m)
+            // Model 4: the MCOB, the last opposite candle before the BOS, a gap after it.
+            if m4 and not known(4, bull, l1i)
+                int mc = -1
+                if n - 1 >= l1i + 1
+                    for k = 0 to n - 1 - (l1i + 1)
+                        int i = n - 1 - k
+                        if opp(bull, i)
+                            mc := i
+                            break
+                // On the area of 1 it is a SCOB: Model 5's.
+                if mc >= 0 and m5 and mc > l2 and hiAt(mc) >= oneBot and loAt(mc) <= oneTop
+                    mc := -1
+                if mc >= 0
+                    Setup m = base.copy()
+                    m.model := 4
+                    m.di := mc
+                    m.dl := loAt(mc)
+                    m.dh := hiAt(mc)
+                    m.zi := mc
+                    m.zt := hiAt(mc)
+                    m.zb := loAt(mc)
+                    notApplied(m, overlap)
+                    if conds and mitigated(bull, mc, hiAt(mc), loAt(mc), n)
+                        notApplied(m, "the MCOB was tested before the BOS (mitigated)")
+                    if mc + 2 <= n
+                        armModel4(m, atrV)
+                    else
+                        array.push(waiting, m)
+            // Model 5: the SCOB, the last opposite candle on the area of 1, a gap after it.
+            if m5 and not known(5, bull, l1i)
+                int sc = -1
+                if n - 1 >= l2 + 1
+                    for k = 0 to n - 1 - (l2 + 1)
+                        int i = n - 1 - k
+                        if opp(bull, i) and hiAt(i) >= oneBot and loAt(i) <= oneTop
+                            sc := i
+                            break
+                if sc >= 0
+                    Setup m = base.copy()
+                    m.model := 5
+                    m.di := sc
+                    m.dl := loAt(sc)
+                    m.dh := hiAt(sc)
+                    m.zi := sc
+                    m.zt := hiAt(sc)
+                    m.zb := loAt(sc)
+                    notApplied(m, overlap)
+                    if conds and mitigated(bull, sc, hiAt(sc), loAt(sc), n)
+                        notApplied(m, "the SCOB was tested before the BOS (mitigated)")
+                    if sc + 2 <= n
+                        armModel4(m, atrV)
+                    else
+                        array.push(waiting, m)
+            // Models 7A, 7B and 10: the area of 2, tested before the BOS.
+            if (m7a or m7b or m10) and z >= 0
+                bool left = false
+                bool tested = false
+                if z + 1 <= n - 1
+                    for i = z + 1 to n - 1
+                        bool inZone = bull ? loAt(i) <= zTop : hiAt(i) >= zBot
+                        if not inZone
+                            left := true
+                        else if left
+                            tested := true
+                            break
+                if tested and m7a and not known(71, bull, l1i)
+                    Setup m = base.copy()
+                    m.model := 71
+                    m.zi := z
+                    m.zt := zTop
+                    m.zb := zBot
+                    addSetup(m)
+                if tested and m7b and not known(72, bull, l1i)
+                    // The IDM order block: an opposite candle above the area of 2,
+                    // before the BOS, taken out by a later close; the nearest one.
+                    int ob = -1
+                    if z + 1 <= n - 1
+                        for i = z + 1 to n - 1
+                            if opp(bull, i) and (bull ? loAt(i) > zTop : hiAt(i) < zBot)
+                                bool taken = false
+                                for j = i + 1 to n
+                                    if bull ? clAt(j) > hiAt(i) : clAt(j) < loAt(i)
+                                        taken := true
+                                        break
+                                if taken
+                                    if ob < 0
+                                        ob := i
+                                    else if bull ? loAt(i) < loAt(ob) : hiAt(i) > hiAt(ob)
+                                        ob := i
+                    if ob >= 0
+                        Setup m = base.copy()
+                        m.model := 72
+                        m.zi := z
+                        m.zt := zTop
+                        m.zb := zBot
+                        m.induced := true
+                        m.byOb := true
+                        m.ii := ob
+                        m.ip := bull ? loAt(ob) : hiAt(ob)
+                        m.it := hiAt(ob)
+                        m.ib := loAt(ob)
+                        addSetup(m)
+                if m10 and not known(10, bull, l1i)
+                    bool pd10 = tested
+                    PD nxt = na
+                    for a in pds
+                        if a.bull == bull and not a.broken
+                            if a.top >= zBot and a.bottom <= zTop
+                                pd10 := true
+                            if not (a.kind == 0 and a.filled) and (bull ? a.top < zBot : a.bottom > zTop)
+                                if na(nxt)
+                                    nxt := a
+                                else if bull ? a.top > nxt.top : a.bottom < nxt.bottom
+                                    nxt := a
+                    if pd10 and not na(nxt)
+                        Setup m = base.copy()
+                        m.model := 10
+                        m.zi := z
+                        m.zt := zTop
+                        m.zb := zBot
+                        m.gt := nxt.top
+                        m.gb := nxt.bottom
+                        m.gi := nxt.idx
+                        addSetup(m)
+            // Models 8A, 8B and 9: the area of 1 with no PD array on it.
+            if m8a or m8b or m9
+                bool pd1 = false
+                for a in pds
+                    if a.bull == bull and not a.broken and a.idx >= l1i - 2 and a.top >= oneBot and a.bottom <= oneTop
+                        pd1 := true
+                if not pd1 and l2 + 1 <= n - 1
+                    for i = l2 + 1 to n - 1
+                        if opp(bull, i) and hiAt(i) >= oneBot and loAt(i) <= oneTop
+                            pd1 := true
+                            break
+                if not pd1
+                    if m8a and not known(81, bull, l1i)
+                        Setup m = base.copy()
+                        m.model := 81
+                        m.zi := l1i
+                        m.zt := oneTop
+                        m.zb := oneBot
+                        addSetup(m)
+                    if m8b and not known(82, bull, l1i)
+                        Setup m = base.copy()
+                        m.model := 82
+                        m.zi := l1i
+                        m.zt := oneTop
+                        m.zb := oneBot
+                        addSetup(m)
+                    if m9 and not known(9, bull, l1i)
+                        // The next PD array below the area of 1 (bearish: above), not beyond Level 2.
+                        PD nxt = na
+                        float l2p = bull ? loAt(l2) : hiAt(l2)
+                        for a in pds
+                            if a.bull == bull and not a.broken and not (a.kind == 0 and a.filled) and a.idx >= l2 - 3
+                                bool beyond = bull ? (a.top >= oneBot or a.bottom < l2p) : (a.bottom <= oneTop or a.top > l2p)
+                                if not beyond
+                                    if na(nxt)
+                                        nxt := a
+                                    else if bull ? a.top > nxt.top : a.bottom < nxt.bottom
+                                        nxt := a
+                        if not na(nxt)
+                            Setup m = base.copy()
+                            m.model := 9
+                            m.zi := l1i
+                            m.zt := oneTop
+                            m.zb := oneBot
+                            m.gt := nxt.top
+                            m.gb := nxt.bottom
+                            m.gi := nxt.idx
+                            addSetup(m)
+            // Model 1: the Level 2 zone.
+            if m1 and not known(1, bull, l1i)
+                Setup m = base.copy()
+                m.model := 1
+                if z < 0
+                    m.status := 9
+                    m.note := "no opposite candle at Level 2"
+                    array.push(setups, m)
+                else
+                    m.zi := z
+                    m.zt := zTop
+                    m.zb := zBot
+                    notApplied(m, overlap)
+                    if conds and mitigated(bull, z, zTop, zBot, n)
+                        notApplied(m, "the Level 2 zone was tested before the BOS (mitigated)")
+                    addSetup(m)
+
+// 7. Entries: a triggered setup enters at the next candle's open, one position at a time.
+bool placed = false
+for s in setups
+    if s.status == 1
+        float reward = s.bull ? s.target - close : close - s.target
+        float risk = s.bull ? close - s.stop : s.stop - close
+        if not placed and strategy.position_size == 0 and reward > 0 and risk > 0 and s.rr + 1e-9 >= minRR
+            string id = (s.bull ? "BUY " : "SELL ") + modelLabel(s.model)
+            float qty = strategy.equity * riskPct / 100.0 / risk
+            strategy.entry(id, s.bull ? strategy.long : strategy.short, qty = qty, comment = id)
+            strategy.exit("exit " + id, from_entry = id, stop = s.stop, limit = s.target,
+                 comment_profit = "TP " + modelLabel(s.model), comment_loss = "SL " + modelLabel(s.model))
+            placed := true
+            if showSetups
+                drawSetup(s)
+        s.status := 9
+
+// 8. Keep the lists short.
+int np = array.size(pds)
+if np > 0
+    for k = 0 to np - 1
+        int i = np - 1 - k
+        PD a = array.get(pds, i)
+        bool dead = a.broken or (a.kind == 0 and a.filled)
+        if (dead and n - a.formed > 50) or n - a.formed > 2800
+            array.remove(pds, i)
+while array.size(pds) > 80
+    array.remove(pds, 0)
+int finished = 0
+for s in setups
+    if s.status == 9
+        finished += 1
+if finished > 40
+    int drop = finished - 40
+    int sk = 0
+    while sk < array.size(setups) and drop > 0
+        if array.get(setups, sk).status == 9
+            array.remove(setups, sk)
+            drop -= 1
+        else
+            sk += 1
+
+// ---- results per model -------------------------------------------------------------
+var table tb = table.new(position.top_right, 5, 13, bgcolor = color.new(#0f1117, 10), border_color = color.new(#2a3142, 0), border_width = 1)
+if showTable and barstate.islast
+    array<string> labs = array.from("1", "2", "3", "4", "5", "7A", "7B", "8A", "8B", "9", "10")
+    array<int> cnt = array.new<int>(11, 0)
+    array<int> won = array.new<int>(11, 0)
+    array<float> net = array.new<float>(11, 0.0)
+    if strategy.closedtrades > 0
+        for t = 0 to strategy.closedtrades - 1
+            string eid = strategy.closedtrades.entry_id(t)
+            int sp = str.pos(eid, " ")
+            string lab = na(sp) ? "" : str.substring(eid, sp + 1)
+            int k = array.indexof(labs, lab)
+            if k >= 0
+                array.set(cnt, k, array.get(cnt, k) + 1)
+                float p = strategy.closedtrades.profit(t)
+                if p > 0
+                    array.set(won, k, array.get(won, k) + 1)
+                array.set(net, k, array.get(net, k) + p)
+    color head = color.new(#9aa3b5, 0)
+    table.cell(tb, 0, 0, "SBT model", text_color = head, text_size = size.small)
+    table.cell(tb, 1, 0, "Trades", text_color = head, text_size = size.small)
+    table.cell(tb, 2, 0, "Won", text_color = head, text_size = size.small)
+    table.cell(tb, 3, 0, "Win %", text_color = head, text_size = size.small)
+    table.cell(tb, 4, 0, "Net P/L", text_color = head, text_size = size.small)
+    int total = 0
+    int totalWon = 0
+    float totalNet = 0.0
+    for k = 0 to 10
+        int c = array.get(cnt, k)
+        int w2 = array.get(won, k)
+        float pl = array.get(net, k)
+        total += c
+        totalWon += w2
+        totalNet += pl
+        color tc = c == 0 ? color.new(#6b7385, 0) : color.new(#e5e7eb, 0)
+        table.cell(tb, 0, k + 1, "Model " + array.get(labs, k), text_color = tc, text_size = size.small)
+        table.cell(tb, 1, k + 1, str.tostring(c), text_color = tc, text_size = size.small)
+        table.cell(tb, 2, k + 1, str.tostring(w2), text_color = tc, text_size = size.small)
+        table.cell(tb, 3, k + 1, c > 0 ? str.tostring(100.0 * w2 / c, "#.#") + "%" : "-", text_color = tc, text_size = size.small)
+        table.cell(tb, 4, k + 1, c > 0 ? str.tostring(pl, "#,##0.00") : "-",
+             text_color = pl > 0 ? color.new(#22c55e, 0) : pl < 0 ? color.new(#ef4444, 0) : tc, text_size = size.small)
+    table.cell(tb, 0, 12, "All", text_color = head, text_size = size.small)
+    table.cell(tb, 1, 12, str.tostring(total), text_color = head, text_size = size.small)
+    table.cell(tb, 2, 12, str.tostring(totalWon), text_color = head, text_size = size.small)
+    table.cell(tb, 3, 12, total > 0 ? str.tostring(100.0 * totalWon / total, "#.#") + "%" : "-", text_color = head, text_size = size.small)
+    table.cell(tb, 4, 12, str.tostring(totalNet, "#,##0.00"),
+         text_color = totalNet > 0 ? color.new(#22c55e, 0) : totalNet < 0 ? color.new(#ef4444, 0) : head, text_size = size.small)

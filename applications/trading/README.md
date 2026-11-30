@@ -455,6 +455,26 @@ two nor changed).
     its left edge loads older candles. The chart carries TradingView's
     attribution link, as the library's licence asks.
 
+  - **SBT for TradingView** (the button over the TradingView chart):
+    TradingView's embedded chart takes no outside drawings or strategies,
+    so the SBT models go to TradingView as a **Pine Script strategy**
+    (`tradingview/sbt-models.pine`, compiled into the application): the
+    button copies it; on TradingView, *Pine Editor → paste → Save → Add to
+    chart* on FOREXCOM:XAUUSD (or any market). It is a port of
+    `core/sbt.cpp`: the same external structure, Models 1–5, 7A, 7B, 8A,
+    8B, 9 and 10, the four conditions when Models 1–5 do not apply, entry at
+    the next candle's open, take profit Level 3, the stop beyond the zone
+    by a quarter ATR, minimum reward/risk 1.5, one position at a time,
+    sized to risk 1 % of equity (all of them inputs). TradingView's
+    **Strategy Tester** then gives the full backtest report on FOREX.com's
+    own prices (net profit, win rate, drawdown, profit factor, the list of
+    trades, each named BUY 1 … SELL 10), the chart marks each traded setup
+    (1, 2, BOS, 3, the zone, the gap or PD array, the support or IDM order
+    block), and a table gives the trades, wins and net result per model.
+    TradingView fills orders by its own rules inside a candle (the app
+    assumes the stop first), and spread and commission are TradingView's
+    Properties, so its numbers can differ a little from the app's.
+
   Both need the web view (`qml6-module-qtwebengine`). Without it the
   built-in chart shows the same candles, the setup and the past trades
   (price only: no EMA, RSI or Bollinger lines; the TradingView widget also

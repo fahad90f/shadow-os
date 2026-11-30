@@ -1806,6 +1806,19 @@ class AppTest(unittest.TestCase):
                     self.assertEqual(out["account"]["positions"][0]["side"], "buy")
                 self.stop_server()
 
+    def test_the_sbt_models_go_to_tradingview_as_a_pine_script(self):
+        self.settings("")
+        pine = self.dump("config")["sbtPineScript"]
+        with open(os.path.join(os.path.dirname(__file__), "..", "tradingview", "sbt-models.pine"), encoding="utf-8") as f:
+            source = f.read()
+        self.assertEqual(pine["bytes"], len(source.encode("utf-8")))   # the file as it is in the tree, compiled in
+        self.assertIn("//@version=6", pine["head"])
+        self.assertIn('strategy("Shadow SBT Models"', pine["head"])
+        # Every model and the conditions are inputs of the strategy.
+        for name in ("Model 1:", "Model 2:", "Model 3:", "Model 4:", "Model 5:", "Model 7A:", "Model 7B:",
+                     "Model 8A:", "Model 8B:", "Model 9:", "Model 10:", "When Models 1-5 do not apply"):
+            self.assertIn(name, source)
+
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
         out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\n",
