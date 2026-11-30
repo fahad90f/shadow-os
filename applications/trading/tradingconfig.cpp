@@ -370,6 +370,10 @@ void TradingConfig::reload()
     m_sbt.requirePdArray = ini.value(QStringLiteral("sbt/require_pd_array"), sd.requirePdArray).toBool();
     m_sbt.pdDistanceAtr = clampOr(number("sbt/pd_distance_atr", sd.pdDistanceAtr), 0.2, 5, sd.pdDistanceAtr);
     m_sbt.maxArmedCandles = int(clampOr(number("sbt/max_wait_candles", sd.maxArmedCandles), 10, 1000, sd.maxArmedCandles));
+    // Proper legs: only a pullback this deep makes a leg's end an external point.
+    m_sbt.legAtr = clampOr(number("sbt/leg_atr", sd.legAtr), 0.5, 8, sd.legAtr);
+    m_sbt.minPullbackCandles = int(clampOr(number("sbt/min_pullback_candles", sd.minPullbackCandles), 1, 10, sd.minPullbackCandles));
+    m_sbt.requireRejection = ini.value(QStringLiteral("sbt/require_rejection"), sd.requireRejection).toBool();
     m_sbtAiConfirm = ini.value(QStringLiteral("sbt/ai_confirm"), true).toBool();
     m_risk = d;
     m_risk.riskPerTradePct = clampOr(number("risk/risk_per_trade_pct", d.riskPerTradePct), 0.1, 5, d.riskPerTradePct);
@@ -806,7 +810,8 @@ Trading::Sbt::Settings TradingConfig::sbt() const
 
 bool TradingConfig::setSbt(const QString &name, const QVariant &value)
 {
-    if (name == QLatin1String("ai_confirm") || name == QLatin1String("require_pd_array")) {
+    if (name == QLatin1String("ai_confirm") || name == QLatin1String("require_pd_array")
+        || name == QLatin1String("require_rejection")) {
         store(QStringLiteral("sbt/") + name, value.toBool());
     } else if (name == QLatin1String("zone")) {
         const QString zone = value.toString();
@@ -816,7 +821,8 @@ bool TradingConfig::setSbt(const QString &name, const QVariant &value)
     } else {
         struct Range { const char *name; double low; double high; };
         static const Range ranges[] = {{"swing_strength", 1, 5}, {"stop_buffer_atr", 0, 2},
-                                       {"pd_distance_atr", 0.2, 5}, {"max_wait_candles", 10, 1000}};
+                                       {"pd_distance_atr", 0.2, 5}, {"max_wait_candles", 10, 1000},
+                                       {"leg_atr", 0.5, 8}, {"min_pullback_candles", 1, 10}};
         bool known = false;
         for (const Range &r : ranges) {
             if (name != QLatin1String(r.name))

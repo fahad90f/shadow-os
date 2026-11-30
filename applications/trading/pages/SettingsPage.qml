@@ -109,6 +109,30 @@ NxPage {
                 Accessible.name: qsTr("Also require a PD array")
             }
         }
+        SettingNumber {
+            icon: "activity"
+            title: qsTr("Proper leg: size")
+            subtitle: qsTr("A high or low is Level 1, 2 or 3 only once price has moved away from it by this many average true ranges. Smaller moves are internal structure and are never a 1-2-3.")
+            value: trading.sbtSettings.leg_atr; from: 0.5; to: 8; step: 0.25; decimals: 2; unit: qsTr("ATR")
+            onEdited: (v) => page.setSbt("leg_atr", v)
+        }
+        SettingNumber {
+            icon: "candles"
+            title: qsTr("Proper leg: candles")
+            subtitle: qsTr("The move away has to take at least this many candles.")
+            value: trading.sbtSettings.min_pullback_candles; from: 1; to: 10; step: 1
+            onEdited: (v) => page.setSbt("min_pullback_candles", v)
+        }
+        NxRow {
+            icon: "check-circle"
+            title: qsTr("Retest must reject")
+            subtitle: qsTr("Off by default: the testing candle may close either way, as long as it does not close through the zone. On: it must close up for a buy and down for a sell. Either way, a wick past Level 2 before the entry ends the setup.")
+            Switch {
+                checked: trading.sbtSettings.require_rejection
+                onToggled: page.setSbt("require_rejection", checked)
+                Accessible.name: qsTr("Retest must reject")
+            }
+        }
         NxRow {
             icon: "candles"
             title: qsTr("Level 2 zone")

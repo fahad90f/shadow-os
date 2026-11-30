@@ -42,11 +42,13 @@ real ones.
    `tests/test_sbt.cpp`): the trader's strategy, and the only source of
    trades. One engine for both directions; bearish mirrors bullish:
    1. a proper **1-2-3** of the **external** structure: Level 1 the
-      external high (the top of the last leg, confirmed by a valid pullback:
-      a candle closing below the low of the candle that made it), Level 2
-      the lowest low of the pullback after it. Swings inside a leg or inside
-      the pullback are internal structure and are never Level 1, 2 or 3;
-      a close above an internal lower high is no setup;
+      external high (the top of the last leg, confirmed by a **proper
+      pullback**: price has moved away from it by at least 2.5 average true
+      ranges, over at least two candles; *Proper leg: size* and *candles*),
+      Level 2 the lowest low of the pullback after it. A smaller dip or
+      bounce is internal structure and is never Level 1, 2 or 3, so a close
+      above an internal high is no setup (a one-candle dip of half an ATR,
+      as before gold's buy of 6 Nov, no longer counts);
    2. a **break of structure** (BOS): a candle **closes** above Level 1;
    3. the **Level 2 zone**: the lowest **bearish** candle between Level 1
       and the BOS, its whole range (or low to body, *Level 2 zone*); no
@@ -56,7 +58,13 @@ real ones.
       candle that comes back to the zone without a new high; it follows a
       new high until then, also through pauses inside the leg;
    5. the **retest**: a closed candle reaches the zone; if it (or any candle
-      before it) closes **below** the zone, the setup is invalid;
+      before it) closes **below** the zone, the setup is invalid. **Level 2
+      must hold**: a candle whose wick goes below Level 2 before the entry
+      ends the setup too, so a candle that runs through the zone and past
+      Level 2 in one go is no retest (as gold's sell of 4 Nov: high 4,011
+      over Level 2 at 4,004, close 4,002). *Retest must reject* (off by
+      default) also asks the testing candle to close up for a buy and down
+      for a sell;
    6. **entry at the next candle's open**, target **Level 3**, the stop past
       the zone and Level 2 by a quarter ATR (*Stop beyond the zone*); entered
       only when reward/risk meets the minimum of the risk rules.
@@ -177,7 +185,8 @@ are not drawn. The PD arrays in play (FVG blue, order blocks violet, demand
 green, supply red, dashed) are drawn only with the PD filter on. The strategy's settings are under
 *Settings → Strategy: SBT Model 1* (`[sbt]` in the file: `ai_confirm`,
 `require_pd_array`, `zone=wick|body`, `stop_buffer_atr`,
-`pd_distance_atr`, `max_wait_candles`).
+`pd_distance_atr`, `max_wait_candles`, `leg_atr`, `min_pullback_candles`,
+`require_rejection`).
 
 ## The AI Desk
 
@@ -487,7 +496,7 @@ prints the conversation, the analysis, the status and a timed event log).
 |---|---|---|
 | `tests/test_skills.cpp` | indicators and patterns against hand-worked values (3276 checks) | build command in the file's header; plain `g++`, sanitizers |
 | `tests/test_core.cpp` | consensus, rule-based analyst, risk rules, paper account, markets priced in another currency (346 checks) | as above |
-| `tests/test_sbt.cpp` | SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), reward/risk and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13160 checks) | `tests/run-unit.sh sbt` |
+| `tests/test_sbt.cpp` | SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), reward/risk and the optional PD filter, history not traded, expiry, no bearish candle at 2, a wick past Level 2 ending the setup, the optional rejection rule, a small dip that is not a structure, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (12469 checks) | `tests/run-unit.sh sbt` |
 | `tests/test_desk.cpp` | the desk's reading of messages (markets, levels and the numbers that are not levels, observations, intent, Roman Urdu questions) and its analysis state (books per market, merging, plan and reward/risk, levels against the live price) (134 checks) | `tests/run-unit.sh desk` |
 | `tests/test_app.py` | the real binary against `tests/fake_services.py` (62 tests): the watchlist and markets the data service does not list, adding and removing markets, the forex markets (the other service's requests and stream, what is offered, a dollar-base pair counted in dollars, switching kinds, recorded answers and messages of the real service), an open position staying on show after a hold, models that are slow or fail once (asked again, left out after two tries, only so many at a time), the live stream (prices, a stop hit between two polls, a stream that drops or is switched off, recorded messages of the real service), older candles back to the start of history, the panel and its skill briefs, the analysis team's seats and its review (a changed call, a failed review, review off, a team of one), signals, trade placement, stops and targets as the price moves, the candle-close loop, manual placing and closing, halts, key handling, failing models, bad files; and the AI Desk (9 tests): messages accepted at once and built on (the answer sees the earlier messages, the model reads each message once), messages taken while a slow answer is written (two answers under way, a double send is one message, the chart following the conversation), live facts and no key, level alerts from the live price, the team started for a trade question and its call forming, a model's reading adding what the quick reading missed, stopping an answer, the conversation surviving a restart, gold found where it is listed | `SHADOW_TRADING_BIN=… python3 -B tests/test_app.py` |
 

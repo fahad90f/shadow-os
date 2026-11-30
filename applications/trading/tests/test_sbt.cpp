@@ -268,12 +268,96 @@ static void testCloseThroughTheZoneInvalidates()
 
 static void testWickBelowButCloseInsideIsARetest()
 {
-    std::vector<Candle> v = bullish();
-    v[34] = bar(34, 102.2, 102.3, 99.9, 100.5); // wick under the zone, close inside it: rule 5 holds
-    Run r;
-    r.closeAll(v, 35);
-    CHECK(r.find("triggered") != nullptr);
-    CHECK(r.find("invalidated") == nullptr);
+    for (bool bear : {false, true}) {
+        // Level 2 a wick under the zone candle (99.7, zone 100.0..101.4); the
+        // test's wick goes under the zone but not under Level 2: rule 5 holds.
+        std::vector<Candle> v = bullish();
+        v[26] = bar(26, 100.3, 101.6, 99.7, 101.5);
+        v[34] = bar(34, 102.2, 102.3, 99.8, 100.5);
+        if (bear)
+            v = mirror(v);
+        Run r;
+        r.closeAll(v, 35);
+        CHECK(r.find("triggered") != nullptr);
+        CHECK(r.find("invalidated") == nullptr);
+    }
+}
+
+// Level 2 must hold. A candle that runs through the zone and past Level 2 in
+// one go, closing back inside the zone (as gold's 4 Nov 05:00 candle did
+// against a sell: high 4,011 over Level 2 at 4,004, close 4,002), is no
+// retest: the setup ends.
+static void testAWickPastLevel2EndsTheSetup()
+{
+    for (bool bear : {false, true}) {
+        std::vector<Candle> v = bullish();
+        v[34] = bar(34, 102.2, 102.3, 99.4, 100.6); // under Level 2 (100.0), closes inside the zone
+        if (bear)
+            v = mirror(v);
+        Run r;
+        r.closeAll(v, 36);
+        CHECK(r.find("triggered") == nullptr);
+        CHECK(r.find("entered") == nullptr);
+        const Event *e = r.find("invalidated");
+        CHECK(e != nullptr);
+        if (e)
+            CHECK(e->setup.note == (bear ? "price went above Level 2" : "price went below Level 2"));
+    }
+}
+
+// The rejection rule (off by default, as the owner's own chart tests the zone
+// with a candle that still falls): with it, a falling testing candle is not
+// the test; the next candle that closes up in the zone is.
+static void testTheRejectionRule()
+{
+    for (bool bear : {false, true}) {
+        std::vector<Candle> v = bullish();
+        v[34] = bar(34, 102.2, 102.3, 101.0, 101.2);  // into the zone, closes down
+        v[35] = bar(35, 101.2, 101.9, 100.8, 101.7);  // in the zone again, closes up: the test
+        v.resize(36);
+        v.push_back(bar(36, 101.7, 103.0, 101.6, 102.9));
+        if (bear)
+            v = mirror(v);
+        Settings s;
+        s.requireRejection = true;
+        Run r(s);
+        r.closeAll(v, 35);
+        CHECK(r.find("triggered") == nullptr);
+        r.closeAll(v, 36);
+        const Event *t = r.find("triggered");
+        CHECK(t != nullptr);
+        if (t)
+            CHECK(t->setup.retest.time == v[35].openTime);
+        Run plain;
+        plain.closeAll(v, 35);
+        CHECK(plain.find("triggered") != nullptr); // without the rule the first one counts
+    }
+}
+
+// Internal, not external: a high followed by a one-candle dip (less than
+// 2.5 ATR) is not Level 1, so the close above it is no BOS and no setup, as
+// with gold's BUY of 6 Nov (Level 1 4,066, "Level 2" 4,052 one candle later,
+// a stop 8 dollars away).
+static void testASmallDipIsNotAStructure()
+{
+    for (bool bear : {false, true}) {
+        std::vector<Candle> v;
+        for (int i = 0; i < 20; ++i)
+            v.push_back(i % 2 == 0 ? bar(i, 100.0, 101.0, 99.0, 100.5) : bar(i, 100.5, 101.0, 99.0, 100.0));
+        v.push_back(bar(20, 100.0, 104.0, 99.9, 103.8)); // a leg up out of the range
+        v.push_back(bar(21, 103.8, 106.0, 103.6, 105.8)); // its top
+        v.push_back(bar(22, 105.8, 105.9, 104.4, 104.6)); // a dip of about 1.5 ATR
+        v.push_back(bar(23, 104.6, 107.0, 104.5, 106.8)); // closes above the top: no BOS of a proper structure
+        v.push_back(bar(24, 106.8, 108.0, 106.6, 107.8));
+        if (bear)
+            v = mirror(v);
+        Run r;
+        r.closeAll(v, v.size());
+        CHECK(r.find("armed") == nullptr);
+        CHECK(r.find("invalidated") == nullptr);
+        // The leg is still running: its top is not yet an external point.
+        CHECK(r.engine.leg(bear ? Direction::Bearish : Direction::Bullish).index >= 0);
+    }
 }
 
 static void testAnEarlyRetestCounts()
@@ -782,6 +866,9 @@ int main()
     testBearish();
     testCloseThroughTheZoneInvalidates();
     testWickBelowButCloseInsideIsARetest();
+    testAWickPastLevel2EndsTheSetup();
+    testTheRejectionRule();
+    testASmallDipIsNotAStructure();
     testAnEarlyRetestCounts();
     testStopIsBeyondLevel2();
     testIdsCarryThePrefix();

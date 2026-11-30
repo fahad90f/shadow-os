@@ -12,9 +12,11 @@
 //
 // Bullish (bearish mirrors it):
 //  1. A proper 1-2-3 of the EXTERNAL structure: Level 1 is the external high
-//     (the top of the last leg, confirmed by a real pullback), Level 2 the
-//     low of the pullback after it. Swings inside a leg (internal structure)
-//     are never Level 1, 2 or 3.
+//     (the top of the last leg, confirmed by a PROPER pullback: price moved
+//     away from it by at least 'legAtr' average true ranges, over at least
+//     'minPullbackCandles' candles), Level 2 the low of the pullback after
+//     it. Small swings inside a leg or a pullback (internal structure) are
+//     never Level 1, 2 or 3.
 //  2. A break of structure (BOS): a candle CLOSES above Level 1.
 //  3. The lowest BEARISH candle between Level 1 and the BOS marks the Level 2
 //     zone (its range: low to high, or low to open with zone = body).
@@ -24,7 +26,11 @@
 //  5. Wait for the market to come back to the zone: a closed candle whose
 //     low reaches the zone (without making a new high: that candle also
 //     confirms Level 3). If that candle (or any candle before it) CLOSES
-//     below the zone, the setup is invalid.
+//     below the zone, the setup is invalid. Level 2 must hold: a candle whose
+//     WICK goes below Level 2 before the entry ends the setup too (a candle
+//     that runs through the zone and past Level 2 is no retest). With
+//     'requireRejection' the testing candle must also close in the setup's
+//     direction (bullish for a buy, bearish for a sell).
 //  6. PD arrays (fair value gaps, order blocks, demand zones; for a bearish
 //     setup supply zones) at or below the zone, unbroken, and reached by the
 //     move into the zone, are listed with it. They are not part of the
@@ -42,8 +48,7 @@
 //
 // External structure. After a bullish BOS, Level 2 becomes the external
 // (protected) low and the leg up is followed; its top becomes the external
-// high only when a candle closes below the low of the candle that made it (a
-// valid pullback). Small swings inside the leg or inside the pullback do not
+// high only after a proper pullback from it (see rule 1). Small swings inside the leg or inside the pullback do not
 // move either point. A close above the external high is the next bullish BOS
 // (Level 1 = that high); a close below the external low is a bearish one
 // (Level 1 = that low, Level 2 = the highest point between). The structure
@@ -133,6 +138,9 @@ struct Settings
     double displacementAtr = 1.2; // a candle body this large is a displacement
     double minGapAtr = 0.05;      // smaller gaps are ignored
     int maxArmedCandles = 200;    // a setup waits this long for its retest
+    double legAtr = 2.5;          // a pullback this deep (in ATRs) confirms a leg's end as an external point
+    int minPullbackCandles = 2;   // ... over at least this many candles after the extreme
+    bool requireRejection = false; // the testing candle must close in the setup's direction
     int keepFinished = 12;        // finished setups kept (the history view keeps many)
 };
 
@@ -189,6 +197,7 @@ private:
     void updateAtr(const Candle &c);
     void confirmSwing(std::vector<Event> *events);
     void updateLegs(const Candle &c);
+    bool properPullback(const Point &extreme, bool high) const;
     void detectArrays();
     void updateArrays(const Candle &c);
     void checkBos(const Candle &c, std::vector<Event> *events);
