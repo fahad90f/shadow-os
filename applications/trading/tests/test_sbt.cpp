@@ -99,9 +99,19 @@ static std::vector<Candle> mirror(const std::vector<Candle> &v)
     return out;
 }
 
+// The models' own rules, without the shared validation (whose tests are
+// further down): these charts start with no earlier structure, so the
+// validation would WAIT on them (no higher low yet).
+static Settings all()
+{
+    Settings s;
+    s.validation = false;
+    return s;
+}
+
 // Model 1's tests run with Model 1 alone: the other models find setups of
 // their own on the same charts.
-static Settings modelOne(Settings s = Settings())
+static Settings modelOne(Settings s = all())
 {
     s.model2 = false;
     s.model3 = false;
@@ -831,7 +841,7 @@ static void testModel2(bool bull)
 {
     const std::vector<Candle> v = bull ? model2Bullish() : mirror(model2Bullish());
     const auto P = [bull](double p) { return bull ? p : 200 - p; };
-    Run r{Settings()};
+    Run r{all()};
     r.closeAll(v, 37);
     const Event *armed = findModel(r, "armed", 2);
     CHECK(armed != nullptr);
@@ -890,7 +900,7 @@ static void testModel2Rules()
             v[29] = bar(29, 102.9, 102.95, 102.5, 102.6); // bearish, body 102.6..102.9 under 103.0
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 2) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
@@ -901,7 +911,7 @@ static void testModel2Rules()
             v[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             const Event *e = findModel(r, "invalidated", 2);
             CHECK(e != nullptr);
@@ -911,13 +921,13 @@ static void testModel2Rules()
         }
         // Each model can be switched off.
         {
-            Settings off;
+            Settings off = all();
             off.model2 = false;
             Run r(off);
             r.closeAll(bull ? model2Bullish() : mirror(model2Bullish()), 39);
             CHECK(findModel(r, "armed", 2) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
-            Settings onlyTwo;
+            Settings onlyTwo = all();
             onlyTwo.model1 = false;
             Run q(onlyTwo);
             q.closeAll(bull ? model2Bullish() : mirror(model2Bullish()), 39);
@@ -961,7 +971,7 @@ static void testModel3(bool bull)
 {
     const std::vector<Candle> v = bull ? model3Bullish() : mirror(model3Bullish());
     const auto P = [bull](double p) { return bull ? p : 200 - p; };
-    Run r{Settings()};
+    Run r{all()};
     r.closeAll(v, 29);
     CHECK(findModel(r, "armed", 3) == nullptr); // the BOS candle's gap is not complete yet
     r.closeAll(v, 30);
@@ -1012,7 +1022,7 @@ static void testModel3Rules()
             v[29] = bar(29, 104.4, 105.4, 102.7, 105.2); // its low under 27's high: no gap
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 3) == nullptr);
         }
@@ -1022,7 +1032,7 @@ static void testModel3Rules()
             v[34] = bar(34, 103.8, 103.9, 102.6, 102.7);
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             const Event *e = findModel(r, "invalidated", 3);
             CHECK(e != nullptr);
@@ -1039,7 +1049,7 @@ static void testModel3Rules()
             v.push_back(bar(29, 104.4, 104.5, 103.2, 104.3)); // the gap's third candle, under the BOS candle's high
             v.push_back(bar(30, 104.3, 104.4, 103.1, 103.4)); // back in the area of 1
             v.push_back(bar(31, 103.4, 105.0, 103.3, 104.9));
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(bull ? v : mirror(v), v.size());
             CHECK(findModel(r, "armed", 3) != nullptr);
             const Event *e = findModel(r, "invalidated", 3);
@@ -1055,7 +1065,7 @@ static void testModel3Rules()
             v.push_back(bar(31, 106.2, 106.3, 105.2, 105.4));
             v.push_back(bar(32, 105.4, 105.5, 104.3, 104.5)); // closes under 30's low: Level 3 is external now
             v.push_back(bar(33, 104.5, 107.0, 104.4, 106.9)); // closes above 106.5: a new BOS
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(bull ? v : mirror(v), v.size());
             const Event *e = findModel(r, "invalidated", 3);
             CHECK(e != nullptr && e->setup.note == "a newer break of structure replaced its structure");
@@ -1063,7 +1073,7 @@ static void testModel3Rules()
         }
         // Switched off.
         {
-            Settings off;
+            Settings off = all();
             off.model3 = false;
             Run r(off);
             r.closeAll(bull ? model3Bullish() : mirror(model3Bullish()), 37);
@@ -1093,7 +1103,7 @@ static void testModel4(bool bull)
 {
     const std::vector<Candle> v = bull ? model4Bullish() : mirror(model4Bullish());
     const auto P = [bull](double p) { return bull ? p : 200 - p; };
-    Run r{Settings()};
+    Run r{all()};
     r.closeAll(v, 29);
     const Event *armed = findModel(r, "armed", 4);
     CHECK(armed != nullptr);
@@ -1144,7 +1154,7 @@ static void testModel4Rules()
         // gap (26's high 101.6 to 28's low 102.6): it is Model 4's, and Model 1
         // leaves it (Model 1 and Model 4 never share a structure).
         {
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(bull ? bullish() : mirror(bullish()), 37);
             const Event *four = findModel(r, "armed", 4);
             CHECK(four != nullptr);
@@ -1164,7 +1174,7 @@ static void testModel4Rules()
         {
             std::vector<Candle> v = bullish();
             v[28] = bar(28, 102.7, 104.6, 101.5, 104.4); // BOS, no gap before it
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(bull ? v : mirror(v), 29);
             CHECK(findModel(r, "armed", 1) != nullptr);
             CHECK(findModel(r, "armed", 4) == nullptr);
@@ -1178,7 +1188,7 @@ static void testModel4Rules()
             std::vector<Candle> v = bullish();
             v[28] = bar(28, 102.7, 104.6, 101.5, 104.4); // BOS, its low under 26's high
             v[29] = bar(29, 104.4, 106.0, 102.8, 105.8); // its low at 27's high: no gap
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(bull ? v : mirror(v), 30);
             CHECK(findModel(r, "armed", 4) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
@@ -1194,7 +1204,7 @@ static void testModel4Rules()
             if (!bull)
                 v = mirror(v);
             const auto P = [bull](double p) { return bull ? p : 200 - p; };
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 29);
             CHECK(findModel(r, "armed", 4) == nullptr);
             r.closeAll(v, 30);
@@ -1215,7 +1225,7 @@ static void testModel4Rules()
             v[29] = bar(29, 104.4, 106.0, 101.9, 105.8); // but none after 27: 29's low is under 27's high
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 4) == nullptr);
         }
@@ -1225,7 +1235,7 @@ static void testModel4Rules()
             v[34] = bar(34, 102.2, 102.3, 99.8, 99.9);
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             const Event *e = findModel(r, "invalidated", 4);
             CHECK(e != nullptr);
@@ -1235,13 +1245,13 @@ static void testModel4Rules()
         }
         // Switched off, and alone.
         {
-            Settings off;
+            Settings off = all();
             off.model4 = false;
             Run r(off);
             r.closeAll(bull ? model4Bullish() : mirror(model4Bullish()), 37);
             CHECK(findModel(r, "armed", 4) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
-            Settings onlyFour;
+            Settings onlyFour = all();
             onlyFour.model1 = onlyFour.model2 = onlyFour.model3 = false;
             Run q(onlyFour);
             q.closeAll(bull ? model4Bullish() : mirror(model4Bullish()), 37);
@@ -1268,7 +1278,7 @@ static void testModel5(bool bull)
 {
     const std::vector<Candle> v = bull ? model5Bullish() : mirror(model5Bullish());
     const auto P = [bull](double p) { return bull ? p : 200 - p; };
-    Run r{Settings()};
+    Run r{all()};
     r.closeAll(v, 31);
     CHECK(findModel(r, "armed", 5) == nullptr); // the gap after the SCOB is not complete yet
     r.closeAll(v, 32);
@@ -1326,7 +1336,7 @@ static void testModel5Rules()
             v[29] = bar(29, 102.9, 102.95, 102.5, 102.6); // its high under the area's 103.0
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 5) == nullptr);
             const Event *m4 = findModel(r, "armed", 4);
@@ -1340,7 +1350,7 @@ static void testModel5Rules()
             v[31] = bar(31, 104.6, 106.0, 103.2, 105.8); // its low under the SCOB's high 103.3
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             CHECK(findModel(r, "armed", 5) == nullptr);
         }
@@ -1350,7 +1360,7 @@ static void testModel5Rules()
             v[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
             if (!bull)
                 v = mirror(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, v.size());
             const Event *e = findModel(r, "invalidated", 5);
             CHECK(e != nullptr);
@@ -1360,13 +1370,13 @@ static void testModel5Rules()
         }
         // Switched off: the same candle is Model 4's MCOB again.
         {
-            Settings off;
+            Settings off = all();
             off.model5 = false;
             Run r(off);
             r.closeAll(bull ? model5Bullish() : mirror(model5Bullish()), 39);
             CHECK(findModel(r, "armed", 5) == nullptr);
             CHECK(findModel(r, "armed", 4) != nullptr);
-            Settings onlyFive;
+            Settings onlyFive = all();
             onlyFive.model1 = onlyFive.model2 = onlyFive.model3 = onlyFive.model4 = false;
             Run q(onlyFive);
             q.closeAll(bull ? model5Bullish() : mirror(model5Bullish()), 39);
@@ -1557,7 +1567,7 @@ static void testModels7and8and9()
         // ---- 7A -----------------------------------------------------------
         {
             const std::vector<Candle> v = M(model7aBullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 31);
             const Event *a = findModel(r, "armed", 71);
             CHECK(a != nullptr);
@@ -1583,7 +1593,7 @@ static void testModels7and8and9()
             v[35] = bar(35, 103.2, 103.3, 102.4, 102.6);
             v[36] = bar(36, 102.6, 102.7, 101.9, 102.0);
             v[37] = bar(37, 102.0, 102.1, 101.6, 101.8);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(invalidNote(r, 71) == (bull ? "the area of 2 was tested before a support formed above it"
                                               : "the area of 2 was tested before a resistance formed above it"));
@@ -1594,7 +1604,7 @@ static void testModels7and8and9()
             std::vector<Candle> v = model7aBullish();
             v[28] = bar(28, 101.8, 102.0, 101.5, 101.6);
             v[29] = bar(29, 101.6, 102.8, 101.5, 102.7); // nothing back in the area of 2
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(findModel(r, "armed", 71) == nullptr);
             CHECK(findModel(r, "armed", 72) == nullptr);
@@ -1603,7 +1613,7 @@ static void testModels7and8and9()
         // ---- 7B -----------------------------------------------------------
         {
             const std::vector<Candle> v = M(model7bBullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 33);
             const Event *a = findModel(r, "armed", 72);
             CHECK(a != nullptr);
@@ -1621,7 +1631,7 @@ static void testModels7and8and9()
         // ---- 8A -----------------------------------------------------------
         {
             const std::vector<Candle> v = M(model8aBullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 29);
             const Event *a = findModel(r, "armed", 81);
             CHECK(a != nullptr);
@@ -1645,7 +1655,7 @@ static void testModels7and8and9()
         }
         // 8A, 8B and 9: a PD array on the area of 1 (a bearish candle on it, Model 5's SCOB): none of them.
         {
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(model5Bullish()), 39);
             CHECK(findModel(r, "armed", 81) == nullptr);
             CHECK(findModel(r, "armed", 82) == nullptr);
@@ -1653,7 +1663,7 @@ static void testModels7and8and9()
         }
         // The BOS candle's own gap on the area of 1 (Model 3's chart): it ends them.
         {
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(model3Bullish()), 30);
             CHECK(findModel(r, "armed", 81) != nullptr);
             CHECK(invalidNote(r, 81) == "a fair value gap is on the area of 1");
@@ -1662,7 +1672,7 @@ static void testModels7and8and9()
         // ---- 8B -----------------------------------------------------------
         {
             const std::vector<Candle> v = M(model8bBullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 31);
             const Event *a = findModel(r, "armed", 82);
             CHECK(a != nullptr && !a->setup.induced);
@@ -1679,7 +1689,7 @@ static void testModels7and8and9()
         // ---- 9 ------------------------------------------------------------
         {
             const std::vector<Candle> v = M(model9Bullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 29);
             const Event *a = findModel(r, "armed", 9);
             CHECK(a != nullptr);
@@ -1700,25 +1710,25 @@ static void testModels7and8and9()
             v[35] = bar(35, 102.9, 103.4, 102.7, 103.2); // back in the area of 1
             v[36] = bar(36, 103.2, 104.8, 103.1, 104.7); // entry at its open
             v.push_back(bar(37, 104.7, 107.2, 104.6, 107.1));
-            Run r{Settings()};
+            Run r{all()};
             const std::vector<Candle> w = M(v);
             r.closeAll(w, 35);
             CHECK(findModel(r, "triggered", 9) == nullptr); // closed below the area: wait
-            Run q{Settings()};
+            Run q{all()};
             tradeOf(w, bull, 9, 35, 103.2, 107.0, 100.5, 101.4, q);
         }
         // 9: a close below the PD array ends it.
         {
             std::vector<Candle> v = model9Bullish();
             v[34] = bar(34, 103.8, 103.9, 101.2, 101.3);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(invalidNote(r, 9) == (bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array"));
             CHECK(findModel(r, "entered", 9) == nullptr);
         }
         // Each can be switched off.
         {
-            Settings off;
+            Settings off = all();
             off.model7a = off.model7b = off.model8a = off.model8b = off.model9 = off.model10 = false;
             for (const std::vector<Candle> &v : {model7aBullish(), model7bBullish(), model8aBullish(),
                                                  model8bBullish(), model9Bullish()}) {
@@ -1775,7 +1785,7 @@ static void testModel10()
         const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
         {
             const std::vector<Candle> v = M(model10Bullish());
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(v, 33);
             const Event *a = findModel(r, "armed", 10);
             CHECK(a != nullptr);
@@ -1800,17 +1810,17 @@ static void testModel10()
             v[41] = bar(41, 103.0, 104.6, 102.9, 104.5); // entry at its open
             v.push_back(bar(42, 104.5, 107.7, 104.4, 107.6));
             const std::vector<Candle> w = M(v);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(w, 40);
             CHECK(findModel(r, "triggered", 10) == nullptr); // closed below the area: wait
-            Run q{Settings()};
+            Run q{all()};
             tradeOf(w, bull, 10, 40, 103.0, 107.5, 100.8, 101.6, q);
         }
         // A close below the PD array ends it.
         {
             std::vector<Candle> v = model10Bullish();
             v[39] = bar(39, 103.7, 103.8, 101.0, 101.4);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(invalidNote(r, 10) == (bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array"));
             CHECK(findModel(r, "entered", 10) == nullptr);
@@ -1820,7 +1830,7 @@ static void testModel10()
             std::vector<Candle> v = model10Bullish();
             v[37] = bar(37, 105.2, 106.8, 105.1, 106.6); // closes above 36's high: a support at 105.0
             v[38] = bar(38, 106.6, 106.7, 103.6, 103.7);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(invalidNote(r, 10) == (bull ? "a support formed above the area of 2: an inducement (Model 7)"
                                               : "a resistance formed above the area of 2: an inducement (Model 7)"));
@@ -1833,14 +1843,14 @@ static void testModel10()
             v[29] = bar(29, 103.8, 104.2, 103.4, 104.0); // no gap over it (27's high 103.4)
             v[30] = bar(30, 104.0, 104.1, 103.5, 103.7); // not back in the area of 2
             v[31] = bar(31, 103.7, 104.8, 103.6, 104.6);
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), 41); // (41 closes above Level 3: a new structure)
             CHECK(findModel(r, "armed", 10) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr || findModel(r, "armed", 4) != nullptr);
         }
         // Switched off.
         {
-            Settings off;
+            Settings off = all();
             off.model10 = false;
             Run r(off);
             r.closeAll(M(model10Bullish()), 42);
@@ -1858,12 +1868,12 @@ static void testConditions()
             const Event *e = findModel(r, kind, model);
             return e ? e->setup.note : std::string("(none)");
         };
-        Settings off;
+        Settings off = all();
         off.conditions = false;
         // 1. The PD array already mitigated: Model 7A's chart, whose area of 2
         // (Model 1's zone) was tested again before the BOS.
         {
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(model7aBullish()), 40); // (40 closes above Level 3: a new structure)
             CHECK(findModel(r, "armed", 1) == nullptr);
             CHECK(noteOf(r, 1, "invalidated") == "the Level 2 zone was already tested before the BOS (mitigated)");
@@ -1881,7 +1891,7 @@ static void testConditions()
             v.push_back(bar(28, 102.7, 103.0, 101.3, 102.9)); // back in the MCOB, no close above Level 1
             v.push_back(bar(29, 102.9, 104.6, 102.8, 104.4)); // BOS
             v.push_back(bar(30, 104.4, 106.0, 104.2, 105.8));
-            Run r{Settings()};
+            Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(findModel(r, "armed", 4) == nullptr);
             CHECK(noteOf(r, 4, "invalidated") == "the MCOB zone was already tested before the BOS (mitigated)");
@@ -1940,6 +1950,263 @@ static void testConditions()
     }
 }
 
+// ---- THE SHARED VALIDATION ---------------------------------------------------
+
+// A candle with no time of its own (the pattern tests read only prices).
+static Candle k(double o, double h, double l, double c) { return bar(0, o, h, l, c); }
+
+static std::vector<Candle> mirrorAll(std::vector<Candle> v)
+{
+    return mirror(v);
+}
+
+static void testImpulseCorrectionPatterns()
+{
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirrorAll(v); };
+        // Pattern 1: one correction candle, one impulse candle closing above its high.
+        {
+            const std::vector<Candle> v = M({k(10, 10.5, 9, 9.2), k(9.2, 10.8, 9.1, 10.7)});
+            CHECK(impulseCorrection(v, 0, 1, bull) == 1);
+            // The impulse closing under the correction's high: not Pattern 1.
+            const std::vector<Candle> w = M({k(10, 10.5, 9, 9.2), k(9.2, 10.4, 9.1, 10.3)});
+            CHECK(impulseCorrection(w, 0, 1, bull) == 0);
+        }
+        // Pattern 2 alone: two correction candles, two impulse candles (the
+        // first does not close above the correction: no Pattern 1).
+        {
+            const std::vector<Candle> v = M({k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 9.7, 9.05, 9.6),
+                                             k(9.6, 10.7, 9.5, 10.6)});
+            CHECK(impulseCorrection(v, 1, 3, bull) == 2);
+            // Its second impulse candle under the correction's high (10.5): none.
+            // (its first impulse candle not inside the second correction candle,
+            // so the inside bar rule does not apply either)
+            std::vector<Candle> w = {k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 9.85, 9.05, 9.7),
+                                     k(9.7, 10.4, 9.5, 10.3)};
+            CHECK(impulseCorrection(M(w), 1, 3, bull) == 0);
+            // The impulse must come no later than 'last' (the BOS).
+            CHECK(impulseCorrection(v, 1, 2, bull) == 0);
+        }
+        // Pattern 3 alone, the inside bar rule: the candle after the
+        // correction is inside it (merged into it), then the impulse.
+        {
+            const std::vector<Candle> v = M({k(10, 10.5, 9, 9.2), k(9.2, 9.8, 9.1, 9.6), k(9.6, 10.8, 9.5, 10.7)});
+            CHECK(impulseCorrection(v, 0, 2, bull) == 3);
+            // Without the inside bar's mother the impulse does not break it: none.
+            const std::vector<Candle> w = M({k(10, 10.5, 9, 9.2), k(9.2, 9.8, 9.1, 9.6), k(9.6, 10.4, 9.5, 10.3)});
+            CHECK(impulseCorrection(w, 0, 2, bull) == 0);
+        }
+        // OR: when Pattern 1 holds the others are not needed (and the first that holds is named).
+        {
+            const std::vector<Candle> v = M({k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 10.7, 9.05, 10.6),
+                                             k(10.6, 11.0, 10.5, 10.9)});
+            CHECK(impulseCorrection(v, 1, 3, bull) == 1);
+        }
+        // Nothing against the trend at the turn: none of the three.
+        {
+            const std::vector<Candle> v = M({k(9, 9.6, 8.9, 9.5), k(9.5, 10.0, 9.4, 9.9), k(9.9, 10.5, 9.8, 10.4)});
+            CHECK(impulseCorrection(v, 0, 2, bull) == 0);
+        }
+    }
+}
+
+// An earlier bullish structure in front of a chart (at 95-98: Level 1 98.0,
+// Level 2 96.2, the BOS 98.5), rising into the chart's warm-up at 100: the
+// chart's own structure then has a higher low.
+static std::vector<Candle> trended(const std::vector<Candle> &v)
+{
+    std::vector<Candle> out;
+    for (int i = 0; i < 6; ++i)
+        out.push_back(i % 2 == 0 ? bar(i, 95.0, 95.6, 94.6, 95.3) : bar(i, 95.3, 95.6, 94.6, 95.0));
+    out.push_back(bar(6, 95.0, 96.6, 94.9, 96.5));
+    out.push_back(bar(7, 96.5, 97.5, 96.4, 97.3));
+    out.push_back(bar(8, 97.3, 98.0, 97.1, 97.6));  // 1
+    out.push_back(bar(9, 97.6, 97.7, 96.8, 97.0));  // the pullback
+    out.push_back(bar(10, 97.0, 97.1, 96.2, 96.4)); // 2
+    out.push_back(bar(11, 96.4, 97.6, 96.3, 97.5)); // the impulse
+    out.push_back(bar(12, 97.5, 98.6, 97.4, 98.5)); // BOS
+    out.push_back(bar(13, 98.5, 99.6, 98.4, 99.5));
+    out.push_back(bar(14, 99.5, 100.6, 99.4, 100.3));
+    const int shift = int(out.size());
+    for (const Candle &c : v) {
+        Candle m = c;
+        m.openTime += shift * 60000LL;
+        out.push_back(m);
+    }
+    return out;
+}
+
+// Only one model on, the shared validation on.
+static Settings only(int model)
+{
+    Settings s;
+    s.model1 = model == 1;
+    s.model2 = model == 2;
+    s.model3 = model == 3;
+    s.model4 = model == 4;
+    s.model5 = model == 5;
+    s.model7a = model == 71;
+    s.model7b = model == 72;
+    s.model8a = model == 81;
+    s.model8b = model == 82;
+    s.model9 = model == 9;
+    s.model10 = model == 10;
+    return s;
+}
+
+static int waits(const Run &r)
+{
+    int n = 0;
+    for (const Event &e : r.events)
+        n += e.kind == "wait";
+    return n;
+}
+
+static void testSharedValidation()
+{
+    const std::vector<std::pair<int, std::vector<Candle>>> charts = {
+        {1, bullish()}, {2, model2Bullish()}, {3, model3Bullish()}, {4, model4Bullish()}, {5, model5Bullish()},
+        {71, model7aBullish()}, {72, model7bBullish()}, {81, model8aBullish()}, {82, model8bBullish()},
+        {9, model9Bullish()}, {10, model10Bullish()}};
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        for (const auto &chart : charts) {
+            const int model = chart.first;
+            // Validation first: the earlier structure makes this one HH and
+            // HL; each model then trades by its own rules, as without it.
+            {
+                Run r{only(model)};
+                const std::vector<Candle> v = M(trended(chart.second));
+                r.closeAll(v, v.size());
+                const Event *in = findModel(r, "entered", model);
+                CHECK(in != nullptr);
+                CHECK(findModel(r, "target", model) != nullptr);
+                // The same entry, stop and target as the model's own run.
+                Run plain{[model] { Settings s = only(model); s.validation = false; return s; }()};
+                const std::vector<Candle> u = M(chart.second);
+                plain.closeAll(u, u.size());
+                const Event *own = findModel(plain, "entered", model);
+                CHECK(own != nullptr);
+                if (in && own) {
+                    NEAR(in->setup.entry, own->setup.entry, 1e-9);
+                    NEAR(in->setup.target, own->setup.target, 1e-9);
+                    NEAR(in->setup.stop, own->setup.stop, 0.05); // (the ATR of the longer chart differs a little)
+                    CHECK(in->setup.zoneTop == own->setup.zoneTop && in->setup.zoneBottom == own->setup.zoneBottom);
+                }
+                // The earlier structure itself had no higher low: WAIT.
+                CHECK(waits(r) >= 1);
+            }
+            // Without the earlier structure: no higher low yet, WAIT, no model
+            // armed on it. (Some charts end with a new BOS, whose structure
+            // then has the higher low: a model may be armed on that one.)
+            {
+                Run r{only(model)};
+                const std::vector<Candle> v = M(chart.second);
+                r.closeAll(v, v.size());
+                const Event *wait = nullptr;
+                for (const Event &e : r.events) {
+                    if (!wait && e.kind == "wait")
+                        wait = &e;
+                }
+                CHECK(wait != nullptr);
+                if (wait) {
+                    CHECK(wait->setup.note == (bull ? "WAIT: no higher low yet (the first bullish structure)"
+                                                    : "WAIT: no lower high yet (the first bearish structure)"));
+                    for (const Event &e : r.events)
+                        CHECK(!(e.kind == "armed" && e.setup.bos.time == wait->setup.bos.time));
+                }
+            }
+        }
+        // The validation runs once per structure, before every model: with
+        // all of them on, a WAIT arms none of them.
+        {
+            Settings every;
+            Run r(every);
+            const std::vector<Candle> v = M(bullish());
+            r.closeAll(v, 29);
+            CHECK(waits(r) == 1);
+            for (const Event &e : r.events)
+                CHECK(e.kind == "wait" || e.setup.model == 0);
+            CHECK(r.engine.validation().passed == false);
+            CHECK(r.engine.validation().reason == (bull ? "no higher low yet (the first bullish structure)"
+                                                        : "no lower high yet (the first bearish structure)"));
+            CHECK(r.engine.validation().pattern == 1); // the turn itself was valid
+        }
+        // With the earlier structure the result is shared by all of them.
+        {
+            Settings every;
+            Run r(every);
+            const std::vector<Candle> v = M(trended(bullish()));
+            r.closeAll(v, 15 + 29);
+            const Validation &check = r.engine.validation();
+            CHECK(check.passed && check.trend && check.pattern == 1);
+            NEAR(check.previousLevel2, bull ? 96.2 : 200 - 96.2, 1e-9);
+            CHECK(check.direction == (bull ? Direction::Bullish : Direction::Bearish));
+            int armed = 0;
+            for (const Event &e : r.events)
+                armed += e.kind == "armed" && e.setup.bos.time == check.time;
+            CHECK(armed >= 2); // several models on the one validated structure
+        }
+        // Invalid formation at Level 2: none of the three patterns -> WAIT.
+        {
+            std::vector<Candle> v = bullish();
+            v[26] = bar(26, 100.3, 101.3, 100.2, 101.2);  // inside 25, closing under its high
+            v[27] = bar(27, 101.2, 101.5, 100.8, 100.9);  // against the move again (not inside 25)
+            v[28] = bar(28, 100.9, 104.6, 100.8, 104.4);  // BOS
+            Run r{only(1)};
+            const std::vector<Candle> w = M(trended(v));
+            r.closeAll(w, 15 + 29);
+            CHECK(r.engine.validation().passed == false);
+            CHECK(r.engine.validation().pattern == 0);
+            CHECK(r.engine.validation().reason == "no valid impulse-correction at Level 2 (none of the three patterns)");
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            // The same with 27 an impulse candle closing above 25's high: the
+            // inside bar rule (Pattern 3) lets it pass.
+            v[27] = bar(27, 101.2, 101.6, 101.1, 101.5);
+            Run q{only(1)};
+            const std::vector<Candle> x = M(trended(v));
+            q.closeAll(x, 15 + 29);
+            CHECK(q.engine.validation().passed);
+            CHECK(q.engine.validation().pattern == 3);
+            CHECK(findModel(q, "armed", 1) != nullptr);
+        }
+        // Not a higher low: after Model 1's structure (Level 2 100.0) the
+        // market breaks down, then up again from 98.0: Level 2 98.0 is lower.
+        {
+            std::vector<Candle> v = trended(bullish());
+            const int base = 15;
+            v.resize(size_t(base + 37));
+            const auto t = [&](int i, double o, double h, double l, double c) { return bar(base + i, o, h, l, c); };
+            v.push_back(t(37, 106.2, 106.3, 103.0, 103.2));
+            v.push_back(t(38, 103.2, 103.3, 101.0, 101.2));
+            v.push_back(t(39, 101.2, 101.3, 99.0, 99.2));   // closes under Level 2 (100.0): a bearish BOS
+            v.push_back(t(40, 99.2, 99.3, 98.0, 98.2));     // the next Level 2, 98.0
+            v.push_back(t(41, 98.2, 99.8, 98.1, 99.7));     // a valid impulse
+            v.push_back(t(42, 99.7, 104.0, 99.6, 103.9));
+            v.push_back(t(43, 103.9, 106.8, 103.8, 106.7)); // closes above 106.6: a bullish BOS
+            Settings every;
+            Run r(every);
+            const std::vector<Candle> w = M(v);
+            r.closeAll(w, w.size());
+            const Validation &check = r.engine.validation();
+            CHECK(check.time == w.back().openTime);
+            CHECK(!check.passed && check.pattern != 0 && !check.trend);
+            CHECK(check.reason == (bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high"));
+            for (const Event &e : r.events)
+                CHECK(!(e.kind == "armed" && e.setup.bos.time == check.time));
+        }
+        // Switched off: the models' own rules alone (as before the layer).
+        {
+            Settings off;
+            off.validation = false;
+            Run r(off);
+            r.closeAll(M(bullish()), 37);
+            CHECK(waits(r) == 0);
+            CHECK(findModel(r, "armed", 4) != nullptr);
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
@@ -1950,6 +2217,8 @@ int main()
     testModels7and8and9();
     testModel10();
     testConditions();
+    testImpulseCorrectionPatterns();
+    testSharedValidation();
     testOwnersCharts();
     testBullish();
     testBearish();

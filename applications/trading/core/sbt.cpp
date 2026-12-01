@@ -91,6 +91,68 @@ const char *zoneName(const Setup &s)
     }
 }
 
+namespace {
+
+bool againstTrend(const Candle &x, bool bull) { return bull ? x.close < x.open : x.close > x.open; }
+bool withTrend(const Candle &x, bool bull) { return bull ? x.close > x.open : x.close < x.open; }
+
+// Patterns 1 and 2 on 'c': the turn at 'turn' inside the pattern, its last
+// candle no later than 'last'. 1, 2 or 0.
+int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bull)
+{
+    const int size = int(c.size());
+    // Pattern 1: one correction candle, one impulse candle closing beyond it.
+    for (int k = turn - 1; k <= turn; ++k) {
+        if (k < 0 || k + 1 > last || k + 1 >= size)
+            continue;
+        const Candle &cc = c[size_t(k)], &ii = c[size_t(k + 1)];
+        if (againstTrend(cc, bull) && withTrend(ii, bull) && (bull ? ii.close > cc.high : ii.close < cc.low))
+            return 1;
+    }
+    // Pattern 2: two correction candles, two impulse candles, the second
+    // closing beyond the correction's extreme.
+    for (int k = turn - 3; k <= turn; ++k) {
+        if (k < 0 || k + 3 > last || k + 3 >= size)
+            continue;
+        const Candle &c1 = c[size_t(k)], &c2 = c[size_t(k + 1)], &i1 = c[size_t(k + 2)], &i2 = c[size_t(k + 3)];
+        if (!againstTrend(c1, bull) || !againstTrend(c2, bull) || !withTrend(i1, bull) || !withTrend(i2, bull))
+            continue;
+        const double edge = bull ? std::max(c1.high, c2.high) : std::min(c1.low, c2.low);
+        if (bull ? i2.close > edge : i2.close < edge)
+            return 2;
+    }
+    return 0;
+}
+
+} // namespace
+
+int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish)
+{
+    if (turn < 0 || turn >= int(c.size()))
+        return 0;
+    last = std::min(last, int(c.size()) - 1);
+    const int p = correctionImpulse(c, turn, last, bullish);
+    if (p != 0)
+        return p;
+    // Pattern 3, the inside bar rule: a candle within the previous candle's
+    // range is merged into that mother candle; Pattern 1 or 2 is read on the
+    // candles that are left.
+    std::vector<Candle> merged;
+    std::vector<int> at(c.size(), 0);
+    bool inside = false;
+    for (size_t i = 0; i < c.size(); ++i) {
+        if (!merged.empty() && c[i].high <= merged.back().high && c[i].low >= merged.back().low) {
+            inside = true;
+        } else {
+            merged.push_back(c[i]);
+        }
+        at[i] = int(merged.size()) - 1;
+    }
+    if (!inside)
+        return 0;
+    return correctionImpulse(merged, at[size_t(turn)], at[size_t(last)], bullish) != 0 ? 3 : 0;
+}
+
 std::string modelLabel(int model)
 {
     switch (model) {
@@ -352,6 +414,54 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         (bull ? m_legLow : m_legHigh) = Point(); // a leg of the other side ends here
         if (!real || l2 < 0 || n - one.index < 2 || !inWindow(one.index) || l2 <= one.index)
             continue;
+        // ---- THE SHARED VALIDATION, once for this structure, before every model.
+        Validation check;
+        check.direction = d;
+        check.time = c.openTime;
+        check.level1Time = one.time;
+        {
+            // 2-3. A valid impulse-correction at Level 2, any one of the three patterns.
+            const int start = std::max(m_first, l2 - 8);
+            std::vector<Candle> around;
+            for (int i = start; i <= n; ++i)
+                around.push_back(at(i));
+            check.pattern = impulseCorrection(around, l2 - start, n - start, bull);
+            // 5. HH and HL (bearish: LL and LH): Level 2 beyond the previous
+            // structure's Level 2 on this side. (The BOS, 6, is this candle's
+            // close beyond Level 1, the external point of 4.)
+            Point &previous = bull ? m_previousTwoBull : m_previousTwoBear;
+            const double two = bull ? at(l2).low : at(l2).high;
+            check.previousLevel2 = previous.index >= 0 ? previous.price : 0;
+            check.trend = previous.index >= 0 && (bull ? two > previous.price : two < previous.price);
+            previous = Point{at(l2).openTime, two, l2};
+            if (check.pattern == 0)
+                check.reason = "no valid impulse-correction at Level 2 (none of the three patterns)";
+            else if (!check.trend)
+                check.reason = check.previousLevel2 == 0
+                    ? (bull ? "no higher low yet (the first bullish structure)" : "no lower high yet (the first bearish structure)")
+                    : (bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high");
+            check.passed = check.pattern != 0 && check.trend;
+        }
+        m_validation = check;
+        if (m_settings.validation && !check.passed) {
+            // WAIT: no model is armed on this structure.
+            Setup wait;
+            wait.model = 0;
+            wait.direction = d;
+            wait.level1 = one;
+            wait.bos = {c.openTime, c.close, n};
+            wait.level2 = {at(l2).openTime, bull ? at(l2).low : at(l2).high, l2};
+            wait.status = Status::Invalidated;
+            wait.note = "WAIT: " + check.reason;
+            wait.updated = c.openTime;
+            emit("wait", wait, events);
+            // The structure is still the external one: Model 1-5's condition 4
+            // compares the next one with this area of 1.
+            const Candle &oc = at(one.index);
+            (bull ? m_previousOneBull : m_previousOneBear)
+                = Area{bull ? oc.high : std::min(oc.open, oc.close), bull ? std::max(oc.open, oc.close) : oc.low, true};
+            continue;
+        }
         Setup base;
         base.direction = d;
         base.level1 = one;

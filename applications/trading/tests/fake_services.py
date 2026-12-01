@@ -176,6 +176,16 @@ SBT_BULL = [
     (101.6, 103.0, 101.5, 102.9),                                                              # 35, the entry candle
 ]
 SBT_START = 20   # the template's first candle, counted as in tests/test_sbt.cpp
+# An earlier bullish structure in front of every pattern (tests/test_sbt.cpp,
+# trended()): Level 1 98.0, Level 2 96.2, the BOS 98.5, rising into the
+# warm-up at 100. The pattern's own structure then has a higher low, so the
+# shared validation lets the models apply their rules (bearish: mirrored).
+SBT_PREFIX = [
+    (95.0, 95.6, 94.6, 95.3), (95.3, 95.6, 94.6, 95.0), (95.0, 95.6, 94.6, 95.3), (95.3, 95.6, 94.6, 95.0),
+    (95.0, 95.6, 94.6, 95.3), (95.3, 95.6, 94.6, 95.0), (95.0, 96.6, 94.9, 96.5), (96.5, 97.5, 96.4, 97.3),
+    (97.3, 98.0, 97.1, 97.6), (97.6, 97.7, 96.8, 97.0), (97.0, 97.1, 96.2, 96.4), (96.4, 97.6, 96.3, 97.5),
+    (97.5, 98.6, 97.4, 98.5), (98.5, 99.6, 98.4, 99.5), (99.5, 100.6, 99.4, 100.3),
+]
 # SBT Model 2 (tests/test_sbt.cpp, model2Bullish()): Level 1 at 22 (area of 1
 # 103.0..103.5), Level 2 at 25, the demand candle at 29, the BOS at 30, Level 3
 # at 32, the test of the area at 36, the entry candle 37.
@@ -284,7 +294,11 @@ def sbt_template(k, last):
     # The template index of the forming candle.
     forming_at = ({"armed": 36} if two else {"armed": 34} if three else {"armed": 34, "bos": 28}).get(stage, end)
     t = k - last + forming_at
-    if t < SBT_START:
+    if t < -len(SBT_PREFIX):
+        bar = (95.0, 95.6, 94.6, 95.3) if t % 2 == 0 else (95.3, 95.6, 94.6, 95.0)
+    elif t < 0:
+        bar = SBT_PREFIX[t + len(SBT_PREFIX)]
+    elif t < SBT_START:
         bar = (100.0, 100.6, 99.6, 100.3) if t % 2 == 0 else (100.3, 100.6, 99.6, 100.0)
     else:
         bar = template[min(t, end) - SBT_START]

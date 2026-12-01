@@ -248,6 +248,8 @@ class AppTest(unittest.TestCase):
         with open(assistant, "w", encoding="utf-8") as f:
             f.write(TEST_KEY + "\n")                              # the assistant set up with NVIDIA
         self.assertEqual(self.dump("config")["key"], {"hasKey": True, "hint": TEST_KEY[-4:], "source": "assistant"})
+        # The made-up prices draw no SBT pattern: the shared validation off, so a structure is reviewed.
+        self.settings("[sbt]\nvalidation=false\n")
         self.dump("signal")
         self.assertEqual(len(self.requests("chat")), 14)
 
@@ -1143,7 +1145,7 @@ class AppTest(unittest.TestCase):
     def test_the_team_review_can_be_switched_off(self):
         self.serve({"*": BUY})
         self.key = TEST_KEY
-        self.settings("[engine]\nteam_review=false\n")
+        self.settings("[engine]\nteam_review=false\n[sbt]\nvalidation=false\n")   # (made-up prices: see above)
         self.assertFalse(self.dump("config")["teamReview"])
         out = self.dump("signal")
         signal = out["signal"]
@@ -1321,6 +1323,7 @@ class AppTest(unittest.TestCase):
         self.serve({"*": HOLD, models[0]: dict(BUY, fenced=True), models[1]: dict(BUY, think=True),
                     models[2]: dict(SELL, fenced=True, think=True)})
         self.key = TEST_KEY
+        self.settings("[sbt]\nvalidation=false\n")   # (made-up prices with no SBT pattern: a structure to review)
         verdicts = self.verdicts(self.dump("signal")["signal"])
         self.assertEqual((verdicts[models[0]]["ok"], verdicts[models[0]]["action"]), (True, "buy"))
         self.assertEqual((verdicts[models[1]]["ok"], verdicts[models[1]]["action"]), (True, "buy"))
@@ -1332,8 +1335,9 @@ class AppTest(unittest.TestCase):
     # entry, Level 3 about 4.8 % above it.
     def test_the_stop_closes_the_trade_when_the_price_falls(self):
         plan = {"*": BUY, "market": self.BULL}
-        out = self.act("analyze", plan, AUTO, moves=[(4, dict(plan, market=dict(self.BULL, move_pct=-3.0)))],
-                       seconds=13)
+        # (Model 10 arms on the same structure with a stop of its own: the signal shows this trade's.)
+        out = self.act("analyze", plan, AUTO + "[sbt]\nmodel10=false\n",
+                       moves=[(4, dict(plan, market=dict(self.BULL, move_pct=-3.0)))], seconds=13)
         self.assertEqual(out["account"]["positions"], [])
         trades = out["account"]["trades"]
         self.assertEqual(len(trades), 1)
@@ -1391,7 +1395,7 @@ class AppTest(unittest.TestCase):
         market = self.live_bos()
         # Model 1's setup alone: Models 8A, 8B and 9 arm on the area of 1 of this break too.
         out = self.act("", {"*": BUY, "market": market}, "[engine]\nauto_trade=true\n[market]\ninterval=1m\n"
-                       "[sbt]\nmodel8a=false\nmodel8b=false\nmodel9=false\n", seconds=72)
+                       "[sbt]\nmodel8a=false\nmodel8b=false\nmodel9=false\nmodel10=false\n", seconds=72)
         self.assertEqual(out["signal"]["interval"], "1m")
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["direction"], sbt["status"]), ("bullish", "armed"))
@@ -1899,6 +1903,24 @@ class AppTest(unittest.TestCase):
         self.assertIn("waiting for the retest", signal["note"])
         self.assertEqual(out["account"]["positions"], [])
 
+    def test_the_shared_validation_runs_before_every_model(self):
+        # The pattern charts have an earlier bullish structure in front (Level 2
+        # 96.2): the setup's structure is HH/HL and its Level 2 turn is Pattern 1.
+        self.serve({"*": BUY, "market": self.BULL})
+        self.settings(AUTO)
+        self.assertTrue(self.dump("config")["sbt"]["validation"])
+        out = self.dump("signal")
+        check = out["market"]["sbt"]["validation"]
+        self.assertEqual((check["enabled"], check["passed"], check["pattern"], check["trend"], check["direction"]),
+                         (True, True, 1, True, "bullish"))
+        self.assertAlmostEqual(check["previousLevel2"], 96.2 * self.SCALE, delta=0.01)
+        self.assertEqual(check["reason"], "")
+        self.assertEqual(out["signal"]["sbt"]["status"], "entered")
+        # Switched off: every model applies its own rules alone.
+        self.settings(AUTO + "[sbt]\nvalidation=false\n")
+        self.assertFalse(self.dump("config")["sbt"]["validation"])
+        self.assertFalse(self.dump("signal")["market"]["sbt"]["validation"]["enabled"])
+
     def test_model_4_takes_the_structure_and_model_1_leaves_it(self):
         # Model 1's chart leaves a gap after the last bearish candle (the MCOB at
         # Level 2): it is Model 4's; Model 1's setup on it is recorded as left.
@@ -1915,7 +1937,8 @@ class AppTest(unittest.TestCase):
     def test_sbt_close_through_the_zone_is_not_a_retest(self):
         self.serve({"*": BUY, "market": dict(self.BULL, stage="invalid")})
         self.key = TEST_KEY
-        self.settings(AUTO + "[sbt]\nmodel4=false\n")   # Model 1's zone (Model 4 would take the structure)
+        # Model 1's zone (Model 4 would take the structure; Model 10 waits for a PD array under it).
+        self.settings(AUTO + "[sbt]\nmodel4=false\nmodel10=false\n")
         out = self.dump("signal")
         bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
         self.assertEqual(len(bull), 1)

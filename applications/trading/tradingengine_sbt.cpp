@@ -210,7 +210,7 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
-        || a.model10 != b.model10 || a.conditions != b.conditions;
+        || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -230,6 +230,10 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
             // The team reviews it while it waits, so an entry need not wait for the team.
             if (m_config->autoAnalyze() && aiAvailable() && !m_analyzing)
                 startReview(id);
+        } else if (e.kind == "wait") {
+            // The shared validation stopped every model on this structure.
+            log(QStringLiteral("info"), tr("%1 %2: break of structure, WAIT for every SBT model: %3.")
+                                            .arg(name, dir, qs(s.note.rfind("WAIT: ", 0) == 0 ? s.note.substr(6) : s.note)));
         } else if (e.kind == "triggered") {
             log(QStringLiteral("signal"),
                 tr("%1, %2 %3: the %4 was retested and the candle closed %5 it. Entry at the next "
@@ -549,8 +553,20 @@ QVariantMap TradingEngine::sbt() const
                            : QVariantMap{{QStringLiteral("price"), p.price}, {QStringLiteral("time"), double(p.time)}};
     };
     const Sbt::Setup *current = currentSetup();
+    // The shared validation of the newest structure, as every model received it.
+    const Sbt::Validation &check = m_sbt.validation();
+    const QVariantMap validation{
+        {QStringLiteral("enabled"), m_sbt.settings().validation},
+        {QStringLiteral("time"), double(check.time)},
+        {QStringLiteral("direction"), QLatin1String(Sbt::directionName(check.direction))},
+        {QStringLiteral("passed"), check.passed},
+        {QStringLiteral("pattern"), check.pattern},
+        {QStringLiteral("trend"), check.trend},
+        {QStringLiteral("previousLevel2"), check.previousLevel2},
+        {QStringLiteral("reason"), qs(check.reason)}};
     return {
         {QStringLiteral("strategy"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")},
+        {QStringLiteral("validation"), validation},
         {QStringLiteral("market"), m_sbtKey},
         {QStringLiteral("candles"), m_sbt.closedCount()},
         {QStringLiteral("atr"), m_sbt.atr()},
@@ -585,7 +601,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model8b"), s.model8b},
             {QStringLiteral("model9"), s.model9},
             {QStringLiteral("model10"), s.model10},
-            {QStringLiteral("conditions"), s.conditions}};
+            {QStringLiteral("conditions"), s.conditions},
+            {QStringLiteral("validation"), s.validation}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)

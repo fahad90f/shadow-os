@@ -195,6 +195,16 @@ NxPage {
         }
         NxRow {
             icon: "shield"
+            title: qsTr("Shared structure validation (every model)")
+            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle + 1 impulse candle closing beyond it, 2 + 2, or the same with inside bars merged into their mother candle — the external structure, Higher High and Higher Low for a buy (Lower Low and Lower High for a sell) against the previous structure, and the break of structure by a close. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
+            Switch {
+                checked: trading.sbtSettings.validation
+                onToggled: page.setSbt("validation", checked)
+                Accessible.name: qsTr("Shared structure validation for every SBT model")
+            }
+        }
+        NxRow {
+            icon: "shield"
             title: qsTr("When Models 1–5 do not apply")
             subtitle: qsTr("Your four conditions: 1) the PD array is already mitigated (the zone was tested before the break of structure); 2) there is no PD array (Models 2–5 arm only with theirs); 3) the market comes back to the level a second time (only the first test counts); 4) the old area of 1 became the new area of 2 (the area of 2 overlaps the previous structure's area of 1). Such a setup is shown as invalidated with the reason; Models 7A–10 are the ones for these markets.")
             Switch {

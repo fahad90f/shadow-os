@@ -86,6 +86,29 @@
 // next candle's open. A close below that PD array ends the setup; the stop
 // sits below it; target the area of 3.
 //
+// THE SHARED VALIDATION ('validation', on by default). Before any model looks
+// at a structure (a 1-2-3 and its BOS), one shared check runs once, in this
+// order, and every model uses its result; when it fails no model is armed on
+// that structure (WAIT):
+//  1. the trend: the BOS's direction;
+//  2-3. a valid impulse-correction at Level 2, ANY ONE of three patterns
+//     (bullish; bearish mirrors it):
+//       Pattern 1: one correction candle (bearish) and one impulse candle
+//                  (bullish) closing above the correction candle's high;
+//       Pattern 2: two correction candles and two impulse candles, the
+//                  second closing above the correction's high;
+//       Pattern 3 (inside bar): a candle inside the previous candle's range
+//                  is merged into that mother candle, and Pattern 1 or 2 is
+//                  read on the candles that are left;
+//     the turn at Level 2 is in the pattern;
+//  4. the external structure: Level 1 is an external point (as before);
+//  5. HH and HL (bearish: LL and LH): the BOS closes beyond Level 1, and
+//     Level 2 is above the previous bullish structure's Level 2 (bearish:
+//     below the previous bearish one's); the first structure after a change
+//     of trend has none, so it is WAIT;
+//  6. the BOS is a candle's close beyond Level 1 (as before).
+// Then each model applies its own rules, unchanged.
+//
 // When Models 1 to 5 do not apply (the trader's conditions, 'conditions'):
 //  1. the PD array is already mitigated: the zone was tested before the BOS
 //     (price left it and came back into it; Models 1, 4 and 5);
@@ -281,6 +304,7 @@ struct Settings
     bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
     bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
     bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
+    bool validation = true;       // the shared structure and impulse-correction validation before every model
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -311,6 +335,24 @@ const char *zoneName(const Setup &s);
 std::string modelLabel(int model);
 // The model number of a label ("7A": 71); 0 when there is none.
 int modelOfLabel(const std::string &label);
+
+// The impulse-correction at a turn (bullish: a low; bearish: a high): 'turn'
+// is its index in 'c', 'last' the last candle that may complete the impulse.
+// 1, 2 or 3: the first of the three patterns that holds; 0: none (WAIT).
+int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish);
+
+// The shared validation of one structure, as every model received it.
+struct Validation
+{
+    Direction direction = Direction::Bullish;
+    long long time = 0;       // the BOS candle
+    long long level1Time = 0;
+    bool passed = false;      // the models may apply their rules
+    int pattern = 0;          // the impulse-correction pattern that held (1, 2, 3), 0 when none
+    bool trend = false;       // HH and HL (bearish: LL and LH)
+    double previousLevel2 = 0; // the previous structure's Level 2 on this side (0: none)
+    std::string reason;       // why it is WAIT
+};
 
 class Engine
 {
@@ -343,6 +385,8 @@ public:
     Point leg(Direction d) const { return d == Direction::Bullish ? m_legHigh : m_legLow; }
     double atr() const { return m_atr; }
     int closedCount() const { return m_count; }
+    // The shared validation of the newest structure (time 0 before the first).
+    const Validation &validation() const { return m_validation; }
     long long lastTime() const { return m_window.empty() ? 0 : m_window.back().openTime; }
     const Settings &settings() const { return m_settings; }
 
@@ -393,6 +437,11 @@ private:
     };
     Area m_previousOneBull;
     Area m_previousOneBear;
+    // The shared validation: the previous structure's Level 2 on each side
+    // (for HL / LH), and the newest result.
+    Point m_previousTwoBull;
+    Point m_previousTwoBear;
+    Validation m_validation;
     std::vector<PdArray> m_arrays;
     long long m_formingTime = 0;    // the forming candle last seen
     bool m_live = false;

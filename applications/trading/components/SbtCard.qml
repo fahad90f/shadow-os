@@ -94,6 +94,19 @@ GlowCard {
             font.weight: Theme.weightSemibold
             wrapMode: Text.Wrap
         }
+        // The shared validation of the newest structure, before every model.
+        Label {
+            readonly property var check: root.sbt.validation || ({})
+            Layout.fillWidth: true
+            visible: check.enabled === true && check.time > 0
+            text: !visible ? ""
+                : check.passed ? qsTr("Structure check passed · pattern %1 · %2").arg(check.pattern)
+                                     .arg(check.direction === "bullish" ? qsTr("HH / HL") : qsTr("LL / LH"))
+                : qsTr("WAIT · %1").arg(check.reason)
+            color: check.passed ? Theme.textMuted : Theme.warning
+            font.pixelSize: Theme.fontSizeCaption
+            wrapMode: Text.Wrap
+        }
         // Entry, stop and target are on the cards above; here the structure.
         GridLayout {
             Layout.fillWidth: true
