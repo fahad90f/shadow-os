@@ -199,6 +199,17 @@ public:
     // Fetch the candles before the oldest one the chart has.
     Q_INVOKABLE void loadOlder();
 
+    // The full story of one paper trade (open or closed): its timeframe,
+    // model, levels and the points it went through, with times ("events").
+    Q_INVOKABLE QVariantMap tradeDetails(qlonglong id) const;
+    // The same for one of the strategy's past entries on the open chart.
+    Q_INVOKABLE QVariantMap historyDetails(double entryTime, const QString &direction) const;
+    // Every trade as a CSV file (the paper account's, then the strategy's
+    // past entries on the open chart); 'path' empty: a new file in
+    // reportFolder(). {ok, path, folder (URL), paper, history} or {ok, error}.
+    Q_INVOKABLE QVariantMap exportReport(const QString &path = QString()) const;
+    Q_INVOKABLE QString reportFolder() const;
+
     // Markets: the service's list (for the "add a market" dialog), and the
     // watchlist. add/remove return "" on success, else what is wrong.
     Q_INVOKABLE void refreshMarkets();
@@ -357,7 +368,9 @@ private:
     void refreshSignal();
     void updateSbtHistory();
     QVariantMap buildSbtHistory() const;
-    QString execute(const Trading::Signal &signal, const Trading::RiskDecision &decision);
+    // 'setup': the strategy setup the order comes from, kept with the trade.
+    QString execute(const Trading::Signal &signal, const Trading::RiskDecision &decision,
+                    const Trading::Sbt::Setup *setup = nullptr);
     Trading::AccountView accountView(const QString &symbol, qint64 nowMs) const;
     void afterAccountChange(bool tradeClosed);
     void recordClosed(const std::vector<Trading::Trade> &closed);

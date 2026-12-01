@@ -168,6 +168,8 @@ PaperAccount::OpenResult PaperAccount::open(const std::string &symbol, bool isLo
     p.openedAt = nowMs;
     p.openFee = fee;
     p.lastPrice = marketPrice;
+    p.high = p.low = fill;
+    p.highAt = p.lowAt = nowMs;
     p.confidence = confidence;
     p.lead = lead;
     p.reasoning = reasoning;
@@ -207,8 +209,34 @@ Trade PaperAccount::settle(size_t index, double fillPrice, long long nowMs, cons
     t.confidence = p.confidence;
     t.lead = p.lead;
     t.reasoning = p.reasoning;
+    t.interval = p.interval;
+    t.setup = p.setup;
+    t.high = p.high;
+    t.low = p.low;
+    t.highAt = p.highAt;
+    t.lowAt = p.lowAt;
+    if (t.high <= 0 || fillPrice > t.high) {
+        t.high = fillPrice;
+        t.highAt = nowMs;
+    }
+    if (t.low <= 0 || fillPrice < t.low) {
+        t.low = fillPrice;
+        t.lowAt = nowMs;
+    }
     m_trades.push_back(t);
     return t;
+}
+
+bool PaperAccount::describe(long long positionId, const std::string &interval, const std::string &setup)
+{
+    for (Position &p : m_positions) {
+        if (p.id == positionId) {
+            p.interval = interval;
+            p.setup = setup;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::vector<Trade> PaperAccount::onPrice(const std::string &symbol, double last, double high, double low,
@@ -228,6 +256,14 @@ std::vector<Trade> PaperAccount::onPrice(const std::string &symbol, double last,
         if (p.symbol != symbol)
             continue;
         p.lastPrice = last;
+        if (p.high <= 0 || high > p.high) {
+            p.high = high;
+            p.highAt = nowMs;
+        }
+        if (p.low <= 0 || low < p.low) {
+            p.low = low;
+            p.lowAt = nowMs;
+        }
         const bool stopHit = p.isLong ? low <= p.stop : high >= p.stop;
         const bool targetHit = p.isLong ? high >= p.takeProfit : low <= p.takeProfit;
         if (stopHit) {

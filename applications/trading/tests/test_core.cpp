@@ -577,6 +577,11 @@ static void testPaper()
         CHECK(r.ok);
         CHECK(r.position.id == 1);
         NEAR(r.position.entry, 100, 0);
+        NEAR(r.position.high, 100, 0);
+        NEAR(r.position.low, 100, 0);
+        CHECK(account.describe(1, "15m", "{\"label\":\"4\"}"));
+        CHECK(!account.describe(99, "15m", "{}"));
+        CHECK(account.positions()[0].interval == "15m");
         NEAR(account.balance(), 10000 - 0.2, 1e-9); // fee 0.1 % of 200
         NEAR(account.marginInUse(), 200, 1e-9);
         NEAR(account.available(), 9799.8, 1e-9);
@@ -592,12 +597,19 @@ static void testPaper()
         CHECK(closed.size() == 1);
         const Trade &t = closed[0];
         CHECK(t.reason == "take_profit");
+        CHECK(t.interval == "15m" && t.setup == "{\"label\":\"4\"}");
         NEAR(t.exit, 110, 0); // a limit order fills at its price, not at 111
         NEAR(t.fees, 0.2 + 0.22, 1e-9);
         NEAR(t.pnl, 20 - 0.42, 1e-9);
         NEAR(t.pnlPct, (20 - 0.42) / 200 * 100, 1e-9);
         CHECK(t.lead == "anthropic" && t.reasoning == "why");
         NEAR(t.confidence, 72, 0);
+        // The trade's story: the highest and lowest price while it was open
+        // (with when), and its timeframe and setup, kept from the position.
+        NEAR(t.high, 111, 0);
+        CHECK(t.highAt == t0 + 2000);
+        NEAR(t.low, 100, 0);
+        CHECK(t.lowAt == t0); // never below the fill: the lowest was at the entry
         CHECK(account.positions().empty());
         NEAR(account.balance(), 10000 + 20 - 0.42, 1e-9);
         NEAR(account.equity(), account.balance(), 0);

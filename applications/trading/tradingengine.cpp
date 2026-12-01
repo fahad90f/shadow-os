@@ -62,6 +62,16 @@ int closedCount(const Candles &candles)
     return int(candles.size()) - (!candles.empty() && !candles.back().closed ? 1 : 0);
 }
 
+// "7A" from "[SBT Model 7A] …"; empty for a trade not from the strategy.
+QString sbtLabelOf(const std::string &reasoning)
+{
+    static const std::string tag = "[SBT Model ";
+    const size_t end = reasoning.find(']');
+    if (reasoning.rfind(tag, 0) != 0 || end == std::string::npos || end <= tag.size())
+        return {};
+    return qs(reasoning.substr(tag.size(), end - tag.size()));
+}
+
 QJsonObject positionJson(const Position &p)
 {
     return {{QStringLiteral("inverse"), p.inverse}, {QStringLiteral("id"), qint64(p.id)}, {QStringLiteral("symbol"), qs(p.symbol)},
@@ -70,7 +80,9 @@ QJsonObject positionJson(const Position &p)
             {QStringLiteral("take_profit"), p.takeProfit}, {QStringLiteral("opened_at"), qint64(p.openedAt)},
             {QStringLiteral("open_fee"), p.openFee}, {QStringLiteral("last_price"), p.lastPrice},
             {QStringLiteral("confidence"), p.confidence}, {QStringLiteral("lead"), qs(p.lead)},
-            {QStringLiteral("reasoning"), qs(p.reasoning)}};
+            {QStringLiteral("reasoning"), qs(p.reasoning)}, {QStringLiteral("interval"), qs(p.interval)},
+            {QStringLiteral("setup"), qs(p.setup)}, {QStringLiteral("high"), p.high}, {QStringLiteral("low"), p.low},
+            {QStringLiteral("high_at"), qint64(p.highAt)}, {QStringLiteral("low_at"), qint64(p.lowAt)}};
 }
 
 Position positionFrom(const QJsonObject &o)
@@ -90,6 +102,12 @@ Position positionFrom(const QJsonObject &o)
     p.confidence = o.value(QLatin1String("confidence")).toDouble();
     p.lead = o.value(QLatin1String("lead")).toString().toStdString();
     p.reasoning = o.value(QLatin1String("reasoning")).toString().toStdString();
+    p.interval = o.value(QLatin1String("interval")).toString().toStdString();
+    p.setup = o.value(QLatin1String("setup")).toString().toStdString();
+    p.high = o.value(QLatin1String("high")).toDouble();
+    p.low = o.value(QLatin1String("low")).toDouble();
+    p.highAt = o.value(QLatin1String("high_at")).toInteger();
+    p.lowAt = o.value(QLatin1String("low_at")).toInteger();
     return p;
 }
 
@@ -102,7 +120,10 @@ QJsonObject tradeJson(const Trade &t)
             {QStringLiteral("opened_at"), qint64(t.openedAt)}, {QStringLiteral("closed_at"), qint64(t.closedAt)},
             {QStringLiteral("fees"), t.fees}, {QStringLiteral("pnl"), t.pnl}, {QStringLiteral("pnl_pct"), t.pnlPct},
             {QStringLiteral("reason"), qs(t.reason)}, {QStringLiteral("confidence"), t.confidence},
-            {QStringLiteral("lead"), qs(t.lead)}, {QStringLiteral("reasoning"), qs(t.reasoning)}};
+            {QStringLiteral("lead"), qs(t.lead)}, {QStringLiteral("reasoning"), qs(t.reasoning)},
+            {QStringLiteral("interval"), qs(t.interval)}, {QStringLiteral("setup"), qs(t.setup)},
+            {QStringLiteral("high"), t.high}, {QStringLiteral("low"), t.low},
+            {QStringLiteral("high_at"), qint64(t.highAt)}, {QStringLiteral("low_at"), qint64(t.lowAt)}};
 }
 
 Trade tradeFrom(const QJsonObject &o)
@@ -126,6 +147,12 @@ Trade tradeFrom(const QJsonObject &o)
     t.confidence = o.value(QLatin1String("confidence")).toDouble();
     t.lead = o.value(QLatin1String("lead")).toString().toStdString();
     t.reasoning = o.value(QLatin1String("reasoning")).toString().toStdString();
+    t.interval = o.value(QLatin1String("interval")).toString().toStdString();
+    t.setup = o.value(QLatin1String("setup")).toString().toStdString();
+    t.high = o.value(QLatin1String("high")).toDouble();
+    t.low = o.value(QLatin1String("low")).toDouble();
+    t.highAt = o.value(QLatin1String("high_at")).toInteger();
+    t.lowAt = o.value(QLatin1String("low_at")).toInteger();
     return t;
 }
 
@@ -1759,7 +1786,7 @@ void TradingEngine::finishAnalysis()
     Q_EMIT analysisFinished();
 }
 
-QString TradingEngine::execute(const Signal &signal, const RiskDecision &decision)
+QString TradingEngine::execute(const Signal &signal, const RiskDecision &decision, const Sbt::Setup *setup)
 {
     const qint64 now = nowMs();
     const PaperAccount::OpenResult result = m_account.open(
@@ -1770,6 +1797,21 @@ QString TradingEngine::execute(const Signal &signal, const RiskDecision &decisio
         return qs(result.error);
     }
     const Position &p = result.position;
+    // The trade's story: the timeframe, and what the strategy saw.
+    QJsonObject story;
+    if (setup) {
+        story = setupJson(*setup);
+        const Sbt::Validation &check = m_sbt.validation();
+        if (check.time == setup->bos.time && check.direction == setup->direction) {
+            story.insert(QStringLiteral("pattern"), check.pattern);
+            story.insert(QStringLiteral("previousLevel2"), check.previousLevel2);
+        }
+    }
+    story.insert(QStringLiteral("signalTime"), double(now));
+    if (!m_candles.empty())
+        story.insert(QStringLiteral("candleTime"), double(m_candles.back().openTime));
+    m_account.describe(p.id, m_analysisInterval.toStdString(),
+                       QJsonDocument(story).toJson(QJsonDocument::Compact).toStdString());
     log(QStringLiteral("trade"),
         tr("Opened %1 %2: %3 at %4, stop %5, target %6 (paper).")
             .arg(p.isLong ? tr("long") : tr("short"), displayName(qs(p.symbol)))
@@ -1800,7 +1842,7 @@ QString TradingEngine::placeSuggestedTrade()
     // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….
     if (const Sbt::Setup *setup = sbtSetup(m_lastDecisionFor))
         signal.reasoning = "[SBT Model " + Sbt::modelLabel(setup->model) + "] " + signal.reasoning;
-    const QString error = execute(signal, decision);
+    const QString error = execute(signal, decision, sbtSetup(m_lastDecisionFor));
     if (error.isEmpty()) {
         m_traded.insert(m_lastDecisionFor);
         m_placed.insert(m_lastDecisionFor);
@@ -2265,7 +2307,8 @@ QVariantList TradingEngine::positions() const
             {QStringLiteral("price"), price}, {QStringLiteral("pnl"), pnl},
             {QStringLiteral("pnlPct"), pnl / value * 100.0}, {QStringLiteral("value"), value},
             {QStringLiteral("openedAt"), double(p.openedAt)}, {QStringLiteral("confidence"), p.confidence},
-            {QStringLiteral("lead"), qs(p.lead)}, {QStringLiteral("reasoning"), qs(p.reasoning)}});
+            {QStringLiteral("lead"), qs(p.lead)}, {QStringLiteral("reasoning"), qs(p.reasoning)},
+            {QStringLiteral("interval"), qs(p.interval)}, {QStringLiteral("model"), sbtLabelOf(p.reasoning)}});
     }
     return list;
 }
@@ -2307,7 +2350,9 @@ QVariantList TradingEngine::trades() const
             {QStringLiteral("closedAt"), double(t.closedAt)}, {QStringLiteral("fees"), t.fees},
             {QStringLiteral("pnl"), t.pnl}, {QStringLiteral("pnlPct"), t.pnlPct},
             {QStringLiteral("reason"), qs(t.reason)}, {QStringLiteral("confidence"), t.confidence},
-            {QStringLiteral("lead"), qs(t.lead)}, {QStringLiteral("reasoning"), qs(t.reasoning)}});
+            {QStringLiteral("lead"), qs(t.lead)}, {QStringLiteral("reasoning"), qs(t.reasoning)},
+            {QStringLiteral("stop"), t.stop}, {QStringLiteral("takeProfit"), t.takeProfit},
+            {QStringLiteral("interval"), qs(t.interval)}, {QStringLiteral("model"), sbtLabelOf(t.reasoning)}});
     }
     return list;
 }

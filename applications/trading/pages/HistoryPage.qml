@@ -11,6 +11,7 @@ Item {
     id: page
 
     readonly property var account: trading.account
+    property var lastReport: ({})
     Labels { id: words }
 
     ColumnLayout {
@@ -24,12 +25,36 @@ Item {
             font.pixelSize: Theme.fontSizeTitle
             font.weight: Theme.weightSemibold
         }
-        Label {
+        RowLayout {
             Layout.fillWidth: true
-            text: qsTr("Open positions and closed trades of the paper account. Hover a row to read the reasoning it was opened on.")
-            color: Theme.textMuted
-            font.pixelSize: Theme.fontSizeSmall
-            wrapMode: Text.WordWrap
+            spacing: Theme.spaceSm
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Open positions and closed trades of the paper account. Click a trade for its full story: the timeframe, the model and every point it went through, with times.")
+                color: Theme.textMuted
+                font.pixelSize: Theme.fontSizeSmall
+                wrapMode: Text.WordWrap
+            }
+            NxButton {
+                id: exportButton
+                text: qsTr("Export report (CSV)")
+                Accessible.description: qsTr("Saves every trade, and the strategy's past entries on the open chart, as a CSV file")
+                onClicked: {
+                    var r = trading.exportReport("")
+                    if (r.ok) {
+                        page.lastReport = r
+                        ApplicationWindow.window.toaster.show(
+                            qsTr("Saved %1 paper trades and %2 past strategy entries to %3").arg(r.paper).arg(r.history).arg(r.path), "success")
+                    } else {
+                        ApplicationWindow.window.toaster.show(r.error, "danger")
+                    }
+                }
+            }
+            NxButton {
+                visible: page.lastReport.folder !== undefined
+                text: qsTr("Open folder")
+                onClicked: Qt.openUrlExternally(page.lastReport.folder)
+            }
         }
 
         RowLayout {

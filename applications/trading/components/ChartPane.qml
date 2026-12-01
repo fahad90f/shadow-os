@@ -205,6 +205,11 @@ GlowCard {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
+            TradeDetailsDialog {
+                id: pickedDialog
+                parent: Overlay.overlay
+            }
+
             // ---- the strategy chart (TradingView's library) -------------------
             Loader {
                 id: strategyLoader
@@ -212,6 +217,15 @@ GlowCard {
                 active: trading.webViewAvailable && root.view === 1
                 visible: active && root.quote.close !== undefined
                 source: active ? "StrategyChartPane.qml" : ""
+                Connections {
+                    target: strategyLoader.item
+                    function onTradePicked(pick) {
+                        if (pick.kind === "trade")
+                            pickedDialog.showTrade(pick.id)
+                        else if (pick.kind === "history")
+                            pickedDialog.showHistory(pick.entryTime, pick.direction)
+                    }
+                }
                 onLoaded: item.colours = {
                     background: Theme.bgSurface, text: Theme.textMuted, grid: Theme.borderSubtle,
                     up: Theme.success, down: Theme.danger, accent: Theme.accent, muted: Theme.textSecondary,

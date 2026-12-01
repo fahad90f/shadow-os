@@ -182,6 +182,24 @@ int main(int argc, char **argv)
                     for (const QVariant &row : found)
                         names.append(row.toMap().value(QStringLiteral("symbol")).toString());
                     result = names.join(QLatin1Char(' '));
+                } else if (action.startsWith(QLatin1String("export-report:"))) {
+                    // What the History page's "Export report (CSV)" does, to a given file.
+                    result = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(
+                        engine.exportReport(action.mid(14)))).toJson(QJsonDocument::Compact));
+                } else if (action == QLatin1String("details:newest")) {
+                    // What a click on the newest trade shows.
+                    const QVariantList open = engine.positions();
+                    const QVariantList closed = engine.trades();
+                    const QVariant newest = !open.isEmpty() ? open.first() : closed.value(0);
+                    result = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(engine.tradeDetails(
+                        newest.toMap().value(QStringLiteral("id")).toLongLong()))).toJson(QJsonDocument::Compact));
+                } else if (action == QLatin1String("details:history")) {
+                    // A click on the strategy's newest past entry on the chart.
+                    const QVariantList setups = engine.sbtHistory().value(QStringLiteral("setups")).toList();
+                    const QVariantMap last = setups.isEmpty() ? QVariantMap() : setups.last().toMap();
+                    result = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(engine.historyDetails(
+                        last.value(QStringLiteral("entryTime")).toDouble(), last.value(QStringLiteral("direction")).toString())))
+                        .toJson(QJsonDocument::Compact));
                 } else if (action == QLatin1String("reset")) {
                     engine.resetPaperAccount();
                 } else if (action == QLatin1String("resume")) {

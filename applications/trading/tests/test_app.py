@@ -8,6 +8,7 @@ tests/fake_services.py. No real exchange, no real model service, no real key.
 The binary needs its Qt libraries (LD_LIBRARY_PATH for a staged build). Every
 test gets its own stand-in server, settings and data directories.
 """
+import csv
 import json
 import os
 import shutil
@@ -1968,6 +1969,58 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(trades), 1)
         self.assertEqual(trades[0]["reason"], "take_profit")
         self.assertGreater(trades[0]["pnl"], 0)
+
+    def test_a_trade_keeps_its_story_and_the_report_lists_every_trade(self):
+        plan = {"*": BUY, "market": self.BULL}
+        report = os.path.join(self.dir, "report.csv")
+        out = self.act("wait:9,details:newest,export-report:" + report + ",details:history", plan,
+                       AUTO + "[sbt]\nai_confirm=false\n",
+                       moves=[(1, dict(plan, market=dict(self.BULL, move_pct=6.0)))])
+        trades = out["account"]["trades"]
+        self.assertEqual(len(trades), 1)
+        results = [a["result"] for a in out["actions"]]
+        # A click on the trade: the timeframe, the model and each point with its time.
+        d = json.loads(results[1])
+        self.assertEqual((d["source"], d["side"], d["open"], d["reason"]), ("paper", "buy", False, "take_profit"))
+        self.assertTrue(d["interval"])
+        self.assertEqual(d["interval"], trades[0]["interval"])
+        self.assertIn(d["model"], ("1", "4"))
+        self.assertTrue(d["hasSetup"])
+        kinds = [e["kind"] for e in d["events"]]
+        for kind in ("level1", "level2", "bos", "entry", "exit"):
+            self.assertIn(kind, kinds)
+        times = [e["time"] for e in d["events"]]
+        self.assertEqual(times, sorted(times))
+        self.assertLess(kinds.index("level1"), kinds.index("bos"))
+        self.assertLess(kinds.index("bos"), kinds.index("entry"))
+        self.assertEqual(kinds[-1], "exit")
+        event = {e["kind"]: e for e in d["events"]}
+        self.assertAlmostEqual(event["level1"]["price"], 103.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(event["exit"]["price"], trades[0]["exit"], delta=0.01)
+        self.assertGreaterEqual(d["high"], d["exit"] - 0.01)
+        self.assertGreater(d["r"], 0)
+        # The report: the paper trade and the strategy's past entries on the chart.
+        r = json.loads(results[2])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["path"], r["paper"]), (report, 1))
+        self.assertGreaterEqual(r["history"], 1)
+        with open(report, encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), 1 + r["history"])
+        paper = rows[0]
+        self.assertEqual((paper["source"], paper["side"], paper["status"], paper["close_reason"]),
+                         ("paper", "buy", "closed", "take_profit"))
+        self.assertEqual(paper["timeframe"], trades[0]["interval"])
+        self.assertAlmostEqual(float(paper["entry"]), trades[0]["entry"], delta=0.01)
+        self.assertAlmostEqual(float(paper["pnl"]), trades[0]["pnl"], delta=0.01)
+        self.assertAlmostEqual(float(paper["level1_price"]), 103.5 * self.SCALE, delta=0.01)
+        for column in ("opened", "closed", "level1_time", "bos_time"):
+            self.assertRegex(paper[column], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$")
+        self.assertTrue(all(row["source"] == "strategy history" for row in rows[1:]))
+        # A click on the strategy's past entry on the chart.
+        h = json.loads(results[3])
+        self.assertEqual(h["source"], "strategy history")
+        self.assertIn("entry", [e["kind"] for e in h["events"]])
 
     def test_sbt_stop_closes_the_trade(self):
         plan = {"*": BUY, "market": self.BULL}

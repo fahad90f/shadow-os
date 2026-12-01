@@ -54,6 +54,15 @@ struct Position
     double confidence = 0;  // of the signal that opened it
     std::string lead;       // the analyst that led that signal
     std::string reasoning;
+    // The trade's story: the chart's timeframe it was opened on, what the
+    // strategy saw (a JSON object, kept as text: the setup's levels and
+    // times), and the highest and lowest price while it was open, with when.
+    std::string interval;
+    std::string setup;
+    double high = 0;
+    double low = 0;
+    long long highAt = 0;
+    long long lowAt = 0;
 };
 
 struct Trade
@@ -76,6 +85,12 @@ struct Trade
     double confidence = 0;
     std::string lead;
     std::string reasoning;
+    std::string interval;   // as on the position (see Position)
+    std::string setup;
+    double high = 0;        // the highest and lowest price while it was open
+    double low = 0;
+    long long highAt = 0;
+    long long lowAt = 0;
 };
 
 struct PaperStats
@@ -136,6 +151,10 @@ public:
     OpenResult open(const std::string &symbol, bool isLong, double quantity, double marketPrice, double stop,
                     double takeProfit, long long nowMs, double confidence = 0, const std::string &lead = {},
                     const std::string &reasoning = {}, bool inverse = false);
+
+    // The timeframe and the strategy's setup (JSON text) of an open
+    // position, kept with it and with its trade. False when there is none.
+    bool describe(long long positionId, const std::string &interval, const std::string &setup);
 
     // A new price for 'symbol': 'last' is the current price, 'high' and 'low'
     // the extremes since the previous update. Closes the position on the

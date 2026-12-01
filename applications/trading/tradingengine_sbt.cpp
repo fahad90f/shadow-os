@@ -431,7 +431,7 @@ void TradingEngine::executeSbt(const QString &id)
         // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….
         Signal placed = signal;
         placed.reasoning = "[SBT Model " + Sbt::modelLabel(s.model) + "] " + signal.reasoning;
-        const QString error = execute(placed, decision);
+        const QString error = execute(placed, decision, &s);
         traded = error.isEmpty();
         outcome = traded ? tr("Placed on the paper account.") : tr("Not placed: %1").arg(error);
         if (traded)
@@ -682,7 +682,16 @@ void TradingEngine::updateSbtHistory()
         || m_sbtHistory.settings().stopBufferAtr != m_config->sbt().stopBufferAtr
         || m_sbtHistory.settings().minRewardRisk != m_config->sbt().minRewardRisk
         || m_sbtHistory.settings().pdDistanceAtr != m_config->sbt().pdDistanceAtr
-        || m_sbtHistory.settings().minCorrectionAtr != m_config->sbt().minCorrectionAtr;
+        || m_sbtHistory.settings().minCorrectionAtr != m_config->sbt().minCorrectionAtr
+        || [this] {
+               // The models, the conditions and the validation switched on or off.
+               const Sbt::Settings &a = m_sbtHistory.settings();
+               const Sbt::Settings b = m_config->sbt();
+               return a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
+                   || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b
+                   || a.model8a != b.model8a || a.model8b != b.model8b || a.model9 != b.model9
+                   || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation;
+           }();
     if (rebuild) {
         Sbt::Settings settings = m_config->sbt();
         settings.keepFinished = 5000;
@@ -772,7 +781,10 @@ QVariantMap TradingEngine::buildSbtHistory() const
             {QStringLiteral("exit"), exit}, {QStringLiteral("exitTime"), double(s.outcomeTime)},
             {QStringLiteral("r"), r}, {QStringLiteral("rewardRisk"), s.rewardRisk},
             {QStringLiteral("level1"), s.level1.price}, {QStringLiteral("level1Time"), double(s.level1.time)},
-            {QStringLiteral("bosTime"), double(s.bos.time)},
+            {QStringLiteral("bosTime"), double(s.bos.time)}, {QStringLiteral("bos"), s.bos.price},
+            {QStringLiteral("level2"), s.level2.price}, {QStringLiteral("level2Time"), double(s.level2.time)},
+            {QStringLiteral("level3"), s.level3.price}, {QStringLiteral("level3Time"), double(s.level3.time)},
+            {QStringLiteral("retest"), s.retest.price},
             {QStringLiteral("zoneTop"), s.zoneTop}, {QStringLiteral("zoneBottom"), s.zoneBottom},
             {QStringLiteral("zoneTime"), double(s.zoneTime)}, {QStringLiteral("retestTime"), double(s.retest.time)},
             {QStringLiteral("confirmations"), pd}});
@@ -789,6 +801,7 @@ QVariantMap TradingEngine::buildSbtHistory() const
                                   {QStringLiteral("exit"), t.exit}, {QStringLiteral("exitTime"), double(t.closedAt)},
                                   {QStringLiteral("pnl"), t.pnl}, {QStringLiteral("reason"), qs(t.reason)},
                                   {QStringLiteral("model"), modelOfTrade(t.reasoning)},
+                                  {QStringLiteral("id"), qlonglong(t.id)},
                                   {QStringLiteral("open"), false}});
     }
     for (const Position &p : m_account.positions()) {
@@ -798,6 +811,7 @@ QVariantMap TradingEngine::buildSbtHistory() const
                                   {QStringLiteral("entry"), p.entry}, {QStringLiteral("entryTime"), double(p.openedAt)},
                                   {QStringLiteral("stop"), p.stop}, {QStringLiteral("target"), p.takeProfit},
                                   {QStringLiteral("model"), modelOfTrade(p.reasoning)},
+                                  {QStringLiteral("id"), qlonglong(p.id)},
                                   {QStringLiteral("open"), true}});
     }
     const int closed = targets + stops;

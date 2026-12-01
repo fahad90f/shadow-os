@@ -14,6 +14,9 @@ WebEngineView {
     // {background, text, grid, up, down, accent, muted, font}
     property var colours: ({})
     property bool ready: false
+    // A past trade was clicked on the chart: {kind: "trade", id} or
+    // {kind: "history", entryTime, direction}.
+    signal tradePicked(var pick)
 
     function css(c) {
         return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + c.a + ")"
@@ -74,6 +77,12 @@ WebEngineView {
     onJavaScriptConsoleMessage: (level, message, line, source) => {
         if (message === "shadow:older" && trading.hasOlder && !trading.loadingOlder)
             trading.loadOlder()
+        else if (message.startsWith("shadow:pick:")) {
+            try {
+                view.tradePicked(JSON.parse(message.substring(12)))
+            } catch (e) {
+            }
+        }
     }
 
     Timer { id: candleTimer; interval: 250; onTriggered: view.sync() }

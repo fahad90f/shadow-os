@@ -26,6 +26,9 @@
     var precision = 5;
     var askedOlder = false;
     var stepSeconds = 900;  // the candles' interval, for the measure's time span
+    var picks = [];         // the past trades a click can open: {time, kind, ...}
+    var picked = null;      // the past trade whose points are drawn
+    var lastOverlay = null;
 
     // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
     function modelLabel(m) { return m === 71 ? '7A' : m === 72 ? '7B' : m === 81 ? '8A' : m === 82 ? '8B' : String(m); }
@@ -60,6 +63,28 @@
         });
         markers = LC.createSeriesMarkers(candles, []);
         attachMeasure();
+        // A click on a past trade's candle (its entry or its exit) asks the
+        // window for the trade's full story and draws its points.
+        chart.subscribeClick(function (param) {
+            if (measure.from || !param || param.time === undefined)
+                return;
+            var best = null;
+            picks.forEach(function (p) {
+                var d = Math.abs(p.time - param.time);
+                if (d <= stepSeconds && (!best || d < best.d))
+                    best = { d: d, p: p };
+            });
+            if (!best) {
+                if (picked) {
+                    picked = null;
+                    window.shadow.overlay(lastOverlay);
+                }
+                return;
+            }
+            picked = best.p;
+            window.shadow.overlay(lastOverlay);
+            console.log('shadow:pick:' + JSON.stringify(best.p.ask));
+        });
         chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
             if (!range || askedOlder || state.first === 0)
                 return;
@@ -294,6 +319,8 @@
         },
 
         overlay: function (o) {
+            lastOverlay = o;
+            picks = [];
             drawn.forEach(function (s) { chart.removeSeries(s); });
             drawn = [];
             lines.forEach(function (l) { candles.removePriceLine(l); });
@@ -328,17 +355,57 @@
                 entryTimes[t0] = true;
                 mark({ time: t0, position: bull ? 'belowBar' : 'aboveBar', color: bull ? up : down,
                        shape: bull ? 'arrowUp' : 'arrowDown', text: side(bull, h.model) });
+                var ask = { kind: 'history', entryTime: h.entryTime, direction: h.direction };
+                picks.push({ time: t0, ask: ask, h: h });
+                if (h.exitTime > 0)
+                    picks.push({ time: bar(h.exitTime), ask: ask, h: h });
             });
             // The paper account's own trades, where the strategy's list has no
             // entry on the same candle.
             (history.trades || []).slice(-60).forEach(function (t) {
                 var buy = t.side === 'buy';
                 var t0 = bar(t.entryTime);
+                var ask = { kind: 'trade', id: t.id };
+                var h = { direction: buy ? 'bullish' : 'bearish', model: t.model, entry: t.entry, entryTime: t.entryTime,
+                          exit: t.exit, exitTime: t.exitTime };
+                // A paper trade is asked for first: its own story has the most.
+                picks.unshift({ time: t0, ask: ask, h: h });
+                if (t.exitTime > 0)
+                    picks.unshift({ time: bar(t.exitTime), ask: ask, h: h });
                 if (entryTimes[t0] || entryTimes[t0 - step] || entryTimes[t0 + step])
                     return;
                 mark({ time: t0, position: buy ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
                        shape: buy ? 'arrowUp' : 'arrowDown', text: side(buy, t.model) });
             });
+
+            // ---- the past trade that was clicked: the points it went through --
+            if (picked) {
+                var ph = picked.h, pb = ph.direction === 'bullish';
+                var ptone = pb ? up : down, pmuted = theme.muted || '#6b7385';
+                if (ph.level1Time > 0)
+                    mark({ time: bar(ph.level1Time), position: pb ? 'aboveBar' : 'belowBar', color: pmuted, shape: 'circle', text: '1' });
+                if (ph.level2Time > 0)
+                    mark({ time: bar(ph.level2Time), position: pb ? 'belowBar' : 'aboveBar', color: pmuted, shape: 'circle', text: '2' });
+                if (ph.bosTime > 0)
+                    mark({ time: bar(ph.bosTime), position: pb ? 'aboveBar' : 'belowBar', color: theme.accent || '#8b5cf6',
+                           shape: 'square', text: 'BOS' });
+                if (ph.level3Time > 0)
+                    mark({ time: bar(ph.level3Time), position: pb ? 'aboveBar' : 'belowBar', color: ptone, shape: 'circle', text: '3' });
+                if (ph.level1Time > 0 && ph.bosTime > 0)
+                    segment(Math.max(bar(ph.level1Time), first), Math.min(bar(ph.bosTime), last), ph.level1, pmuted, true);
+                var pend = ph.exitTime > 0 ? bar(ph.exitTime) : last;
+                if (ph.zoneTime > 0) {
+                    var pz = Math.max(bar(ph.zoneTime), first);
+                    segment(pz, Math.min(Math.max(pend, pz + step), last), ph.zoneTop, ptone, false);
+                    segment(pz, Math.min(Math.max(pend, pz + step), last), ph.zoneBottom, ptone, false);
+                }
+                if (ph.entryTime > 0)
+                    segment(Math.max(bar(ph.entryTime), first), Math.min(Math.max(pend, bar(ph.entryTime) + step), last),
+                            ph.entry, theme.text || '#e5e7eb', true);
+                if (ph.exitTime > 0)
+                    mark({ time: bar(ph.exitTime), position: pb ? 'aboveBar' : 'belowBar', color: theme.text || '#e5e7eb',
+                           shape: 'square', text: 'EXIT' });
+            }
 
             // ---- the setup in play ------------------------------------------
             var s = o.sbt && o.sbt.current;

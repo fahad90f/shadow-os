@@ -31,7 +31,7 @@ shadow_add_app(shadow-trading
         modelclient.cpp modelclient.h
         tradesmodel.cpp tradesmodel.h
         tradingconfig.cpp tradingconfig.h
-        tradingengine.cpp tradingengine.h tradingengine_sbt.cpp
+        tradingengine.cpp tradingengine.h tradingengine_sbt.cpp tradingengine_report.cpp
         core/desk.cpp core/desk.h
         core/paper.cpp core/paper.h
         core/risk.cpp core/risk.h

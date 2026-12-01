@@ -7,7 +7,8 @@ import org.shadow.trading
 import "Format.js" as Format
 
 // The trades of the paper account: open positions first (with their running
-// profit), then closed trades, newest first.
+// profit), then closed trades, newest first. A click on a row shows the
+// trade's full story (TradeDetailsDialog).
 Item {
     id: root
 
@@ -23,6 +24,11 @@ Item {
         source: trading
         limit: root.maxRows
     }
+    TradeDetailsDialog {
+        id: detailsDialog
+        parent: Overlay.overlay
+    }
+
     // The compact table (a row limit) shows the time of day only.
     readonly property bool compact: maxRows > 0
     readonly property var widths: showReason ? [0.13, 0.12, 0.07, 0.12, 0.12, 0.12, 0.10, 0.22]
@@ -90,7 +96,14 @@ Item {
                     anchors.fill: parent
                     color: rowHover.hovered ? Theme.hoverOverlay : "transparent"
                 }
-                HoverHandler { id: rowHover }
+                HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+                // Under the row's cells: the Close button keeps its own clicks.
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: detailsDialog.showTrade(row.t.id)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Details of the %1 trade").arg(row.t.name)
+                }
                 ToolTip.visible: rowHover.hovered && (row.t.reasoning || "") !== ""
                 ToolTip.delay: 600
                 ToolTip.text: (row.t.lead ? row.t.lead + ": " : "") + (row.t.reasoning || "")
@@ -106,10 +119,10 @@ Item {
                                            : Format.stamp(row.open ? row.t.openedAt : row.t.closedAt)
                         font.family: Theme.fontMono
                     }
-                    Cell { column: 1; text: row.t.name; color: Theme.textPrimary }
+                    Cell { column: 1; text: row.t.name + (row.t.interval ? " · " + row.t.interval : ""); color: Theme.textPrimary }
                     Cell {
                         column: 2
-                        text: root.labels.action(row.t.side)
+                        text: root.labels.action(row.t.side) + (row.t.model ? " " + row.t.model : "")
                         color: root.labels.actionColor(row.t.side)
                         font.weight: Theme.weightSemibold
                     }
