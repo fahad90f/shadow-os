@@ -321,6 +321,18 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         const Point one = level1;
         const bool real = bull ? m_extHighReal : m_extLowReal;
         level1 = Point(); // broken once
+        // Model 3 trades only the external structure it was found on: a newer
+        // break of structure (either way) replaces that structure, and a
+        // setup still waiting for its test ends with it.
+        for (Setup &s : m_setups) {
+            if (s.model == 3 && s.status == Status::Armed && s.bos.index < n) {
+                s.status = Status::Invalidated;
+                s.note = "a newer break of structure replaced its structure";
+                s.outcomeTime = c.openTime;
+                s.updated = c.openTime;
+                emit("invalidated", s, events);
+            }
+        }
         // Level 2: the extreme between Level 1 and the BOS. It is the new
         // external point on the other side; the leg after the break is
         // followed until its pullback. (Level 1 on the candle just before:
@@ -877,6 +889,13 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.note = std::string(bull ? "a candle closed below the " : "a candle closed above the ") + zoneName(s);
         s.outcomeTime = c.openTime;
         emit("invalidated", s, events);
+        return;
+    }
+    // Model 3: Level 3 is the leg after the break, a new extreme made after
+    // the BOS candle. The area of 1 tested before there is one (the market
+    // back at it right after the BOS candle) is not the model's test.
+    if (s.model == 3 && reached && !newExtreme && s.level3.index <= s.bos.index) {
+        end(Status::Invalidated, "the area of 1 was tested before Level 3 formed (no leg after the BOS)");
         return;
     }
     // Condition 3 (Models 1 to 5): only the first test of the zone counts. A

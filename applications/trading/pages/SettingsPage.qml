@@ -106,7 +106,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 3")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the area and the gap.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, after Level 3 formed (a new extreme after the break's candle) and on the same external structure (a newer break of structure ends it), entry at the next candle's open, target Level 3. The stop sits beyond the area and the gap.")
             Switch {
                 checked: trading.sbtSettings.model3
                 onToggled: page.setSbt("model3", checked)

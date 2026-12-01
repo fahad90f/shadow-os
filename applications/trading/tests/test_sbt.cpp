@@ -1030,6 +1030,37 @@ static void testModel3Rules()
                 CHECK(e->setup.note == (bull ? "a candle closed below the area of 1" : "a candle closed above the area of 1"));
             CHECK(findModel(r, "entered", 3) == nullptr);
         }
+        // The area of 1 tested before Level 3 formed: 29 makes no new high
+        // after the BOS candle (its gap with 27 still completes), 30 comes back
+        // to the area: no leg after the BOS, not Model 3's test.
+        {
+            std::vector<Candle> v = model3Bullish();
+            v.resize(29);
+            v.push_back(bar(29, 104.4, 104.5, 103.2, 104.3)); // the gap's third candle, under the BOS candle's high
+            v.push_back(bar(30, 104.3, 104.4, 103.1, 103.4)); // back in the area of 1
+            v.push_back(bar(31, 103.4, 105.0, 103.3, 104.9));
+            Run r{Settings()};
+            r.closeAll(bull ? v : mirror(v), v.size());
+            CHECK(findModel(r, "armed", 3) != nullptr);
+            const Event *e = findModel(r, "invalidated", 3);
+            CHECK(e != nullptr && e->setup.note == "the area of 1 was tested before Level 3 formed (no leg after the BOS)");
+            CHECK(findModel(r, "entered", 3) == nullptr);
+        }
+        // Only on its own external structure: Level 3 at 30 (106.5) confirmed
+        // by 32's close under 30's low, then 33 closes above it before the
+        // area of 1 is tested: a newer BOS replaces the structure.
+        {
+            std::vector<Candle> v = model3Bullish();
+            v.resize(31);
+            v.push_back(bar(31, 106.2, 106.3, 105.2, 105.4));
+            v.push_back(bar(32, 105.4, 105.5, 104.3, 104.5)); // closes under 30's low: Level 3 is external now
+            v.push_back(bar(33, 104.5, 107.0, 104.4, 106.9)); // closes above 106.5: a new BOS
+            Run r{Settings()};
+            r.closeAll(bull ? v : mirror(v), v.size());
+            const Event *e = findModel(r, "invalidated", 3);
+            CHECK(e != nullptr && e->setup.note == "a newer break of structure replaced its structure");
+            CHECK(findModel(r, "triggered", 3) == nullptr);
+        }
         // Switched off.
         {
             Settings off;

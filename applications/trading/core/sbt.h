@@ -138,6 +138,10 @@
 //  5. the testing candle must not close below the zone;
 //  6. entry at the next candle's open; 7. target the area of 3.
 // The stop sits below the zone and the gap by Model 1's ATR buffer.
+// Only on the external structure it was found on: Level 3 must be a new
+// extreme made after the BOS candle (a test of the area of 1 before it ends
+// the setup), and a newer break of structure, either way, replaces the
+// structure and ends a setup still waiting for its test.
 //
 // SBT Model 2 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  1. a proper 1-2-3; 2. a BOS;
