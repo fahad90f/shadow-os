@@ -196,7 +196,7 @@ NxPage {
         NxRow {
             icon: "shield"
             title: qsTr("Shared structure validation (every model)")
-            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle + 1 impulse candle closing beyond it, 2 + 2, or the same with inside bars merged into their mother candle — the external structure, Higher High and Higher Low for a buy (Lower Low and Lower High for a sell) against the previous structure, and the break of structure by a close. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
+            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle, 2 correction candles, or the same with inside bars merged into their mother candle, and then an impulse (one candle or several) that closes beyond the correction by the break — the external structure, Higher High and Higher Low for a buy (Lower Low and Lower High for a sell) against the previous structure, and the break of structure by a close. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
             Switch {
                 checked: trading.sbtSettings.validation
                 onToggled: page.setSbt("validation", checked)
@@ -251,6 +251,13 @@ NxPage {
             subtitle: qsTr("How far past the Level 2 zone the stop sits, in units of the average true range.")
             value: trading.sbtSettings.stop_buffer_atr; from: 0; to: 2; step: 0.05; decimals: 2; unit: qsTr("ATR")
             onEdited: (v) => page.setSbt("stop_buffer_atr", v)
+        }
+        SettingNumber {
+            icon: "layers"
+            title: qsTr("Smallest structure pullback")
+            subtitle: qsTr("A pullback from a high (or a bounce from a low) has to reach this many average true ranges before that high or low counts as a Level 1. Smaller dips inside a strong move are ignored and the move goes on. 0 = any pullback that closes beyond the extreme candle.")
+            value: trading.sbtSettings.min_correction_atr; from: 0; to: 5; step: 0.1; decimals: 1; unit: qsTr("ATR")
+            onEdited: (v) => page.setSbt("min_correction_atr", v)
         }
         SettingNumber {
             icon: "clock"

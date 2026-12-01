@@ -94,32 +94,40 @@ const char *zoneName(const Setup &s)
 namespace {
 
 bool againstTrend(const Candle &x, bool bull) { return bull ? x.close < x.open : x.close > x.open; }
-bool withTrend(const Candle &x, bool bull) { return bull ? x.close > x.open : x.close < x.open; }
 
-// Patterns 1 and 2 on 'c': the turn at 'turn' inside the pattern, its last
-// candle no later than 'last'. 1, 2 or 0.
+// Patterns 1 and 2 on 'c'. The correction is the run of candles against the
+// trend at the turn (the turn candle, or the one before it when the turn
+// candle itself goes with the trend, and the candles of the same kind next
+// to it). The impulse is what follows: it may take any number of candles,
+// until one closes beyond the correction's far end (bullish: above its
+// highest high), no later than 'last'. A run of 1 candle is Pattern 1, of 2
+// Pattern 2; a longer run, or no close beyond it, is neither (0).
 int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bull)
 {
     const int size = int(c.size());
-    // Pattern 1: one correction candle, one impulse candle closing beyond it.
-    for (int k = turn - 1; k <= turn; ++k) {
-        if (k < 0 || k + 1 > last || k + 1 >= size)
-            continue;
-        const Candle &cc = c[size_t(k)], &ii = c[size_t(k + 1)];
-        if (againstTrend(cc, bull) && withTrend(ii, bull) && (bull ? ii.close > cc.high : ii.close < cc.low))
-            return 1;
-    }
-    // Pattern 2: two correction candles, two impulse candles, the second
-    // closing beyond the correction's extreme.
-    for (int k = turn - 3; k <= turn; ++k) {
-        if (k < 0 || k + 3 > last || k + 3 >= size)
-            continue;
-        const Candle &c1 = c[size_t(k)], &c2 = c[size_t(k + 1)], &i1 = c[size_t(k + 2)], &i2 = c[size_t(k + 3)];
-        if (!againstTrend(c1, bull) || !againstTrend(c2, bull) || !withTrend(i1, bull) || !withTrend(i2, bull))
-            continue;
-        const double edge = bull ? std::max(c1.high, c2.high) : std::min(c1.low, c2.low);
-        if (bull ? i2.close > edge : i2.close < edge)
-            return 2;
+    if (turn < 0 || turn >= size)
+        return 0;
+    int s = -1;
+    if (againstTrend(c[size_t(turn)], bull))
+        s = turn;
+    else if (turn > 0 && againstTrend(c[size_t(turn - 1)], bull))
+        s = turn - 1;
+    if (s < 0)
+        return 0;
+    int e = s;
+    while (s > 0 && againstTrend(c[size_t(s - 1)], bull))
+        --s;
+    while (e + 1 < size && e + 1 <= last && againstTrend(c[size_t(e + 1)], bull))
+        ++e;
+    const int run = e - s + 1;
+    if (run > 2)
+        return 0;
+    double edge = bull ? c[size_t(s)].high : c[size_t(s)].low;
+    for (int k = s + 1; k <= e; ++k)
+        edge = bull ? std::max(edge, c[size_t(k)].high) : std::min(edge, c[size_t(k)].low);
+    for (int k = e + 1; k <= last && k < size; ++k) {
+        if (bull ? c[size_t(k)].close > edge : c[size_t(k)].close < edge)
+            return run;
     }
     return 0;
 }
@@ -348,23 +356,43 @@ void Engine::confirmSwing(std::vector<Event> *events)
 // extreme becomes the external point.
 void Engine::updateLegs(const Candle &c)
 {
+    // A leg's extreme becomes a Level 1 once a candle closes beyond the far
+    // side of the extreme candle and the pullback from the extreme is at
+    // least minCorrectionAtr deep. A smaller dip inside a move does not make
+    // a structure: when the move goes on to a new extreme, the leg simply
+    // continues from there.
     const int n = m_count - 1;
+    const double deep = std::max(0.0, m_settings.minCorrectionAtr) * m_atr;
     if (m_legHigh.index >= 0) {
         if (c.high > m_legHigh.price) {
             m_legHigh = {c.openTime, c.high, n};
-        } else if (inWindow(m_legHigh.index) && c.close < at(m_legHigh.index).low) {
-            m_extHigh = m_legHigh;
-            m_extHighReal = true;
-            m_legHigh = Point();
+            m_legHighDip = 0;
+            m_legHighBroke = false;
+        } else {
+            m_legHighDip = std::max(m_legHighDip, m_legHigh.price - c.low);
+            if (inWindow(m_legHigh.index) && c.close < at(m_legHigh.index).low)
+                m_legHighBroke = true;
+            if (m_legHighBroke && m_legHighDip >= deep) {
+                m_extHigh = m_legHigh;
+                m_extHighReal = true;
+                m_legHigh = Point();
+            }
         }
     }
     if (m_legLow.index >= 0) {
         if (c.low < m_legLow.price) {
             m_legLow = {c.openTime, c.low, n};
-        } else if (inWindow(m_legLow.index) && c.close > at(m_legLow.index).high) {
-            m_extLow = m_legLow;
-            m_extLowReal = true;
-            m_legLow = Point();
+            m_legLowDip = 0;
+            m_legLowBroke = false;
+        } else {
+            m_legLowDip = std::max(m_legLowDip, c.high - m_legLow.price);
+            if (inWindow(m_legLow.index) && c.close > at(m_legLow.index).high)
+                m_legLowBroke = true;
+            if (m_legLowBroke && m_legLowDip >= deep) {
+                m_extLow = m_legLow;
+                m_extLowReal = true;
+                m_legLow = Point();
+            }
         }
     }
 }
@@ -412,6 +440,8 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         }
         (bull ? m_legHigh : m_legLow) = Point{c.openTime, bull ? c.high : c.low, n};
         (bull ? m_legLow : m_legHigh) = Point(); // a leg of the other side ends here
+        m_legHighDip = m_legLowDip = 0;
+        m_legHighBroke = m_legLowBroke = false;
         if (!real || l2 < 0 || n - one.index < 2 || !inWindow(one.index) || l2 <= one.index)
             continue;
         // ---- THE SHARED VALIDATION, once for this structure, before every model.

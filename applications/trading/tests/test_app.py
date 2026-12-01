@@ -1905,14 +1905,15 @@ class AppTest(unittest.TestCase):
 
     def test_the_shared_validation_runs_before_every_model(self):
         # The pattern charts have an earlier bullish structure in front (Level 2
-        # 96.2): the setup's structure is HH/HL and its Level 2 turn is Pattern 1.
+        # 96.2): the setup's structure is HH/HL, and its Level 2 turn is the
+        # inside bar rule (Pattern 3: 23 is inside 22, the correction is 24-25).
         self.serve({"*": BUY, "market": self.BULL})
         self.settings(AUTO)
         self.assertTrue(self.dump("config")["sbt"]["validation"])
         out = self.dump("signal")
         check = out["market"]["sbt"]["validation"]
         self.assertEqual((check["enabled"], check["passed"], check["pattern"], check["trend"], check["direction"]),
-                         (True, True, 1, True, "bullish"))
+                         (True, True, 3, True, "bullish"))
         self.assertAlmostEqual(check["previousLevel2"], 96.2 * self.SCALE, delta=0.01)
         self.assertEqual(check["reason"], "")
         self.assertEqual(out["signal"]["sbt"]["status"], "entered")

@@ -369,6 +369,7 @@ void TradingConfig::reload()
     m_sbt.stopBufferAtr = clampOr(number("sbt/stop_buffer_atr", sd.stopBufferAtr), 0, 2, sd.stopBufferAtr);
     m_sbt.requirePdArray = ini.value(QStringLiteral("sbt/require_pd_array"), sd.requirePdArray).toBool();
     m_sbt.pdDistanceAtr = clampOr(number("sbt/pd_distance_atr", sd.pdDistanceAtr), 0.2, 5, sd.pdDistanceAtr);
+    m_sbt.minCorrectionAtr = clampOr(number("sbt/min_correction_atr", sd.minCorrectionAtr), 0, 5, sd.minCorrectionAtr);
     m_sbt.maxArmedCandles = int(clampOr(number("sbt/max_wait_candles", sd.maxArmedCandles), 10, 1000, sd.maxArmedCandles));
     // Which models find setups: Model 1 (the Level 2 zone), Model 2 (the area of 1 with a demand/supply candle).
     m_sbt.model1 = ini.value(QStringLiteral("sbt/model1"), sd.model1).toBool();
@@ -835,7 +836,8 @@ bool TradingConfig::setSbt(const QString &name, const QVariant &value)
     } else {
         struct Range { const char *name; double low; double high; };
         static const Range ranges[] = {{"swing_strength", 1, 5}, {"stop_buffer_atr", 0, 2},
-                                       {"pd_distance_atr", 0.2, 5}, {"max_wait_candles", 10, 1000}};
+                                       {"pd_distance_atr", 0.2, 5}, {"max_wait_candles", 10, 1000},
+                                       {"min_correction_atr", 0, 5}};
         bool known = false;
         for (const Range &r : ranges) {
             if (name != QLatin1String(r.name))

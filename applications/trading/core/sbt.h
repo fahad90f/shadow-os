@@ -93,14 +93,18 @@
 //  1. the trend: the BOS's direction;
 //  2-3. a valid impulse-correction at Level 2, ANY ONE of three patterns
 //     (bullish; bearish mirrors it):
-//       Pattern 1: one correction candle (bearish) and one impulse candle
-//                  (bullish) closing above the correction candle's high;
-//       Pattern 2: two correction candles and two impulse candles, the
-//                  second closing above the correction's high;
+//       Pattern 1: one correction candle (bearish) at the turn;
+//       Pattern 2: two correction candles in a row at the turn;
 //       Pattern 3 (inside bar): a candle inside the previous candle's range
 //                  is merged into that mother candle, and Pattern 1 or 2 is
 //                  read on the candles that are left;
-//     the turn at Level 2 is in the pattern;
+//     then the impulse: the candles after the correction, as many as it
+//     takes, until one closes above the correction's highest high, no later
+//     than the BOS (three or more correction candles in a row: no pattern);
+//  The structure itself: a high (bearish: a low) becomes a Level 1 only when
+//  the pullback from it closes below its candle's low AND reaches
+//  'minCorrectionAtr' ATRs (1 by default); a smaller dip inside a move is
+//  not a structure, the move goes on;
 //  4. the external structure: Level 1 is an external point (as before);
 //  5. HH and HL (bearish: LL and LH): the BOS closes beyond Level 1, and
 //     Level 2 is above the previous bullish structure's Level 2 (bearish:
@@ -305,6 +309,7 @@ struct Settings
     bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
     bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
     bool validation = true;       // the shared structure and impulse-correction validation before every model
+    double minCorrectionAtr = 1.0; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -417,6 +422,10 @@ private:
     Point m_extLow;                 // external low not yet broken
     Point m_legHigh;                // the leg up after a bullish break, until its pullback
     Point m_legLow;                 // the leg down after a bearish break
+    double m_legHighDip = 0;        // the deepest pullback from m_legHigh so far
+    double m_legLowDip = 0;         // the highest bounce from m_legLow so far
+    bool m_legHighBroke = false;    // a close went below the low of m_legHigh's candle
+    bool m_legLowBroke = false;     // a close went above the high of m_legLow's candle
     // False for the first candle's range the structure starts from: a break
     // of it starts the structure but is not a setup.
     bool m_extHighReal = false;

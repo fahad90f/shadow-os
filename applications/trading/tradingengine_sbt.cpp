@@ -207,6 +207,7 @@ bool TradingEngine::sbtSettingsDiffer() const
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
+        || a.minCorrectionAtr != b.minCorrectionAtr
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
@@ -589,6 +590,7 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("swing_strength"), s.swingStrength},
             {QStringLiteral("stop_buffer_atr"), s.stopBufferAtr},
             {QStringLiteral("pd_distance_atr"), s.pdDistanceAtr},
+            {QStringLiteral("min_correction_atr"), s.minCorrectionAtr},
             {QStringLiteral("max_wait_candles"), s.maxArmedCandles},
             {QStringLiteral("model1"), s.model1},
             {QStringLiteral("model2"), s.model2},
@@ -679,7 +681,8 @@ void TradingEngine::updateSbtHistory()
         || m_sbtHistory.settings().requirePdArray != m_config->sbt().requirePdArray
         || m_sbtHistory.settings().stopBufferAtr != m_config->sbt().stopBufferAtr
         || m_sbtHistory.settings().minRewardRisk != m_config->sbt().minRewardRisk
-        || m_sbtHistory.settings().pdDistanceAtr != m_config->sbt().pdDistanceAtr;
+        || m_sbtHistory.settings().pdDistanceAtr != m_config->sbt().pdDistanceAtr
+        || m_sbtHistory.settings().minCorrectionAtr != m_config->sbt().minCorrectionAtr;
     if (rebuild) {
         Sbt::Settings settings = m_config->sbt();
         settings.keepFinished = 5000;

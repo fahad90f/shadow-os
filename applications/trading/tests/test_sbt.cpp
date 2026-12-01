@@ -1757,8 +1757,8 @@ static std::vector<Candle> model10Bullish()
     v.push_back(bar(22, 102.4, 103.6, 102.3, 103.4)); // the gap 101.6..102.3
     v.push_back(bar(23, 103.4, 104.6, 103.3, 104.4));
     v.push_back(bar(24, 104.4, 105.5, 104.3, 105.0)); // 1
-    v.push_back(bar(25, 105.0, 105.2, 104.0, 104.2));
-    v.push_back(bar(26, 104.2, 104.3, 103.0, 103.2));
+    v.push_back(bar(25, 104.4, 105.2, 104.0, 104.8)); // (a pause: the correction is 26-27)
+    v.push_back(bar(26, 104.6, 104.7, 103.0, 103.2));
     v.push_back(bar(27, 103.2, 103.4, 102.6, 102.8)); // 2: the area of 2
     v.push_back(bar(28, 102.8, 103.9, 102.75, 103.8));
     v.push_back(bar(29, 103.8, 104.2, 103.5, 104.0)); // away from it
@@ -1960,6 +1960,46 @@ static std::vector<Candle> mirrorAll(std::vector<Candle> v)
     return mirror(v);
 }
 
+// The structure filter: a pullback must reach minCorrectionAtr ATRs (1 by
+// default) before the high it comes from is a Level 1; a smaller dip inside
+// the move is ignored and the leg goes on to the next high.
+static void testMinCorrection()
+{
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        const Direction d = bull ? Direction::Bullish : Direction::Bearish;
+        std::vector<Candle> v = bullish();
+        v.resize(30);                                       // the BOS at 28, the leg from it
+        v.push_back(bar(30, 105.8, 106.5, 105.7, 106.3));   // a high
+        v.push_back(bar(31, 106.3, 106.4, 105.6, 105.65));  // closes under 30's low: a dip of 0.9
+        v.push_back(bar(32, 105.65, 107.5, 105.6, 107.3));  // the move goes on: a new high
+        v.push_back(bar(33, 107.3, 107.4, 105.0, 105.2));   // a real pullback, 2.5 deep
+        const std::vector<Candle> w = M(v);
+        {
+            Run r{all()};
+            r.closeAll(w, 32);
+            CHECK(r.engine.atr() > 0.9);                    // the dip is under 1 ATR
+            CHECK(r.engine.leg(d).index >= 0);              // still the same leg: no Level 1 at 106.5
+            NEAR(r.engine.leg(d).price, P(106.5), 1e-9);
+            r.closeAll(w, 33);
+            NEAR(r.engine.leg(d).price, P(107.5), 1e-9);    // the leg went on
+            Run q{all()};
+            q.closeAll(w, 34);
+            CHECK(q.engine.leg(d).index < 0);
+            NEAR(q.engine.candidate(d).price, P(107.5), 1e-9); // the deeper pullback makes it a Level 1
+        }
+        {
+            Settings any = all();
+            any.minCorrectionAtr = 0;                       // the old reading: any close under the candle
+            Run r(any);
+            r.closeAll(w, 32);
+            CHECK(r.engine.leg(d).index < 0);
+            NEAR(r.engine.candidate(d).price, P(106.5), 1e-9);
+        }
+    }
+}
+
 static void testImpulseCorrectionPatterns()
 {
     for (bool bull : {true, false}) {
@@ -1968,39 +2008,52 @@ static void testImpulseCorrectionPatterns()
         {
             const std::vector<Candle> v = M({k(10, 10.5, 9, 9.2), k(9.2, 10.8, 9.1, 10.7)});
             CHECK(impulseCorrection(v, 0, 1, bull) == 1);
-            // The impulse closing under the correction's high: not Pattern 1.
+            // The impulse closing under the correction's high: not yet.
             const std::vector<Candle> w = M({k(10, 10.5, 9, 9.2), k(9.2, 10.4, 9.1, 10.3)});
             CHECK(impulseCorrection(w, 0, 1, bull) == 0);
         }
-        // Pattern 2 alone: two correction candles, two impulse candles (the
-        // first does not close above the correction: no Pattern 1).
+        // Pattern 1 with a longer impulse: one correction candle, then three
+        // candles until one closes above its high (by the BOS).
         {
-            const std::vector<Candle> v = M({k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 9.7, 9.05, 9.6),
-                                             k(9.6, 10.7, 9.5, 10.6)});
-            CHECK(impulseCorrection(v, 1, 3, bull) == 2);
-            // Its second impulse candle under the correction's high (10.5): none.
-            // (its first impulse candle not inside the second correction candle,
-            // so the inside bar rule does not apply either)
-            std::vector<Candle> w = {k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 9.85, 9.05, 9.7),
-                                     k(9.7, 10.4, 9.5, 10.3)};
-            CHECK(impulseCorrection(M(w), 1, 3, bull) == 0);
-            // The impulse must come no later than 'last' (the BOS).
-            CHECK(impulseCorrection(v, 1, 2, bull) == 0);
+            const std::vector<Candle> v = M({k(9.5, 10.5, 9.4, 10.4), k(10.4, 10.5, 9.0, 9.2), k(9.2, 9.9, 9.1, 9.8),
+                                             k(9.8, 10.4, 9.7, 10.3), k(10.3, 10.9, 10.2, 10.8)});
+            CHECK(impulseCorrection(v, 1, 4, bull) == 1);
+            // The impulse must close above it no later than 'last' (the BOS).
+            CHECK(impulseCorrection(v, 1, 3, bull) == 0);
+            // The turn candle going with the trend (a hammer at the low): the
+            // correction is the candle before it.
+            const std::vector<Candle> h = M({k(9.5, 10.5, 9.4, 10.4), k(10.4, 10.5, 9.4, 9.5), k(9.5, 9.9, 9.0, 9.8),
+                                             k(9.8, 10.7, 9.7, 10.6)});
+            CHECK(impulseCorrection(h, 2, 3, bull) == 1);
         }
-        // Pattern 3 alone, the inside bar rule: the candle after the
-        // correction is inside it (merged into it), then the impulse.
+        // Pattern 2: two correction candles, then the impulse closing above
+        // the higher of their highs (10.5), here on its second candle.
         {
-            const std::vector<Candle> v = M({k(10, 10.5, 9, 9.2), k(9.2, 9.8, 9.1, 9.6), k(9.6, 10.8, 9.5, 10.7)});
-            CHECK(impulseCorrection(v, 0, 2, bull) == 3);
-            // Without the inside bar's mother the impulse does not break it: none.
-            const std::vector<Candle> w = M({k(10, 10.5, 9, 9.2), k(9.2, 9.8, 9.1, 9.6), k(9.6, 10.4, 9.5, 10.3)});
-            CHECK(impulseCorrection(w, 0, 2, bull) == 0);
+            const std::vector<Candle> v = M({k(9.6, 10.4, 9.4, 10.3), k(10.3, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1),
+                                             k(9.1, 9.7, 9.05, 9.6), k(9.6, 10.7, 9.5, 10.6)});
+            CHECK(impulseCorrection(v, 2, 4, bull) == 2);
+            // Closing above the second candle's high (9.8) only: not beyond the correction.
+            std::vector<Candle> w = {k(9.6, 10.4, 9.4, 10.3), k(10.3, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1),
+                                     k(9.1, 9.85, 9.05, 9.7), k(9.7, 10.4, 9.5, 10.3)};
+            CHECK(impulseCorrection(M(w), 2, 4, bull) == 0);
+            CHECK(impulseCorrection(v, 2, 3, bull) == 0);
         }
-        // OR: when Pattern 1 holds the others are not needed (and the first that holds is named).
+        // Three correction candles in a row: none of the patterns.
         {
-            const std::vector<Candle> v = M({k(10, 10.5, 9.5, 9.6), k(9.6, 9.8, 9.0, 9.1), k(9.1, 10.7, 9.05, 10.6),
-                                             k(10.6, 11.0, 10.5, 10.9)});
-            CHECK(impulseCorrection(v, 1, 3, bull) == 1);
+            const std::vector<Candle> v = M({k(10.4, 11.0, 10.3, 10.9), k(10.9, 11.0, 10.0, 10.2), k(10.2, 10.3, 9.5, 9.6),
+                                             k(9.6, 9.8, 9.0, 9.1), k(9.1, 11.5, 9.05, 11.4)});
+            CHECK(impulseCorrection(v, 3, 4, bull) == 0);
+        }
+        // Pattern 3, the inside bar rule: three bearish candles, the last
+        // inside the one before it (merged into it): a correction of two.
+        {
+            const std::vector<Candle> v = M({k(10.4, 11.0, 10.3, 10.9), k(10.9, 11.0, 10.0, 10.2), k(10.2, 10.3, 9.0, 9.2),
+                                             k(9.8, 10.0, 9.1, 9.3), k(9.3, 11.5, 9.2, 11.4)});
+            CHECK(impulseCorrection(v, 2, 4, bull) == 3);
+            // Not inside (its low under the mother's): three candles, none.
+            const std::vector<Candle> w = M({k(10.4, 11.0, 10.3, 10.9), k(10.9, 11.0, 10.0, 10.2), k(10.2, 10.3, 9.0, 9.2),
+                                             k(9.8, 10.0, 8.9, 9.3), k(9.3, 11.5, 9.2, 11.4)});
+            CHECK(impulseCorrection(w, 3, 4, bull) == 0);
         }
         // Nothing against the trend at the turn: none of the three.
         {
@@ -2130,7 +2183,9 @@ static void testSharedValidation()
             CHECK(r.engine.validation().passed == false);
             CHECK(r.engine.validation().reason == (bull ? "no higher low yet (the first bullish structure)"
                                                         : "no lower high yet (the first bearish structure)"));
-            CHECK(r.engine.validation().pattern == 1); // the turn itself was valid
+            // The turn itself was valid: 23 is inside 22 (merged into it), so
+            // the correction is 24-25, the inside bar rule.
+            CHECK(r.engine.validation().pattern == 3);
         }
         // With the earlier structure the result is shared by all of them.
         {
@@ -2139,7 +2194,7 @@ static void testSharedValidation()
             const std::vector<Candle> v = M(trended(bullish()));
             r.closeAll(v, 15 + 29);
             const Validation &check = r.engine.validation();
-            CHECK(check.passed && check.trend && check.pattern == 1);
+            CHECK(check.passed && check.trend && check.pattern == 3);
             NEAR(check.previousLevel2, bull ? 96.2 : 200 - 96.2, 1e-9);
             CHECK(check.direction == (bull ? Direction::Bullish : Direction::Bearish));
             int armed = 0;
@@ -2178,8 +2233,8 @@ static void testSharedValidation()
             v.resize(size_t(base + 37));
             const auto t = [&](int i, double o, double h, double l, double c) { return bar(base + i, o, h, l, c); };
             v.push_back(t(37, 106.2, 106.3, 103.0, 103.2));
-            v.push_back(t(38, 103.2, 103.3, 101.0, 101.2));
-            v.push_back(t(39, 101.2, 101.3, 99.0, 99.2));   // closes under Level 2 (100.0): a bearish BOS
+            v.push_back(t(38, 102.6, 103.6, 101.0, 103.4));
+            v.push_back(t(39, 103.4, 103.5, 99.0, 99.2));   // closes under Level 2 (100.0): a bearish BOS
             v.push_back(t(40, 99.2, 99.3, 98.0, 98.2));     // the next Level 2, 98.0
             v.push_back(t(41, 98.2, 99.8, 98.1, 99.7));     // a valid impulse
             v.push_back(t(42, 99.7, 104.0, 99.6, 103.9));
@@ -2218,6 +2273,7 @@ int main()
     testModel10();
     testConditions();
     testImpulseCorrectionPatterns();
+    testMinCorrection();
     testSharedValidation();
     testOwnersCharts();
     testBullish();
