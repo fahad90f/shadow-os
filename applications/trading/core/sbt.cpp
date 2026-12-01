@@ -194,10 +194,35 @@ std::vector<Event> Engine::close(const Candle &input)
                 m.level3 = {c.openTime, c.high, n};
             else if (!bull && c.low < m.level3.price)
                 m.level3 = {c.openTime, c.low, n};
-            if (m.model == 4 || m.model == 5)
-                armModel4(m, &events);
-            else
+            if (m.model == 4) {
+                // Model 1 and Model 4 never share a structure: one that Model 1
+                // already traded (or is trading) is not Model 4's; once Model 4
+                // is made, Model 1's setup on it is left.
+                Setup *one = nullptr;
+                const std::string oneId = m_prefix + directionName(m.direction) + ":" + std::to_string(m.level1.time);
+                for (Setup &s : m_setups) {
+                    if (s.id == oneId)
+                        one = &s;
+                }
+                if (one && (one->status == Status::Triggered || one->status == Status::Entered
+                            || one->status == Status::Target || one->status == Status::Stopped))
+                    continue;
+                if (armModel4(m, n, n, &events) && m_setups.back().status == Status::Armed) {
+                    // (m_setups may have moved: look the setup up again.)
+                    for (Setup &s : m_setups) {
+                        if (s.id == oneId && s.status == Status::Armed) {
+                            s.status = Status::Invalidated;
+                            s.note = "Model 4's structure: a fair value gap followed the MCOB";
+                            s.outcomeTime = c.openTime;
+                            emit("invalidated", s, &events);
+                        }
+                    }
+                }
+            } else if (m.model == 5) {
+                armModel4(m, n, n, &events);
+            } else {
                 armModel3(m, n, n, &events);
+            }
         }
     }
     checkBos(c, &events);
@@ -439,8 +464,11 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 m_waitingGap.push_back(m);
         }
         // SBT Model 4: the last bearish candle before the BOS (bearish: the last
-        // bullish one) is the MCOB, and a fair value gap must follow it. When
-        // the gap's third candle is the one after the BOS, it is checked then.
+        // bullish one) is the MCOB, and a fair value gap must follow it: the
+        // first one of the move after it, up to the BOS. When none is complete
+        // yet, the BOS candle's own gap is checked when the next candle closes.
+        // A structure Model 4 takes is not Model 1's (and the other way round).
+        bool fourMade = false;
         if (m_settings.model4) {
             int mc = -1;
             for (int i = n - 1; i > one.index; --i) {
@@ -466,8 +494,8 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 notApplied(m, overlap);
                 if (conditions && mitigated(mc, x.high, x.low))
                     notApplied(m, "the MCOB zone was already tested before the BOS (mitigated)");
-                if (mc + 2 <= n)
-                    armModel4(m, events);
+                if (mc + 2 <= n && armModel4(m, mc + 2, n, events))
+                    fourMade = m_setups.back().status == Status::Armed;
                 else
                     m_waitingGap.push_back(m);
             }
@@ -499,7 +527,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 if (conditions && mitigated(sc, x.high, x.low))
                     notApplied(m, "the SCOB zone was already tested before the BOS (mitigated)");
                 if (sc + 2 <= n)
-                    armModel4(m, events);
+                    armModel4(m, sc + 2, sc + 2, events);
                 else
                     m_waitingGap.push_back(m);
             }
@@ -661,6 +689,8 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         notApplied(s, overlap);
         if (conditions && mitigated(z, zTop, zBottom))
             notApplied(s, "the Level 2 zone was already tested before the BOS (mitigated)");
+        if (fourMade)
+            notApplied(s, "Model 4's structure: a fair value gap followed the MCOB");
         add(s, events);
     }
 }
@@ -701,26 +731,32 @@ bool Engine::armModel3(Setup m, int from, int to, std::vector<Event> *events)
     return false;
 }
 
-// Arms a Model 4 (5) setup when the MCOB (SCOB) is followed by a fair value gap: its
-// high below the low of the candle two later (bearish: its low above the
-// high two later). False when there is none.
-bool Engine::armModel4(Setup m, std::vector<Event> *events)
+// Arms a Model 4 (5) setup when a fair value gap follows the MCOB (SCOB):
+// the first gap, in the direction of the move, whose third candle is one of
+// 'from'..'to' (engine indexes) and whose first candle is the MCOB or later
+// (bullish: a candle's high below the low of the candle two later). Model 5
+// asks for the gap right after its SCOB ('from' = 'to' = SCOB + 2). False
+// when there is none.
+bool Engine::armModel4(Setup m, int from, int to, std::vector<Event> *events)
 {
     const bool bull = m.direction == Direction::Bullish;
     const int mc = m.demand.index;
-    if (!inWindow(mc) || !inWindow(mc + 2))
-        return false;
-    const Candle &a = at(mc), &c = at(mc + 2);
-    const double bottom = bull ? a.high : c.high;
-    const double top = bull ? c.low : a.low;
-    if (top <= bottom || top - bottom <= m_settings.minGapAtr * m_atr)
-        return false;
-    m.gapTop = top;
-    m.gapBottom = bottom;
-    m.gapTime = at(mc + 1).openTime;
-    m.updated = c.openTime;
-    add(m, events);
-    return true;
+    for (int i = std::max(from, mc + 2); i <= to; ++i) {
+        if (!inWindow(i - 2) || !inWindow(i))
+            continue;
+        const Candle &a = at(i - 2), &c = at(i);
+        const double bottom = bull ? a.high : c.high;
+        const double top = bull ? c.low : a.low;
+        if (top <= bottom || top - bottom <= m_settings.minGapAtr * m_atr)
+            continue;
+        m.gapTop = top;
+        m.gapBottom = bottom;
+        m.gapTime = at(i - 1).openTime;
+        m.updated = c.openTime;
+        add(m, events);
+        return true;
+    }
+    return false;
 }
 
 void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)

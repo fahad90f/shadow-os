@@ -1037,7 +1037,7 @@ static void testModel3Rules()
             Run r(off);
             r.closeAll(bull ? model3Bullish() : mirror(model3Bullish()), 37);
             CHECK(findModel(r, "armed", 3) == nullptr);
-            CHECK(findModel(r, "armed", 1) != nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr || findModel(r, "armed", 4) != nullptr);
         }
     }
 }
@@ -1109,11 +1109,46 @@ static void testModel4Rules()
 {
     for (bool bull : {true, false}) {
         testModel4(bull);
-        // The model 1 chart: no gap after the last bearish candle (27's low
-        // 101.4 is not above 25's high 101.4), so no Model 4 setup.
+        // Model 1's chart: the move after the last bearish candle (25) leaves a
+        // gap (26's high 101.6 to 28's low 102.6): it is Model 4's, and Model 1
+        // leaves it (Model 1 and Model 4 never share a structure).
         {
             Run r{Settings()};
             r.closeAll(bull ? bullish() : mirror(bullish()), 37);
+            const Event *four = findModel(r, "armed", 4);
+            CHECK(four != nullptr);
+            if (four) {
+                NEAR(bull ? four->setup.gapBottom : four->setup.gapTop, bull ? 101.6 : 200 - 101.6, 1e-9);
+                NEAR(bull ? four->setup.gapTop : four->setup.gapBottom, bull ? 102.6 : 200 - 102.6, 1e-9);
+            }
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            const Event *one = findModel(r, "invalidated", 1);
+            CHECK(one != nullptr && one->setup.note == "Model 4's structure: a fair value gap followed the MCOB");
+            CHECK(findModel(r, "entered", 4) != nullptr);
+            CHECK(findModel(r, "entered", 1) == nullptr);
+        }
+        // The gap is the BOS candle's own (27's high 102.8 to 29's low 104.2),
+        // complete one candle after the BOS: Model 1 armed at the BOS, then
+        // leaves the structure to Model 4 when 29 closes.
+        {
+            std::vector<Candle> v = bullish();
+            v[28] = bar(28, 102.7, 104.6, 101.5, 104.4); // BOS, no gap before it
+            Run r{Settings()};
+            r.closeAll(bull ? v : mirror(v), 29);
+            CHECK(findModel(r, "armed", 1) != nullptr);
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            r.closeAll(bull ? v : mirror(v), 30);
+            CHECK(findModel(r, "armed", 4) != nullptr);
+            const Event *one = findModel(r, "invalidated", 1);
+            CHECK(one != nullptr && one->setup.note == "Model 4's structure: a fair value gap followed the MCOB");
+        }
+        // No gap anywhere in the move after it: Model 1's, not Model 4's.
+        {
+            std::vector<Candle> v = bullish();
+            v[28] = bar(28, 102.7, 104.6, 101.5, 104.4); // BOS, its low under 26's high
+            v[29] = bar(29, 104.4, 106.0, 102.8, 105.8); // its low at 27's high: no gap
+            Run r{Settings()};
+            r.closeAll(bull ? v : mirror(v), 30);
             CHECK(findModel(r, "armed", 4) == nullptr);
             CHECK(findModel(r, "armed", 1) != nullptr);
         }
@@ -1532,7 +1567,7 @@ static void testModels7and8and9()
             r.closeAll(M(v), v.size());
             CHECK(findModel(r, "armed", 71) == nullptr);
             CHECK(findModel(r, "armed", 72) == nullptr);
-            CHECK(findModel(r, "armed", 1) != nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr || findModel(r, "armed", 4) != nullptr);
         }
         // ---- 7B -----------------------------------------------------------
         {
@@ -1770,7 +1805,7 @@ static void testModel10()
             Run r{Settings()};
             r.closeAll(M(v), 41); // (41 closes above Level 3: a new structure)
             CHECK(findModel(r, "armed", 10) == nullptr);
-            CHECK(findModel(r, "armed", 1) != nullptr);
+            CHECK(findModel(r, "armed", 1) != nullptr || findModel(r, "armed", 4) != nullptr);
         }
         // Switched off.
         {
@@ -1802,7 +1837,9 @@ static void testConditions()
             CHECK(findModel(r, "armed", 1) == nullptr);
             CHECK(noteOf(r, 1, "invalidated") == "the Level 2 zone was already tested before the BOS (mitigated)");
             CHECK(findModel(r, "entered", 71) != nullptr); // Model 7A is the one for it
-            Run q(off);
+            Settings noFour = off;
+            noFour.model4 = false; // (Model 4 takes this structure otherwise)
+            Run q(noFour);
             q.closeAll(M(model7aBullish()), 41);
             CHECK(findModel(q, "armed", 1) != nullptr);
         }

@@ -1543,7 +1543,9 @@ class AppTest(unittest.TestCase):
     def test_sbt_bullish_setup_is_confirmed_by_the_team_and_traded(self):
         self.serve({"*": BUY, "market": self.BULL})
         self.key = TEST_KEY
-        self.settings(AUTO)
+        # The move from Level 2 leaves a gap after the last bearish candle: with
+        # Model 4 on, the structure is Model 4's. Model 1 is what is tested here.
+        self.settings(AUTO + "[sbt]\nmodel4=false\n")
         out = self.dump("signal")
         signal = out["signal"]
         sbt = signal["sbt"]
@@ -1808,7 +1810,7 @@ class AppTest(unittest.TestCase):
 
     def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
         plan = {"*": BUY, "market": self.BULL}
-        out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\n",
+        out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\nmodel4=false\n",
                        moves=[(1, dict(plan, market=dict(self.BULL, move_pct=6.0)))])
         history = out["market"]["sbtHistory"]
         self.assertGreaterEqual(history["candles"], 290)
@@ -1897,10 +1899,23 @@ class AppTest(unittest.TestCase):
         self.assertIn("waiting for the retest", signal["note"])
         self.assertEqual(out["account"]["positions"], [])
 
+    def test_model_4_takes_the_structure_and_model_1_leaves_it(self):
+        # Model 1's chart leaves a gap after the last bearish candle (the MCOB at
+        # Level 2): it is Model 4's; Model 1's setup on it is recorded as left.
+        self.serve({"*": BUY, "market": self.BULL})
+        self.settings(AUTO)   # no key: the rules alone
+        out = self.dump("signal")
+        self.assertEqual(out["signal"]["strategy"], "SBT Model 4")
+        self.assertEqual(out["signal"]["sbt"]["status"], "entered")
+        ones = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
+        self.assertEqual([(s["status"], s["note"]) for s in ones],
+                         [("invalidated", "Model 4's structure: a fair value gap followed the MCOB")])
+        self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [4])
+
     def test_sbt_close_through_the_zone_is_not_a_retest(self):
         self.serve({"*": BUY, "market": dict(self.BULL, stage="invalid")})
         self.key = TEST_KEY
-        self.settings(AUTO)
+        self.settings(AUTO + "[sbt]\nmodel4=false\n")   # Model 1's zone (Model 4 would take the structure)
         out = self.dump("signal")
         bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
         self.assertEqual(len(bull), 1)

@@ -116,7 +116,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 4")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it. The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's.")
             Switch {
                 checked: trading.sbtSettings.model4
                 onToggled: page.setSbt("model4", checked)

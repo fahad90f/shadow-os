@@ -116,15 +116,18 @@
 // is on the area of 1 it is a SCOB: the setup is Model 5's, not both.
 //
 // SBT Model 4 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
-//  3. a FAIR VALUE GAP right after the last bearish candle before the BOS
-//     (a gap between that candle's high and the low of the candle two
-//     later; bearish: after the last bullish candle, its low and the high
-//     two later);
+//  3. a FAIR VALUE GAP after the last bearish candle before the BOS: the
+//     first gap of the move after it, up to the BOS candle's own (a candle's
+//     high below the low of the candle two later; bearish: after the last
+//     bullish candle, a low above the high two later);
 //  4. that candle is the MCOB, and its range is the zone;
 //  5. wait for the market to test the zone;
 //  6. the testing candle must not close below it;
 //  7. entry at the next candle's open; 8. target the area of 3.
 // The stop sits below the MCOB and Level 2 by Model 1's ATR buffer.
+// Model 1 and Model 4 never share a structure: when Model 4 is made, Model
+// 1's setup on it is left (recorded with the reason); when Model 1 already
+// triggered before Model 4's gap completed, Model 4 is left.
 //
 // SBT Model 3 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
 //  3. a FAIR VALUE GAP of the move through Level 1 (a gap between the high of
@@ -375,7 +378,7 @@ private:
     // the next candle closes.
     std::vector<Setup> m_waitingGap;
     bool armModel3(Setup m, int from, int to, std::vector<Event> *events);
-    bool armModel4(Setup m, std::vector<Event> *events);
+    bool armModel4(Setup m, int from, int to, std::vector<Event> *events);
     void add(Setup m, std::vector<Event> *events);
     // The area of 1 of the last structure on each side (condition 4).
     struct Area
