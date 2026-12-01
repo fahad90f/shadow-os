@@ -257,11 +257,6 @@ public:
     // the page's script, both compiled in (no network). 'theme' is a JSON
     // object of colours and the font.
     Q_INVOKABLE QString strategyChartPage(const QString &theme) const;
-    // The SBT models as a TradingView strategy (Pine Script,
-    // tradingview/sbt-models.pine), for TradingView's Pine Editor.
-    Q_INVOKABLE QString sbtPineScript() const;
-    // Puts it on the clipboard; false when it could not be read.
-    Q_INVOKABLE bool copySbtPineScript() const;
     // The chart's candles for that page, as JSON: all of them when the page
     // has another market ('key') or another first candle ('first', seconds),
     // else those from its last one ('last') on. "" while there are none.

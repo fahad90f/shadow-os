@@ -8,8 +8,7 @@ file(GLOB TRADING_QML CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
 file(GLOB TRADING_PROMPTS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} prompts/*.md)
 # The strategy chart: TradingView's Lightweight Charts library (Apache-2.0,
 # web/LICENSE.lightweight-charts) and the page's own script, compiled in.
-set(TRADING_WEB web/lightweight-charts.standalone.production.js web/strategy-chart.js
-    tradingview/sbt-models.pine)
+set(TRADING_WEB web/lightweight-charts.standalone.production.js web/strategy-chart.js)
 
 # The shared formatting script is imported by path. Listed in the module's
 # qmldir it would make the module "ambiguous" for every file that both sits in

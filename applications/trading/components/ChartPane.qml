@@ -171,27 +171,6 @@ GlowCard {
                     root.view = index
                 }
             }
-            // The SBT models for TradingView's own chart: TradingView's embedded
-            // chart takes no outside drawings or strategies, so the models go in
-            // as a Pine Script the trader adds in TradingView's Pine Editor; its
-            // Strategy Tester gives the report on FOREX.com's prices.
-            NxButton {
-                id: pineButton
-                property bool copied: false
-                visible: trading.webViewAvailable
-                kind: copied ? "primary" : "secondary"
-                iconName: copied ? "check" : "copy"
-                text: copied ? qsTr("Copied: paste in TradingView's Pine Editor") : qsTr("SBT for TradingView")
-                Accessible.name: qsTr("Copy the SBT models as a TradingView Pine Script")
-                ToolTip.visible: hovered
-                ToolTip.delay: 300
-                ToolTip.text: qsTr("Copies the SBT models (1–5, 7A–10 and the conditions) as a Pine Script strategy. On TradingView: Pine Editor → paste → Save → Add to chart (FOREXCOM:XAUUSD). The Strategy Tester shows the backtest report.")
-                onClicked: {
-                    copied = trading.copySbtPineScript()
-                    pineReset.restart()
-                }
-                Timer { id: pineReset; interval: 6000; onTriggered: pineButton.copied = false }
-            }
             NxBadge {
                 // How fresh the prices are: pushed by the data service as trades
                 // happen, or asked for every few seconds.

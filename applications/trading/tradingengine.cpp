@@ -5,10 +5,8 @@
 #include "modelclient.h"
 #include "tradingconfig.h"
 
-#include <QClipboard>
 #include <QDateTime>
 #include <QFile>
-#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -2329,22 +2327,6 @@ double TradingEngine::intervalMs() const
     return double(TradingConfig::intervalMs(m_config->interval()));
 }
 
-QString TradingEngine::sbtPineScript() const
-{
-    QFile f(QStringLiteral(":/qt/qml/org/shadow/trading/tradingview/sbt-models.pine"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
-}
-
-bool TradingEngine::copySbtPineScript() const
-{
-    const QString script = sbtPineScript();
-    QClipboard *clipboard = QGuiApplication::clipboard();
-    if (script.isEmpty() || !clipboard)
-        return false;
-    clipboard->setText(script);
-    return true;
-}
-
 QString TradingEngine::strategyChartPage(const QString &theme) const
 {
     const auto read = [](const QString &name) {
@@ -2570,9 +2552,6 @@ QJsonObject TradingEngine::dumpConfig() const
             {QStringLiteral("key"), QJsonObject::fromVariantMap(key())},
             {QStringLiteral("watchlist"), QJsonArray::fromStringList(m_config->watchlist())},
             {QStringLiteral("symbol"), symbol()}, {QStringLiteral("interval"), interval()},
-            // The SBT models for TradingView (its size, and its first lines).
-            {QStringLiteral("sbtPineScript"), QJsonObject{{QStringLiteral("bytes"), sbtPineScript().toUtf8().size()},
-                                                          {QStringLiteral("head"), sbtPineScript().left(2000)}}},
             {QStringLiteral("autoTrade"), autoTrade()}, {QStringLiteral("autoAnalyze"), autoAnalyze()},
             {QStringLiteral("teamReview"), teamReview()},
             {QStringLiteral("modelTimeout"), modelTimeout()}, {QStringLiteral("modelParallel"), m_config->modelParallel()},
