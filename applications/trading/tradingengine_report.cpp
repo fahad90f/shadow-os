@@ -452,7 +452,7 @@ QVariantMap TradingEngine::historyDetails(double entryTime, const QString &direc
     const QString symbol = m_config->symbol();
     const double price = m_candles.empty() ? 0 : m_candles.back().close;
     for (const Sbt::Setup &x : m_sbtHistory.setups()) {
-        if (x.entryTime > 0 && double(x.entryTime) == entryTime
+        if (x.entryTime > 0 && Sbt::wasEntered(x.status) && double(x.entryTime) == entryTime
             && QLatin1String(Sbt::directionName(x.direction)) == direction)
             return mapOf(storyOf(x, symbol, displayName(symbol), m_config->interval(), price));
     }
@@ -489,7 +489,7 @@ QVariantMap TradingEngine::exportReport(const QString &path) const
     const QString symbol = m_config->symbol();
     const double price = m_candles.empty() ? 0 : m_candles.back().close;
     for (const Sbt::Setup &x : m_sbtHistory.setups()) {
-        if (x.entryTime > 0)
+        if (x.entryTime > 0 && Sbt::wasEntered(x.status))
             rows.push_back(storyOf(x, symbol, displayName(symbol), m_config->interval(), price));
     }
     const int history = int(rows.size()) - paper;

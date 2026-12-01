@@ -2017,6 +2017,12 @@ class AppTest(unittest.TestCase):
         for column in ("opened", "closed", "level1_time", "bos_time"):
             self.assertRegex(paper[column], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$")
         self.assertTrue(all(row["source"] == "strategy history" for row in rows[1:]))
+        # Only entered setups are trades: a setup skipped for its reward/risk
+        # (it has an entry time too) is never listed as an open trade.
+        history = out["market"]["sbtHistory"]["setups"]
+        self.assertTrue(all(h["rewardRisk"] >= 1.5 - 1e-9 for h in history), history)
+        for row in rows[1:]:
+            self.assertIn(row["status"], ("open", "target", "stop"))
         # A click on the strategy's past entry on the chart.
         h = json.loads(results[3])
         self.assertEqual(h["source"], "strategy history")

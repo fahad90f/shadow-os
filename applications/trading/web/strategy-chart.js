@@ -462,7 +462,7 @@
                     mark({ time: l3, position: bullish ? 'aboveBar' : 'belowBar', color: tone, shape: 'circle', text: '3' });
                     segment(Math.max(l3, first), last, s.target || s.level3.price, tone, !s.level3Confirmed);
                 }
-                if (s.entryTime > 0)
+                if (s.entryTime > 0 && s.status !== 'skipped')
                     mark({ time: bar(s.entryTime), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
                            shape: bullish ? 'arrowUp' : 'arrowDown', text: side(bullish, s.model) });
             }

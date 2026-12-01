@@ -742,7 +742,10 @@ QVariantMap TradingEngine::buildSbtHistory() const
     double totalR = 0;
     const double price = m_candles.empty() ? 0 : m_candles.back().close;
     for (const Sbt::Setup &s : m_sbtHistory.setups()) {
-        if (s.entryTime <= 0) {
+        // Only setups that were entered are trades. A skipped one has an
+        // entry time too (the candle it was weighed at: its reward/risk was
+        // too small, or it opened beyond Level 3 or the stop) but no trade.
+        if (s.entryTime <= 0 || !Sbt::wasEntered(s.status)) {
             missed += s.status == Sbt::Status::Invalidated || s.status == Sbt::Status::Skipped
                     || s.status == Sbt::Status::Expired ? 1 : 0;
             continue;

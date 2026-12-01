@@ -542,7 +542,9 @@ two nor changed).
   times (local time with the UTC offset), entry, stop, target, exit, close
   reason, duration, quantity, fees, profit, R, highest and lowest price with
   their times, the most in profit and against, and the setup's levels and
-  times.
+  times. Only setups that were entered are trades: one skipped at its
+  entry candle (reward/risk under the minimum, or the candle opening beyond
+  Level 3 or the stop) is not listed, on the chart or in the report.
 - **Portfolio** (account value over time, open positions,
   reset), **Risk Manager** (all limits), **Model Panel** (the key, the models
   of each role, connection tests), **Settings**, **About**.

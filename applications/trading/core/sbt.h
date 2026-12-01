@@ -214,6 +214,14 @@ enum class Status {
     Skipped,     // the rules were met but the trade was not taken (reward/risk, no PD array, gap past target)
     Expired,     // no retest within the allowed number of candles
 };
+
+// A setup that became a trade (entered, then at its target or stop). A
+// skipped setup has an entry time but was never entered.
+inline bool wasEntered(Status s)
+{
+    return s == Status::Entered || s == Status::Target || s == Status::Stopped;
+}
+
 const char *statusName(Status s);
 bool finished(Status s); // no further change can come
 
