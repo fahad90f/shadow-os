@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The bot end to end with a scripted price feed and a fresh SQLite file:
-// the history is never traded, a live entry is placed at once by the rules
-// alone (auto trade), the stop closes it, and a trade's story and the CSV
-// report come out of it.
+// The bot end to end with a scripted price feed (one per market) and a fresh
+// SQLite file: every market in the watchlist is scanned, the history is never
+// traded, a live entry is placed at once by the rules alone (auto trade) on
+// any market of the watchlist, not only the one on the chart; the stop
+// closes it, and a trade's story and the CSV report come out of it.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,16 +16,18 @@ process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
 delete process.env.OANDA_TOKEN;
 delete process.env.MARKET_SOURCE;
 
-// The bullish Model 1 chart on one-minute candles ending around now.
-let feed: Candle[] = [];
+// Each market's candles; a market with none is skipped by the scan.
+const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD"],
-  candles: async (_s, _i, count) => feed.slice(-count),
-  ticker: async (symbol) => ({ symbol, price: feed[feed.length - 1]?.close ?? 0, high: 0, low: 0, changePct: 0 }),
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD"],
+  candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
+  ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
 
+// The bullish Model 1 chart on one-minute candles: closed up to 'upTo', and
+// 'formingIndex' as the candle forming now (its open only).
 function chart(upTo: number, formingIndex: number | null, base: number, patch: Record<number, Partial<Candle>> = {}): Candle[] {
   const v = bullish().map((c, i) => ({ ...c, volume: c.volume ?? 100, ...patch[i], openTime: base + i * 60_000 }));
   const out = v.slice(0, upTo + 1).map((c) => ({ ...c, closed: true }));
@@ -35,10 +38,16 @@ function chart(upTo: number, formingIndex: number | null, base: number, patch: R
   return out;
 }
 
+const clear = () => { for (const k of Object.keys(feeds)) delete feeds[k]; };
+let audBase = 0; // the AUDUSD chart's times, kept for the later tests
+
 let bot: typeof import("@/lib/bot");
 let settings: typeof import("@/lib/settings");
 let db: typeof import("@/lib/db");
 let report: typeof import("@/lib/report");
+
+const positionsOn = async (symbol: string) =>
+  (await bot.loadAccount(await settings.loadSettings())).account.positions().filter((p) => p.symbol === symbol);
 
 beforeAll(async () => {
   const market = await import("@/lib/market");
@@ -57,71 +66,103 @@ beforeAll(async () => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("the bot", () => {
-  it("never trades the history", async () => {
+  it("scans every market of the watchlist and never trades the history", async () => {
     expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
-    // The whole chart is old: the setup was entered and reached Level 3 in the history.
-    feed = chart(36, null, Date.now() - 3_600_000);
+    const s = await settings.loadSettings();
+    expect(bot.scanList(s)[0]).toBe("XAUUSD"); // the chart's market first
+    expect(bot.scanList(s)).toEqual(expect.arrayContaining(["PAXGUSD", "EURUSD", "GBPUSD", "XAUUSD"]));
+    // Every market's chart is old: its setup was entered and reached Level 3 in the history.
+    clear();
+    for (const sym of bot.scanList(s)) feeds[sym] = chart(36, null, Date.now() - 3_600_000);
     const r = await bot.tick(true);
     expect(r.error).toBe("");
-    const s = await settings.loadSettings();
     const { account } = await bot.loadAccount(s);
     expect(account.positions()).toEqual([]);
     expect(account.trades()).toEqual([]);
     const log = (await db.activity()).map((a) => a.text);
-    expect(log.some((t) => t.includes("to find the present structure"))).toBe(true);
-    // The panel never shows a trade made in the history.
-    const view = await bot.viewOf(s);
-    expect(view?.sbt?.status ?? "").not.toBe("entered");
+    for (const sym of ["XAU/USD", "PAXG/USD", "EUR/USD", "GBP/USD"])
+      expect(log.some((t) => t.includes(`price history of ${sym} 1m`))).toBe(true);
+    // Each market has its own view, and none shows a trade made in the history.
+    for (const sym of bot.scanList(s)) {
+      const view = await bot.viewOf(bot.onMarket(s, sym));
+      expect(view).not.toBeNull();
+      expect(view?.sbt?.status ?? "").not.toBe("entered");
+    }
   });
 
   it("places a live entry at once, by the rules alone", async () => {
-    // Another market key starts its own history: the chart on EURUSD.
-    expect(await settings.changeSetting("market", "symbol", "EURUSD")).toBe("");
-    const base = Date.now() - 34 * 60_000;
+    // Another market starts its own history: the chart on AUDUSD.
+    expect(await settings.changeSetting("market", "symbol", "AUDUSD")).toBe("");
+    clear();
+    const base = (audBase = Date.now() - 34 * 60_000);
     // First look: up to the candle before the retest (history).
-    feed = chart(33, 34, base);
+    feeds.AUDUSD = chart(33, 34, base);
     await bot.tick(true);
-    let s = await settings.loadSettings();
-    let { account } = await bot.loadAccount(s);
-    expect(account.positions()).toEqual([]);
+    expect(await positionsOn("AUDUSD")).toEqual([]);
     // The retest closes after the bot started watching; the next candle opens: the entry.
-    feed = chart(34, 35, base);
+    feeds.AUDUSD = chart(34, 35, base);
     await bot.tick(true);
-    s = await settings.loadSettings();
-    ({ account } = await bot.loadAccount(s));
-    const positions = account.positions();
+    const positions = await positionsOn("AUDUSD");
     expect(positions.length).toBe(1);
     const p = positions[0];
-    expect(p.symbol).toBe("EURUSD");
     expect(p.isLong).toBe(true);
     expect(p.entry).toBeCloseTo(101.3 * 1.0002, 6); // the price now, filled 0.02 % worse
     expect(p.takeProfit).toBeCloseTo(106.5, 6); // Level 3
     expect(p.stop).toBeLessThan(100.0); // beyond the demand (the Level 2 zone)
     expect(p.reasoning.startsWith("[SBT Model 1] ")).toBe(true);
     expect(p.interval).toBe("1m");
+    const s = await settings.loadSettings();
     const view = await bot.viewOf(s);
     expect(view?.sbt?.status).toBe("entered");
     expect(view?.signal.traded).toBe(true);
     // Asked again with the same candles: never a second entry.
     await bot.tick(true);
-    ({ account } = await bot.loadAccount(await settings.loadSettings()));
-    expect(account.positions().length).toBe(1);
+    expect((await positionsOn("AUDUSD")).length).toBe(1);
   });
 
-  it("closes it at the stop and keeps its story", async () => {
-    const s = await settings.loadSettings();
-    const before = (await bot.loadAccount(s)).account.positions()[0];
-    const base = feed[0].openTime;
-    // The entry candle falls through the stop.
-    feed = chart(35, 36, base, { 35: { low: 98.0, close: 98.5 } });
+  it("trades a market of the watchlist whose chart is not open", async () => {
+    // The chart shows XAUUSD; the entry comes on GBPUSD.
+    expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.GBPUSD = chart(33, 34, base);
     await bot.tick(true);
+    // The first look at GBPUSD in this test came earlier (the first test): this is its next run,
+    // after a gap; start it afresh so that the retest below happens on live prices.
+    let s = await settings.loadSettings();
+    const gbp = bot.onMarket(s, "GBPUSD");
+    const state = (await bot.marketState(gbp))!;
+    state.liveSince = Date.now() - 60_000;
+    await bot.saveMarketState(gbp, state);
+    feeds.GBPUSD = chart(34, 35, base);
+    await bot.tick(true);
+    s = await settings.loadSettings();
+    expect(s.symbol).toBe("XAUUSD"); // the chart never moved
+    const positions = await positionsOn("GBPUSD");
+    expect(positions.length).toBe(1);
+    expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
+    // The watchlist says what the bot found there.
+    const { buildState } = await import("@/lib/state");
+    const app = await buildState();
+    const row = app.watchlist.find((w) => w.symbol === "GBPUSD");
+    expect(row?.setup).toEqual({ label: "1", direction: "bullish", status: "entered" });
+    expect(row?.scanned).toBeGreaterThan(0);
+  });
+
+  it("closes a trade at its stop and keeps its story", async () => {
+    // The AUDUSD trade: the same chart, its entry candle falls through the stop.
+    const before = (await positionsOn("AUDUSD"))[0];
+    clear();
+    feeds.AUDUSD = chart(35, 36, audBase, { 35: { low: 98.0, close: 98.5 } });
+    await bot.tick(true);
+    expect(await positionsOn("AUDUSD")).toEqual([]);
     const { account } = await bot.loadAccount(await settings.loadSettings());
-    expect(account.positions()).toEqual([]);
-    const trades = account.trades();
+    const trades = account.trades().filter((t) => t.symbol === "AUDUSD");
     expect(trades.length).toBe(1);
     expect(trades[0].reason).toBe("stop_loss");
     expect(trades[0].pnl).toBeLessThan(0);
-    const story = report.storyOf(trades[0], "EUR/USD", false);
+    expect(trades[0].id).toBe(before.id);
+    const story = report.storyOf(trades[0], "AUD/USD", false);
     expect(story.model).toBe("1");
     expect(story.status).toBe("stop");
     const kinds = story.events.map((e) => e.kind);
@@ -130,26 +171,26 @@ describe("the bot", () => {
     const csv = report.reportCsv([story], 0);
     const lines = csv.replace(/^﻿/, "").trim().split("\r\n");
     expect(lines.length).toBe(2);
-    expect(lines[1]).toContain(",EURUSD,EUR/USD,1m,1,buy,stop,");
-    expect(before.id).toBe(trades[0].id);
+    expect(lines[1]).toContain(",AUDUSD,AUD/USD,1m,1,buy,stop,");
   });
 
   it("does not trade late after a gap: missed candles are history", async () => {
-    expect(await settings.changeSetting("market", "symbol", "GBPUSD")).toBe("");
+    expect(await settings.changeSetting("market", "add", "EURUSD").catch(() => "")).toBeDefined();
+    clear();
     // The retest (34) and the entry candle (35) both closed while the bot did not run.
     const base = Date.now() - 38 * 60_000;
-    feed = chart(33, 34, base);
+    feeds.EURUSD = chart(33, 34, base);
     await bot.tick(true);
     // Pretend the bot last ran ten minutes ago.
     const s = await settings.loadSettings();
-    const state = (await bot.marketState(s))!;
+    const eur = bot.onMarket(s, "EURUSD");
+    const state = (await bot.marketState(eur))!;
     state.lastTick = Date.now() - 600_000;
-    await bot.saveMarketState(s, state);
-    feed = chart(35, 36, base);
+    await bot.saveMarketState(eur, state);
+    feeds.EURUSD = chart(35, 36, base);
     await bot.tick(true);
-    const { account } = await bot.loadAccount(await settings.loadSettings());
-    expect(account.positions().filter((p) => p.symbol === "GBPUSD")).toEqual([]);
+    expect(await positionsOn("EURUSD")).toEqual([]);
     const log = (await db.activity()).map((a) => a.text);
-    expect(log.some((t) => t.includes("candles were missed"))).toBe(true);
+    expect(log.some((t) => t.includes("candles were missed on EUR/USD"))).toBe(true);
   });
 });

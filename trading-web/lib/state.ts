@@ -2,7 +2,7 @@
 // The one state object the browser reads (GET /api/state).
 import { activity, databaseKind, getJson, rows } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
-import { loadAccount, marketKey, marketState, reviewOf, riskSettings, tickers, viewOf } from "./bot";
+import { loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
@@ -48,6 +48,9 @@ export async function buildState(): Promise<AppState> {
     note: "Reading the market…", time: now, allowed: false, quantity: 0, riskReason: "", checks: [], traded: false, placeable: false, outcome: "",
   };
   const review = view?.sbt ? await reviewOf(view.sbt.id) : null;
+  // What the bot found on each market of the watchlist.
+  const watchSymbols = settings.watchlist[settings.source] ?? [];
+  const marketViews = await Promise.all(watchSymbols.map((sym) => viewOf(onMarket(settings, sym))));
   void riskSettings;
   return {
     now,
@@ -57,9 +60,13 @@ export async function buildState(): Promise<AppState> {
     settings,
     ai: { hasKey: hasNvidiaKey() },
     markets: src.markets(),
-    watchlist: (settings.watchlist[settings.source] ?? []).map((sym) => {
+    watchlist: watchSymbols.map((sym, i) => {
       const t = prices[sym];
-      return { symbol: sym, name: displayName(sym), price: t?.price ?? 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0, error: t?.error ?? "" };
+      const v = marketViews[i];
+      return {
+        symbol: sym, name: displayName(sym), price: v?.price || t?.price || 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0,
+        error: t?.error ?? "", setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status } : null, scanned: v?.time ?? 0,
+      };
     }),
     quote: {
       symbol: settings.symbol, name: displayName(settings.symbol), price: view?.price || chart?.price || 0, changePct: chart?.changePct ?? 0,

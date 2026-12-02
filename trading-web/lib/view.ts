@@ -164,7 +164,12 @@ export interface AccountView {
   halted: boolean;
 }
 
-export interface WatchView { symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string }
+export interface WatchView {
+  symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string;
+  // What the bot found on this market (every watchlist market is scanned).
+  setup: { label: string; direction: "bullish" | "bearish"; status: string } | null;
+  scanned: number; // when the bot last read it
+}
 
 export interface AppState {
   now: number;

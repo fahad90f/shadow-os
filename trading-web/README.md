@@ -14,6 +14,10 @@ testing.
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.
+- **Every market in the watchlist is scanned:** the bot runs the strategy on
+  every market of the watchlist (on the chart's interval), not only the one on
+  the chart. An entry on any of them is traded without its chart being open,
+  and the watchlist shows what the bot found on each market.
 - **No AI before a trade:** a setup made on live prices is placed on the paper
   account at once, by the rules alone, when *Auto trade* is on. There is no AI
   confirmation and no confidence or reward/risk minimum. The AI team (NVIDIA's
@@ -168,7 +172,7 @@ sleeps.
 | `lib/core/` | Signals and consensus, the risk rules, the paper account (port of `core/signal`, `risk`, `paper`) |
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
-| `lib/bot.ts` | One run of the bot: candles → strategy → live entries → paper account; manual actions |
+| `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/db.ts` | SQLite through `@libsql/client` (file or Turso), the activity log, a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
@@ -179,7 +183,8 @@ sleeps.
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |
 
 **Each request replays the candles.** A serverless function keeps nothing
-between requests, so every bot run replays the last 1,000 candles (Kraken
-keeps 720). Candles that closed before the bot first looked at the market,
+between requests, so every bot run replays the last 1,000 candles of each
+watchlist market (Kraken keeps 720; at most three markets are read at a
+time). Candles that closed before the bot first looked at the market,
 or during a gap, count as history. What was already handled stays in SQLite:
 traded setups, the log, the account.

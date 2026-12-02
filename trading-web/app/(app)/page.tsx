@@ -75,8 +75,8 @@ export default function LivePage() {
                                                          onChange={(on) => setSetting("engine", "autoTrade", on)} />}>
                   <p className="small muted" style={{ lineHeight: 1.5 }}>
                     {state.settings.autoTrade
-                      ? "On: every SBT entry made on live prices is placed on the paper account by the rules alone, at once. No AI looks at it first."
-                      : "Off: entries are shown; place them by hand with Place paper trade."}
+                      ? "On: every market in the watchlist is scanned, and an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, whatever chart is open. No AI looks at it first."
+                      : "Off: every market in the watchlist is scanned and its entries are shown; place the chart's entry by hand with Place paper trade."}
                   </p>
                 </Card>
                 <Card title="Watchlist" right={<Link className="btn small ghost" href="/settings#markets">Edit</Link>}>
@@ -89,6 +89,15 @@ export default function LivePage() {
                         <span className="mono">{price(w.price)}</span>
                         <span className="tiny muted">{w.error || `H ${price(w.high)} · L ${price(w.low)}`}</span>
                         <span className={`tiny ${w.changePct >= 0 ? "up" : "down"}`} style={{ textAlign: "right" }}>{signedPct(w.changePct)}</span>
+                        <span className="tiny" style={{ gridColumn: "1 / -1" }}>
+                          {w.setup && ["armed", "triggered", "entered"].includes(w.setup.status) ? (
+                            <span className={`badge ${w.setup.status === "entered" ? (w.setup.direction === "bullish" ? "up" : "down") : "accent"}`}>
+                              {w.setup.direction === "bullish" ? "BUY" : "SELL"} {w.setup.label} · {w.setup.status === "armed" ? "waiting for the retest" : w.setup.status === "triggered" ? "entry at the next open" : "entered"}
+                            </span>
+                          ) : (
+                            <span className="muted">{w.scanned ? "Scanned: no setup in play" : "Not scanned yet"}</span>
+                          )}
+                        </span>
                       </div>
                     ))}
                   </div>

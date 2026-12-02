@@ -15,6 +15,7 @@ export default function AboutPage() {
             code as the desktop application, ported line for line and checked against it on the same candles.
           </p>
           <ul className="dim" style={{ margin: 0, paddingLeft: 20 }}>
+            <li>Every market in the watchlist is scanned on the chart&apos;s interval; an entry on any of them is traded without its chart being open.</li>
             <li>No AI looks at a setup before it trades. The AI team (NVIDIA&apos;s hosted models) reviews a setup only when you ask, and its view is shown only.</li>
             <li>A buy&apos;s stop loss is at its previous demand, a sell&apos;s at its previous supply; the take profit is Level 3 (fixed pips are an option).</li>
             <li>No history: older candles are read only to find the present structure; only trades made on live prices are kept and shown.</li>

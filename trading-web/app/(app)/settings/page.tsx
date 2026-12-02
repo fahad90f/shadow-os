@@ -120,7 +120,7 @@ export default function SettingsPage() {
           </Setting>
         </Card>
         <Card title="Automation">
-          <Setting title="Auto trade" sub="Place every SBT entry made on live prices on the paper account, at once, by the rules alone (no AI looks at it first). The account's limits on the Risk Manager page still apply.">
+          <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the chart's interval. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
             <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
           </Setting>
         </Card>

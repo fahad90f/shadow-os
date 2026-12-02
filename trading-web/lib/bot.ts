@@ -259,37 +259,58 @@ async function candlesSince(src: MarketSource, symbol: string, since: number): P
   return src.candles(symbol, "1m", minutes);
 }
 
+// The markets the bot scans: every market in the watchlist, the one on the
+// chart first, all on the chart's interval. Each has its own history, state
+// and trades; a setup on any of them is traded without its chart being open.
+export function scanList(settings: Settings): string[] {
+  const list = settings.watchlist[settings.source] ?? [];
+  return [settings.symbol, ...list.filter((s) => s !== settings.symbol)];
+}
+
+// The settings as seen from one market of the watchlist.
+export const onMarket = (settings: Settings, symbol: string): Settings => ({ ...settings, symbol });
+
+// At most 'limit' at a time (the price services limit how fast they are asked).
+async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await work(items[next++]);
+  }));
+}
+
 export async function tick(force = false): Promise<TickResult> {
   const settings = await loadSettings();
-  const key = marketKey(settings);
-  const state = await getJson<MarketState | null>(`bot:${key}`, null);
-  if (!force && state && Date.now() - state.lastTick < TICK_EVERY_MS) return { ran: false, error: "" };
-  const result = await withLock("tick", 55_000, () => runTick(settings, key, state));
+  const lastRun = await getJson<number>("bot:lastRun", 0);
+  if (!force && Date.now() - lastRun < TICK_EVERY_MS) return { ran: false, error: "" };
+  const result = await withLock("tick", 55_000, () => runTick(settings));
   return result ?? { ran: false, error: "" };
 }
 
-async function runTick(settings: Settings, key: string, saved: MarketState | null): Promise<TickResult> {
+async function runTick(settings: Settings): Promise<TickResult> {
   const now = Date.now();
   const src = sourceFor(settings.source);
   const step = intervalMs(settings.interval);
-  const state: MarketState = saved ?? { liveSince: now, lastTick: 0, traded: [], placed: [], outcomes: {}, logged: [], lastDecision: null };
-  let error = "";
-  let candles: Candle[] = [];
-  try {
-    candles = await src.candles(settings.symbol, settings.interval, CANDLES);
-  } catch (e) {
-    error = e instanceof MarketError ? e.message : `The prices could not be read: ${(e as Error).message}`;
-  }
+  const markets = scanList(settings);
+  // ---- the candles of every market in the watchlist ----
+  const fetched = new Map<string, { candles: Candle[]; error: string }>();
+  await pool(markets, 3, async (symbol) => {
+    try {
+      fetched.set(symbol, { candles: await src.candles(symbol, settings.interval, CANDLES), error: "" });
+    } catch (e) {
+      fetched.set(symbol, { candles: [], error: e instanceof MarketError ? e.message : `The prices of ${displayName(symbol)} could not be read: ${(e as Error).message}` });
+    }
+  });
   const acc = await loadAccount(settings);
   let closedAny = false;
 
-  // ---- open positions against their stops and targets ----
+  // ---- open positions (on any market) against their stops and targets ----
+  const lastCheck = await getJson<number>("bot:lastCheck", 0);
   for (const sym of [...new Set(acc.account.positions().map((p) => p.symbol))]) {
     try {
-      const since = Math.max(state.lastTick || 0, Math.min(...acc.account.positions().filter((p) => p.symbol === sym).map((p) => p.openedAt)));
-      let recent: Candle[];
-      if (sym === settings.symbol && candles.length) recent = candles.filter((c) => c.openTime + step > since);
-      else recent = (await candlesSince(src, sym, since)).filter((c) => c.openTime + 60_000 > since);
+      const since = Math.max(lastCheck, Math.min(...acc.account.positions().filter((p) => p.symbol === sym).map((p) => p.openedAt)));
+      const own = fetched.get(sym)?.candles ?? [];
+      const recent = own.length ? own.filter((c) => c.openTime + step > since)
+        : (await candlesSince(src, sym, since)).filter((c) => c.openTime + 60_000 > since);
       if (!recent.length) continue;
       const last = recent[recent.length - 1].close;
       const high = Math.max(...recent.map((c) => c.high));
@@ -303,46 +324,46 @@ async function runTick(settings: Settings, key: string, saved: MarketState | nul
       /* a market this service does not offer keeps its last price */
     }
   }
+  await setJson("bot:lastCheck", now);
 
-  let view: BotView | null = null;
-  if (candles.length) {
-    // ---- the gap rule: candles missed while nobody ran the bot are history ----
+  // ---- the strategy on every market: entries placed whatever chart is open ----
+  let error = "";
+  let scanned = false;
+  for (const symbol of markets) {
+    const m = onMarket(settings, symbol);
+    const key = marketKey(m);
+    const got = fetched.get(symbol)!;
+    if (symbol === settings.symbol) error = got.error;
+    if (!got.candles.length) {
+      await setJson(`view-error:${key}`, { error: got.error || "No candles.", time: now });
+      continue;
+    }
+    scanned = true;
+    const saved = await getJson<MarketState | null>(`bot:${key}`, null);
+    const state: MarketState = saved ?? { liveSince: now, lastTick: 0, traded: [], placed: [], outcomes: {}, logged: [], lastDecision: null };
+    // The gap rule: candles missed while nobody ran the bot are history.
     if (state.lastTick > 0 && now - state.lastTick > Math.max(1.5 * step, 90_000)) {
       state.liveSince = now;
-      await log("info", `SBT: candles were missed on ${displayName(settings.symbol)} ${settings.interval} (the bot did not run for ${Math.round((now - state.lastTick) / 60000)} min); what happened meanwhile is read as history and not traded.`);
+      await log("info", `SBT: candles were missed on ${displayName(symbol)} ${settings.interval} (the bot did not run for ${Math.round((now - state.lastTick) / 60000)} min); what happened meanwhile is read as history and not traded.`);
     }
     if (!saved) {
-      await log("info", `SBT read the price history of ${displayName(settings.symbol)} ${settings.interval} to find the present structure. Nothing in the history is traded or listed: only setups made on live prices are.`);
+      await log("info", `SBT read the price history of ${displayName(symbol)} ${settings.interval} to find the present structure. Nothing in the history is traded or listed: only setups made on live prices are.`);
     }
-    // ---- the strategy over the candles: history first, then live ----
-    const engine = new Engine(sbtRules(settings));
-    engine.setIdPrefix(`${key}:`);
-    engine.setLive(false);
-    const events: SbtEvent[] = [];
-    let live = false;
-    for (const c of candles) {
-      if (!c.closed) continue;
-      if (!live && c.openTime + step > state.liveSince) {
-        engine.setLive(true);
-        live = true;
-      }
-      events.push(...engine.close(c));
-    }
-    engine.setLive(true);
-    const last = candles[candles.length - 1];
-    if (!last.closed) events.push(...engine.forming(last));
-    const price = last.close;
-    await handleEvents(events, engine, settings, state, acc, price, now);
-    view = buildView(engine, settings, state, acc.account, acc.halted, price, candles.length, now, key);
+    // History first, then live.
+    const handled: SbtEvent[] = [];
+    const engine = replay(m, got.candles, state, handled);
+    const price = got.candles[got.candles.length - 1].close;
+    await handleEvents(handled, engine, m, state, acc, price, now);
+    const view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
+    state.lastTick = now;
+    state.logged = keep(state.logged, 3000);
+    state.traded = keep(state.traded, 2000);
+    state.placed = keep(state.placed, 2000);
+    await setJson(`bot:${key}`, state);
+    await setJson(`view:${key}`, view);
   }
-  if (closedAny || view) await afterAccountChange(acc, settings, closedAny, now);
-  state.lastTick = now;
-  state.logged = keep(state.logged, 3000);
-  state.traded = keep(state.traded, 2000);
-  state.placed = keep(state.placed, 2000);
-  await setJson(`bot:${key}`, state);
-  if (view) await setJson(`view:${key}`, view);
-  else await setJson(`view-error:${key}`, { error, time: now });
+  if (closedAny || scanned) await afterAccountChange(acc, settings, closedAny, now);
+  await setJson("bot:lastRun", now);
   return { ran: true, error };
 }
 
@@ -540,7 +561,10 @@ export { db };
 
 // ---- what the user does by hand ---------------------------------------------------
 
-function replay(settings: Settings, candles: Candle[], state: MarketState): Engine {
+// The strategy over a market's candles: the history (candles that closed
+// before the bot watched this market, or during a gap) first, then live.
+// 'events' collects what happened, when given.
+function replay(settings: Settings, candles: Candle[], state: MarketState, events?: SbtEvent[]): Engine {
   const step = intervalMs(settings.interval);
   const engine = new Engine(sbtRules(settings));
   engine.setIdPrefix(`${marketKey(settings)}:`);
@@ -552,11 +576,15 @@ function replay(settings: Settings, candles: Candle[], state: MarketState): Engi
       engine.setLive(true);
       live = true;
     }
-    engine.close(c);
+    const e = engine.close(c);
+    if (events) events.push(...e);
   }
   engine.setLive(true);
   const last = candles[candles.length - 1];
-  if (last && !last.closed) engine.forming(last);
+  if (last && !last.closed) {
+    const e = engine.forming(last);
+    if (events) events.push(...e);
+  }
   return engine;
 }
 
