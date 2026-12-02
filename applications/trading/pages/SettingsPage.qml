@@ -247,8 +247,30 @@ NxPage {
         }
         SettingNumber {
             icon: "shield"
+            title: qsTr("Stop loss in pips")
+            subtitle: (trading.sbtSettings.sl_pips > 0
+                       ? qsTr("Every SBT model's stop loss, in pips from the entry (a pip: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001 on EUR/USD). 0: at the previous demand (sell: supply).")
+                         + (trading.sbtSettings.pips ? " " + qsTr("On %1: %2 pips = %3 from the entry.").arg(trading.symbolName)
+                                                           .arg(trading.sbtSettings.sl_pips).arg(+(trading.sbtSettings.sl_pips * trading.sbtSettings.pip).toFixed(5)) : "")
+                       : qsTr("Off (0): a buy's stop loss is at its previous demand and a sell's at its previous supply, just beyond the setup's zone (by the buffer below). Set pips here only for a fixed distance from the entry instead."))
+            value: trading.sbtSettings.sl_pips; from: 0; to: 100000; step: 10; decimals: 1; unit: qsTr("pips")
+            onEdited: (v) => page.setSbt("sl_pips", v)
+        }
+        SettingNumber {
+            icon: "target"
+            title: qsTr("Take profit in pips")
+            subtitle: (trading.sbtSettings.tp_pips > 0
+                       ? qsTr("Every SBT model's take profit, in pips from the entry. 0: at Level 3.")
+                         + (trading.sbtSettings.pips ? " " + qsTr("On %1: %2 pips = %3 from the entry.").arg(trading.symbolName)
+                                                           .arg(trading.sbtSettings.tp_pips).arg(+(trading.sbtSettings.tp_pips * trading.sbtSettings.pip).toFixed(5)) : "")
+                       : qsTr("Off (0): the take profit is at Level 3, buy or sell. Set pips here only for a fixed distance from the entry instead."))
+            value: trading.sbtSettings.tp_pips; from: 0; to: 100000; step: 10; decimals: 1; unit: qsTr("pips")
+            onEdited: (v) => page.setSbt("tp_pips", v)
+        }
+        SettingNumber {
+            icon: "shield"
             title: qsTr("Stop beyond the zone")
-            subtitle: qsTr("How far past the Level 2 zone the stop sits, in units of the average true range.")
+            subtitle: qsTr("How far past the demand (sell: supply) zone the stop loss sits, in units of the average true range. 0: exactly at the zone's edge.")
             value: trading.sbtSettings.stop_buffer_atr; from: 0; to: 2; step: 0.05; decimals: 2; unit: qsTr("ATR")
             onEdited: (v) => page.setSbt("stop_buffer_atr", v)
         }
@@ -270,16 +292,6 @@ NxPage {
 
     NxSection {
         title: qsTr("Automation")
-        NxRow {
-            icon: "radar"
-            title: qsTr("AI review of new setups")
-            subtitle: qsTr("Ask the analysis team to review each new SBT setup as soon as it appears. Off: only when you choose Review now. Each review is one request per model to NVIDIA and counts against your NVIDIA account.")
-            Switch {
-                checked: trading.autoAnalyze
-                onToggled: trading.autoAnalyze = checked
-                Accessible.name: qsTr("AI review of new setups")
-            }
-        }
         NxRow {
             icon: "zap"
             title: qsTr("Auto trade")
@@ -357,7 +369,7 @@ NxPage {
             icon: "monitor"
             title: qsTr("TradingView chart")
             subtitle: trading.webViewAvailable
-                ? qsTr("Available. FOREX.com's own chart of the market (FOREXCOM:XAUUSD and so on), loaded from tradingview.com; it needs an internet connection. The strategy chart beside it is TradingView's open-source chart library, shipped with the application, drawing the strategy's own candles with its setups and past trades.")
+                ? qsTr("Available. FOREX.com's own chart of the market (FOREXCOM:XAUUSD and so on), loaded from tradingview.com; it needs an internet connection. The strategy chart beside it is TradingView's open-source chart library, shipped with the application, drawing the strategy's own candles with its setups and live trades.")
                 : qsTr("Needs the package qml6-module-qtwebengine. Without it the AI chart is shown.")
             NxBadge {
                 text: trading.webViewAvailable ? qsTr("Available") : qsTr("Not installed")

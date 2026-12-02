@@ -80,9 +80,9 @@ class TradingEngine : public QObject
     // SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 on the selected market: setups, PD arrays, the structure watched.
     Q_PROPERTY(QVariantMap sbt READ sbt NOTIFY signalChanged)
     Q_PROPERTY(QVariantMap sbtSettings READ sbtSettings NOTIFY settingsChanged)
-    // SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 run over every candle the chart has loaded: where their
-    // setups entered and how they ended, by the rules (never traded), plus the
-    // paper account's own trades on this market.
+    // The paper account's trades on the market on the chart ({market, trades}),
+    // made on live prices. The strategy's own entries in the price history are
+    // neither traded nor listed: the bot is tested on live data only.
     Q_PROPERTY(QVariantMap sbtHistory READ sbtHistory NOTIFY sbtHistoryChanged)
     Q_PROPERTY(QVariantMap signal READ signal NOTIFY signalChanged)
     Q_PROPERTY(QVariantList analysts READ analysts NOTIFY analystsChanged)
@@ -97,7 +97,6 @@ class TradingEngine : public QObject
     Q_PROPERTY(QString catalogError READ catalogError NOTIFY catalogChanged)
 
     Q_PROPERTY(bool autoTrade READ autoTrade WRITE setAutoTrade NOTIFY settingsChanged)
-    Q_PROPERTY(bool autoAnalyze READ autoAnalyze WRITE setAutoAnalyze NOTIFY settingsChanged)
     // The analysis team reads each other's first calls and then makes its final ones.
     Q_PROPERTY(bool teamReview READ teamReview WRITE setTeamReview NOTIFY settingsChanged)
     // Seconds a model is given to answer before it is asked once more.
@@ -167,8 +166,6 @@ public:
     QString catalogError() const { return m_catalogError; }
     bool autoTrade() const;
     void setAutoTrade(bool on);
-    bool autoAnalyze() const;
-    void setAutoAnalyze(bool on);
     bool teamReview() const;
     int modelTimeout() const;
     void setModelTimeout(int seconds);
@@ -202,11 +199,8 @@ public:
     // The full story of one paper trade (open or closed): its timeframe,
     // model, levels and the points it went through, with times ("events").
     Q_INVOKABLE QVariantMap tradeDetails(qlonglong id) const;
-    // The same for one of the strategy's past entries on the open chart.
-    Q_INVOKABLE QVariantMap historyDetails(double entryTime, const QString &direction) const;
-    // Every trade as a CSV file (the paper account's, then the strategy's
-    // past entries on the open chart); 'path' empty: a new file in
-    // reportFolder(). {ok, path, folder (URL), paper, history} or {ok, error}.
+    // Every paper trade as a CSV file; 'path' empty: a new file in
+    // reportFolder(). {ok, path, folder (URL), paper} or {ok, error}.
     Q_INVOKABLE QVariantMap exportReport(const QString &path = QString()) const;
     Q_INVOKABLE QString reportFolder() const;
 
@@ -275,6 +269,9 @@ public:
     QVariantMap priceSource() const;
 
     static QString displayName(const QString &symbol);  // "BTCUSDT" -> "BTC/USDT"
+    // A pip: ten points (0.10 on gold, 0.01 on silver and the yen pairs,
+    // 0.0001 on the other currency pairs).
+    static double pipSize(const QString &symbol);
     QJsonObject snapshot(const Trading::Indicators::Summary &ta, const Trading::Indicators::Summary *higher,
                          const Trading::Smc::Analysis &smc) const;
     // A model's answer as a verdict; !ok with a reason when it is unusable.
@@ -363,6 +360,9 @@ private:
     Trading::Signal signalFor(const Trading::Sbt::Setup &setup, bool rulesOnly = false) const;
     QString sbtSignature() const;
     bool sbtSettingsDiffer() const;
+    // The strategy's settings for the market on the chart: on the forex
+    // markets with the stop loss and take profit in pips made into prices.
+    Trading::Sbt::Settings sbtRules() const;
     QVariantMap setupMap(const Trading::Sbt::Setup &setup) const;
     QJsonObject setupJson(const Trading::Sbt::Setup &setup) const;
     void refreshSignal();
@@ -453,10 +453,6 @@ private:
     QString m_lastDecisionFor;        // the setup m_lastSignal / m_lastDecision are about
     qint64 m_lastSignalAt = 0;
     QString m_sbtShown;               // what the window last got of the current setup
-    // The same strategy over the chart's whole history (shown, never traded).
-    Trading::Sbt::Engine m_sbtHistory;
-    QString m_sbtHistoryKey;
-    long long m_sbtHistoryFirst = 0;  // the chart's first candle when it was read
     QString m_sbtHistoryShown;
     mutable QVariantMap m_sbtHistoryCache;
     mutable bool m_sbtHistoryDirty = true;

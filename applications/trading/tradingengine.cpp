@@ -401,7 +401,6 @@ bool TradingEngine::streaming() const { return m_stream->isConnected(); }
 int TradingEngine::maxMarkets() const { return TradingConfig::kMaxMarkets; }
 int TradingEngine::pollSeconds() const { return kPollMs / 1000; }
 bool TradingEngine::autoTrade() const { return m_config->autoTrade(); }
-bool TradingEngine::autoAnalyze() const { return m_config->autoAnalyze(); }
 bool TradingEngine::teamReview() const { return m_config->teamReview(); }
 int TradingEngine::modelTimeout() const { return m_config->modelTimeoutSeconds(); }
 void TradingEngine::setModelTimeout(int seconds) { m_config->setModelTimeoutSeconds(seconds); }
@@ -510,11 +509,6 @@ void TradingEngine::setAutoTrade(bool on)
     m_config->setAutoTrade(on);
     log(QStringLiteral("info"), on ? tr("Auto trade turned on: signals that pass the risk rules are placed on the paper account.")
                                    : tr("Auto trade turned off: signals are shown, nothing is placed."));
-}
-
-void TradingEngine::setAutoAnalyze(bool on)
-{
-    m_config->setAutoAnalyze(on);
 }
 
 void TradingEngine::setTeamReview(bool on)
@@ -2592,7 +2586,7 @@ QJsonObject TradingEngine::dumpConfig() const
             {QStringLiteral("key"), QJsonObject::fromVariantMap(key())},
             {QStringLiteral("watchlist"), QJsonArray::fromStringList(m_config->watchlist())},
             {QStringLiteral("symbol"), symbol()}, {QStringLiteral("interval"), interval()},
-            {QStringLiteral("autoTrade"), autoTrade()}, {QStringLiteral("autoAnalyze"), autoAnalyze()},
+            {QStringLiteral("autoTrade"), autoTrade()},
             {QStringLiteral("teamReview"), teamReview()},
             {QStringLiteral("modelTimeout"), modelTimeout()}, {QStringLiteral("modelParallel"), m_config->modelParallel()},
             {QStringLiteral("risk"), QJsonObject::fromVariantMap(riskSettings())},

@@ -3,8 +3,8 @@ import QtQuick
 import QtWebEngine
 
 // The strategy chart: TradingView's Lightweight Charts library, compiled into
-// the application, drawing the candles the strategy reads, the SBT Model 1 or 2
-// setup in play and the past trades (where each entered), and the Shift +
+// the application, drawing the candles the strategy reads, the SBT setup in
+// play and the paper trades made on live prices (where each entered), and the Shift +
 // click measure (pips, points, %, candles). The page
 // fetches nothing; this view hands it the data (web/strategy-chart.js). Only
 // loaded where the Qt WebEngine QML module is installed.
@@ -14,8 +14,7 @@ WebEngineView {
     // {background, text, grid, up, down, accent, muted, font}
     property var colours: ({})
     property bool ready: false
-    // A past trade was clicked on the chart: {kind: "trade", id} or
-    // {kind: "history", entryTime, direction}.
+    // A paper trade was clicked on the chart: {kind: "trade", id}.
     signal tradePicked(var pick)
 
     function css(c) {

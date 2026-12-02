@@ -117,8 +117,6 @@ public:
     // ---- engine ------------------------------------------------------------
     bool autoTrade() const { return m_autoTrade; }
     void setAutoTrade(bool on);
-    bool autoAnalyze() const { return m_autoAnalyze; }
-    void setAutoAnalyze(bool on);
     // How long a model is given to answer, in seconds (asked once more when
     // it does not), and how many questions are with the service at a time.
     static constexpr int kTimeoutMin = 30, kTimeoutMax = 600;
@@ -146,8 +144,15 @@ public:
     // ---- SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 --------------------------
     // The trader's strategy: every trade comes from it ([sbt] in the file).
     Trading::Sbt::Settings sbt() const;
-    // name: require_pd_array (bool), zone ("wick" | "body"),
-    // swing_strength, stop_buffer_atr, pd_distance_atr, max_wait_candles.
+    // Optional fixed exits on the forex markets, in pips from the entry (a
+    // pip is 10 points: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001
+    // on the other pairs). 0, the default: the model's own levels, the stop at
+    // the previous demand (a sell: supply), beyond the setup's zone, and the
+    // take profit at Level 3.
+    double sbtSlPips() const { return m_sbtSlPips; }
+    double sbtTpPips() const { return m_sbtTpPips; }
+    // name: require_pd_array (bool), zone ("wick" | "body"), swing_strength,
+    // stop_buffer_atr, pd_distance_atr, max_wait_candles, sl_pips, tp_pips.
     bool setSbt(const QString &name, const QVariant &value);
 
     Trading::RiskSettings risk() const { return m_risk; }
@@ -182,11 +187,12 @@ private:
     QString m_symbol;
     QString m_interval;
     bool m_autoTrade = false;
-    bool m_autoAnalyze = true;
     bool m_teamReview = true;
     int m_modelTimeout = 180;
     int m_modelParallel = 6;
     Trading::Sbt::Settings m_sbt;
+    double m_sbtSlPips = 0;
+    double m_sbtTpPips = 0;
     QString m_deskFast;
     QString m_deskDeep;
     bool m_deskFollow = true;

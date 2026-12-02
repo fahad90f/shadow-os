@@ -84,11 +84,6 @@ Point pointOf(const QJsonObject &setup, const char *key)
     return {o.value(QLatin1String("price")).toDouble(), qint64(o.value(QLatin1String("time")).toDouble())};
 }
 
-Point pointOf(const Sbt::Point &p)
-{
-    return p.index < 0 && p.time == 0 ? Point() : Point{p.price, p.time};
-}
-
 // One trade, open or closed, as the report reads it.
 struct Story
 {
@@ -247,62 +242,6 @@ Story storyOf(const Position &p, const QString &name)
     return s;
 }
 
-// A past entry of the strategy on the chart that is open (its own history,
-// not a paper trade).
-Story storyOf(const Sbt::Setup &x, const QString &symbol, const QString &name, const QString &interval, double price)
-{
-    Story s;
-    s.source = QStringLiteral("strategy history");
-    s.symbol = symbol;
-    s.name = name;
-    s.interval = interval;
-    s.model = qs(Sbt::modelLabel(x.model));
-    s.isLong = x.direction == Sbt::Direction::Bullish;
-    s.direction = QLatin1String(Sbt::directionName(x.direction));
-    s.entry = x.entry;
-    s.stop = x.stop;
-    s.target = x.target > 0 ? x.target : x.level3.price;
-    s.openedAt = x.entryTime;
-    if (x.status == Sbt::Status::Target) {
-        s.status = QStringLiteral("target");
-        s.exit = s.target;
-        s.closedAt = x.outcomeTime;
-        s.reason = QStringLiteral("take_profit");
-    } else if (x.status == Sbt::Status::Stopped) {
-        s.status = QStringLiteral("stop");
-        s.exit = s.stop;
-        s.closedAt = x.outcomeTime;
-        s.reason = QStringLiteral("stop_loss");
-    } else {
-        s.status = QStringLiteral("open");
-        s.open = true;
-        s.exit = price;
-    }
-    s.level1 = pointOf(x.level1);
-    s.level2 = pointOf(x.level2);
-    s.bos = pointOf(x.bos);
-    s.level3 = pointOf(x.level3);
-    s.retest = pointOf(x.retest);
-    s.zoneTop = x.zoneTop;
-    s.zoneBottom = x.zoneBottom;
-    s.zoneTime = x.zoneTime;
-    s.zoneName = QString::fromLatin1(Sbt::zoneName(x));
-    if (x.gapTime > 0) {
-        s.gap = {x.gapTop, x.gapTime};
-        s.gapBottom = x.gapBottom;
-    }
-    if (x.demand.time > 0) {
-        s.demand = {x.demandHigh, x.demand.time};
-        s.demandLow = x.demandLow;
-    }
-    if (x.induced)
-        s.inducement = pointOf(x.inducement);
-    for (const Sbt::PdArray &a : x.confirmations)
-        s.pdArrays.append(QLatin1String(Sbt::pdName(a.kind, a.bullish)));
-    finish(s);
-    return s;
-}
-
 QString closeReasonText(const QString &reason)
 {
     if (reason == QLatin1String("take_profit"))
@@ -447,18 +386,6 @@ QVariantMap TradingEngine::tradeDetails(qlonglong id) const
     return {};
 }
 
-QVariantMap TradingEngine::historyDetails(double entryTime, const QString &direction) const
-{
-    const QString symbol = m_config->symbol();
-    const double price = m_candles.empty() ? 0 : m_candles.back().close;
-    for (const Sbt::Setup &x : m_sbtHistory.setups()) {
-        if (x.entryTime > 0 && Sbt::wasEntered(x.status) && double(x.entryTime) == entryTime
-            && QLatin1String(Sbt::directionName(x.direction)) == direction)
-            return mapOf(storyOf(x, symbol, displayName(symbol), m_config->interval(), price));
-    }
-    return {};
-}
-
 QString TradingEngine::reportFolder() const
 {
     QString base = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -484,15 +411,8 @@ QVariantMap TradingEngine::exportReport(const QString &path) const
         rows.push_back(storyOf(t, displayName(qs(t.symbol))));
     for (const Position &p : m_account.positions())
         rows.push_back(storyOf(p, displayName(qs(p.symbol))));
+    // Only the trades made on live prices: the strategy's history is not traded or listed.
     const int paper = int(rows.size());
-    // The strategy's own past entries on the chart that is open.
-    const QString symbol = m_config->symbol();
-    const double price = m_candles.empty() ? 0 : m_candles.back().close;
-    for (const Sbt::Setup &x : m_sbtHistory.setups()) {
-        if (x.entryTime > 0 && Sbt::wasEntered(x.status))
-            rows.push_back(storyOf(x, symbol, displayName(symbol), m_config->interval(), price));
-    }
-    const int history = int(rows.size()) - paper;
 
     static const char *const header[] = {
         "source", "trade_id", "symbol", "market", "timeframe", "model", "side", "status",
@@ -546,5 +466,5 @@ QVariantMap TradingEngine::exportReport(const QString &path) const
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Could not write %1: %2").arg(file, out.errorString())}};
     return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), file},
             {QStringLiteral("folder"), QUrl::fromLocalFile(QFileInfo(file).absolutePath()).toString()},
-            {QStringLiteral("paper"), paper}, {QStringLiteral("history"), history}};
+            {QStringLiteral("paper"), paper}};
 }

@@ -9,12 +9,12 @@ import "Format.js" as Format
 // The left side of the live page: the chart of the selected market. Two
 // views, both TradingView's (where the web view is installed):
 //  - the strategy chart: TradingView's Lightweight Charts library drawing the
-//    candles the strategy reads, the SBT setup in play and the past trades
-//    (where each entered; no take profit or stop loss lines), with Shift +
+//    candles the strategy reads, the SBT setup in play and the paper trades
+//    made on live prices (where each entered; no take profit or stop loss lines), with Shift +
 //    click or drag to measure (pips, points, %, candles);
 //  - FOREX.com's own chart of the market on TradingView (FOREXCOM:XAUUSD …).
 // Without the web view, the built-in chart draws the same candles, setup and
-// past trades.
+// live trades.
 GlowCard {
     id: root
 
@@ -24,7 +24,7 @@ GlowCard {
     // chart: 1, 2 with its zone, the BOS, 3 and the entry. Past setups are
     // not drawn. PD arrays only when the extra PD filter is switched on (they
     // are not one of the 7 rules).
-    // The past trades: where each entered (BUY 1, SELL 7A …). No take profit or
+    // The live trades: where each entered (BUY 1, SELL 7A …). No take profit or
     // stop loss is drawn on the chart.
     // "BUY 1", "SELL 3": the side and the SBT model a trade came from.
     function modelLabel(model) {
@@ -33,27 +33,15 @@ GlowCard {
     function sideLabel(bull, model) {
         return (bull ? qsTr("BUY") : qsTr("SELL")) + (model > 0 ? " " + modelLabel(model) : "")
     }
+    // The paper account's trades on this market, made on live prices (the
+    // strategy's entries in the price history are not shown).
     function historyShapes(history) {
         var shapes = []
-        var list = (history.setups || []).slice(-60)
-        var entries = {}
-        for (var i = 0; i < list.length; i++) {
-            var h = list[i]
-            var bull = h.direction === "bullish"
-            entries[h.entryTime] = true
-            shapes.push({ kind: "mark", price: h.entry, from: h.entryTime, color: bull ? Theme.success : Theme.danger,
-                          label: root.sideLabel(bull, h.model), below: !bull })
-        }
-        // The paper account's own trades the strategy's list does not have.
-        var step = trading.intervalMs
         var trades = (history.trades || []).slice(-60)
         for (var j = 0; j < trades.length; j++) {
             var t = trades[j]
-            var at = t.entryTime - (t.entryTime % step)
-            if (entries[at] || entries[at - step] || entries[at + step])
-                continue
             var buy = t.side === "buy"
-            shapes.push({ kind: "mark", price: t.entry, from: t.entryTime, color: Theme.accent,
+            shapes.push({ kind: "mark", price: t.entry, from: t.entryTime, color: buy ? Theme.success : Theme.danger,
                           label: root.sideLabel(buy, t.model), below: !buy })
         }
         return shapes
@@ -222,8 +210,6 @@ GlowCard {
                     function onTradePicked(pick) {
                         if (pick.kind === "trade")
                             pickedDialog.showTrade(pick.id)
-                        else if (pick.kind === "history")
-                            pickedDialog.showHistory(pick.entryTime, pick.direction)
                     }
                 }
                 onLoaded: item.colours = {
@@ -385,12 +371,12 @@ GlowCard {
             Layout.fillWidth: true
             visible: true
             text: !trading.webViewAvailable
-                ? qsTr("The TradingView charts need the package qml6-module-qtwebengine. Showing the built-in chart of the same candles the strategy reads, with its setup and past trades.")
+                ? qsTr("The TradingView charts need the package qml6-module-qtwebengine. Showing the built-in chart of the same candles the strategy reads, with its setup and live trades.")
                 : root.tradingViewDown
                 ? qsTr("TradingView's site could not be reached (no internet connection, or the site is blocked). Showing the strategy chart. Choose TradingView above to try again.")
                 : root.widgetShown
-                ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and past trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
-                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 read (%1), the setup in play and the past trades: BUY or SELL where each entered. Shift + click or drag measures the move in pips, points and percent. Charting by TradingView.").arg(trading.dataSource)
+                ? qsTr("TradingView's chart of %1 with FOREX.com's prices. Its watchlist (right) holds your markets; its symbol search (top left) adds any other chart, and its drawing tools are on the left. The SBT setups and live trades are on the Strategy chart.").arg(trading.tradingViewSymbol)
+                : qsTr("Strategy chart: the candles SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 read (%1), the setup in play and the trades made on live prices: BUY or SELL where each entered (no history). Shift + click or drag measures the move in pips, points and percent. Charting by TradingView.").arg(trading.dataSource)
             color: Theme.textMuted
             font.pixelSize: Theme.fontSizeCaption
             wrapMode: Text.WordWrap

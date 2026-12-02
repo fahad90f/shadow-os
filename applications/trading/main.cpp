@@ -193,13 +193,6 @@ int main(int argc, char **argv)
                     const QVariant newest = !open.isEmpty() ? open.first() : closed.value(0);
                     result = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(engine.tradeDetails(
                         newest.toMap().value(QStringLiteral("id")).toLongLong()))).toJson(QJsonDocument::Compact));
-                } else if (action == QLatin1String("details:history")) {
-                    // A click on the strategy's newest past entry on the chart.
-                    const QVariantList setups = engine.sbtHistory().value(QStringLiteral("setups")).toList();
-                    const QVariantMap last = setups.isEmpty() ? QVariantMap() : setups.last().toMap();
-                    result = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(engine.historyDetails(
-                        last.value(QStringLiteral("entryTime")).toDouble(), last.value(QStringLiteral("direction")).toString())))
-                        .toJson(QJsonDocument::Compact));
                 } else if (action == QLatin1String("reset")) {
                     engine.resetPaperAccount();
                 } else if (action == QLatin1String("resume")) {

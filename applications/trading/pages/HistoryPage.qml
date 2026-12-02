@@ -38,13 +38,13 @@ Item {
             NxButton {
                 id: exportButton
                 text: qsTr("Export report (CSV)")
-                Accessible.description: qsTr("Saves every trade, and the strategy's past entries on the open chart, as a CSV file")
+                Accessible.description: qsTr("Saves every paper trade, made on live prices, as a CSV file")
                 onClicked: {
                     var r = trading.exportReport("")
                     if (r.ok) {
                         page.lastReport = r
                         ApplicationWindow.window.toaster.show(
-                            qsTr("Saved %1 paper trades and %2 past strategy entries to %3").arg(r.paper).arg(r.history).arg(r.path), "success")
+                            qsTr("Saved %1 paper trades to %2").arg(r.paper).arg(r.path), "success")
                     } else {
                         ApplicationWindow.window.toaster.show(r.error, "danger")
                     }

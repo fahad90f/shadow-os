@@ -7,7 +7,7 @@ import "Format.js" as Format
 
 // The full story of one trade: the market, the timeframe, the model, and
 // every point it went through from Level 1 to the exit, with the date and
-// time of each (TradingEngine.tradeDetails / historyDetails).
+// time of each (TradingEngine.tradeDetails).
 Dialog {
     id: root
 
@@ -16,16 +16,9 @@ Dialog {
     readonly property color tone: buy ? Theme.success : Theme.danger
     readonly property bool paper: details.source === "paper"
 
-    // A paper trade by its id, or one of the strategy's past entries.
+    // A paper trade by its id.
     function showTrade(id) {
         var d = trading.tradeDetails(id)
-        if (d && d.side !== undefined) {
-            details = d
-            open()
-        }
-    }
-    function showHistory(entryTime, direction) {
-        var d = trading.historyDetails(entryTime, direction)
         if (d && d.side !== undefined) {
             details = d
             open()
@@ -115,7 +108,7 @@ Dialog {
             }
             Label {
                 Layout.fillWidth: true
-                text: (root.paper ? qsTr("Paper trade #%1").arg(root.details.id) : qsTr("The strategy's own past entry on this chart (not a paper trade)"))
+                text: qsTr("Paper trade #%1").arg(root.details.id)
                     + (root.details.model ? qsTr(" · SBT Model %1").arg(root.details.model) : "")
                     + (root.details.pattern > 0 ? qsTr(" · impulse-correction pattern %1").arg(root.details.pattern) : "")
                 color: Theme.textMuted

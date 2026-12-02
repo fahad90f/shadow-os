@@ -332,6 +332,12 @@ struct Settings
     double displacementAtr = 1.2; // a candle body this large is a displacement
     double minGapAtr = 0.05;      // smaller gaps are ignored
     int maxArmedCandles = 200;    // a setup waits this long for its retest
+    // Optional fixed exits, as price distances from the entry (the app sets
+    // them from pips, off by default). > 0: every model's stop (target) is
+    // this far from its entry; 0: the model's own, the stop beyond its demand
+    // (supply) zone and the target Level 3.
+    double fixedStop = 0;
+    double fixedTarget = 0;
     int keepFinished = 12;        // finished setups kept (the history view keeps many)
 };
 
@@ -427,6 +433,7 @@ private:
     void updateArrays(const Candle &c);
     void checkBos(const Candle &c, std::vector<Event> *events);
     void advance(Setup &s, const Candle &c, std::vector<Event> *events);
+    void fixedExits(Setup &s, double entry) const;
     void enter(Setup &s, const Candle &entryCandle, std::vector<Event> *events);
     void outcome(Setup &s, const Candle &c, bool closed, std::vector<Event> *events);
     std::vector<PdArray> confirmationsFor(const Setup &s, const Candle &retest) const;

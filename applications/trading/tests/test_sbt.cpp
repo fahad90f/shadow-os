@@ -448,6 +448,63 @@ static void testModel1StopPastTheRetestWick()
     }
 }
 
+// Fixed exits (the app's 100-pip stop loss and 200-pip take profit): the
+// stop and target are measured from the entry, not the model's own levels.
+// Here 1.00 and 2.00: the retest closes at 101.3 (the plan), the entry is 35's
+// open, 101.3: stop 100.3, target 103.3; 36 reaches 103.3 (Level 3 is 106.5).
+// With a stop of 0.05 (101.25), the entry candle's own low (101.2) stops it.
+static void testFixedExits()
+{
+    for (bool bull : {true, false}) {
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        const std::vector<Candle> v = bull ? bullish() : mirror(bullish());
+        Settings s = modelOne();
+        s.fixedStop = 1.0;
+        s.fixedTarget = 2.0;
+        Run r(s);
+        r.closeAll(v, 35);
+        const Event *t = r.find("triggered");
+        CHECK(t != nullptr);
+        if (t) {
+            NEAR(t->setup.stop, P(100.3), 1e-9);
+            NEAR(t->setup.target, P(103.3), 1e-9);
+            NEAR(t->setup.rewardRisk, 2.0, 1e-9);
+        }
+        Candle forming = v[35];
+        forming.closed = false;
+        forming.high = forming.low = forming.close = forming.open;
+        r.form(forming);
+        const Event *in = r.find("entered");
+        CHECK(in != nullptr);
+        if (in) {
+            NEAR(in->setup.entry, P(101.3), 1e-9);
+            NEAR(in->setup.stop, P(100.3), 1e-9);
+            NEAR(in->setup.target, P(103.3), 1e-9);
+            NEAR(in->setup.rewardRisk, 2.0, 1e-9);
+        }
+        r.closeAll(v, 37);
+        const Event *hit = r.find("target");
+        CHECK(hit != nullptr);
+        if (hit)
+            CHECK(hit->setup.outcomeTime == v[36].openTime);
+        CHECK(r.find("stopped") == nullptr);
+
+        Settings tight = modelOne();
+        tight.fixedStop = 0.05;
+        tight.fixedTarget = 2.0;
+        Run q(tight);
+        q.closeAll(v, 35);
+        q.form(forming);
+        q.closeAll(v, 36);
+        const Event *stop = q.find("stopped");
+        CHECK(stop != nullptr);
+        if (stop) {
+            NEAR(stop->setup.stop, P(101.25), 1e-9);
+            CHECK(stop->setup.outcomeTime == v[35].openTime);
+        }
+    }
+}
+
 // The entry waits for a candle that CLOSES inside the zone (the latest order
 // block or fair value gap): 34 only touches it and closes above (101.6 over
 // the zone's 101.4), so it is not the test; 35 closes inside it (101.2): the
@@ -2452,6 +2509,7 @@ int main()
     testANewerBosReplacesTheStructure();
     testTheTestCandleClosesInsideTheZone();
     testModel1StopPastTheRetestWick();
+    testFixedExits();
     testNoBosWithoutAClose();
     testRewardRiskAndPdRequirement();
     testHistoryIsNotTraded();

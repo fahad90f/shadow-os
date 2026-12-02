@@ -1050,6 +1050,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
                 s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
                 const double risk = bull ? c.close - s.stop : s.stop - c.close;
                 s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
+                fixedExits(s, c.close);
                 s.status = Status::Triggered;
                 emit("triggered", s, events);
                 return;
@@ -1112,6 +1113,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
                           : std::max(s.stop, c.high + m_settings.stopBufferAtr * m_atr);
         const double risk = bull ? c.close - s.stop : s.stop - c.close;
         s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
+        fixedExits(s, c.close);
         if (m_settings.requirePdArray && s.confirmations.empty()) {
             s.status = Status::Skipped;
             s.note = bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
@@ -1132,10 +1134,24 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     }
 }
 
+// The fixed exits (Settings::fixedStop, fixedTarget), measured from 'entry':
+// the close of the retest for the plan, the next candle's open at the entry.
+void Engine::fixedExits(Setup &s, double entry) const
+{
+    const bool bull = s.direction == Direction::Bullish;
+    if (m_settings.fixedStop > 0)
+        s.stop = bull ? entry - m_settings.fixedStop : entry + m_settings.fixedStop;
+    if (m_settings.fixedTarget > 0)
+        s.target = bull ? entry + m_settings.fixedTarget : entry - m_settings.fixedTarget;
+    const double risk = bull ? entry - s.stop : s.stop - entry;
+    s.rewardRisk = risk > 0 ? (bull ? s.target - entry : entry - s.target) / risk : 0;
+}
+
 void Engine::enter(Setup &s, const Candle &e, std::vector<Event> *events)
 {
     const bool bull = s.direction == Direction::Bullish;
     s.entry = e.open;
+    fixedExits(s, s.entry);
     s.entryTime = e.openTime;
     s.updated = e.openTime;
     s.intrabar = false;

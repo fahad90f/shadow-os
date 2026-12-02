@@ -32,7 +32,7 @@ SELL = {"action": "sell", "confidence": 85, "stop_pct": -1.0, "target_pct": 2.5}
 HOLD = {"action": "hold"}
 # Auto trade on. The analyses are the ones a test asks for: left on, the
 # application would also analyze whenever a real quarter-hour passes mid-test.
-AUTO = "[engine]\nauto_trade=true\nauto_analyze=false\n"
+AUTO = "[engine]\nauto_trade=true\n"
 # The forex markets from the stand-in for Kraken's public API (no key): currency
 # pairs and the gold token. The application's own default is OANDA (OANDA_KIND).
 FOREX = "[market]\nkind=forex\nforex_source=kraken\n"
@@ -341,7 +341,7 @@ class AppTest(unittest.TestCase):
         # The real service refuses a whole list of tickers for one unknown
         # name, without saying which one.
         out = self.act("", {}, seconds=7,
-                       settings="[market]\nwatchlist=BTCUSDT, NOPEUSDT, ETHUSDT\n[engine]\nauto_analyze=false\n")
+                       settings="[market]\nwatchlist=BTCUSDT, NOPEUSDT, ETHUSDT\n")
         market = out["market"]
         self.assertEqual(market["dataState"], "live", market["dataError"])
         listed = {m["symbol"]: m for m in market["watchlist"]}
@@ -372,7 +372,7 @@ class AppTest(unittest.TestCase):
 
     def test_an_unknown_market_on_the_chart_is_named(self):
         out = self.act("analyze", {"*": BUY}, seconds=12,
-                       settings="[market]\nwatchlist=NOPEUSDT, BTCUSDT\n[engine]\nauto_analyze=false\n")
+                       settings="[market]\nwatchlist=NOPEUSDT, BTCUSDT\n")
         self.assertEqual(out["actions"], [{"action": "analyze", "result": "not started"}])
         market = out["market"]
         self.assertEqual(market["dataState"], "error")
@@ -407,7 +407,7 @@ class AppTest(unittest.TestCase):
         self.stream = True
         # Two seconds in, the price jumps by 3 %. Nothing is asked for again
         # before the session ends, so only the stream can have told.
-        out = self.act("", {}, seconds=4, settings="[engine]\nauto_analyze=false\n",
+        out = self.act("", {}, seconds=4, settings="",
                        moves=[(2, {"market": {"move_pct": 3}})])
         market = out["market"]
         self.assertTrue(market["streaming"])
@@ -447,7 +447,7 @@ class AppTest(unittest.TestCase):
 
     def test_without_a_stream_prices_are_asked_for(self):
         self.stream = True
-        out = self.act("", {"stream": {"off": True}}, seconds=7, settings="[engine]\nauto_analyze=false\n")
+        out = self.act("", {"stream": {"off": True}}, seconds=7, settings="")
         self.assertFalse(out["market"]["streaming"])
         self.assertEqual(out["market"]["dataState"], "live")
         self.assertEqual(out["market"]["dataError"], "")
@@ -458,7 +458,7 @@ class AppTest(unittest.TestCase):
     def test_a_stream_that_drops_comes_back(self):
         self.stream = True
         normal, dropping = {}, {"stream": {"drop_after": 0}}
-        out = self.act("", normal, seconds=9, settings="[engine]\nauto_analyze=false\n",
+        out = self.act("", normal, seconds=9, settings="",
                        moves=[(2, dropping), (4, normal)])
         self.assertTrue(out["market"]["streaming"])
         log = self.requests("stream")
@@ -474,7 +474,7 @@ class AppTest(unittest.TestCase):
         recorded = os.path.join(HERE, "fixtures", "real-stream.jsonl")
         # They arrive a moment after the history and the first prices were read.
         out = self.act("", {"stream": {"replay": recorded, "replay_after": 1.5, "silent": True}}, seconds=3,
-                       settings="[engine]\nauto_analyze=false\n")
+                       settings="")
         last = {}
         with open(recorded, encoding="utf-8") as f:
             for line in f:
@@ -495,7 +495,7 @@ class AppTest(unittest.TestCase):
 
     # ---- the chart's history and the markets ------------------------------------------
     def test_older_candles_are_loaded_for_the_chart_only(self):
-        out = self.act("older,older", {}, settings="[engine]\nauto_analyze=false\n")
+        out = self.act("older,older", {}, settings="")
         self.assertEqual([a["result"] for a in out["actions"]], ["1000", "1000"])
         chart = out["market"]["chart"]
         self.assertEqual(chart["candles"], 2300)
@@ -508,7 +508,7 @@ class AppTest(unittest.TestCase):
 
     def test_the_beginning_of_a_markets_history(self):
         # The stand-in has 2000 hours of history: 500 four-hour candles.
-        out = self.act("older,older,older", {}, settings="[market]\ninterval=4h\n[engine]\nauto_analyze=false\n")
+        out = self.act("older,older,older", {}, settings="[market]\ninterval=4h\n")
         got = [a["result"] for a in out["actions"]]
         self.assertIn(got[0], ("200", "201"))         # the rest of the history (its first candle may be partial)
         self.assertEqual(got[1:], ["0", "0"])
@@ -519,7 +519,7 @@ class AppTest(unittest.TestCase):
 
     def test_markets_are_added_and_removed_from_the_window(self):
         out = self.act("find:doge,add:doge/usdt,add:DOGEUSDT,add:NOPEUSDT,add:bad name!,remove:ETHUSDT,"
-                       "remove:BTCUSDT,wait:1", {}, settings="[engine]\nauto_analyze=false\n")
+                       "remove:BTCUSDT,wait:1", {}, settings="")
         results = [a["result"] for a in out["actions"]]
         self.assertEqual(results[0], "DOGEUSDT")
         self.assertEqual(results[1], "")
@@ -542,12 +542,12 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(out["account"]["positions"]), 1)   # the setup's long on BTC/USDT
         self.assertIn("open position", out["actions"][1]["result"])
         self.assertEqual(len(out["market"]["watchlist"]), 5)
-        self.settings("[market]\nwatchlist=BTCUSDT\n[engine]\nauto_analyze=false\n")
+        self.settings("[market]\nwatchlist=BTCUSDT\n")
         out = self.act("close-all,remove:BTCUSDT", {})
         self.assertIn("last market", out["actions"][1]["result"])
         full = ",".join(["BTCUSDT", "ETHUSDT", "SOLUSDT", "PAXGUSDT", "EURUSDT", "DOGEUSDT", "XRPUSDT", "BNBUSDT",
                          "ETHBTC", "AAAUSDT", "BBBUSDT", "CCCUSDT"])
-        self.settings(f"[market]\nwatchlist={full}\n[engine]\nauto_analyze=false\n")
+        self.settings(f"[market]\nwatchlist={full}\n")
         out = self.act("add:DDDUSDT", {})
         self.assertIn("12 markets at most", out["actions"][0]["result"])
 
@@ -878,7 +878,7 @@ class AppTest(unittest.TestCase):
 
     def test_the_forex_stream_is_subscribed_to_once_connected(self):
         self.stream = True
-        out = self.act("", {}, seconds=4, settings=FOREX + "[engine]\nauto_analyze=false\n",
+        out = self.act("", {}, seconds=4, settings=FOREX,
                        moves=[(2, {"market": {"move_pct": 2}})])
         market = out["market"]
         self.assertTrue(market["streaming"])
@@ -898,7 +898,7 @@ class AppTest(unittest.TestCase):
         self.stream = True
         recorded = os.path.join(HERE, "fixtures", "real-kraken-stream.jsonl")
         out = self.act("", {"stream": {"replay": recorded, "replay_after": 1.5, "silent": True}}, seconds=3,
-                       settings=FOREX + "[engine]\nauto_analyze=false\n")
+                       settings=FOREX)
         tickers, trade = {}, None
         with open(recorded, encoding="utf-8") as f:
             for line in f:
@@ -928,7 +928,7 @@ class AppTest(unittest.TestCase):
             rows = json.load(f)["result"]["ZEURZUSD"]
         plan = {"kraken": {"ticker": os.path.join(fixtures, "real-kraken-ticker.json"),
                            "ohlc": os.path.join(fixtures, "real-kraken-ohlc.json")}}
-        out = self.act("find:", plan, settings=FOREX + "[engine]\nauto_analyze=false\n")
+        out = self.act("find:", plan, settings=FOREX)
         # Offered: the dollar pairs and gold with at least 500 trades that day.
         offered = out["actions"][0]["result"].split()
         self.assertEqual(offered, ["AUDUSD", "EURUSD", "GBPUSD", "PAXGUSD", "USDCAD", "USDCHF", "XAUTUSD"])
@@ -944,7 +944,7 @@ class AppTest(unittest.TestCase):
 
     def test_forex_offers_dollar_pairs_and_gold_that_trade_often_enough(self):
         out = self.act("find:,find:jpy,add:XAUTUSD,add:USDJPY,add:EURGBP,add:XBTUSD,add:BTCUSDT,remove:AUDUSD,wait:1",
-                       {}, settings=FOREX + "[engine]\nauto_analyze=false\n")
+                       {}, settings=FOREX)
         results = {a["action"]: a["result"] for a in out["actions"]}
         # Of everything the service lists: not the pair with a few trades a
         # day (USD/JPY), not the cross (EUR/GBP), not the coin (XBT/USD).
@@ -967,15 +967,48 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("\nwatchlist=", saved)
 
     def test_a_forex_chart_goes_back_as_far_as_the_service_keeps(self):
-        out = self.act("older", {}, settings=FOREX + "[engine]\nauto_analyze=false\n")
+        out = self.act("older", {}, settings=FOREX)
         chart = out["market"]["chart"]
         self.assertAlmostEqual(chart["candles"], 720, delta=2)     # all the service has of this interval
         self.assertTrue(chart["hasOlder"])                          # not known yet that this is all
-        out = self.act("older,older", {}, settings=FOREX + "[engine]\nauto_analyze=false\n")
+        out = self.act("older,older", {}, settings=FOREX)
         chart = out["market"]["chart"]
         self.assertAlmostEqual(chart["candles"], 720, delta=2)
         self.assertFalse(chart["hasOlder"])
         self.assertEqual(out["market"]["quote"]["candles"], 300)   # the analysts' window is unchanged
+
+    def test_forex_exits_at_the_demand_and_level_3_or_in_pips_when_set(self):
+        # By default a buy's stop is at its previous demand (beyond the setup's
+        # zone) and its take profit at Level 3, as the model sets them. Stop
+        # loss and take profit in pips are an option (0 = off): a pip is
+        # 0.0001 on EUR/USD and 0.10 on gold.
+        plan = {"*": BUY, "market": self.BULL}
+        scale = {"EURUSD": 1.0982 / 100, "PAXGUSD": 3541.4 / 100}
+        cases = (("EURUSD", 0.0001, 0, 0), ("EURUSD", 0.0001, 100, 200), ("PAXGUSD", 0.1, 100, 200))
+        for symbol, pip, sl, tp in cases:
+            with self.subTest(symbol=symbol, sl=sl, tp=tp):
+                self.setUp()
+                extra = f"[sbt]\nsl_pips={sl}\ntp_pips={tp}\n" if sl else ""
+                settings = f"[market]\nkind=forex\nforex_source=kraken\nforex_symbol={symbol}\n" + AUTO + extra
+                out = self.act("wait:3", plan, settings)
+                self.assertEqual(out["signal"]["symbol"], symbol)
+                rules = self.dump("config")["sbt"]
+                self.assertEqual((rules["sl_pips"], rules["tp_pips"], rules["pips"]), (sl, tp, True))
+                self.assertAlmostEqual(rules["pip"], pip, places=9)
+                sbt = out["signal"]["sbt"]
+                self.assertEqual(sbt["status"], "entered")
+                entry = sbt["entry"]
+                position = out["account"]["positions"][0]
+                self.assertEqual(position["side"], "buy")
+                if sl:
+                    self.assertAlmostEqual(position["stop"], entry - sl * pip, delta=pip / 100)
+                    self.assertAlmostEqual(position["takeProfit"], entry + tp * pip, delta=pip / 100)
+                else:
+                    s = scale[symbol]
+                    self.assertAlmostEqual(position["takeProfit"], 106.5 * s, delta=0.01 * s)   # Level 3
+                    self.assertLess(position["stop"], 100.0 * s)          # beyond the demand (the Level 2 zone)
+                    self.assertGreater(position["stop"], 99.0 * s)
+                self.stop_server()
 
     def test_a_trade_on_a_dollar_base_pair_is_counted_in_dollars(self):
         # USD/CHF on the dollar account: the quantity is dollars, and a profit
@@ -1389,42 +1422,24 @@ class AppTest(unittest.TestCase):
             time.sleep(0.5)
         return dict(self.BULL, stage="bos", pattern_interval="1m", at=int(time.time() * 1000))
 
-    def test_a_new_setup_starts_a_review_by_itself_a_closing_candle_does_not(self):
-        # One-minute candles: within 70 seconds one closes, the break of
-        # structure. That new setup, with nobody asking, is reviewed by the
-        # team; the candles that closed before it started nothing.
-        market = self.live_bos()
-        # Model 1's setup alone: Models 8A, 8B and 9 arm on the area of 1 of this break too.
-        out = self.act("", {"*": BUY, "market": market}, "[engine]\nauto_trade=true\n[market]\ninterval=1m\n"
-                       "[sbt]\nmodel8a=false\nmodel8b=false\nmodel9=false\nmodel10=false\n", seconds=72)
-        self.assertEqual(out["signal"]["interval"], "1m")
-        sbt = out["signal"]["sbt"]
-        self.assertEqual((sbt["direction"], sbt["status"]), ("bullish", "armed"))
-        self.assertFalse(sbt["historical"])
-        self.assertEqual(sbt["bos"]["time"], market["at"] // 60000 * 60000)   # the candle that closed during the session
-        self.assertAlmostEqual(sbt["bos"]["price"], 104.4 * self.SCALE, delta=0.01)
-        self.assertTrue(sbt["review"]["done"] and sbt["review"]["confirmed"])
-        chats = self.requests("chat")
-        self.assertEqual(len(chats), 14)   # one review of the new setup: not one per candle or price update
-        self.assertTrue(all(c["sbt"] == "bullish" for c in chats))
-        # Confirmed, but there is no entry before the retest of the zone.
-        self.assertEqual((out["signal"]["action"], out["signal"]["leaning"]), ("hold", "buy"))
-        self.assertEqual(out["account"]["positions"], [])
-        intervals = {q.split("interval=")[1].split("&")[0] for q in
-                     (e.get("query", "") for e in self.requests("market")) if "interval=" in q}
-        # The chart's candles, the higher timeframe for context, and the watchlist's 24-hour lines.
-        self.assertEqual(intervals, {"1m", "15m", "1h"})
-
-    def test_auto_analyze_off_waits_to_be_asked(self):
+    def test_a_setup_is_never_reviewed_on_its_own(self):
+        # No AI looks at a setup before it trades: the team reviews only when asked.
         market = self.live_bos()
         plan = {"*": BUY, "market": market}
         out = self.act("", plan, AUTO + "[market]\ninterval=1m\n", seconds=72)
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["status"], sbt["historical"]), ("armed", False))
         self.assertEqual(sbt["bos"]["time"], market["at"] // 60000 * 60000)   # it appeared during the session
+        self.assertAlmostEqual(sbt["bos"]["price"], 104.4 * self.SCALE, delta=0.01)
         self.assertFalse(sbt["review"]["done"])
-        self.assertEqual(self.requests("chat"), [])
+        self.assertEqual(self.requests("chat"), [])   # neither the new setup nor a closing candle asked the AI
+        # No entry before the retest of the zone.
+        self.assertEqual((out["signal"]["action"], out["signal"]["leaning"]), ("hold", "buy"))
         self.assertEqual(out["account"]["positions"], [])
+        intervals = {q.split("interval=")[1].split("&")[0] for q in
+                     (e.get("query", "") for e in self.requests("market")) if "interval=" in q}
+        # The chart's candles, the higher timeframe for context, and the watchlist's 24-hour lines.
+        self.assertEqual(intervals, {"1m", "15m", "1h"})
         # Asked, the team reviews it.
         signal = self.dump("signal")["signal"]
         self.assertTrue(signal["sbt"]["review"]["done"])
@@ -1432,7 +1447,7 @@ class AppTest(unittest.TestCase):
 
     def test_a_signal_can_be_placed_by_hand_once(self):
         out = self.act("analyze,place,place", {"*": BUY, "market": self.BULL},
-                       "[engine]\nauto_analyze=false\n")  # auto trade is off
+                       "")  # auto trade is off
         results = [a["result"] for a in out["actions"]]
         self.assertEqual(results[:2], ["", ""])   # reviewed, placed
         self.assertNotEqual(results[2], "")       # not twice
@@ -1444,7 +1459,7 @@ class AppTest(unittest.TestCase):
     def test_nothing_can_be_placed_without_a_signal(self):
         out = self.act("analyze,place", {"*": HOLD}, "[panel]\nanalysis=moonshotai/kimi-k3.1-pro\nreasoning=\n"
                                                     "vision=\ncompute=\n[risk]\nmin_agreeing=5\n"
-                                                    "[engine]\nauto_analyze=false\n")
+                                                    "")
         if out["signal"]["action"] == "hold":
             self.assertIn("no trade signal", out["actions"][1]["result"])
         else:  # the rules alone found a trade; the risk rules still refuse it
@@ -1805,7 +1820,6 @@ class AppTest(unittest.TestCase):
                 self.settings(AUTO + only_one + ("" if conditions else "conditions=false\n"))
                 out = self.dump("signal")
                 self.assertEqual(self.dump("config")["sbt"]["conditions"], conditions)
-                setups = [h for h in out["market"]["sbtHistory"]["setups"] if h["model"] == 1]
                 if conditions:
                     self.assertEqual(out["account"]["positions"], [])
                     self.assertNotEqual(out["signal"]["sbt"].get("status"), "entered")
@@ -1815,29 +1829,21 @@ class AppTest(unittest.TestCase):
                     self.assertEqual(out["account"]["positions"][0]["side"], "buy")
                 self.stop_server()
 
-    def test_past_trades_are_drawn_with_their_entry_take_profit_and_stop_loss(self):
+    def test_only_trades_on_live_prices_are_drawn(self):
+        # The strategy is not run over the price history to show past entries:
+        # the chart gets the paper account's trades only (the bot is tested live).
         plan = {"*": BUY, "market": self.BULL}
-        out = self.act("wait:9", plan, AUTO + "[sbt]\nai_confirm=false\nmodel4=false\n",
+        out = self.act("wait:9", plan, AUTO + "[sbt]\nmodel4=false\n",
                        moves=[(1, dict(plan, market=dict(self.BULL, move_pct=6.0)))])
         history = out["market"]["sbtHistory"]
-        self.assertGreaterEqual(history["candles"], 290)
-        # Model 1's entry (Model 3 finds one of its own at the area of 1 on this chart, in the history).
-        entries = [h for h in history["setups"] if h["direction"] == "bullish" and h["model"] == 1]
-        self.assertTrue(entries, history)
-        h = entries[-1]
-        self.assertAlmostEqual(h["entry"], 101.3 * self.SCALE, delta=0.01)
-        self.assertEqual(h["result"], "target")   # Level 3 was reached after the move
-        self.assertAlmostEqual(h["target"], 106.5 * self.SCALE, delta=0.01)
-        self.assertLess(h["stop"], 100.0 * self.SCALE)   # beyond the Level 2 zone
-        self.assertGreaterEqual(h["exitTime"], h["entryTime"])   # Level 3 can be reached in the entry candle itself
-        # The paper account's own trade on this market: entry, stop, target and how it ended.
+        self.assertEqual(sorted(history), ["market", "trades"])
         trades = history["trades"]
         self.assertEqual(len(trades), 1)
         t = trades[0]
         self.assertEqual((t["side"], t["open"], t["reason"]), ("buy", False, "take_profit"))
         self.assertAlmostEqual(t["entryTime"], out["account"]["trades"][0]["openedAt"], delta=1)
-        self.assertAlmostEqual(t["target"], h["target"], delta=0.01)
-        self.assertAlmostEqual(t["stop"], h["stop"], delta=0.01)
+        self.assertAlmostEqual(t["target"], 106.5 * self.SCALE, delta=0.01)   # Level 3 (no pips off forex)
+        self.assertLess(t["stop"], 100.0 * self.SCALE)                        # beyond the Level 2 zone
         # Kept with the trade in the account's file, for the next start.
         with open(os.path.join(self.data_dir, "paper.json"), encoding="utf-8") as f:
             saved = json.load(f)["trades"][0]
@@ -1983,7 +1989,7 @@ class AppTest(unittest.TestCase):
     def test_a_trade_keeps_its_story_and_the_report_lists_every_trade(self):
         plan = {"*": BUY, "market": self.BULL}
         report = os.path.join(self.dir, "report.csv")
-        out = self.act("wait:9,details:newest,export-report:" + report + ",details:history", plan,
+        out = self.act("wait:9,details:newest,export-report:" + report, plan,
                        AUTO + "[sbt]\nai_confirm=false\n",
                        moves=[(1, dict(plan, market=dict(self.BULL, move_pct=6.0)))])
         trades = out["account"]["trades"]
@@ -2009,14 +2015,14 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(event["exit"]["price"], trades[0]["exit"], delta=0.01)
         self.assertGreaterEqual(d["high"], d["exit"] - 0.01)
         self.assertGreater(d["r"], 0)
-        # The report: the paper trade and the strategy's past entries on the chart.
+        # The report: the paper trades only (no entries from the price history).
         r = json.loads(results[2])
         self.assertTrue(r["ok"], r)
         self.assertEqual((r["path"], r["paper"]), (report, 1))
-        self.assertGreaterEqual(r["history"], 1)
+        self.assertNotIn("history", r)
         with open(report, encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
-        self.assertEqual(len(rows), 1 + r["history"])
+        self.assertEqual(len(rows), 1)
         paper = rows[0]
         self.assertEqual((paper["source"], paper["side"], paper["status"], paper["close_reason"]),
                          ("paper", "buy", "closed", "take_profit"))
@@ -2026,17 +2032,6 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(float(paper["level1_price"]), 103.5 * self.SCALE, delta=0.01)
         for column in ("opened", "closed", "level1_time", "bos_time"):
             self.assertRegex(paper[column], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$")
-        self.assertTrue(all(row["source"] == "strategy history" for row in rows[1:]))
-        # Only entered setups are trades: a setup skipped for its reward/risk
-        # (it has an entry time too) is never listed as an open trade.
-        history = out["market"]["sbtHistory"]["setups"]
-        self.assertTrue(all(h["rewardRisk"] > 0 for h in history), history)
-        for row in rows[1:]:
-            self.assertIn(row["status"], ("open", "target", "stop"))
-        # A click on the strategy's past entry on the chart.
-        h = json.loads(results[3])
-        self.assertEqual(h["source"], "strategy history")
-        self.assertIn("entry", [e["kind"] for e in h["events"]])
 
     def test_sbt_stop_closes_the_trade(self):
         plan = {"*": BUY, "market": self.BULL}
@@ -2056,14 +2051,14 @@ class AppTest(unittest.TestCase):
     # One setup is placed by hand once, also after its position was closed (no cooldown to hide a second one).
     def test_sbt_setup_is_placed_by_hand_only_once(self):
         out = self.act("analyze,place,close-all,place", {"*": BUY, "market": self.BULL},
-                       "[engine]\nauto_analyze=false\n[risk]\ncooldown_minutes=0\n")
+                       "[risk]\ncooldown_minutes=0\n")
         self.assertEqual([a["result"] for a in out["actions"]][:3], ["", "", "1"])
         self.assertNotEqual(out["actions"][3]["result"], "")   # this setup was placed already
         self.assertEqual(out["account"]["positions"], [])
 
     # A setup placed by hand says so at once, in the signal and in the market's setups.
     def test_sbt_setup_placed_by_hand_shows_as_traded(self):
-        out = self.act("analyze,place,wait:6", {"*": BUY, "market": self.BULL}, "[engine]\nauto_analyze=false\n")
+        out = self.act("analyze,place,wait:6", {"*": BUY, "market": self.BULL}, "")
         self.assertEqual(len(out["account"]["positions"]), 1)
         self.assertTrue(out["signal"]["traded"])
         self.assertTrue(out["signal"]["sbt"]["traded"])
@@ -2081,7 +2076,7 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("BTCUSDT", [p["symbol"] for p in again["account"]["positions"]])
 
     # ---- the desk: the conversation analyst -----------------------------------------
-    QUIET = "[engine]\nauto_analyze=false\n"
+    QUIET = ""
 
     def desk(self, steps, plan=None, settings=QUIET, key=True, moves=(), stream=False):
         """Run the desk with the scripted steps (see main.cpp); 'moves' is [(after seconds, scenario)]."""
@@ -2371,7 +2366,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(crypto["analysis"]["market"], "GBPUSD")
         self.assertFalse(crypto["analysis"]["live"])
         forex = self.desk([{"post": "gold resistance at 3,600"}, {"idle": 10}], {},
-                          settings=FOREX + "[engine]\nauto_analyze=false\n")
+                          settings=FOREX)
         self.assertEqual(forex["analysis"]["market"], "PAXGUSD")
         self.assertEqual(forex["symbol"], "PAXGUSD")
 

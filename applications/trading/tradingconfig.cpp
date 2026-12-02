@@ -340,7 +340,6 @@ void TradingConfig::reload()
 
     // Off until the user turns it on.
     m_autoTrade = ini.value(QStringLiteral("engine/auto_trade"), false).toBool();
-    m_autoAnalyze = ini.value(QStringLiteral("engine/auto_analyze"), true).toBool();
     m_teamReview = ini.value(QStringLiteral("engine/team_review"), true).toBool();
     // The desk: a quick model that reads every message, a deeper one that
     // answers questions; "" = the built-in choice.
@@ -386,6 +385,8 @@ void TradingConfig::reload()
     m_sbt.conditions = ini.value(QStringLiteral("sbt/conditions"), sd.conditions).toBool();
     m_sbt.validation = ini.value(QStringLiteral("sbt/validation"), sd.validation).toBool();
     m_sbt.strictImpulse = ini.value(QStringLiteral("sbt/strict_impulse"), sd.strictImpulse).toBool();
+    m_sbtSlPips = clampOr(number("sbt/sl_pips", 0), 0, 100000, 0);
+    m_sbtTpPips = clampOr(number("sbt/tp_pips", 0), 0, 100000, 0);
     m_risk = d;
     m_risk.riskPerTradePct = clampOr(number("risk/risk_per_trade_pct", d.riskPerTradePct), 0.1, 5, d.riskPerTradePct);
     m_risk.maxDailyLossPct = clampOr(number("risk/max_daily_loss_pct", d.maxDailyLossPct), 0.5, 20, d.maxDailyLossPct);
@@ -766,15 +767,6 @@ void TradingConfig::setAutoTrade(bool on)
     Q_EMIT changed();
 }
 
-void TradingConfig::setAutoAnalyze(bool on)
-{
-    if (on == m_autoAnalyze)
-        return;
-    store(QStringLiteral("engine/auto_analyze"), on);
-    m_autoAnalyze = on;
-    Q_EMIT changed();
-}
-
 void TradingConfig::setTeamReview(bool on)
 {
     if (on == m_teamReview)
@@ -835,7 +827,8 @@ bool TradingConfig::setSbt(const QString &name, const QVariant &value)
         struct Range { const char *name; double low; double high; };
         static const Range ranges[] = {{"swing_strength", 1, 5}, {"stop_buffer_atr", 0, 2},
                                        {"pd_distance_atr", 0.2, 5}, {"max_wait_candles", 10, 1000},
-                                       {"min_correction_atr", 0, 5}};
+                                       {"min_correction_atr", 0, 5}, {"sl_pips", 0, 100000},
+                                       {"tp_pips", 0, 100000}};
         bool known = false;
         for (const Range &r : ranges) {
             if (name != QLatin1String(r.name))

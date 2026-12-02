@@ -2,7 +2,7 @@
 //
 // The strategy chart: TradingView's Lightweight Charts library (shipped with
 // the application, web/lightweight-charts.standalone.production.js) drawing
-// the candles the strategy reads, the SBT setup in play, and the past trades:
+// the candles the strategy reads, the SBT setup in play, and the live trades:
 // where each one entered (BUY 1, SELL 7A …). No take profit or stop loss is
 // drawn. Shift + click (or Shift + drag) measures, as on TradingView: the
 // price difference in pips and points, the percentage and the candles between
@@ -26,7 +26,7 @@
     var precision = 5;
     var askedOlder = false;
     var stepSeconds = 900;  // the candles' interval, for the measure's time span
-    var picks = [];         // the past trades a click can open: {time, kind, ...}
+    var picks = [];         // the live trades a click can open: {time, kind, ...}
     var picked = null;      // the past trade whose points are drawn
     var lastOverlay = null;
 
@@ -345,36 +345,19 @@
                 marks.push(m);
             };
 
-            // ---- the past trades: where each entered -------------------------
+            // ---- the paper trades made on live prices: where each entered ---
+            // (the strategy's entries in the price history are not shown)
             var history = o.history || {};
-            var entries = (history.setups || []).slice(-60);
-            var entryTimes = {};
-            entries.forEach(function (h) {
-                var bull = h.direction === 'bullish';
-                var t0 = bar(h.entryTime);
-                entryTimes[t0] = true;
-                mark({ time: t0, position: bull ? 'belowBar' : 'aboveBar', color: bull ? up : down,
-                       shape: bull ? 'arrowUp' : 'arrowDown', text: side(bull, h.model) });
-                var ask = { kind: 'history', entryTime: h.entryTime, direction: h.direction };
-                picks.push({ time: t0, ask: ask, h: h });
-                if (h.exitTime > 0)
-                    picks.push({ time: bar(h.exitTime), ask: ask, h: h });
-            });
-            // The paper account's own trades, where the strategy's list has no
-            // entry on the same candle.
             (history.trades || []).slice(-60).forEach(function (t) {
                 var buy = t.side === 'buy';
                 var t0 = bar(t.entryTime);
                 var ask = { kind: 'trade', id: t.id };
                 var h = { direction: buy ? 'bullish' : 'bearish', model: t.model, entry: t.entry, entryTime: t.entryTime,
                           exit: t.exit, exitTime: t.exitTime };
-                // A paper trade is asked for first: its own story has the most.
-                picks.unshift({ time: t0, ask: ask, h: h });
+                picks.push({ time: t0, ask: ask, h: h });
                 if (t.exitTime > 0)
-                    picks.unshift({ time: bar(t.exitTime), ask: ask, h: h });
-                if (entryTimes[t0] || entryTimes[t0 - step] || entryTimes[t0 + step])
-                    return;
-                mark({ time: t0, position: buy ? 'belowBar' : 'aboveBar', color: theme.accent || '#8b5cf6',
+                    picks.push({ time: bar(t.exitTime), ask: ask, h: h });
+                mark({ time: t0, position: buy ? 'belowBar' : 'aboveBar', color: buy ? up : down,
                        shape: buy ? 'arrowUp' : 'arrowDown', text: side(buy, t.model) });
             });
 

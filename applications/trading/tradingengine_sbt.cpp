@@ -105,7 +105,19 @@ const Sbt::Setup *TradingEngine::currentSetup() const
         if (found)
             return found;
     }
-    return all.empty() ? nullptr : &all.back();
+    // Nothing in play: the setup that changed last (a live trade that just
+    // ended, or the newest structure), but never a trade made in the history
+    // (only trades on live prices are shown).
+    const Sbt::Setup *last = nullptr;
+    long long lastTime = -1;
+    for (auto it = all.rbegin(); it != all.rend(); ++it) {
+        const long long t = std::max<long long>(it->updated, it->outcomeTime);
+        if (!it->historical && t > lastTime) {
+            last = &*it;
+            lastTime = t;
+        }
+    }
+    return last;
 }
 
 // The setup the AI team can be asked about: one that is still in play.
@@ -149,7 +161,7 @@ void TradingEngine::feedSbt()
         // Another market or interval (or a gap): its history is read once, as
         // history. Setup ids carry the market, and what was traded or
         // reviewed is kept, so reading a market again never enters a setup twice.
-        m_sbt = Sbt::Engine(m_config->sbt());
+        m_sbt = Sbt::Engine(sbtRules());
         m_sbt.setIdPrefix((key + QLatin1Char(':')).toStdString());
         m_sbt.setLive(false);
         m_sbtKey = key;
@@ -172,10 +184,10 @@ void TradingEngine::feedSbt()
         if (gap)
             log(QStringLiteral("info"), tr("SBT: candles were missing on %1; what happened meanwhile was read "
                                            "as history and is not traded.").arg(symbolName()));
-        else if (!m_sbt.setups().empty())
+        else
             log(QStringLiteral("info"),
-                tr("SBT read %1 %2: %n setup(s) in the history.", nullptr, int(m_sbt.setups().size()))
-                    .arg(symbolName(), m_config->interval()));
+                tr("SBT read the price history of %1 %2 to find the present structure. Nothing in the history is "
+                   "traded or listed: only setups made on live prices are.").arg(symbolName(), m_config->interval()));
     }
     const Candle &last = m_candles.back();
     if (!last.closed) {
@@ -203,7 +215,7 @@ QString TradingEngine::sbtSignature() const
 
 bool TradingEngine::sbtSettingsDiffer() const
 {
-    const Sbt::Settings a = m_sbt.settings(), b = m_config->sbt();
+    const Sbt::Settings a = m_sbt.settings(), b = sbtRules();
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
         || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
@@ -212,7 +224,30 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
         || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation
-        || a.strictImpulse != b.strictImpulse;
+        || a.strictImpulse != b.strictImpulse || a.fixedStop != b.fixedStop || a.fixedTarget != b.fixedTarget;
+}
+
+double TradingEngine::pipSize(const QString &symbol)
+{
+    if (symbol.startsWith(QLatin1String("XAU")) || symbol.startsWith(QLatin1String("PAXG")))
+        return 0.1;     // gold: 100 pips = 10.00
+    if (symbol.startsWith(QLatin1String("XAG")) || symbol.endsWith(QLatin1String("JPY")))
+        return 0.01;    // silver, the yen pairs
+    return 0.0001;      // EUR/USD and the other pairs
+}
+
+Sbt::Settings TradingEngine::sbtRules() const
+{
+    Sbt::Settings s = m_config->sbt();
+    // Fixed exits on the forex markets (the markets the window offers); the
+    // crypto markets only the test suite asks for have no pip: their models
+    // keep their own levels.
+    if (m_config->forex()) {
+        const double pip = pipSize(m_config->symbol());
+        s.fixedStop = m_config->sbtSlPips() * pip;
+        s.fixedTarget = m_config->sbtTpPips() * pip;
+    }
+    return s;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -229,9 +264,8 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
                 tr("%1, %2 %3: Level 1 %4, Level 2 %5, BOS at %6. Waiting for the retest of the %7 %8 – %9.")
                     .arg(modelName(s), name, dir).arg(s.level1.price, 0, 'g', 8).arg(s.level2.price, 0, 'g', 8)
                     .arg(s.bos.price, 0, 'g', 8).arg(zoneOf(s)).arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8));
-            // The team reviews it while it waits, so an entry need not wait for the team.
-            if (m_config->autoAnalyze() && aiAvailable() && !m_analyzing)
-                startReview(id);
+            // Never sent to the AI on its own: the rules alone trade it, at
+            // once. The team reviews a setup only when asked (Review setup now).
         } else if (e.kind == "wait") {
             // The shared validation stopped every model on this structure.
             log(QStringLiteral("info"), tr("%1 %2: break of structure, WAIT for every SBT model: %3.")
@@ -283,6 +317,12 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     sig.stop = s.stop > 0 ? s.stop : Sbt::plannedStop(s, buffer);
     sig.takeProfit = s.target > 0 ? s.target : s.level3.price;
     sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : (bull ? s.zoneTop : s.zoneBottom);
+    // The fixed exits in pips: before the retest, measured from the planned entry.
+    const Sbt::Settings &rules = m_sbt.settings();
+    if (s.stop <= 0 && rules.fixedStop > 0)
+        sig.stop = bull ? sig.entry - rules.fixedStop : sig.entry + rules.fixedStop;
+    if (s.target <= 0 && rules.fixedTarget > 0)
+        sig.takeProfit = bull ? sig.entry + rules.fixedTarget : sig.entry - rules.fixedTarget;
     sig.rewardRisk = rewardRisk(actionOf(s), sig.entry, sig.stop, sig.takeProfit);
     if (r.done) {
         // Counted against the setup's direction, whatever side the team's consensus took.
@@ -603,7 +643,12 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model10"), s.model10},
             {QStringLiteral("conditions"), s.conditions},
             {QStringLiteral("validation"), s.validation},
-            {QStringLiteral("strict_impulse"), s.strictImpulse}};
+            {QStringLiteral("strict_impulse"), s.strictImpulse},
+            {QStringLiteral("sl_pips"), m_config->sbtSlPips()},
+            {QStringLiteral("tp_pips"), m_config->sbtTpPips()},
+            // Pips apply on the forex markets; this is one pip of the market on the chart.
+            {QStringLiteral("pips"), m_config->forex()},
+            {QStringLiteral("pip"), m_config->forex() ? pipSize(m_config->symbol()) : 0.0}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
@@ -673,62 +718,24 @@ void TradingEngine::refreshSignal()
     Q_EMIT signalChanged();
 }
 
-// ---- the strategy over the chart's history -------------------------------------
+// ---- the paper account's trades on the chart -------------------------------------
+// The strategy is not run over the price history to show past entries: only
+// the trades made on live prices are listed (the bot is tested on live data).
 
 void TradingEngine::updateSbtHistory()
 {
-    if (m_chart.empty())
-        return;
-    const QString key = m_config->symbol() + QLatin1Char(':') + m_config->interval();
-    const long long first = m_chart.front().openTime;
-    // Older candles in front (the chart was moved into the past), another
-    // market or other rules: read everything again. Reading 20,000 candles
-    // takes a few milliseconds; otherwise only the new ones are read.
-    const bool rebuild = key != m_sbtHistoryKey || first != m_sbtHistoryFirst
-        || m_sbtHistory.settings().swingStrength != m_config->sbt().swingStrength
-        || m_sbtHistory.settings().zoneBody != m_config->sbt().zoneBody
-        || m_sbtHistory.settings().requirePdArray != m_config->sbt().requirePdArray
-        || m_sbtHistory.settings().stopBufferAtr != m_config->sbt().stopBufferAtr
-        || m_sbtHistory.settings().pdDistanceAtr != m_config->sbt().pdDistanceAtr
-        || m_sbtHistory.settings().minCorrectionAtr != m_config->sbt().minCorrectionAtr
-        || [this] {
-               // The models, the conditions and the validation switched on or off.
-               const Sbt::Settings &a = m_sbtHistory.settings();
-               const Sbt::Settings b = m_config->sbt();
-               return a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
-                   || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b
-                   || a.model8a != b.model8a || a.model8b != b.model8b || a.model9 != b.model9
-                   || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation
-                   || a.strictImpulse != b.strictImpulse;
-           }();
-    if (rebuild) {
-        Sbt::Settings settings = m_config->sbt();
-        settings.keepFinished = 5000;
-        m_sbtHistory = Sbt::Engine(settings);
-        m_sbtHistory.setIdPrefix((QStringLiteral("history:") + key + QLatin1Char(':')).toStdString());
-        m_sbtHistory.setLive(false);
-        m_sbtHistoryKey = key;
-        m_sbtHistoryFirst = first;
+    // Told only when what it shows changed.
+    QString shown = m_config->symbol() + QLatin1Char(':') + m_config->interval();
+    const std::string symbol = m_config->symbol().toStdString();
+    for (const Trade &t : m_account.trades()) {
+        if (t.symbol == symbol)
+            shown += QLatin1Char('|') + QString::number(t.id);
     }
-    // The newest closed candles not read yet (from the end: usually one or none).
-    auto from = m_chart.end();
-    while (from != m_chart.begin() && (from - 1)->openTime > m_sbtHistory.lastTime())
-        --from;
-    for (auto it = from; it != m_chart.end(); ++it) {
-        if (it->closed)
-            m_sbtHistory.close(*it);
+    for (const Position &p : m_account.positions()) {
+        if (p.symbol == symbol)
+            shown += QLatin1Char('#') + QString::number(p.id);
     }
-    if (!m_chart.back().closed)
-        m_sbtHistory.forming(m_chart.back());
-    // Told only when something it shows changed.
-    QString shown = QString::number(m_sbtHistory.setups().size());
-    for (const Sbt::Setup &s : m_sbtHistory.setups()) {
-        if (s.entryTime > 0)
-            shown += QLatin1Char('|') + QString::number(int(s.status)) + QLatin1Char(':') + QString::number(s.entryTime);
-    }
-    shown += QLatin1Char('#') + QString::number(m_account.trades().size()) + QLatin1Char('/')
-        + QString::number(m_account.positions().size());
-    if (rebuild || shown != m_sbtHistoryShown) {
+    if (shown != m_sbtHistoryShown) {
         m_sbtHistoryShown = shown;
         m_sbtHistoryDirty = true;
         Q_EMIT sbtHistoryChanged();
@@ -746,61 +753,6 @@ QVariantMap TradingEngine::sbtHistory() const
 
 QVariantMap TradingEngine::buildSbtHistory() const
 {
-    QVariantList setups;
-    int targets = 0, stops = 0, open = 0, missed = 0;
-    double totalR = 0;
-    const double price = m_candles.empty() ? 0 : m_candles.back().close;
-    for (const Sbt::Setup &s : m_sbtHistory.setups()) {
-        // Only setups that were entered are trades. A skipped one has an
-        // entry time too (the candle it was weighed at: its reward/risk was
-        // too small, or it opened beyond Level 3 or the stop) but no trade.
-        if (s.entryTime <= 0 || !Sbt::wasEntered(s.status)) {
-            missed += s.status == Sbt::Status::Invalidated || s.status == Sbt::Status::Skipped
-                    || s.status == Sbt::Status::Expired ? 1 : 0;
-            continue;
-        }
-        const bool bull = s.direction == Sbt::Direction::Bullish;
-        const double risk = bull ? s.entry - s.stop : s.stop - s.entry;
-        double r = 0, exit = 0;
-        QString result;
-        if (s.status == Sbt::Status::Target) {
-            exit = s.target;
-            r = s.rewardRisk;
-            result = QStringLiteral("target");
-            ++targets;
-        } else if (s.status == Sbt::Status::Stopped) {
-            exit = s.stop;
-            r = -1;
-            result = QStringLiteral("stop");
-            ++stops;
-        } else {
-            // Still open: where it stands at the price now.
-            r = risk > 0 && price > 0 ? (bull ? price - s.entry : s.entry - price) / risk : 0;
-            result = QStringLiteral("open");
-            ++open;
-        }
-        if (result != QLatin1String("open"))
-            totalR += r;
-        QVariantList pd;
-        for (const Sbt::PdArray &a : s.confirmations)
-            pd.append(QLatin1String(Sbt::pdName(a.kind, a.bullish)));
-        setups.append(QVariantMap{
-            {QStringLiteral("model"), s.model},
-            {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
-            {QStringLiteral("result"), result},
-            {QStringLiteral("entry"), s.entry}, {QStringLiteral("entryTime"), double(s.entryTime)},
-            {QStringLiteral("stop"), s.stop}, {QStringLiteral("target"), s.target},
-            {QStringLiteral("exit"), exit}, {QStringLiteral("exitTime"), double(s.outcomeTime)},
-            {QStringLiteral("r"), r}, {QStringLiteral("rewardRisk"), s.rewardRisk},
-            {QStringLiteral("level1"), s.level1.price}, {QStringLiteral("level1Time"), double(s.level1.time)},
-            {QStringLiteral("bosTime"), double(s.bos.time)}, {QStringLiteral("bos"), s.bos.price},
-            {QStringLiteral("level2"), s.level2.price}, {QStringLiteral("level2Time"), double(s.level2.time)},
-            {QStringLiteral("level3"), s.level3.price}, {QStringLiteral("level3Time"), double(s.level3.time)},
-            {QStringLiteral("retest"), s.retest.price},
-            {QStringLiteral("zoneTop"), s.zoneTop}, {QStringLiteral("zoneBottom"), s.zoneBottom},
-            {QStringLiteral("zoneTime"), double(s.zoneTime)}, {QStringLiteral("retestTime"), double(s.retest.time)},
-            {QStringLiteral("confirmations"), pd}});
-    }
     // The paper account's own trades on this market: closed, and the open one.
     QVariantList trades;
     const std::string symbol = m_config->symbol().toStdString();
@@ -826,18 +778,6 @@ QVariantMap TradingEngine::buildSbtHistory() const
                                   {QStringLiteral("id"), qlonglong(p.id)},
                                   {QStringLiteral("open"), true}});
     }
-    const int closed = targets + stops;
-    return {
-        {QStringLiteral("market"), m_sbtHistoryKey},
-        {QStringLiteral("candles"), m_sbtHistory.closedCount()},
-        {QStringLiteral("from"), double(m_sbtHistoryFirst)},
-        {QStringLiteral("setups"), setups},
-        {QStringLiteral("trades"), trades},
-        {QStringLiteral("stats"), QVariantMap{
-            {QStringLiteral("entries"), int(setups.size())}, {QStringLiteral("targets"), targets},
-            {QStringLiteral("stops"), stops}, {QStringLiteral("open"), open}, {QStringLiteral("missed"), missed},
-            {QStringLiteral("winRate"), closed > 0 ? double(targets) / closed * 100.0 : 0.0},
-            {QStringLiteral("totalR"), totalR},
-            {QStringLiteral("averageR"), closed > 0 ? totalR / closed : 0.0}}},
-    };
+    return {{QStringLiteral("market"), m_config->symbol() + QLatin1Char(':') + m_config->interval()},
+            {QStringLiteral("trades"), trades}};
 }
