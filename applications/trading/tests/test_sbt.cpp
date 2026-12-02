@@ -78,8 +78,8 @@ static std::vector<Candle> bullish()
     v.push_back(bar(31, 105.2, 105.6, 104.0, 104.2));
     v.push_back(bar(32, 104.2, 104.4, 103.0, 103.2));
     v.push_back(bar(33, 103.2, 103.4, 102.0, 102.2));
-    v.push_back(bar(34, 102.2, 102.3, 101.2, 101.6)); // the retest
-    v.push_back(bar(35, 101.6, 103.0, 101.5, 102.9)); // entry at its open
+    v.push_back(bar(34, 102.2, 102.3, 101.2, 101.3)); // the retest: closes inside the zone
+    v.push_back(bar(35, 101.3, 103.0, 101.2, 102.9)); // entry at its open
     v.push_back(bar(36, 102.9, 106.6, 102.8, 106.2)); // Level 3 reached
     return v;
 }
@@ -213,10 +213,10 @@ static void testBullish()
     const Event *in = r.find("entered");
     CHECK(in != nullptr);
     if (in) {
-        NEAR(in->setup.entry, 101.6, 1e-9);
+        NEAR(in->setup.entry, 101.3, 1e-9);
         CHECK(in->setup.entryTime == v[35].openTime);
         CHECK(in->setup.rewardRisk > 1.5);
-        NEAR(in->setup.rewardRisk, (106.5 - 101.6) / (101.6 - in->setup.stop), 1e-9);
+        NEAR(in->setup.rewardRisk, (106.5 - 101.3) / (101.3 - in->setup.stop), 1e-9);
         CHECK(!in->setup.historical);
         CHECK(in->live);
     }
@@ -258,7 +258,7 @@ static void testBearish()
     const Event *in = r.find("entered");
     CHECK(in != nullptr);
     if (in) {
-        NEAR(in->setup.entry, 200 - 101.6, 1e-9);
+        NEAR(in->setup.entry, 200 - 101.3, 1e-9);
         NEAR(in->setup.target, 200 - 106.5, 1e-9);
         CHECK(in->setup.stop > 100.0 && in->setup.stop < 101.0);
         CHECK(hasKind(in->setup, PdKind::OrderBlock));
@@ -304,7 +304,7 @@ static void testAnEarlyRetestCounts()
     // high: the BOS candle's high is Level 3, and this is the retest.
     std::vector<Candle> v = bullish();
     v.resize(29);
-    v.push_back(bar(29, 104.4, 104.5, 101.3, 101.8));
+    v.push_back(bar(29, 104.4, 104.5, 101.3, 101.35)); // closes inside the zone
     Run r;
     r.closeAll(v, 30);
     const Event *t = r.find("triggered");
@@ -408,6 +408,75 @@ static void testLevel3FollowsANewHighBeforeTheRetest()
     }
 }
 
+// Only the present structure is traded: once Level 3 is confirmed (31-32), a
+// close above it (33) is a newer break of structure, and the setup still
+// waiting for its test on the old structure ends.
+static void testANewerBosReplacesTheStructure()
+{
+    for (bool bull : {true, false}) {
+        std::vector<Candle> v = bullish();
+        v.resize(33);
+        v.push_back(bar(33, 103.2, 107.5, 103.1, 107.2)); // closes above Level 3 (106.5)
+        Run r;
+        r.closeAll(bull ? v : mirror(v), 34);
+        const Setup *s = nullptr;
+        for (const Setup &x : r.engine.setups())
+            s = x.id == std::string(bull ? "bullish:" : "bearish:") + std::to_string(v[22].openTime) ? &x : s;
+        CHECK(s != nullptr);
+        if (s) {
+            CHECK(s->status == Status::Invalidated);
+            CHECK(s->note == "a newer break of structure replaced its structure");
+        }
+    }
+}
+
+// Model 1: the stop is also past the testing candle's own wick. 34 tests the
+// zone with a wick below Level 2 (99.5) and closes inside it (101.0).
+static void testModel1StopPastTheRetestWick()
+{
+    for (bool bull : {true, false}) {
+        std::vector<Candle> v = bullish();
+        v[34] = bar(34, 102.2, 102.3, 99.5, 101.0);
+        Run r;
+        r.closeAll(bull ? v : mirror(v), 35);
+        const Event *t = r.find("triggered");
+        CHECK(t != nullptr);
+        if (t) {
+            const double stop = bull ? t->setup.stop : 200 - t->setup.stop;
+            CHECK(stop < 99.5 && stop > 98.5); // beyond the wick by the ATR buffer, not just beyond Level 2 (100.0)
+        }
+    }
+}
+
+// The entry waits for a candle that CLOSES inside the zone (the latest order
+// block or fair value gap): 34 only touches it and closes above (101.6 over
+// the zone's 101.4), so it is not the test; 35 closes inside it (101.2): the
+// trade is entered at 36's open.
+static void testTheTestCandleClosesInsideTheZone()
+{
+    for (bool bull : {true, false}) {
+        std::vector<Candle> v = bullish();
+        v.resize(34);
+        v.push_back(bar(34, 102.2, 102.3, 101.2, 101.6)); // touches, closes above the zone
+        v.push_back(bar(35, 101.6, 101.8, 101.0, 101.2)); // closes inside it
+        v.push_back(bar(36, 101.2, 103.0, 101.1, 102.9)); // entry at its open
+        const std::vector<Candle> w = bull ? v : mirror(v);
+        Run r;
+        r.closeAll(w, 35);
+        CHECK(r.find("triggered") == nullptr);
+        r.closeAll(w, 36);
+        const Event *t = r.find("triggered");
+        CHECK(t != nullptr);
+        if (t)
+            CHECK(t->setup.retest.time == v[35].openTime);
+        r.closeAll(w, 37);
+        const Event *in = r.find("entered");
+        CHECK(in != nullptr);
+        if (in)
+            NEAR(in->setup.entry, bull ? 101.2 : 200 - 101.2, 1e-9);
+    }
+}
+
 static void testNoBosWithoutAClose()
 {
     std::vector<Candle> v = bullish();
@@ -434,7 +503,7 @@ static void testRewardRiskAndPdRequirement()
         CHECK(e != nullptr);
         if (e) {
             CHECK(e->setup.rewardRisk > 0 && e->setup.rewardRisk < 1.5);
-            NEAR(e->setup.entry, 101.6, 1e-9);
+            NEAR(e->setup.entry, 101.3, 1e-9);
         }
     }
     {
@@ -850,8 +919,8 @@ static std::vector<Candle> model2Bullish()
     v.push_back(bar(33, 106.8, 106.9, 105.8, 106.0));
     v.push_back(bar(34, 106.0, 106.1, 104.8, 105.0));
     v.push_back(bar(35, 105.0, 105.1, 103.8, 104.0));
-    v.push_back(bar(36, 104.0, 104.1, 103.3, 103.6)); // the test: into the area, closes above it
-    v.push_back(bar(37, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(36, 104.0, 104.1, 103.3, 103.4)); // the test: into the area, closes inside it
+    v.push_back(bar(37, 103.4, 105.0, 103.3, 104.9)); // entry at its open
     v.push_back(bar(38, 104.9, 107.2, 104.8, 107.0)); // the area of 3 reached
     return v;
 }
@@ -903,7 +972,7 @@ static void testModel2(bool bull)
     const Event *in = findModel(r, "entered", 2);
     CHECK(in != nullptr);
     if (in) {
-        NEAR(in->setup.entry, P(103.6), 1e-9);
+        NEAR(in->setup.entry, P(103.4), 1e-9);
         CHECK(in->setup.rewardRisk >= 1.5);
     }
     r.closeAll(v, v.size());
@@ -989,8 +1058,8 @@ static std::vector<Candle> model3Bullish()
     v.push_back(bar(31, 106.2, 106.3, 105.2, 105.4));
     v.push_back(bar(32, 105.4, 105.5, 104.3, 104.5));
     v.push_back(bar(33, 104.5, 104.6, 103.6, 103.8));
-    v.push_back(bar(34, 103.8, 103.9, 103.2, 103.6)); // the test of the area of 1
-    v.push_back(bar(35, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(34, 103.8, 103.9, 103.2, 103.4)); // the test of the area of 1: closes inside it
+    v.push_back(bar(35, 103.4, 105.0, 103.3, 104.9)); // entry at its open
     v.push_back(bar(36, 104.9, 106.8, 104.8, 106.6)); // the area of 3 reached
     return v;
 }
@@ -1034,7 +1103,7 @@ static void testModel3(bool bull)
     const Event *in = findModel(r, "entered", 3);
     CHECK(in != nullptr);
     if (in)
-        NEAR(in->setup.entry, P(103.6), 1e-9);
+        NEAR(in->setup.entry, P(103.4), 1e-9);
     r.closeAll(v, v.size());
     CHECK(findModel(r, "target", 3) != nullptr);
     CHECK(findModel(r, "armed", 2) == nullptr); // no demand candle in this picture
@@ -1166,7 +1235,7 @@ static void testModel4(bool bull)
     const Event *in = findModel(r, "entered", 4);
     CHECK(in != nullptr);
     if (in) {
-        NEAR(in->setup.entry, P(101.6), 1e-9);
+        NEAR(in->setup.entry, P(101.3), 1e-9);
         CHECK(in->setup.rewardRisk >= 1.5);
     }
     r.closeAll(v, v.size());
@@ -1298,7 +1367,8 @@ static void testModel4Rules()
 static std::vector<Candle> model5Bullish()
 {
     std::vector<Candle> v = model2Bullish();
-    v[36] = bar(36, 104.0, 104.1, 103.1, 103.6); // the test of the SCOB
+    v[36] = bar(36, 104.0, 104.1, 103.1, 103.6); // the test of the SCOB: closes inside the gap after it
+    v[37] = bar(37, 103.6, 105.0, 103.5, 104.9); // entry at its open
     return v;
 }
 
@@ -1450,8 +1520,8 @@ static std::vector<Candle> model7aBullish()
     v.push_back(bar(35, 103.2, 104.8, 103.1, 104.6)); // closes above 34's high: the support
     v.push_back(bar(36, 104.6, 104.7, 103.4, 103.6));
     v.push_back(bar(37, 103.6, 103.7, 102.4, 102.6)); // breaks it
-    v.push_back(bar(38, 102.6, 102.7, 101.2, 101.6)); // the test of the area of 2
-    v.push_back(bar(39, 101.6, 103.0, 101.5, 102.9)); // entry at its open
+    v.push_back(bar(38, 102.6, 102.7, 101.2, 101.3)); // the test of the area of 2: closes inside it
+    v.push_back(bar(39, 101.3, 103.0, 101.2, 102.9)); // entry at its open
     v.push_back(bar(40, 102.9, 106.7, 102.8, 106.6)); // the area of 3 reached
     return v;
 }
@@ -1495,8 +1565,8 @@ static std::vector<Candle> model7bBullish()
     v.push_back(bar(35, 105.2, 105.6, 104.0, 104.2));
     v.push_back(bar(36, 104.2, 104.4, 103.0, 103.2));
     v.push_back(bar(37, 103.2, 103.4, 102.0, 102.2)); // through the order block
-    v.push_back(bar(38, 102.2, 102.3, 101.2, 101.6)); // the test of the area of 2
-    v.push_back(bar(39, 101.6, 103.0, 101.5, 102.9)); // entry at its open
+    v.push_back(bar(38, 102.2, 102.3, 101.2, 101.3)); // the test of the area of 2: closes inside it
+    v.push_back(bar(39, 101.3, 103.0, 101.2, 102.9)); // entry at its open
     v.push_back(bar(40, 102.9, 106.7, 102.8, 106.6)); // the area of 3 reached
     return v;
 }
@@ -1527,8 +1597,8 @@ static std::vector<Candle> model8aBullish()
     v.push_back(bar(33, 104.4, 105.4, 104.3, 105.2)); // closes above 32's high: the support
     v.push_back(bar(34, 105.2, 105.3, 104.5, 104.6));
     v.push_back(bar(35, 104.6, 104.7, 103.8, 103.9)); // breaks it
-    v.push_back(bar(36, 103.9, 104.0, 103.2, 103.6)); // the test of the area of 1
-    v.push_back(bar(37, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(36, 103.9, 104.0, 103.2, 103.4)); // the test of the area of 1: closes inside it
+    v.push_back(bar(37, 103.4, 105.0, 103.3, 104.9)); // entry at its open
     v.push_back(bar(38, 104.9, 106.7, 104.8, 106.6)); // the area of 3 reached
     return v;
 }
@@ -1545,8 +1615,8 @@ static std::vector<Candle> model8bBullish()
     v.push_back(bar(32, 106.4, 106.5, 105.4, 105.6));
     v.push_back(bar(33, 105.6, 105.7, 104.4, 104.5));
     v.push_back(bar(34, 104.5, 104.6, 103.9, 104.0));
-    v.push_back(bar(35, 104.0, 104.1, 103.2, 103.6)); // the test of the area of 1
-    v.push_back(bar(36, 103.6, 105.0, 103.5, 104.9)); // entry at its open
+    v.push_back(bar(35, 104.0, 104.1, 103.2, 103.4)); // the test of the area of 1: closes inside it
+    v.push_back(bar(36, 103.4, 105.0, 103.3, 104.9)); // entry at its open
     v.push_back(bar(37, 104.9, 106.8, 104.8, 106.7)); // the area of 3 reached
     return v;
 }
@@ -1627,7 +1697,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(101.4), 1e-9);
             }
             CHECK(findModel(r, "armed", 72) == nullptr); // no order block above the area of 2
-            tradeOf(v, bull, 71, 38, 101.6, 106.5, 99.0, 100.0, r);
+            tradeOf(v, bull, 71, 38, 101.3, 106.5, 99.0, 100.0, r);
             const Event *t = findModel(r, "triggered", 71);
             if (t) {
                 CHECK(t->setup.induced && !t->setup.inducedByOb);
@@ -1672,7 +1742,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.inducementBottom : a->setup.inducementTop, P(101.9), 1e-9);
                 NEAR(bull ? a->setup.inducementTop : a->setup.inducementBottom, P(102.6), 1e-9);
             }
-            tradeOf(v, bull, 72, 38, 101.6, 106.5, 99.0, 100.0, r);
+            tradeOf(v, bull, 72, 38, 101.3, 106.5, 99.0, 100.0, r);
             // 7A on the same chart: no support before the test.
             CHECK(findModel(r, "entered", 71) == nullptr);
         }
@@ -1689,7 +1759,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.zoneBottom : a->setup.zoneTop, P(103.0), 1e-9);
                 NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(103.5), 1e-9);
             }
-            tradeOf(v, bull, 81, 36, 103.6, 106.5, 102.0, 103.0, r);
+            tradeOf(v, bull, 81, 36, 103.4, 106.5, 102.0, 103.0, r);
             const Event *t = findModel(r, "triggered", 81);
             if (t) {
                 CHECK(t->setup.inducement.time == v[32].openTime);
@@ -1724,7 +1794,7 @@ static void testModels7and8and9()
             r.closeAll(v, 31);
             const Event *a = findModel(r, "armed", 82);
             CHECK(a != nullptr && !a->setup.induced);
-            tradeOf(v, bull, 82, 35, 103.6, 106.6, 102.0, 103.0, r);
+            tradeOf(v, bull, 82, 35, 103.4, 106.6, 102.0, 103.0, r);
             const Event *t = findModel(r, "triggered", 82);
             if (t) {
                 CHECK(t->setup.induced && t->setup.inducedByOb);
@@ -2210,46 +2280,39 @@ static void testSharedValidation()
                     NEAR(in->setup.stop, own->setup.stop, 0.05); // (the ATR of the longer chart differs a little)
                     CHECK(in->setup.zoneTop == own->setup.zoneTop && in->setup.zoneBottom == own->setup.zoneBottom);
                 }
-                // The earlier structure itself had no higher low: WAIT.
-                CHECK(waits(r) >= 1);
+                // Only the present structure decides: no WAIT for lack of (or
+                // against) a previous structure.
+                for (const Event &e : r.events)
+                    CHECK(!(e.kind == "wait" && e.setup.note.find("impulse-correction") == std::string::npos));
             }
-            // Without the earlier structure: no higher low yet, WAIT, no model
-            // armed on it. (Some charts end with a new BOS, whose structure
-            // then has the higher low: a model may be armed on that one.)
+            // Without an earlier structure: the present structure alone
+            // decides, so the model trades it (the first structure after a
+            // change of trend is not a WAIT any more).
             {
                 Run r{only(model)};
                 const std::vector<Candle> v = M(chart.second);
                 r.closeAll(v, v.size());
-                const Event *wait = nullptr;
-                for (const Event &e : r.events) {
-                    if (!wait && e.kind == "wait")
-                        wait = &e;
-                }
-                CHECK(wait != nullptr);
-                if (wait) {
-                    CHECK(wait->setup.note == (bull ? "WAIT: no higher low yet (the first bullish structure)"
-                                                    : "WAIT: no lower high yet (the first bearish structure)"));
-                    for (const Event &e : r.events)
-                        CHECK(!(e.kind == "armed" && e.setup.bos.time == wait->setup.bos.time));
-                }
+                for (const Event &e : r.events)
+                    CHECK(!(e.kind == "wait" && e.setup.note.find("impulse-correction") == std::string::npos));
+                CHECK(findModel(r, "entered", model) != nullptr);
             }
         }
-        // The validation runs once per structure, before every model: with
-        // all of them on, a WAIT arms none of them.
+        // The validation runs once per structure, before every model, on the
+        // present structure only: the first structure (no previous one to
+        // compare with) passes on its own impulse-correction.
         {
             Settings every;
             Run r(every);
             const std::vector<Candle> v = M(bullish());
             r.closeAll(v, 29);
-            CHECK(waits(r) == 1);
-            for (const Event &e : r.events)
-                CHECK(e.kind == "wait" || e.setup.model == 0);
-            CHECK(r.engine.validation().passed == false);
-            CHECK(r.engine.validation().reason == (bull ? "no higher low yet (the first bullish structure)"
-                                                        : "no lower high yet (the first bearish structure)"));
+            CHECK(waits(r) == 0);
+            CHECK(r.engine.validation().passed);
+            CHECK(r.engine.validation().reason.empty());
+            CHECK(!r.engine.validation().trend); // shown: there is no previous structure
             // The turn itself was valid: 23 is inside 22 (merged into it), so
             // the correction is 24-25, the inside bar rule.
             CHECK(r.engine.validation().pattern == 3);
+            CHECK(findModel(r, "armed", 4) != nullptr);
         }
         // With the earlier structure the result is shared by all of them.
         {
@@ -2278,7 +2341,8 @@ static void testSharedValidation()
             CHECK(r.engine.validation().passed == false);
             CHECK(r.engine.validation().pattern == 0);
             CHECK(r.engine.validation().reason == "no valid impulse-correction at Level 2 (none of the three patterns)");
-            CHECK(findModel(r, "armed", 1) == nullptr);
+            for (const Event &e : r.events)
+                CHECK(!(e.kind == "armed" && e.setup.bos.time == w[15 + 28].openTime));
             // The same with 27 an impulse candle closing above 25's high: the
             // inside bar rule (Pattern 3) lets it pass.
             v[27] = bar(27, 101.2, 101.6, 101.1, 101.5);
@@ -2291,6 +2355,8 @@ static void testSharedValidation()
         }
         // Not a higher low: after Model 1's structure (Level 2 100.0) the
         // market breaks down, then up again from 98.0: Level 2 98.0 is lower.
+        // That is shown (trend false), not required: the present structure
+        // passes on its own and the models arm on it.
         {
             std::vector<Candle> v = trended(bullish());
             const int base = 15;
@@ -2309,10 +2375,12 @@ static void testSharedValidation()
             r.closeAll(w, w.size());
             const Validation &check = r.engine.validation();
             CHECK(check.time == w.back().openTime);
-            CHECK(!check.passed && check.pattern != 0 && !check.trend);
-            CHECK(check.reason == (bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high"));
+            CHECK(check.passed && check.pattern != 0 && !check.trend);
+            CHECK(check.reason.empty());
+            int armed = 0;
             for (const Event &e : r.events)
-                CHECK(!(e.kind == "armed" && e.setup.bos.time == check.time));
+                armed += e.kind == "armed" && e.setup.bos.time == check.time;
+            CHECK(armed >= 1);
         }
         // Switched off: the models' own rules alone (as before the layer).
         {
@@ -2349,6 +2417,9 @@ int main()
     testIdsCarryThePrefix();
     testOutcomeNeverFromBeforeTheEntry();
     testLevel3FollowsANewHighBeforeTheRetest();
+    testANewerBosReplacesTheStructure();
+    testTheTestCandleClosesInsideTheZone();
+    testModel1StopPastTheRetestWick();
     testNoBosWithoutAClose();
     testRewardRiskAndPdRequirement();
     testHistoryIsNotTraded();

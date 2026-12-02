@@ -24,8 +24,11 @@
 //     later new high moves neither Level 3 nor the target.
 //  5. Wait for the market to come back to the zone: a closed candle whose
 //     low reaches the zone (without making a new high: that candle also
-//     confirms Level 3). If that candle (or any candle before it) CLOSES
-//     below the zone, the setup is invalid.
+//     confirms Level 3) AND that CLOSES INSIDE it, the latest order block
+//     (for Models 3 to 5 also inside its fair value gap); every model waits
+//     for that close. A candle that only touches the zone and closes outside
+//     it is not the test. If a candle CLOSES below the zone, the setup is
+//     invalid.
 //  6. PD arrays (fair value gaps, order blocks, demand zones; for a bearish
 //     setup supply zones) at or below the zone, unbroken, and reached by the
 //     move into the zone, are listed with it. They are not part of the
@@ -33,8 +36,8 @@
 //     confirm the retest. The candle that marks the zone never counts as its
 //     own confirmation.
 //  7. Entry at the OPEN of the next candle; target Level 3; the stop below
-//     the zone and Level 2 by a fraction of the ATR. Entered whatever its
-//     reward/risk (there is no minimum).
+//     the zone, Level 2 and the testing candle's own wick by a fraction of
+//     the ATR. Entered whatever its reward/risk (there is no minimum).
 //
 // SBT Models 7A and 7B (bullish; bearish mirrors them): the zone is the AREA
 // OF 2 (Model 1's zone: the lowest bearish candle at Level 2), and
@@ -109,10 +112,13 @@
 //  'minCorrectionAtr' ATRs (1 by default); a smaller dip inside a move is
 //  not a structure, the move goes on;
 //  4. the external structure: Level 1 is an external point (as before);
-//  5. HH and HL (bearish: LL and LH): the BOS closes beyond Level 1, and
-//     Level 2 is above the previous bullish structure's Level 2 (bearish:
-//     below the previous bearish one's); the first structure after a change
-//     of trend has none, so it is WAIT;
+//  5. ONLY THE PRESENT STRUCTURE DECIDES: whether Level 2 is above the
+//     previous bullish structure's Level 2 (HH/HL; bearish: LL/LH) is shown,
+//     not required, so the first structure after a change of trend is
+//     traded on its own rules; and a newer break of structure (either way)
+//     replaces the structure: every model's setup still waiting for its
+//     test on an older structure ends (Model 10 not by an opposite break,
+//     which its 2nd condition allows);
 //  6. the BOS is a candle's close beyond Level 1 (as before).
 // Then each model applies its own rules, unchanged.
 //

@@ -407,11 +407,14 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         const Point one = level1;
         const bool real = bull ? m_extHighReal : m_extLowReal;
         level1 = Point(); // broken once
-        // Model 3 trades only the external structure it was found on: a newer
-        // break of structure (either way) replaces that structure, and a
-        // setup still waiting for its test ends with it.
+        // Every model trades only the present structure: a newer break of
+        // structure (either way) replaces it, and a setup still waiting for
+        // its test on an older one ends with it. (Model 10's 2nd condition is
+        // a close below the area of 2, which is below Level 2: an opposite
+        // break is part of that rule, and its own end is a close beyond its
+        // next PD array.)
         for (Setup &s : m_setups) {
-            if (s.model == 3 && s.status == Status::Armed && s.bos.index < n) {
+            if (s.status == Status::Armed && s.bos.index < n && !(s.model == 10 && s.direction != d)) {
                 s.status = Status::Invalidated;
                 s.note = "a newer break of structure replaced its structure";
                 s.outcomeTime = c.openTime;
@@ -460,13 +463,11 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             check.previousLevel2 = previous.index >= 0 ? previous.price : 0;
             check.trend = previous.index >= 0 && (bull ? two > previous.price : two < previous.price);
             previous = Point{at(l2).openTime, two, l2};
+            // Only the present structure decides: the comparison with the
+            // previous structure (higher low / lower high) is shown, not required.
             if (check.pattern == 0)
                 check.reason = "no valid impulse-correction at Level 2 (none of the three patterns)";
-            else if (!check.trend)
-                check.reason = check.previousLevel2 == 0
-                    ? (bull ? "no higher low yet (the first bullish structure)" : "no lower high yet (the first bearish structure)")
-                    : (bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high");
-            check.passed = check.pattern != 0 && check.trend;
+            check.passed = check.pattern != 0;
         }
         m_validation = check;
         if (m_settings.validation && !check.passed) {
@@ -1036,10 +1037,18 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         emit("invalidated", s, events);
         return;
     }
+    // The test is a candle that CLOSES inside the latest order block or fair
+    // value gap of the setup: its zone, or for Models 3 to 5 also the gap. A
+    // candle that only touches it and closes outside is waited past (it is
+    // not the test); one that closes through the zone ended it above.
+    const bool hasGap = s.model >= 3 && s.model <= 5 && s.gapTop > s.gapBottom;
+    const bool closesIn = (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
+        || (hasGap && c.close >= s.gapBottom && c.close <= s.gapTop);
+    const bool tested = reached && closesIn;
     // Model 3: Level 3 is the leg after the break, a new extreme made after
     // the BOS candle. The area of 1 tested before there is one (the market
     // back at it right after the BOS candle) is not the model's test.
-    if (s.model == 3 && reached && !newExtreme && s.level3.index <= s.bos.index) {
+    if (s.model == 3 && tested && !newExtreme && s.level3.index <= s.bos.index) {
         end(Status::Invalidated, "the area of 1 was tested before Level 3 formed (no leg after the BOS)");
         return;
     }
@@ -1048,7 +1057,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     const bool upToFive = s.model >= 1 && s.model <= 5;
     if (upToFive && m_settings.conditions && reached && newExtreme)
         s.testedOnce = true;
-    if (s.level3Confirmed && reached && !newExtreme) {
+    if (s.level3Confirmed && tested && !newExtreme) {
         if (upToFive && m_settings.conditions && s.testedOnce) {
             end(Status::Invalidated, std::string("the market came back to the ") + zoneName(s) + " a second time");
             return;
@@ -1066,6 +1075,11 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.target = s.level3.price;
         // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
         s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
+        // Model 1: also past the testing candle's own wick (the trader's
+        // pictures put the stop beyond the whole retest).
+        if (s.model == 1)
+            s.stop = bull ? std::min(s.stop, c.low - m_settings.stopBufferAtr * m_atr)
+                          : std::max(s.stop, c.high + m_settings.stopBufferAtr * m_atr);
         const double risk = bull ? c.close - s.stop : s.stop - c.close;
         s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
         if (m_settings.requirePdArray && s.confirmations.empty()) {

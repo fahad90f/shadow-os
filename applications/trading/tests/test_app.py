@@ -240,7 +240,7 @@ class AppTest(unittest.TestCase):
         self.assertTrue(all(c["auth"] == "ok" for c in self.requests("chat", review=None)))
 
     def test_the_assistants_nvidia_key_is_shared(self):
-        self.serve({"*": BUY})
+        self.serve({"*": BUY, "market": self.BULL})   # a drawn SBT setup, for the team to review
         os.makedirs(self.conf_dir, exist_ok=True)
         assistant = os.path.join(self.conf_dir, "assistant.key")
         with open(assistant, "w", encoding="utf-8") as f:
@@ -249,8 +249,7 @@ class AppTest(unittest.TestCase):
         with open(assistant, "w", encoding="utf-8") as f:
             f.write(TEST_KEY + "\n")                              # the assistant set up with NVIDIA
         self.assertEqual(self.dump("config")["key"], {"hasKey": True, "hint": TEST_KEY[-4:], "source": "assistant"})
-        # The made-up prices draw no SBT pattern: the shared validation off, so a structure is reviewed.
-        self.settings("[sbt]\nvalidation=false\n")
+        self.settings("")
         self.dump("signal")
         self.assertEqual(len(self.requests("chat")), 14)
 
@@ -612,7 +611,7 @@ class AppTest(unittest.TestCase):
         position = positions[0]
         self.assertEqual((position["symbol"], position["side"]), ("BTCUSDT", "buy"))
         # The entry candle's open, filled 0.02 % worse as a market order is.
-        self.assertAlmostEqual(position["entry"], 101.6 * self.SCALE * 1.0002, delta=0.01)
+        self.assertAlmostEqual(position["entry"], 101.3 * self.SCALE * 1.0002, delta=0.01)
         self.assertAlmostEqual(position["stop"], signal["stop"], places=6)
         self.assertAlmostEqual(position["takeProfit"], signal["takeProfit"], places=6)
         # A stop about 1.9 % away would need half the account to put 1 % at
@@ -989,7 +988,7 @@ class AppTest(unittest.TestCase):
         position = out["account"]["positions"][0]
         self.assertEqual((position["symbol"], position["name"], position["side"]), ("USDCHF", "USD/CHF", "buy"))
         # The setup's entry on USD/CHF, filled 0.02 % worse as a market order is.
-        self.assertAlmostEqual(position["entry"], 101.6 * 0.8311 / 100 * 1.0002, delta=2e-5)  # prices have 5 decimals
+        self.assertAlmostEqual(position["entry"], 101.3 * 0.8311 / 100 * 1.0002, delta=2e-5)  # prices have 5 decimals
         # A third of the account at most, in dollars: the quantity itself.
         self.assertAlmostEqual(position["value"], position["quantity"], places=6)
         self.assertAlmostEqual(position["quantity"], 10000 / 3, delta=40)
@@ -1146,9 +1145,9 @@ class AppTest(unittest.TestCase):
         self.assertNotEqual(panel[team[0]]["state"], "error")
 
     def test_the_team_review_can_be_switched_off(self):
-        self.serve({"*": BUY})
+        self.serve({"*": BUY, "market": self.BULL})   # a drawn SBT setup, for the team to review
         self.key = TEST_KEY
-        self.settings("[engine]\nteam_review=false\n[sbt]\nvalidation=false\n")   # (made-up prices: see above)
+        self.settings("[engine]\nteam_review=false\n")
         self.assertFalse(self.dump("config")["teamReview"])
         out = self.dump("signal")
         signal = out["signal"]
@@ -1324,9 +1323,8 @@ class AppTest(unittest.TestCase):
     def test_answers_in_a_code_fence_or_after_thinking_are_read(self):
         models = PANEL_MODELS
         self.serve({"*": HOLD, models[0]: dict(BUY, fenced=True), models[1]: dict(BUY, think=True),
-                    models[2]: dict(SELL, fenced=True, think=True)})
+                    models[2]: dict(SELL, fenced=True, think=True), "market": self.BULL})   # a drawn SBT setup to review
         self.key = TEST_KEY
-        self.settings("[sbt]\nvalidation=false\n")   # (made-up prices with no SBT pattern: a structure to review)
         verdicts = self.verdicts(self.dump("signal")["signal"])
         self.assertEqual((verdicts[models[0]]["ok"], verdicts[models[0]]["action"]), (True, "buy"))
         self.assertEqual((verdicts[models[1]]["ok"], verdicts[models[1]]["action"]), (True, "buy"))
@@ -1349,7 +1347,7 @@ class AppTest(unittest.TestCase):
         self.assertLess(trade["exit"], trade["entry"])
         # The price went 3 % down past a stop 1.9 % away: the fill is the worse price, not the stop.
         self.assertLess(trade["exit"], out["signal"]["stop"])
-        self.assertAlmostEqual(trade["exit"], 101.6 * 0.97 * self.SCALE * 0.9998, delta=0.01)   # with the slippage
+        self.assertAlmostEqual(trade["exit"], 101.3 * 0.97 * self.SCALE * 0.9998, delta=0.01)   # with the slippage
         self.assertLess(trade["pnl"], -100)          # 3 % of a third of the account, and the fees
         account = out["account"]["account"]
         self.assertAlmostEqual(account["equity"], 10000 + trade["pnl"], places=6)
@@ -1522,7 +1520,7 @@ class AppTest(unittest.TestCase):
         # (scaled): above the long's stop, below the short's. When the chart
         # is read again, the bearish entry closes the long first, then sells.
         bull = {"*": BUY, "market": self.BULL}
-        bear = {"*": SELL, "market": dict(self.BEAR, move_pct=(100 / 98.4 - 1) * 100)}
+        bear = {"*": SELL, "market": dict(self.BEAR, move_pct=(100 / 98.7 - 1) * 100)}
         out = self.act("wait:3,select:ETHUSDT,select:BTCUSDT,wait:2", bull,
                        AUTO + "[sbt]\nai_confirm=false\n[risk]\ncooldown_minutes=0\n", moves=[(2, bear)])
         self.assertEqual((out["signal"]["symbol"], out["signal"]["action"]), ("BTCUSDT", "sell"))
@@ -1531,7 +1529,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(trades), 1)
         self.assertEqual((trades[0]["side"], trades[0]["reason"]), ("buy", "signal_flip"))
         self.assertAlmostEqual(trades[0]["exit"], 100.0 * self.SCALE * 0.9998, delta=1)   # with the slippage
-        self.assertLess(trades[0]["pnl"], 0)                 # bought at 101.6, closed at 100
+        self.assertLess(trades[0]["pnl"], 0)                 # bought at 101.3, closed at 100
         short = [p for p in out["account"]["positions"] if p["symbol"] == "BTCUSDT"]
         self.assertEqual([p["side"] for p in short], ["sell"])
         self.assertGreater(short[0]["stop"], short[0]["entry"])
@@ -1564,7 +1562,7 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(sbt["level3"]["price"], 106.5 * self.SCALE, delta=0.01)
         self.assertAlmostEqual(sbt["zone"]["bottom"], 100.0 * self.SCALE, delta=0.01)
         self.assertAlmostEqual(sbt["zone"]["top"], 101.4 * self.SCALE, delta=0.01)
-        self.assertAlmostEqual(sbt["entry"], 101.6 * self.SCALE, delta=0.01)  # the open of the next candle
+        self.assertAlmostEqual(sbt["entry"], 101.3 * self.SCALE, delta=0.01)  # the open of the next candle
         self.assertIn("order_block", [c["kind"] for c in sbt["confirmations"]])
         self.assertTrue(sbt["review"]["done"] and sbt["review"]["confirmed"])
         self.assertTrue(sbt["traded"])
@@ -1608,7 +1606,7 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(sbt["zone"]["top"], 103.5 * self.SCALE, delta=0.01)
         self.assertAlmostEqual(sbt["zone"]["bottom"], 103.0 * self.SCALE, delta=0.01)
         self.assertAlmostEqual(sbt["demand"]["low"], 102.9 * self.SCALE, delta=0.01)
-        self.assertAlmostEqual(sbt["entry"], 103.6 * self.SCALE, delta=0.01)  # the open after the test
+        self.assertAlmostEqual(sbt["entry"], 103.4 * self.SCALE, delta=0.01)  # the open after the test
         self.assertTrue(sbt["review"]["done"] and sbt["review"]["confirmed"])
         self.assertTrue(sbt["traded"])
         p = out["account"]["positions"][0]
@@ -1664,7 +1662,7 @@ class AppTest(unittest.TestCase):
             self.assertEqual(sbt["direction"], "bullish" if bull else "bearish")
             self.assertAlmostEqual(sbt["gap"]["bottom" if bull else "top"], P(102.8), delta=0.01)
             self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(103.2), delta=0.01)
-            self.assertAlmostEqual(sbt["entry"], P(103.6), delta=0.01)
+            self.assertAlmostEqual(sbt["entry"], P(103.4), delta=0.01)
             p = out["account"]["positions"][0]
             self.assertEqual(p["side"], "buy" if bull else "sell")
             self.assertAlmostEqual(p["takeProfit"], P(106.5), delta=0.01)   # the area of 3
@@ -1696,7 +1694,7 @@ class AppTest(unittest.TestCase):
             self.assertAlmostEqual(sbt["gap"]["bottom" if bull else "top"], P(101.4), delta=0.01)
             self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(101.6), delta=0.01)
             self.assertTrue(sbt["demand"]["time"])   # the MCOB, marked on the chart
-            self.assertAlmostEqual(sbt["entry"], P(101.6), delta=0.01)
+            self.assertAlmostEqual(sbt["entry"], P(101.3), delta=0.01)
             self.assertIn("MCOB", signal["reasoning"])
             p = out["account"]["positions"][0]
             self.assertEqual(p["side"], "buy" if bull else "sell")
@@ -1744,10 +1742,10 @@ class AppTest(unittest.TestCase):
     # SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles (tests/test_sbt.cpp).
     # (pattern, model number, label, zone bottom, zone top, entry, target, inducement)
     LATER_MODELS = (
-        ("sbt7a", 71, "7A", "area of 2", 100.0, 101.4, 101.6, 106.5, "support"),
-        ("sbt7b", 72, "7B", "area of 2", 100.0, 101.4, 101.6, 106.5, "order_block"),
-        ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.6, 106.5, "support"),
-        ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.6, 106.6, "order_block"),
+        ("sbt7a", 71, "7A", "area of 2", 100.0, 101.4, 101.3, 106.5, "support"),
+        ("sbt7b", 72, "7B", "area of 2", 100.0, 101.4, 101.3, 106.5, "order_block"),
+        ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.4, 106.5, "support"),
+        ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.4, 106.6, "order_block"),
         ("sbt9", 9, "9", "area of 1", 103.0, 103.5, 103.2, 107.0, None),
         ("sbt10", 10, "10", "area of 2", 102.6, 103.4, 103.0, 107.5, None),
     )
@@ -1825,7 +1823,7 @@ class AppTest(unittest.TestCase):
         entries = [h for h in history["setups"] if h["direction"] == "bullish" and h["model"] == 1]
         self.assertTrue(entries, history)
         h = entries[-1]
-        self.assertAlmostEqual(h["entry"], 101.6 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(h["entry"], 101.3 * self.SCALE, delta=0.01)
         self.assertEqual(h["result"], "target")   # Level 3 was reached after the move
         self.assertAlmostEqual(h["target"], 106.5 * self.SCALE, delta=0.01)
         self.assertLess(h["stop"], 100.0 * self.SCALE)   # beyond the Level 2 zone
@@ -1938,7 +1936,9 @@ class AppTest(unittest.TestCase):
         out = self.dump("signal")
         self.assertEqual(out["signal"]["strategy"], "SBT Model 4")
         self.assertEqual(out["signal"]["sbt"]["status"], "entered")
-        ones = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
+        # (The warm-up's earlier structure is a setup of its own: only the chart's, Level 1 at 103.5.)
+        ones = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1
+                and abs(s["level1"]["price"] - 103.5 * self.SCALE) < 0.01]
         self.assertEqual([(s["status"], s["note"]) for s in ones],
                          [("invalidated", "Model 4's structure: a fair value gap followed the MCOB")])
         self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [4])
@@ -1949,7 +1949,8 @@ class AppTest(unittest.TestCase):
         # Model 1's zone (Model 4 would take the structure; Model 10 waits for a PD array under it).
         self.settings(AUTO + "[sbt]\nmodel4=false\nmodel10=false\n")
         out = self.dump("signal")
-        bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1]
+        bull = [s for s in out["market"]["sbt"]["setups"] if s["direction"] == "bullish" and s["model"] == 1
+                and abs(s["level1"]["price"] - 103.5 * self.SCALE) < 0.01]
         self.assertEqual(len(bull), 1)
         self.assertEqual(bull[0]["status"], "invalidated")
         self.assertEqual(bull[0]["note"], "a candle closed below the Level 2 zone")

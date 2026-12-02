@@ -196,7 +196,7 @@ NxPage {
         NxRow {
             icon: "shield"
             title: qsTr("Shared structure validation (every model)")
-            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle, 2 correction candles, or the same with inside bars merged into their mother candle, and then an impulse (one candle or several) that closes beyond the correction by the break — the external structure, Higher High and Higher Low for a buy (Lower Low and Lower High for a sell) against the previous structure, and the break of structure by a close. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
+            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle, 2 correction candles, or the same with inside bars merged into their mother candle, and then an impulse (one candle or several) that closes beyond the correction by the break — the external structure, and the break of structure by a close. Only the present structure decides: Higher High / Higher Low against the previous structure is shown, not required, and a newer break of structure ends every setup of an older one. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
             Switch {
                 checked: trading.sbtSettings.validation
                 onToggled: page.setSbt("validation", checked)
