@@ -16,6 +16,7 @@ export default function AboutPage() {
           </p>
           <ul className="dim" style={{ margin: 0, paddingLeft: 20 }}>
             <li>Every market in the watchlist is scanned on the chart&apos;s interval; an entry on any of them is traded without its chart being open.</li>
+            <li>A setup of Models 2, 3, 4 or 5 that is invalidated hands its structure to SBT Model 1 (the Level 2 zone) when Model 1&apos;s own rules allow it; Models 7A, 7B, 8A, 8B, 9 and 10 are closed when invalidated and wait for the market to make a new structure.</li>
             <li>No AI looks at a setup before it trades. The AI team (NVIDIA&apos;s hosted models) reviews a setup only when you ask, and its view is shown only.</li>
             <li>A buy&apos;s stop loss is at its previous demand, a sell&apos;s at its previous supply; the take profit is Level 3 (fixed pips are an option).</li>
             <li>No history: older candles are read only to find the present structure; only trades made on live prices are kept and shown.</li>

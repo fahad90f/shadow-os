@@ -238,6 +238,8 @@ std::vector<Event> Engine::close(const Candle &input)
             outcome(s, c, true, &events); // never from a candle before the entry
         else if (s.status == Status::Armed && s.bos.index < n)
             advance(s, c, &events);
+        else if (s.standby && s.bos.index < n)
+            follow(s, c);
     }
     updateArrays(c);
     detectArrays();
@@ -282,6 +284,7 @@ std::vector<Event> Engine::close(const Candle &input)
                             s.status = Status::Invalidated;
                             s.note = "Model 4's structure: a fair value gap followed the MCOB";
                             s.outcomeTime = c.openTime;
+                            s.standby = true; // armed again if Model 4 is invalidated
                             emit("invalidated", s, &events);
                         }
                     }
@@ -295,12 +298,125 @@ std::vector<Event> Engine::close(const Candle &input)
     }
     checkBos(c, &events);
     confirmSwing(&events);
+    handOver(c, &events);
     for (Setup &s : m_setups) {
         if (s.status == Status::Armed)
             s.intrabar = false;
     }
     trim();
     return events;
+}
+
+// A Model 1 setup held back while Model 4 has its structure follows the
+// market as if it were armed, without trading: a close through its Level 2
+// zone or the time limit ends its claim on the structure. A test of its zone
+// is kept for the hand-over: on the candle that invalidates Model 4 it is
+// Model 1's retest; while Model 4 still has the structure, Model 1's first
+// test is gone with it.
+void Engine::follow(Setup &s, const Candle &c)
+{
+    Setup next = s;
+    next.status = Status::Armed;
+    std::vector<Event> none;
+    advance(next, c, &none);
+    if (next.status == Status::Triggered) {
+        m_heldTests.push_back(next);
+        return;
+    }
+    if (next.status != Status::Armed) {
+        s.standby = false;
+        return;
+    }
+    next.status = s.status;
+    next.note = s.note;
+    next.outcomeTime = s.outcomeTime;
+    next.updated = s.updated;
+    s = next;
+}
+
+// The hand-over, once every rule of this candle has run. When a setup of
+// Models 2 to 5 is invalidated, its structure carries on as SBT Model 1 (the
+// Level 2 zone): the Model 1 setup armed on it goes on, and one held back
+// while Model 4 had the structure is armed now. When Model 1 cannot take it
+// (its own rules ended it, it is off, or it already traded), the structure
+// is closed and the models wait for the market to make a new one. Models 7A
+// to 10 are never handed on: invalidated, they are closed.
+void Engine::handOver(const Candle &c, std::vector<Event> *events)
+{
+    const auto modelOne = [this](const Setup &m) -> Setup * {
+        const std::string id = m_prefix + directionName(m.direction) + ":" + std::to_string(m.level1.time);
+        for (Setup &s : m_setups) {
+            if (s.id == id)
+                return &s;
+        }
+        return nullptr;
+    };
+    // Model 1 held back: Model 4 still armed keeps it waiting (unless this
+    // candle tested Model 1's zone: its first test is gone); Model 4
+    // invalidated on this candle hands the structure over, armed, or
+    // triggered when this candle was the retest of the Level 2 zone; anything
+    // else (Model 4 traded it, skipped it or ran out of time) ends its claim.
+    for (Setup &one : m_setups) {
+        if (!one.standby)
+            continue;
+        const std::string fourId = m_prefix + "m4:" + directionName(one.direction) + ":" + std::to_string(one.level1.time);
+        const Setup *four = nullptr;
+        for (const Setup &s : m_setups) {
+            if (s.id == fourId)
+                four = &s;
+        }
+        const Setup *tested = nullptr;
+        for (const Setup &s : m_heldTests) {
+            if (s.id == one.id)
+                tested = &s;
+        }
+        if (four && four->status == Status::Armed && !tested)
+            continue;
+        one.standby = false;
+        if (!four || four->status != Status::Invalidated || four->outcomeTime != c.openTime)
+            continue;
+        if (tested)
+            one = *tested;
+        else
+            one.status = Status::Armed;
+        one.standby = false;
+        one.note.clear();
+        one.outcomeTime = 0;
+        one.updated = c.openTime;
+        one.shiftedFrom = 4;
+        emit(tested ? "triggered" : "armed", one, events);
+    }
+    m_heldTests.clear();
+    // Every setup of Models 2 to 5 invalidated on this candle (also one the
+    // trader's conditions rule out at its BOS): does Model 1 carry its
+    // structure on? Its invalidation event says so too.
+    for (size_t i = 0; i < events->size(); ++i) {
+        Event &e = (*events)[i];
+        if (e.kind != "invalidated" || e.setup.model < 2 || e.setup.model > 5)
+            continue;
+        Setup *one = modelOne(e.setup);
+        if (!one || (one->status != Status::Armed && one->status != Status::Triggered))
+            continue;
+        e.setup.handedTo = 1;
+        for (Setup &m : m_setups) {
+            if (m.id == e.setup.id)
+                m.handedTo = 1;
+        }
+        one->shiftedFrom = e.setup.model;
+    }
+}
+
+std::string afterInvalidation(const Setup &s)
+{
+    if (s.note.rfind("a newer break of structure", 0) == 0)
+        return {};
+    if (s.model == 1 && s.standby)
+        return "Held back: if SBT Model 4 is invalidated, the structure carries on as SBT Model 1.";
+    if (s.model >= 2 && s.model <= 5)
+        return s.handedTo ? "The structure carries on as SBT Model 1 (the Level 2 zone)."
+                          : "SBT Model 1 cannot take it over (it is off, already over, or its own rules ended it): "
+                            "closed, the bot waits for the market to make a new structure.";
+    return "Closed: the bot waits for the market to make a new structure.";
 }
 
 std::vector<Event> Engine::forming(const Candle &c)
@@ -425,6 +541,8 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 s.updated = c.openTime;
                 emit("invalidated", s, events);
             }
+            if (s.standby && s.bos.index < n)
+                s.standby = false; // its structure is gone: never handed on
         }
         // Level 2: the extreme between Level 1 and the BOS. It is the new
         // external point on the other side; the leg after the break is
@@ -868,8 +986,10 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         notApplied(s, overlap);
         if (conditions && mitigated(z, zTop, zBottom))
             notApplied(s, "the Level 2 zone was already tested before the BOS (mitigated)");
-        if (fourMade)
+        if (fourMade && s.status != Status::Invalidated) {
             notApplied(s, "Model 4's structure: a fair value gap followed the MCOB");
+            s.standby = true; // armed again if Model 4 is invalidated
+        }
         add(s, events);
     }
 }
@@ -1348,15 +1468,17 @@ void Engine::trim()
         kept.erase(kept.begin(), kept.begin() + long(kept.size() - kMaxArrays));
     m_arrays = kept;
     // Setups: every open one, and the newest finished ones.
+    // (A Model 1 setup held back for a hand-over is still open.)
+    const auto over = [](const Setup &s) { return finished(s.status) && !s.standby; };
     size_t done = 0;
     for (const Setup &s : m_setups)
-        done += finished(s.status) ? 1 : 0;
+        done += over(s) ? 1 : 0;
     const size_t keep = size_t(std::max(0, m_settings.keepFinished));
     if (done > keep) {
         size_t drop = done - keep;
         std::vector<Setup> next;
         for (const Setup &s : m_setups) {
-            if (drop > 0 && finished(s.status)) {
+            if (drop > 0 && over(s)) {
                 --drop;
                 continue;
             }
@@ -1372,8 +1494,9 @@ void Engine::trim()
             need = std::min(need, p->index - m_settings.swingStrength - 1);
     }
     for (const Setup &s : m_setups) {
-        if (!finished(s.status) && s.level3.index >= 0)
-            need = std::min(need, s.level3.index);
+        if (over(s) || s.level3.index < 0)
+            continue;
+        need = std::min(need, s.level3.index);
     }
     need = std::max(need, n - kMaxWindow);
     if (need > m_first) {

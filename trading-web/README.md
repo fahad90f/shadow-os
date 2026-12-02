@@ -11,6 +11,15 @@ testing.
   3. the impulse-correction (1 + 1, 2 + 2 or the inside bar);
   4. HH/HL.
 
+  **The hand-over:** when a setup of Models 2, 3, 4 or 5 is invalidated, its
+  structure carries on as SBT Model 1 (the Level 2 zone) automatically, if
+  Model 1's own rules still allow it. (Behind Model 4, Model 1 is held back
+  and follows the market; it is armed when Model 4 is invalidated, or takes
+  the retest at once when that candle closes in the Level 2 zone.) Models
+  7A, 7B, 8A, 8B, 9 and 10 are never handed on: invalidated, the model is
+  closed and waits for the market to make a new structure. The activity log
+  says which.
+
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.

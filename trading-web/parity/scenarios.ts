@@ -403,6 +403,8 @@ export function goldScenarios(): Scenario[] {
 export const CHART_SETTINGS: [string, Partial<Settings>][] = [
   ["all", all()],
   ["one", modelOne()],
+  ["one-four", { ...modelOne(), model4: true }],
+  ["one-three", { ...modelOne(), model3: true }],
   ["default", {}],
   ["loose", { ...all(), strictImpulse: false, conditions: false }],
   ["no-conditions", { ...all(), conditions: false }],

@@ -133,6 +133,9 @@ export function setupJson(s: Setup): Json {
     confirmations: s.confirmations.map(pdJson),
     updated: s.updated,
     outcomeTime: s.outcomeTime,
+    standby: s.standby,
+    shiftedFrom: s.shiftedFrom,
+    handedTo: s.handedTo,
   };
 }
 

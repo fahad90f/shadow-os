@@ -165,6 +165,24 @@ real ones.
    the MCOB it is Model 1's; and when Model 1 already triggered before the
    BOS candle's own gap completed, Model 4 is left.
 
+   **The hand-over to Model 1.** When a setup of **Models 2, 3, 4 or 5** is
+   invalidated, its structure carries on as **SBT Model 1** (the Level 2
+   zone) automatically, if Model 1's own rules still allow it. Model 1 runs
+   beside Models 2, 3 and 5 on the same structure, so it simply goes on.
+   Behind Model 4 it is held back: it follows the market without trading
+   (Level 3, condition 3), and when Model 4 is invalidated it is armed; when
+   the candle that invalidates Model 4 closes inside the Level 2 zone, that
+   candle is Model 1's retest and the trade opens at the next open. There is
+   no hand-over when Model 1 is off, already ended by its own rules (a close
+   through the Level 2 zone, a second test, mitigated, the overlap, no zone
+   candle), its zone was tested while Model 4 still had the structure,
+   Model 4 traded it, or a newer break of structure replaced it. **Models
+   7A, 7B, 8A, 8B, 9 and 10 are never handed on**: invalidated, the model
+   is closed and waits for the market to make a new structure. The activity
+   log says which: "The structure carries on as SBT Model 1" or "Closed:
+   the bot waits for the market to make a new structure", and the SBT card
+   shows "taken over from SBT Model 4".
+
    **SBT Model 5** (`sbt/model5`, on by default), bullish and bearish, on the
    same 1-2-3 and BOS:
    1. the **SCOB**: the last bearish candle before the BOS that sits **on

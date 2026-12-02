@@ -186,6 +186,9 @@ void setup(std::string &o, const Setup &s)
     c += ']';
     integer(j.key("updated"), s.updated);
     integer(j.key("outcomeTime"), s.outcomeTime);
+    boolean(j.key("standby"), s.standby);
+    integer(j.key("shiftedFrom"), s.shiftedFrom);
+    integer(j.key("handedTo"), s.handedTo);
     j.close();
 }
 

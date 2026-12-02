@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
-import { bullish } from "./fixtures/sbt-charts";
+import type { Candle as SbtCandle } from "@/lib/sbt";
+import { bar, bullish, handOverBullish } from "./fixtures/sbt-charts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-bot-"));
 process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
@@ -21,7 +22,7 @@ const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD"],
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD"],
   candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
   ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
@@ -33,6 +34,17 @@ function chart(upTo: number, formingIndex: number | null, base: number, patch: R
   const out = v.slice(0, upTo + 1).map((c) => ({ ...c, closed: true }));
   if (formingIndex !== null) {
     const f = v[formingIndex];
+    out.push({ ...f, closed: false, high: f.open, low: f.open, close: f.open });
+  }
+  return out;
+}
+
+// Any chart on one-minute candles from 'base', the same way.
+function feedOf(v: readonly SbtCandle[], upTo: number, formingIndex: number | null, base: number): Candle[] {
+  const w = v.map((c, i) => ({ ...c, volume: c.volume ?? 100, openTime: base + i * 60_000 }));
+  const out = w.slice(0, upTo + 1).map((c) => ({ ...c, closed: true }));
+  if (formingIndex !== null) {
+    const f = w[formingIndex];
     out.push({ ...f, closed: false, high: f.open, low: f.open, close: f.open });
   }
   return out;
@@ -192,5 +204,43 @@ describe("the bot", () => {
     expect(await positionsOn("EURUSD")).toEqual([]);
     const log = (await db.activity()).map((a) => a.text);
     expect(log.some((t) => t.includes("candles were missed on EUR/USD"))).toBe(true);
+  });
+
+  it("hands an invalidated Model 4 structure to Model 1 and trades it", async () => {
+    // Model 4 on as well; NZDUSD is in the watchlist, its chart is not open.
+    expect(await settings.changeSetting("sbt", "model4", true)).toBe("");
+    expect(await settings.changeSetting("market", "add", "NZDUSD")).toBe("");
+    expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");
+    clear();
+    // Model 4 holds the structure (Model 1 held back); 33 closes under the
+    // MCOB but above the Level 2 zone, 34 retests the Level 2 zone, 35 opens.
+    const v = handOverBullish();
+    v.push(bar(33, 103.2, 103.4, 101.5, 101.6), bar(34, 101.6, 101.7, 101.2, 101.3), bar(35, 101.3, 103.0, 101.2, 102.9));
+    const base = Date.now() - 33 * 60_000;
+    feeds.NZDUSD = feedOf(v, 32, 33, base); // the first look: history
+    await bot.tick(true);
+    expect(await positionsOn("NZDUSD")).toEqual([]);
+    feeds.NZDUSD = feedOf(v, 33, 34, base); // Model 4 invalidated on live prices
+    await bot.tick(true);
+    let log = (await db.activity()).map((a) => a.text);
+    expect(log.some((t) => t.startsWith("SBT Model 4, NZD/USD 1m bullish setup invalidated: a candle closed below the MCOB zone. "
+                                        + "The structure carries on as SBT Model 1"))).toBe(true);
+    expect(log.some((t) => t.startsWith("SBT Model 1, NZD/USD 1m bullish: SBT Model 4 was invalidated, so the structure carries on as SBT Model 1."))).toBe(true);
+    const s = await settings.loadSettings();
+    const view = await bot.viewOf(bot.onMarket(s, "NZDUSD"));
+    expect(view?.sbt?.label).toBe("1");
+    expect(view?.sbt?.status).toBe("armed");
+    expect(view?.signal.note).toContain("SBT Model 4 was invalidated: the structure carries on as SBT Model 1.");
+    feeds.NZDUSD = feedOf(v, 34, 35, base); // the retest closes; 35 opens: the entry
+    await bot.tick(true);
+    const positions = await positionsOn("NZDUSD");
+    expect(positions.length).toBe(1);
+    expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
+    expect(positions[0].entry).toBeCloseTo(101.3 * 1.0002, 6);
+    expect(positions[0].takeProfit).toBeCloseTo(106.5, 6);
+    // Asked again: the hand-over is logged once.
+    await bot.tick(true);
+    log = (await db.activity()).map((a) => a.text);
+    expect(log.filter((t) => t.includes("so the structure carries on as SBT Model 1")).length).toBe(1);
   });
 });

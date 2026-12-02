@@ -195,6 +195,22 @@ export function zoneName(s: Setup): string {
   }
 }
 
+// What follows an invalidated setup, for the log: Models 2 to 5 hand their
+// structure to Model 1 when it can take it (Setup.handedTo); every other
+// model is closed and waits for the market to make a new structure. Empty
+// after a newer break of structure (its note says so already).
+export function afterInvalidation(s: Setup): string {
+  if (s.note.startsWith("a newer break of structure"))
+    return "";
+  if (s.model === 1 && s.standby)
+    return "Held back: if SBT Model 4 is invalidated, the structure carries on as SBT Model 1.";
+  if (s.model >= 2 && s.model <= 5)
+    return s.handedTo ? "The structure carries on as SBT Model 1 (the Level 2 zone)."
+                      : "SBT Model 1 cannot take it over (it is off, already over, or its own rules ended it): "
+                        + "closed, the bot waits for the market to make a new structure.";
+  return "Closed: the bot waits for the market to make a new structure.";
+}
+
 function againstTrend(x: Candle, bull: boolean): boolean {
   return bull ? x.close < x.open : x.close > x.open;
 }
@@ -334,6 +350,7 @@ export class Engine {
   // Model 3 (4, 5) structures whose gap may be the BOS candle's own: checked
   // when the next candle closes.
   private m_waitingGap: Setup[] = [];
+  private m_heldTests: Setup[] = []; // this candle: Model 1 setups held back whose zone it tested (see follow())
   private m_previousOneBull: Area = makeArea();
   private m_previousOneBear: Area = makeArea();
   // The shared validation: the previous structure's Level 2 on each side
@@ -461,6 +478,8 @@ export class Engine {
         this.outcome(s, c, true, events); // never from a candle before the entry
       else if (s.status === Status.Armed && s.bos.index < n)
         this.advance(s, c, events);
+      else if (s.standby && s.bos.index < n)
+        this.follow(s, c);
     }
     this.updateArrays(c);
     this.detectArrays();
@@ -504,6 +523,7 @@ export class Engine {
                 s.status = Status.Invalidated;
                 s.note = "Model 4's structure: a fair value gap followed the MCOB";
                 s.outcomeTime = c.openTime;
+                s.standby = true; // armed again if Model 4 is invalidated
                 this.emit("invalidated", s, events);
               }
             }
@@ -517,12 +537,109 @@ export class Engine {
     }
     this.checkBos(c, events);
     this.confirmSwing();
+    this.handOver(c, events);
     for (const s of this.m_setups) {
       if (s.status === Status.Armed)
         s.intrabar = false;
     }
     this.trim();
     return events;
+  }
+
+  // A Model 1 setup held back while Model 4 has its structure follows the
+  // market as if it were armed, without trading: a close through its Level 2
+  // zone or the time limit ends its claim on the structure. A test of its zone
+  // is kept for the hand-over: on the candle that invalidates Model 4 it is
+  // Model 1's retest; while Model 4 still has the structure, Model 1's first
+  // test is gone with it.
+  private follow(s: Setup, c: Candle): void {
+    const next = copySetup(s);
+    next.status = Status.Armed;
+    const none: Event[] = [];
+    this.advance(next, c, none);
+    if ((next.status as Status) === Status.Triggered) {
+      this.m_heldTests.push(next);
+      return;
+    }
+    if (next.status !== Status.Armed) {
+      s.standby = false;
+      return;
+    }
+    next.status = s.status;
+    next.note = s.note;
+    next.outcomeTime = s.outcomeTime;
+    next.updated = s.updated;
+    Object.assign(s, next);
+  }
+
+  // The hand-over, once every rule of this candle has run. When a setup of
+  // Models 2 to 5 is invalidated, its structure carries on as SBT Model 1 (the
+  // Level 2 zone): the Model 1 setup armed on it goes on, and one held back
+  // while Model 4 had the structure is armed now. When Model 1 cannot take it
+  // (its own rules ended it, it is off, or it already traded), the structure
+  // is closed and the models wait for the market to make a new one. Models 7A
+  // to 10 are never handed on: invalidated, they are closed.
+  private handOver(c: Candle, events: Event[]): void {
+    const modelOne = (m: Setup): Setup | null => {
+      const id = this.m_prefix + directionName(m.direction) + ":" + toString(m.level1.time);
+      for (const s of this.m_setups) {
+        if (s.id === id)
+          return s;
+      }
+      return null;
+    };
+    // Model 1 held back: Model 4 still armed keeps it waiting (unless this
+    // candle tested Model 1's zone: its first test is gone); Model 4
+    // invalidated on this candle hands the structure over, armed, or
+    // triggered when this candle was the retest of the Level 2 zone; anything
+    // else (Model 4 traded it, skipped it or ran out of time) ends its claim.
+    for (const one of this.m_setups) {
+      if (!one.standby)
+        continue;
+      const fourId = this.m_prefix + "m4:" + directionName(one.direction) + ":" + toString(one.level1.time);
+      let four: Setup | null = null;
+      for (const s of this.m_setups) {
+        if (s.id === fourId)
+          four = s;
+      }
+      let tested: Setup | null = null;
+      for (const s of this.m_heldTests) {
+        if (s.id === one.id)
+          tested = s;
+      }
+      if (four && four.status === Status.Armed && !tested)
+        continue;
+      one.standby = false;
+      if (!four || four.status !== Status.Invalidated || four.outcomeTime !== c.openTime)
+        continue;
+      if (tested)
+        Object.assign(one, copySetup(tested));
+      else
+        one.status = Status.Armed;
+      one.standby = false;
+      one.note = "";
+      one.outcomeTime = 0;
+      one.updated = c.openTime;
+      one.shiftedFrom = 4;
+      this.emit(tested ? "triggered" : "armed", one, events);
+    }
+    this.m_heldTests = [];
+    // Every setup of Models 2 to 5 invalidated on this candle (also one the
+    // trader's conditions rule out at its BOS): does Model 1 carry its
+    // structure on? Its invalidation event says so too.
+    for (const e of events) {
+      if (e.kind !== "invalidated" || e.setup.model < 2 || e.setup.model > 5)
+        continue;
+      const one = modelOne(e.setup);
+      if (!one || (one.status !== Status.Armed && one.status !== Status.Triggered))
+        continue;
+      e.setup.handedTo = 1;
+      for (const m of this.m_setups) {
+        if (m.id === e.setup.id)
+          m.handedTo = 1;
+      }
+      one.shiftedFrom = e.setup.model;
+    }
   }
 
   // The forming candle (newer than the last closed one): the entry of a
@@ -644,6 +761,8 @@ export class Engine {
           s.updated = c.openTime;
           this.emit("invalidated", s, events);
         }
+        if (s.standby && s.bos.index < n)
+          s.standby = false; // its structure is gone: never handed on
       }
       // Level 2: the extreme between Level 1 and the BOS. It is the new
       // external point on the other side; the leg after the break is
@@ -1102,8 +1221,10 @@ export class Engine {
       notApplied(s, overlap);
       if (conditions && mitigated(z, zTop, zBottom))
         notApplied(s, "the Level 2 zone was already tested before the BOS (mitigated)");
-      if (fourMade)
+      if (fourMade && s.status !== Status.Invalidated) {
         notApplied(s, "Model 4's structure: a fair value gap followed the MCOB");
+        s.standby = true; // armed again if Model 4 is invalidated
+      }
       this.add(s, events);
     }
   }
@@ -1574,15 +1695,17 @@ export class Engine {
       kept.splice(0, kept.length - kMaxArrays);
     this.m_arrays = kept;
     // Setups: every open one, and the newest finished ones.
+    // (A Model 1 setup held back for a hand-over is still open.)
+    const over = (s: Setup) => finished(s.status) && !s.standby;
     let done = 0;
     for (const s of this.m_setups)
-      done += finished(s.status) ? 1 : 0;
+      done += over(s) ? 1 : 0;
     const keep = max(0, this.m_settings.keepFinished);
     if (done > keep) {
       let drop = done - keep;
       const next: Setup[] = [];
       for (const s of this.m_setups) {
-        if (drop > 0 && finished(s.status)) {
+        if (drop > 0 && over(s)) {
           --drop;
           continue;
         }
@@ -1598,8 +1721,9 @@ export class Engine {
         need = min(need, p.index - this.m_settings.swingStrength - 1);
     }
     for (const s of this.m_setups) {
-      if (!finished(s.status) && s.level3.index >= 0)
-        need = min(need, s.level3.index);
+      if (over(s) || s.level3.index < 0)
+        continue;
+      need = min(need, s.level3.index);
     }
     need = max(need, n - kMaxWindow);
     if (need > this.m_first) {

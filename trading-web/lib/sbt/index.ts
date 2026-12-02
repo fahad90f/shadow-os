@@ -16,6 +16,7 @@ export {
   statusName,
   wasEntered,
   zoneName,
+  afterInvalidation,
 } from "./engine";
 export {
   Direction,

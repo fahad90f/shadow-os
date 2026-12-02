@@ -112,6 +112,10 @@ const MODELS = [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10];
 const coverage = new Map<string, number>(); // "model|kind"
 const notes = new Map<string, number>(); // "model|note" (numbers as N)
 let waits = 0;
+// The hand-over to Model 1: "taken" (Model 1 armed when Model 4 was
+// invalidated) and "carried" (a Model 2-5 invalidation whose structure
+// carried on as Model 1), by the invalidated model.
+const handOvers = new Map<string, number>();
 
 function tally(t: Tally, s: Scenario, cpp: ScenarioOutput, ts: ScenarioOutput): void {
   ++t.scenarios;
@@ -137,6 +141,12 @@ function tally(t: Tally, s: Scenario, cpp: ScenarioOutput, ts: ScenarioOutput): 
       continue;
     }
     const model = Number(e.setup.model);
+    if (e.kind === "armed" && Number(e.setup.shiftedFrom) === 4)
+      handOvers.set("taken|4", (handOvers.get("taken|4") ?? 0) + 1);
+    if (e.kind === "entered" && model === 1 && Number(e.setup.shiftedFrom) > 0)
+      handOvers.set("entered", (handOvers.get("entered") ?? 0) + 1);
+    if (e.kind === "invalidated" && Number(e.setup.handedTo) === 1)
+      handOvers.set(`carried|${model}`, (handOvers.get(`carried|${model}`) ?? 0) + 1);
     coverage.set(`${model}|${e.kind}`, (coverage.get(`${model}|${e.kind}`) ?? 0) + 1);
     const note = String(e.setup.note);
     if (note && e.kind !== "target" && e.kind !== "stopped" && e.kind !== "entered" && e.kind !== "triggered") {
@@ -202,6 +212,9 @@ for (const m of MODELS) {
   console.log(`${modelLabel(m).padEnd(5)}  ${row.join("")}`);
 }
 console.log(`wait (the shared validation): ${waits}`);
+console.log(`hand-over to Model 1: armed (not yet tested) when Model 4 was invalidated ${handOvers.get("taken|4") ?? 0}; `
+            + `invalidations carried on as Model 1: ${[2, 3, 4, 5].map((m) => `Model ${m} ${handOvers.get(`carried|${m}`) ?? 0}`).join(", ")}; `
+            + `Model 1 entries after a hand-over ${handOvers.get("entered") ?? 0}`);
 console.log(missing.length === 0 ? "every model armed, triggered, entered, hit its target and stop, was invalidated, skipped and expired"
                                  : `never seen: ${missing.join(", ")}`);
 console.log("");

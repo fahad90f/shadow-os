@@ -20,9 +20,10 @@ GlowCard {
 
     function statusText(x) {
         switch (x.status) {
-        case "armed": return x.intrabar ? qsTr("ARMED · price in the zone now (counts when the candle closes)")
-                                        : x.level3Confirmed ? qsTr("ARMED · waiting for the retest of the %1").arg(x.zoneName || qsTr("Level 2 zone"))
-                                                            : qsTr("ARMED · Level 3 still forming")
+        case "armed": return (x.intrabar ? qsTr("ARMED · price in the zone now (counts when the candle closes)")
+                                         : x.level3Confirmed ? qsTr("ARMED · waiting for the retest of the %1").arg(x.zoneName || qsTr("Level 2 zone"))
+                                                             : qsTr("ARMED · Level 3 still forming"))
+                              + (x.shiftedFrom ? qsTr(" · taken over from SBT Model %1 (invalidated)").arg(x.shiftedFrom) : "")
         case "triggered": return qsTr("RETEST CONFIRMED at %1 · entry at the next candle's open").arg(Format.clock(x.retest.time))
         case "entered": return x.pending ? qsTr("ENTRY · waiting for the AI team's review")
                                          : x.traded ? qsTr("ENTERED · on the paper account") : qsTr("ENTRY SIGNAL")

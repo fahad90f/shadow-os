@@ -106,6 +106,14 @@ export interface Setup {
   confirmations: PdArray[]; // the PD arrays that confirmed it
   updated: number; // time of the candle that last changed it
   outcomeTime: number;
+  // The hand-over to SBT Model 1. When a setup of Models 2 to 5 is
+  // invalidated, its structure carries on as Model 1 (the Level 2 zone) if
+  // Model 1's own rules still allow it; otherwise the structure is closed.
+  // Models 7A to 10 are never handed on.
+  standby: boolean; // Model 1 held back while Model 4 has its structure (invalidated, "Model 4's
+                    // structure"): it follows the market and is armed if Model 4 is invalidated
+  shiftedFrom: number; // Model 1: the model (2 to 5) whose invalidation left the structure to it
+  handedTo: number; // Models 2 to 5, invalidated: 1 when the structure carries on as Model 1
 }
 
 export interface Settings {
@@ -249,6 +257,9 @@ export function makeSetup(): Setup {
     confirmations: [],
     updated: 0,
     outcomeTime: 0,
+    standby: false,
+    shiftedFrom: 0,
+    handedTo: 0,
   };
 }
 

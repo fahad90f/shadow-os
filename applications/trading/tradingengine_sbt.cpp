@@ -259,7 +259,14 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
         const Sbt::Setup &s = e.setup;
         const QString dir = s.direction == Sbt::Direction::Bullish ? tr("bullish") : tr("bearish");
         const QString id = qs(s.id);
-        if (e.kind == "armed") {
+        if (e.kind == "armed" && s.shiftedFrom > 0) {
+            // Held back while Model 4 had the structure: Model 4 was invalidated.
+            log(QStringLiteral("signal"),
+                tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model 1. "
+                   "Waiting for the retest of the %5 %6 – %7; target Level 3 %8.")
+                    .arg(modelName(s), name, dir, qs(Sbt::modelLabel(s.shiftedFrom))).arg(zoneOf(s))
+                    .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(s.level3.price, 0, 'g', 8));
+        } else if (e.kind == "armed") {
             log(QStringLiteral("signal"),
                 tr("%1, %2 %3: Level 1 %4, Level 2 %5, BOS at %6. Waiting for the retest of the %7 %8 – %9.")
                     .arg(modelName(s), name, dir).arg(s.level1.price, 0, 'g', 8).arg(s.level2.price, 0, 'g', 8)
@@ -278,11 +285,18 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
                     .arg(s.target, 0, 'g', 8));
         } else if (e.kind == "entered") {
             onSbtEntry(s);
-        } else if (e.kind == "invalidated" || e.kind == "skipped" || e.kind == "expired") {
+        } else if (e.kind == "invalidated") {
+            // Models 2 to 5 hand the structure to Model 1 when it can take
+            // it; every other model is closed until the market makes a new one.
+            m_pendingEntries.remove(id);
+            const QString after = qs(Sbt::afterInvalidation(s));
+            log(QStringLiteral("info"), tr("%1, %2 %3 setup invalidated: %4.%5")
+                                            .arg(modelName(s), name, dir, qs(s.note),
+                                                 after.isEmpty() ? QString() : QLatin1Char(' ') + after));
+        } else if (e.kind == "skipped" || e.kind == "expired") {
             m_pendingEntries.remove(id);
             log(QStringLiteral("info"), tr("%1, %2 %3 setup %4: %5.")
-                                            .arg(modelName(s), name, dir, e.kind == "invalidated" ? tr("invalidated")
-                                                            : e.kind == "skipped" ? tr("not taken") : tr("expired"),
+                                            .arg(modelName(s), name, dir, e.kind == "skipped" ? tr("not taken") : tr("expired"),
                                                  qs(s.note)));
         } else if ((e.kind == "target" || e.kind == "stopped") && !s.historical) {
             log(QStringLiteral("info"), tr("%1, %2 %3 setup: %4.")
@@ -383,7 +397,11 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";
     }
     switch (s.status) {
-    case Sbt::Status::Armed: sig.note = "Setup armed: waiting for the retest of the " + std::string(Sbt::zoneName(s)) + "."; break;
+    case Sbt::Status::Armed:
+        sig.note = "Setup armed: waiting for the retest of the " + std::string(Sbt::zoneName(s)) + "."
+            + (s.shiftedFrom > 0 ? " SBT Model " + Sbt::modelLabel(s.shiftedFrom) + " was invalidated: the structure carries on as SBT Model 1."
+                                 : std::string());
+        break;
     case Sbt::Status::Triggered: sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case Sbt::Status::Entered: break;
     case Sbt::Status::Target: sig.note = "Level 3 was reached."; break;
@@ -529,6 +547,7 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("direction"), QLatin1String(Sbt::directionName(s.direction))},
         {QStringLiteral("status"), QLatin1String(Sbt::statusName(s.status))},
         {QStringLiteral("note"), qs(s.note)},
+        {QStringLiteral("shiftedFrom"), s.shiftedFrom > 0 ? qs(Sbt::modelLabel(s.shiftedFrom)) : QString()},
         {QStringLiteral("level1"), point(s.level1)},
         {QStringLiteral("level2"), point(s.level2)},
         {QStringLiteral("bos"), point(s.bos)},

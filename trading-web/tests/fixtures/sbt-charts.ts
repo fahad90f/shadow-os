@@ -220,6 +220,22 @@ export function model5Bullish(): Candle[] {
 
 // The start the charts of Models 7 to 9 share: Level 1 at 22 (area of 1
 // 103.0..103.5), Level 2 at 25 (the area of 2, 100.0..101.4).
+// The hand-over (bullish): Level 1 at 22 (103.5), the Level 2 zone at 25
+// (100.0..101.4), the MCOB at 27 (101.8..102.5) above it, the BOS at 28
+// (close 104.4) and the gap after the MCOB complete at 29 (27's high 102.5
+// to 29's low 104.2): Model 1, armed at the BOS, leaves the structure to
+// Model 4 when 29 closes and is held back. Level 3 at 30 (106.5), confirmed
+// by 31's close under 30's low; 32 comes down, not yet at the MCOB.
+export function handOverBullish(): Candle[] {
+  const v = bullish().slice(0, 31);
+  v[26] = bar(26, 100.3, 102.6, 100.2, 102.4);
+  v[27] = bar(27, 102.4, 102.5, 101.8, 101.9); // the MCOB
+  v[28] = bar(28, 101.9, 104.6, 101.8, 104.4); // BOS
+  v.push(bar(31, 105.2, 105.6, 104.0, 104.2));
+  v.push(bar(32, 104.2, 104.4, 103.0, 103.2));
+  return v;
+}
+
 export function warmUpTo25(): Candle[] {
   const v: Candle[] = [];
   warmUp(v);
@@ -518,6 +534,23 @@ export function namedCharts(): { name: string; candles: Candle[] }[] {
       ]),
     },
     { name: "bullish/bosGapOnly", candles: edit(bullish(), [[28, 102.7, 104.6, 101.5, 104.4]]) },
+    // The hand-over to Model 1 (Model 4 holds the structure, then is invalidated or trades it).
+    { name: "handOver/armed", candles: edit(handOverBullish(), [[33, 103.2, 103.4, 101.5, 101.6], [34, 101.6, 101.7, 101.2, 101.3], [35, 101.3, 103.0, 101.2, 102.9], [36, 102.9, 106.6, 102.8, 106.2]]) },
+    { name: "handOver/retestAtOnce", candles: edit(handOverBullish(), [[33, 103.2, 103.4, 101.0, 101.2], [34, 101.2, 103.0, 101.1, 102.9], [35, 102.9, 106.6, 102.8, 106.2]]) },
+    { name: "handOver/fourTrades", candles: edit(handOverBullish(), [[33, 103.2, 103.4, 101.3, 102.0], [34, 102.0, 102.1, 101.0, 101.2]]) },
+    { name: "handOver/bothThrough", candles: edit(handOverBullish(), [[33, 103.2, 103.4, 99.7, 99.8]]) },
+    {
+      name: "handOver/heldFromTheBos",
+      candles: edit(handOverBullish().slice(0, 28), [
+        [28, 101.9, 103.4, 101.8, 103.3], [29, 103.3, 105.0, 102.9, 104.8], [30, 104.8, 106.5, 104.6, 105.2],
+        [31, 105.2, 105.6, 104.0, 104.2], [32, 104.2, 104.4, 103.0, 103.2], [33, 103.2, 103.4, 101.5, 101.6],
+      ]),
+    },
+    { name: "handOver/newerBos", candles: edit(handOverBullish(), [[33, 103.2, 107.2, 103.1, 107.0], [34, 107.0, 107.1, 101.5, 101.6]]) },
+    {
+      name: "handOver/model3",
+      candles: edit(model3Bullish().slice(0, 34), [[34, 103.8, 103.9, 102.6, 102.7], [35, 102.7, 102.8, 101.2, 101.3], [36, 101.3, 103.0, 101.2, 102.9]]),
+    },
     { name: "bullish/noGapAnywhere", candles: edit(bullish(), [[28, 102.7, 104.6, 101.5, 104.4], [29, 104.4, 106.0, 102.8, 105.8]]) },
     {
       name: "bullish/invalidFormation",

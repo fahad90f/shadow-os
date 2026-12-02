@@ -19,7 +19,7 @@ import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type RiskDecision, type Signal, type Trade,
 } from "./core";
-import { Engine, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
+import { Engine, afterInvalidation, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
   displayName, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
@@ -176,7 +176,10 @@ export function signalFor(engine: Engine, s: Setup): Signal {
     + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
     + (pd ? `; PD arrays: ${pd}` : "") + ".";
   switch (s.status) {
-    case "armed": sig.note = `Setup armed: waiting for the retest of the ${zone}.`; break;
+    case "armed":
+      sig.note = `Setup armed: waiting for the retest of the ${zone}.`
+        + (s.shiftedFrom > 0 ? ` SBT Model ${modelLabel(s.shiftedFrom)} was invalidated: the structure carries on as SBT Model 1.` : "");
+      break;
     case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case "entered": break;
     case "target": sig.note = "Level 3 was reached."; break;
@@ -372,7 +375,8 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (e: SbtEvent, kind: string, text: string) => {
-    const k = `${e.setup.id}|${e.kind}`;
+    // A Model 1 setup taken over from another model is armed (or ends) a second time.
+    const k = `${e.setup.id}|${e.kind}${e.setup.shiftedFrom > 0 ? `|${e.setup.shiftedFrom}` : ""}`;
     if (logged.has(k)) return;
     logged.add(k);
     state.logged.push(k);
@@ -382,7 +386,10 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     if (!e.live) continue; // history: never acted on
     const s = e.setup;
     const dir = s.direction;
-    if (e.kind === "armed") {
+    if (e.kind === "armed" && s.shiftedFrom > 0) {
+      // Held back while Model 4 had the structure: Model 4 was invalidated.
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} was invalidated, so the structure carries on as SBT Model 1. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
+    } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {
       await once(e, "info", `${name} ${dir}: break of structure, WAIT for every SBT model: ${s.note.startsWith("WAIT: ") ? s.note.slice(6) : s.note}.`);
@@ -390,8 +397,13 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target Level 3 ${+s.target.toPrecision(8)}.`);
     } else if (e.kind === "entered") {
       if (!state.traded.includes(s.id) && !s.historical) await executeSbt(engine, s, settings, state, acc, price, now);
-    } else if (e.kind === "invalidated" || e.kind === "skipped" || e.kind === "expired") {
-      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "invalidated" ? "invalidated" : e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
+    } else if (e.kind === "invalidated") {
+      // Models 2 to 5 hand the structure to Model 1 when it can take it;
+      // every other model is closed until the market makes a new one.
+      const after = afterInvalidation(s);
+      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup invalidated: ${s.note}.${after ? ` ${after}` : ""}`);
+    } else if (e.kind === "skipped" || e.kind === "expired") {
+      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
     } else if ((e.kind === "target" || e.kind === "stopped") && !s.historical) {
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${e.kind === "target" ? "Level 3 reached" : "the stop was reached"}.`);
     }

@@ -19,7 +19,7 @@ import {
 } from "@/lib/sbt";
 import { compare, expandOutput, runTs, type Json, type Scenario, type ScenarioOutput } from "@/parity/harness";
 import {
-  all, bar, bullish, formingOf, internalSwings, k, longRun, mirror, model10Bullish, model2Bullish, model3Bullish,
+  all, bar, bullish, formingOf, handOverBullish, internalSwings, k, longRun, mirror, model10Bullish, model2Bullish, model3Bullish,
   model4Bullish, model5Bullish, model7aBullish, model7aEarlySupport, model7bBullish, model8aBullish, model8bBullish,
   model9Bullish, modelOne, only, ownerBullish, trended,
 } from "./fixtures/sbt-charts";
@@ -662,6 +662,161 @@ describe("SBT Models 2 to 5", () => {
       near(must(findModel(r, "entered", 5)).setup.entry, p(103.6));
       r.closeAll(v, v.length);
       expect(findModel(r, "target", 5)).not.toBeNull();
+    });
+  }
+});
+
+// The hand-over: a setup of Models 2 to 5 invalidated leaves its structure
+// to Model 1 (held back behind Model 4, or armed beside Models 2, 3 and 5).
+describe("SBT hand-over to Model 1", () => {
+  const oneAndFour = (): Settings => ({ ...modelOne(), model4: true });
+  const lastModel = (r: Run, kind: string, model: number): Event | null =>
+    [...r.events].reverse().find((e) => e.kind === kind && e.setup.model === model) ?? null;
+  const countModel = (r: Run, kind: string, model: number) => r.events.filter((e) => e.kind === kind && e.setup.model === model).length;
+  const setupOf = (r: Run, id: string): Setup | null => r.engine.setups().find((s) => s.id === id) ?? null;
+  const plus = (v: Candle[], rows: [number, number, number, number, number][]) => {
+    for (const [i, o, h, l, c] of rows) edit(v, i, o, h, l, c);
+    return v;
+  };
+
+  for (const bull of [true, false]) {
+    const p = P(bull);
+    const oneId = `${sideName(bull)}${bullish()[22].openTime}`;
+
+    it(`Model 1 is held back while Model 4 has the structure (${dir(bull)})`, () => {
+      const r = new Run(oneAndFour());
+      r.closeAll(M(bull)(handOverBullish()), 30);
+      expect(findModel(r, "armed", 1)).not.toBeNull();
+      expect(findModel(r, "armed", 4)).not.toBeNull();
+      expect(invalidNote(r, 1)).toBe("Model 4's structure: a fair value gap followed the MCOB");
+      const one = must(setupOf(r, oneId));
+      expect(one.status).toBe(Status.Invalidated);
+      expect(one.standby).toBe(true);
+    });
+
+    it(`Model 4 invalidated: the structure carries on as Model 1, armed (${dir(bull)})`, () => {
+      const v = M(bull)(plus(handOverBullish(), [
+        [33, 103.2, 103.4, 101.5, 101.6], [34, 101.6, 101.7, 101.2, 101.3], [35, 101.3, 103.0, 101.2, 102.9], [36, 102.9, 106.6, 102.8, 106.2],
+      ]));
+      const r = new Run(oneAndFour());
+      r.closeAll(v, 34);
+      const four = must(lastModel(r, "invalidated", 4));
+      expect(four.setup.handedTo).toBe(1);
+      expect(four.setup.note).toBe(bull ? "a candle closed below the MCOB zone" : "a candle closed above the MCOB zone");
+      const taken = must(lastModel(r, "armed", 1));
+      expect(taken.setup.shiftedFrom).toBe(4);
+      expect(taken.setup.id).toBe(oneId);
+      expect(taken.setup.note).toBe("");
+      expect(taken.setup.level3Confirmed).toBe(true);
+      near(taken.setup.level3.price, p(106.5));
+      expect(taken.setup.updated).toBe(v[33].openTime);
+      expect(countModel(r, "armed", 1)).toBe(2);
+      const one = must(setupOf(r, oneId));
+      expect(one.status).toBe(Status.Armed);
+      expect(one.standby).toBe(false);
+      r.closeAll(v, 35);
+      expect(must(findModel(r, "triggered", 1)).setup.retest.time).toBe(v[34].openTime);
+      r.closeAll(v, v.length);
+      const entry = must(findModel(r, "entered", 1));
+      expect(entry.setup.shiftedFrom).toBe(4);
+      near(entry.setup.entry, p(101.3));
+      expect(findModel(r, "target", 1)).not.toBeNull();
+      expect(findModel(r, "entered", 4)).toBeNull();
+    });
+
+    it(`the candle that invalidates Model 4 retests the Level 2 zone: Model 1 triggers at once (${dir(bull)})`, () => {
+      const v = M(bull)(plus(handOverBullish(), [
+        [33, 103.2, 103.4, 101.0, 101.2], [34, 101.2, 103.0, 101.1, 102.9], [35, 102.9, 106.6, 102.8, 106.2],
+      ]));
+      const r = new Run(oneAndFour());
+      r.closeAll(v, 34);
+      expect(must(lastModel(r, "invalidated", 4)).setup.handedTo).toBe(1);
+      expect(countModel(r, "armed", 1)).toBe(1);
+      const trig = must(findModel(r, "triggered", 1)).setup;
+      expect(trig.shiftedFrom).toBe(4);
+      expect(trig.retest.time).toBe(v[33].openTime);
+      near(trig.target, p(106.5));
+      expect(bull ? trig.stop < 100.0 : trig.stop > 100.0).toBe(true);
+      r.closeAll(v, v.length);
+      near(must(findModel(r, "entered", 1)).setup.entry, p(101.2));
+      expect(findModel(r, "target", 1)).not.toBeNull();
+    });
+
+    it(`Model 4 trades the structure: Model 1 never takes it (${dir(bull)})`, () => {
+      const v = M(bull)(plus(handOverBullish(), [[33, 103.2, 103.4, 101.3, 102.0], [34, 102.0, 102.1, 101.0, 101.2]]));
+      const r = new Run(oneAndFour());
+      r.closeAll(v, v.length);
+      expect(findModel(r, "triggered", 4)).not.toBeNull();
+      expect(findModel(r, "entered", 4)).not.toBeNull();
+      expect(countModel(r, "armed", 1)).toBe(1);
+      expect(findModel(r, "triggered", 1)).toBeNull();
+      const one = must(setupOf(r, oneId));
+      expect(one.status).toBe(Status.Invalidated);
+      expect(one.standby).toBe(false);
+    });
+
+    it(`a close through the Level 2 zone too: the structure is closed (${dir(bull)})`, () => {
+      const r = new Run(oneAndFour());
+      r.closeAll(M(bull)(plus(handOverBullish(), [[33, 103.2, 103.4, 99.7, 99.8]])), 40);
+      expect(must(lastModel(r, "invalidated", 4)).setup.handedTo).toBe(0);
+      expect(countModel(r, "armed", 1)).toBe(1);
+      const one = must(setupOf(r, oneId));
+      expect(one.status).toBe(Status.Invalidated);
+      expect(one.standby).toBe(false);
+    });
+
+    it(`held back from the BOS when the gap after the MCOB is complete there (${dir(bull)})`, () => {
+      const v = M(bull)(plus(handOverBullish().slice(0, 28), [
+        [28, 101.9, 103.4, 101.8, 103.3], [29, 103.3, 105.0, 102.9, 104.8], [30, 104.8, 106.5, 104.6, 105.2],
+        [31, 105.2, 105.6, 104.0, 104.2], [32, 104.2, 104.4, 103.0, 103.2], [33, 103.2, 103.4, 101.5, 101.6],
+      ]));
+      const r = new Run(oneAndFour());
+      r.closeAll(v, 30);
+      expect(findModel(r, "armed", 4)).not.toBeNull();
+      expect(findModel(r, "armed", 1)).toBeNull();
+      expect(must(findModel(r, "invalidated", 1)).setup.standby).toBe(true);
+      r.closeAll(v, v.length);
+      expect(must(lastModel(r, "armed", 1)).setup.shiftedFrom).toBe(4);
+      expect(must(lastModel(r, "invalidated", 4)).setup.handedTo).toBe(1);
+    });
+
+    it(`a newer break of structure: never handed on (${dir(bull)})`, () => {
+      const r = new Run(oneAndFour());
+      r.closeAll(M(bull)(plus(handOverBullish(), [[33, 103.2, 107.2, 103.1, 107.0], [34, 107.0, 107.1, 101.5, 101.6]])), 40);
+      const four = must(findModel(r, "invalidated", 4)).setup;
+      expect(four.note).toBe("a newer break of structure replaced its structure");
+      expect(four.handedTo).toBe(0);
+      expect(r.events.some((e) => e.kind === "armed" && e.setup.id === oneId && e.setup.shiftedFrom === 4)).toBe(false);
+    });
+
+    it(`Model 3 invalidated beside an armed Model 1: carried on as Model 1 (${dir(bull)})`, () => {
+      const v = M(bull)(plus(model3Bullish().slice(0, 34), [
+        [34, 103.8, 103.9, 102.6, 102.7], [35, 102.7, 102.8, 101.2, 101.3], [36, 101.3, 103.0, 101.2, 102.9],
+      ]));
+      const r = new Run({ ...modelOne(), model3: true });
+      r.closeAll(v, 35);
+      expect(must(findModel(r, "invalidated", 3)).setup.handedTo).toBe(1);
+      const one = must(setupOf(r, oneId));
+      expect(one.status).toBe(Status.Armed);
+      expect(one.shiftedFrom).toBe(3);
+      r.closeAll(v, v.length);
+      expect(must(findModel(r, "entered", 1)).setup.shiftedFrom).toBe(3);
+    });
+
+    it(`Model 1 off: nothing carries the structure on (${dir(bull)})`, () => {
+      const r = new Run({ ...modelOne(), model1: false, model3: true });
+      r.closeAll(M(bull)(plus(model3Bullish().slice(0, 34), [[34, 103.8, 103.9, 102.6, 102.7]])), 40);
+      expect(must(findModel(r, "invalidated", 3)).setup.handedTo).toBe(0);
+    });
+
+    it(`only Models 2 to 5 are handed on, and only to Model 1 (${dir(bull)})`, () => {
+      const r = new Run(all());
+      r.closeAll(M(bull)(handOverBullish()), 33);
+      r.closeAll(M(bull)(bullish()), 37);
+      for (const e of r.events) {
+        if (e.setup.handedTo) expect(e.kind === "invalidated" && e.setup.model >= 2 && e.setup.model <= 5).toBe(true);
+        if (e.setup.shiftedFrom) expect(e.setup.model).toBe(1);
+      }
     });
   }
 });

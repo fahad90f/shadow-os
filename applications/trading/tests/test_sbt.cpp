@@ -2483,6 +2483,281 @@ static void testSharedValidation()
     }
 }
 
+// Models 1 and 4 alone (the hand-over's tests), or with Model 3.
+static Settings oneAndFour()
+{
+    Settings s = modelOne();
+    s.model4 = true;
+    return s;
+}
+
+static const Event *lastModel(const Run &r, const std::string &kind, int model)
+{
+    for (auto it = r.events.rbegin(); it != r.events.rend(); ++it) {
+        if (it->kind == kind && it->setup.model == model)
+            return &*it;
+    }
+    return nullptr;
+}
+
+static int countModel(const Run &r, const std::string &kind, int model)
+{
+    int n = 0;
+    for (const Event &e : r.events)
+        n += e.kind == kind && e.setup.model == model;
+    return n;
+}
+
+static const Setup *setupOf(const Run &r, const std::string &id)
+{
+    for (const Setup &s : r.engine.setups()) {
+        if (s.id == id)
+            return &s;
+    }
+    return nullptr;
+}
+
+// The hand-over (bullish): Level 1 at 22 (103.5), the Level 2 zone at 25
+// (100.0..101.4), the MCOB at 27 (101.8..102.5) above it, the BOS at 28
+// (close 104.4) and the gap after the MCOB complete at 29 (27's high 102.5
+// to 29's low 104.2): Model 1, armed at the BOS, leaves the structure to
+// Model 4 when 29 closes and is held back. Level 3 at 30 (106.5), confirmed
+// by 31's close under 30's low; 32 comes down, not yet at the MCOB.
+static std::vector<Candle> handOverBullish()
+{
+    std::vector<Candle> v = bullish();
+    v.resize(31);
+    v[26] = bar(26, 100.3, 102.6, 100.2, 102.4);
+    v[27] = bar(27, 102.4, 102.5, 101.8, 101.9); // the MCOB
+    v[28] = bar(28, 101.9, 104.6, 101.8, 104.4); // BOS
+    v.push_back(bar(31, 105.2, 105.6, 104.0, 104.2));
+    v.push_back(bar(32, 104.2, 104.4, 103.0, 103.2));
+    return v;
+}
+
+static void testHandOverToModelOne()
+{
+    for (bool bull : {true, false}) {
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        const auto side = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        const std::string oneId = std::string(bull ? "bullish:" : "bearish:") + std::to_string(bullish()[22].openTime);
+        // Held back: Model 4 has the structure, Model 1 follows it.
+        {
+            Run r{oneAndFour()};
+            r.closeAll(side(handOverBullish()), 30);
+            CHECK(findModel(r, "armed", 1) != nullptr); // at the BOS
+            CHECK(findModel(r, "armed", 4) != nullptr); // when 29 closed
+            const Event *left = findModel(r, "invalidated", 1);
+            CHECK(left != nullptr && left->setup.note == "Model 4's structure: a fair value gap followed the MCOB");
+            const Setup *one = setupOf(r, oneId);
+            CHECK(one != nullptr && one->status == Status::Invalidated && one->standby);
+        }
+        // 1. Model 4 invalidated (33 closes under the MCOB, above the Level 2
+        // zone): the structure carries on as Model 1, armed; 34 retests the
+        // Level 2 zone, 35 opens the trade, 36 reaches Level 3.
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.push_back(bar(33, 103.2, 103.4, 101.5, 101.6));
+            v.push_back(bar(34, 101.6, 101.7, 101.2, 101.3));
+            v.push_back(bar(35, 101.3, 103.0, 101.2, 102.9));
+            v.push_back(bar(36, 102.9, 106.6, 102.8, 106.2));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, 34);
+            const Event *four = lastModel(r, "invalidated", 4);
+            CHECK(four != nullptr && four->setup.handedTo == 1);
+            if (four)
+                CHECK(four->setup.note == (bull ? "a candle closed below the MCOB zone" : "a candle closed above the MCOB zone"));
+            const Event *taken = lastModel(r, "armed", 1);
+            CHECK(taken != nullptr && taken->setup.shiftedFrom == 4 && taken->setup.id == oneId);
+            if (taken) {
+                CHECK(taken->setup.note.empty());
+                CHECK(taken->setup.level3Confirmed); // it followed the market while held back
+                NEAR(taken->setup.level3.price, P(106.5), 1e-9);
+                CHECK(taken->setup.updated == v[33].openTime);
+            }
+            CHECK(countModel(r, "armed", 1) == 2);
+            const Setup *one = setupOf(r, oneId);
+            CHECK(one != nullptr && one->status == Status::Armed && !one->standby);
+            r.closeAll(v, 35);
+            const Event *trig = findModel(r, "triggered", 1);
+            CHECK(trig != nullptr && trig->setup.retest.time == v[34].openTime);
+            r.closeAll(v, v.size());
+            const Event *in = findModel(r, "entered", 1);
+            CHECK(in != nullptr && in->setup.shiftedFrom == 4);
+            if (in)
+                NEAR(in->setup.entry, P(101.3), 1e-9);
+            CHECK(findModel(r, "target", 1) != nullptr);
+            CHECK(findModel(r, "entered", 4) == nullptr);
+        }
+        // 2. The candle that invalidates Model 4 closes in the Level 2 zone:
+        // it is Model 1's retest at once; the trade opens at 34.
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.push_back(bar(33, 103.2, 103.4, 101.0, 101.2));
+            v.push_back(bar(34, 101.2, 103.0, 101.1, 102.9));
+            v.push_back(bar(35, 102.9, 106.6, 102.8, 106.2));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, 34);
+            CHECK(lastModel(r, "invalidated", 4) != nullptr && lastModel(r, "invalidated", 4)->setup.handedTo == 1);
+            CHECK(countModel(r, "armed", 1) == 1); // the BOS's only: taken over triggered
+            const Event *trig = findModel(r, "triggered", 1);
+            CHECK(trig != nullptr && trig->setup.shiftedFrom == 4);
+            if (trig) {
+                CHECK(trig->setup.retest.time == v[33].openTime);
+                NEAR(trig->setup.target, P(106.5), 1e-9);
+                CHECK(bull ? trig->setup.stop < 100.0 : trig->setup.stop > 100.0);
+            }
+            r.closeAll(v, v.size());
+            const Event *in = findModel(r, "entered", 1);
+            CHECK(in != nullptr);
+            if (in)
+                NEAR(in->setup.entry, P(101.2), 1e-9);
+            CHECK(findModel(r, "target", 1) != nullptr);
+        }
+        // 3. Model 4 trades the structure (33 closes in the MCOB zone): Model
+        // 1 never takes it, even when 34 closes in its zone.
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.push_back(bar(33, 103.2, 103.4, 101.3, 102.0));
+            v.push_back(bar(34, 102.0, 102.1, 101.0, 101.2));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "triggered", 4) != nullptr);
+            CHECK(findModel(r, "entered", 4) != nullptr);
+            CHECK(countModel(r, "armed", 1) == 1);
+            CHECK(findModel(r, "triggered", 1) == nullptr);
+            const Setup *one = setupOf(r, oneId);
+            CHECK(one != nullptr && one->status == Status::Invalidated && !one->standby);
+        }
+        // 4. 33 closes through the Level 2 zone as well: both are over, the
+        // structure is closed (no hand-over).
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.push_back(bar(33, 103.2, 103.4, 99.7, 99.8));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, v.size());
+            const Event *four = lastModel(r, "invalidated", 4);
+            CHECK(four != nullptr && four->setup.handedTo == 0);
+            CHECK(countModel(r, "armed", 1) == 1);
+            const Setup *one = setupOf(r, oneId);
+            CHECK(one != nullptr && one->status == Status::Invalidated && !one->standby);
+        }
+        // 5. The gap after the MCOB complete at the BOS (MCOB 27, BOS 29):
+        // Model 1 is held back from the start and armed when 33 invalidates
+        // Model 4.
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.resize(28);
+            v.push_back(bar(28, 101.9, 103.4, 101.8, 103.3)); // under Level 1: no BOS yet
+            v.push_back(bar(29, 103.3, 105.0, 102.9, 104.8)); // BOS; the gap 102.5..102.9 complete
+            v.push_back(bar(30, 104.8, 106.5, 104.6, 105.2));
+            v.push_back(bar(31, 105.2, 105.6, 104.0, 104.2));
+            v.push_back(bar(32, 104.2, 104.4, 103.0, 103.2));
+            v.push_back(bar(33, 103.2, 103.4, 101.5, 101.6));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, 30);
+            CHECK(findModel(r, "armed", 4) != nullptr);
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            const Event *left = findModel(r, "invalidated", 1);
+            CHECK(left != nullptr && left->setup.standby);
+            r.closeAll(v, v.size());
+            const Event *taken = lastModel(r, "armed", 1);
+            CHECK(taken != nullptr && taken->setup.shiftedFrom == 4);
+            CHECK(lastModel(r, "invalidated", 4) != nullptr && lastModel(r, "invalidated", 4)->setup.handedTo == 1);
+        }
+        // 6. A newer break of structure while Model 4 has it: the structure is
+        // gone, Model 1 is never armed again.
+        {
+            std::vector<Candle> v = handOverBullish();
+            v.push_back(bar(33, 103.2, 107.2, 103.1, 107.0)); // closes above Level 3 (106.5): a new BOS
+            v.push_back(bar(34, 107.0, 107.1, 101.5, 101.6));
+            v = side(v);
+            Run r{oneAndFour()};
+            r.closeAll(v, v.size());
+            const Event *four = findModel(r, "invalidated", 4);
+            CHECK(four != nullptr && four->setup.note == "a newer break of structure replaced its structure");
+            CHECK(four != nullptr && four->setup.handedTo == 0);
+            for (const Event &e : r.events)
+                CHECK(!(e.kind == "armed" && e.setup.id == oneId && e.setup.shiftedFrom == 4));
+        }
+        // 7. Model 3 invalidated (34 closes under the area of 1) while Model 1
+        // is armed on the same structure: it carries on as Model 1, which
+        // takes the retest at 35 and the trade at 36.
+        {
+            Settings s = modelOne();
+            s.model3 = true;
+            std::vector<Candle> v = model3Bullish();
+            v.resize(34);
+            v.push_back(bar(34, 103.8, 103.9, 102.6, 102.7));
+            v.push_back(bar(35, 102.7, 102.8, 101.2, 101.3));
+            v.push_back(bar(36, 101.3, 103.0, 101.2, 102.9));
+            v = side(v);
+            Run r{s};
+            r.closeAll(v, 35);
+            const Event *three = findModel(r, "invalidated", 3);
+            CHECK(three != nullptr && three->setup.handedTo == 1);
+            const Setup *one = setupOf(r, oneId);
+            CHECK(one != nullptr && one->status == Status::Armed && one->shiftedFrom == 3);
+            r.closeAll(v, v.size());
+            const Event *in = findModel(r, "entered", 1);
+            CHECK(in != nullptr && in->setup.shiftedFrom == 3);
+        }
+        // 8. Model 1 off: nothing carries the structure on.
+        {
+            Settings s = modelOne();
+            s.model1 = false;
+            s.model3 = true;
+            std::vector<Candle> v = model3Bullish();
+            v.resize(34);
+            v.push_back(bar(34, 103.8, 103.9, 102.6, 102.7));
+            Run r{s};
+            r.closeAll(side(v), v.size());
+            const Event *three = findModel(r, "invalidated", 3);
+            CHECK(three != nullptr && three->setup.handedTo == 0);
+        }
+        // What the log says after each invalidation.
+        {
+            Setup s;
+            s.status = Status::Invalidated;
+            s.note = "a candle closed below the area of 1";
+            s.model = 2;
+            s.handedTo = 1;
+            CHECK(afterInvalidation(s) == "The structure carries on as SBT Model 1 (the Level 2 zone).");
+            s.handedTo = 0;
+            CHECK(afterInvalidation(s).rfind("SBT Model 1 cannot take it over", 0) == 0);
+            for (int m : {71, 72, 81, 82, 9, 10, 1}) {
+                s.model = m;
+                CHECK(afterInvalidation(s) == "Closed: the bot waits for the market to make a new structure.");
+            }
+            s.model = 1;
+            s.standby = true;
+            CHECK(afterInvalidation(s) == "Held back: if SBT Model 4 is invalidated, the structure carries on as SBT Model 1.");
+            s.model = 4;
+            s.standby = false;
+            s.note = "a newer break of structure replaced its structure";
+            CHECK(afterInvalidation(s).empty());
+        }
+        // Every model at once: only Models 2 to 5 are ever handed on, and only
+        // Model 1 takes a structure over.
+        {
+            Run r{all()};
+            r.closeAll(side(handOverBullish()), 33);
+            r.closeAll(side(bullish()), 37);
+            for (const Event &e : r.events) {
+                if (e.setup.handedTo)
+                    CHECK(e.kind == "invalidated" && e.setup.model >= 2 && e.setup.model <= 5);
+                if (e.setup.shiftedFrom)
+                    CHECK(e.setup.model == 1);
+            }
+        }
+    }
+}
+
 int main()
 {
     testExternalStructure();
@@ -2490,6 +2765,7 @@ int main()
     testModel3Rules();
     testModel4Rules();
     testModel5Rules();
+    testHandOverToModelOne();
     testModels7and8and9();
     testModel10();
     testConditions();
