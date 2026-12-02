@@ -121,13 +121,32 @@ describe("the JSON database", () => {
     expect(onDisk().kv.settings.value).toEqual({ ok: true });
   });
 
-  it("keeps the data in Vercel Blob when a Blob store is connected", () => {
-    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_test";
-    try {
-      expect(db.databaseKind()).toBe("blob");
-    } finally {
-      delete process.env.BLOB_READ_WRITE_TOKEN;
-    }
+  it("keeps the data in Vercel Blob when a Blob store is connected, whichever way", () => {
+    const withEnv = (vars: Record<string, string>, check: () => void) => {
+      const before = { ...process.env };
+      Object.assign(process.env, vars);
+      try {
+        check();
+      } finally {
+        for (const k of Object.keys(vars)) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+      }
+    };
+    // A read-write token.
+    withEnv({ BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" }, () => expect(db.databaseKind()).toBe("blob"));
+    // The store's id; Vercel hands the OIDC token with each request.
+    withEnv({ BLOB_STORE_ID: "store_abc123", VERCEL: "1" }, () => expect(db.databaseKind()).toBe("blob"));
+    // A custom prefix chosen when connecting the store.
+    withEnv({ TRADING_READ_WRITE_TOKEN: "vercel_blob_rw_abc_123" }, () => expect(db.databaseKind()).toBe("blob"));
+    withEnv({ TRADING_STORE_ID: "store_abc123", VERCEL: "1" }, () => expect(db.databaseKind()).toBe("blob"));
+    // Not a Blob store's: an unrelated token, or a store id with no way to sign in.
+    withEnv({ OTHER_READ_WRITE_TOKEN: "something-else" }, () => expect(db.databaseKind()).toBe("file"));
+    withEnv({ BLOB_STORE_ID: "store_abc123" }, () => expect(db.databaseKind()).toBe("file"));
+    // On Vercel with no store: temporary, and the names it sees (never the values).
+    withEnv({ VERCEL: "1", OTHER_READ_WRITE_TOKEN: "something-else" }, () => {
+      expect(db.databaseKind()).toBe("temporary");
+      expect(db.databaseStatus().variables).toContain("OTHER_READ_WRITE_TOKEN");
+      expect(JSON.stringify(db.databaseStatus())).not.toContain("something-else");
+    });
     expect(db.databaseKind()).toBe("file");
   });
 

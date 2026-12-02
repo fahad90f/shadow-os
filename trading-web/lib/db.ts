@@ -57,8 +57,37 @@ function parse(text: string): Store {
 
 // ---- where the document lives ---------------------------------------------------------
 
+// The Blob store connected to the project. Vercel connects a store in one of
+// two ways: a read-write token (BLOB_READ_WRITE_TOKEN), or the store's id
+// (BLOB_STORE_ID) with the project's OIDC token, which Vercel hands the
+// server with every request (not as a variable). With a custom prefix chosen
+// when connecting, the names are <PREFIX>_READ_WRITE_TOKEN / <PREFIX>_STORE_ID.
+interface BlobCredentials { token?: string; storeId?: string }
+
+function blobCredentials(): BlobCredentials | null {
+  const env = process.env;
+  const pick = (exact: string, suffix: string, looks: RegExp) => {
+    const own = env[exact]?.trim();
+    if (own) return own;
+    for (const [name, value] of Object.entries(env))
+      if (name.endsWith(suffix) && value && looks.test(value.trim())) return value.trim();
+    return "";
+  };
+  const token = pick("BLOB_READ_WRITE_TOKEN", "_READ_WRITE_TOKEN", /^vercel_blob_rw_/);
+  if (token) return { token };
+  const storeId = pick("BLOB_STORE_ID", "_STORE_ID", /^store_/i);
+  if (storeId && (env.VERCEL || env.VERCEL_OIDC_TOKEN)) return { storeId };
+  return null;
+}
+
 function blobConfigured(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim() || (process.env.BLOB_STORE_ID?.trim() && process.env.VERCEL_OIDC_TOKEN));
+  return blobCredentials() !== null;
+}
+
+// The names (never the values) of the variables that look like a Blob store's,
+// to tell why none was found.
+export function blobVariablesSeen(): string[] {
+  return Object.keys(process.env).filter((n) => /BLOB|_READ_WRITE_TOKEN$|_STORE_ID$|^VERCEL_OIDC_TOKEN$/.test(n)).sort();
 }
 
 export function databaseFile(): string {
@@ -161,7 +190,7 @@ export function resetForTests(): void {
 }
 
 async function readBlob(): Promise<{ store: Store; etag: string | null }> {
-  const got = await get(BLOB_PATH, { access: "private", useCache: false });
+  const got = await get(BLOB_PATH, { access: "private", useCache: false, ...blobCredentials() });
   if (!got || got.statusCode !== 200) return { store: empty(), etag: null };
   const text = await new Response(got.stream).text();
   return { store: parse(text), etag: got.blob.etag };
@@ -208,6 +237,7 @@ async function saveBlob(): Promise<void> {
         try {
           const result = await put(BLOB_PATH, JSON.stringify(blob.store), {
             access: "private", addRandomSuffix: false, contentType: "application/json", cacheControlMaxAge: 60,
+            ...blobCredentials(),
             ...(blob.etag ? { ifMatch: blob.etag } : { allowOverwrite: false }),
           });
           blob.etag = result.etag;
@@ -284,6 +314,7 @@ export interface DatabaseStatus {
   unsaved: number; // changes not saved yet
   saveEveryMinutes: number;
   error: string;
+  variables: string[]; // on Vercel without a store: the Blob-like variable names the server sees
 }
 
 export function databaseStatus(): DatabaseStatus {
@@ -294,6 +325,7 @@ export function databaseStatus(): DatabaseStatus {
     unsaved: kind === "blob" ? blob.pending.length : 0,
     saveEveryMinutes: Math.round(saveEveryMs() / 60_000),
     error: kind === "blob" ? blob.loadError || blob.saveError : "",
+    variables: kind === "temporary" ? blobVariablesSeen() : [],
   };
 }
 

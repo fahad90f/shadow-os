@@ -12,6 +12,7 @@ const remote = new Map<string, { text: string; etag: string }>();
 const calls = { get: 0, put: 0 };
 const fail = { get: 0, put: 0 }; // fail the next N calls
 let etags = 0;
+const credentials: { token?: string; storeId?: string }[] = []; // what each call signed in with
 
 vi.mock("@vercel/blob", () => {
   class BlobPreconditionFailedError extends Error {
@@ -19,8 +20,9 @@ vi.mock("@vercel/blob", () => {
   }
   return {
     BlobPreconditionFailedError,
-    get: async (path: string, options: { access: string; useCache?: boolean }) => {
+    get: async (path: string, options: { access: string; useCache?: boolean; token?: string; storeId?: string }) => {
       calls.get++;
+      credentials.push({ token: options.token, storeId: options.storeId });
       expect(options.access).toBe("private");
       expect(options.useCache).toBe(false); // always the latest, never a cached copy
       if (fail.get > 0) { fail.get--; throw new Error("Vercel Blob: service unavailable"); }
@@ -28,8 +30,9 @@ vi.mock("@vercel/blob", () => {
       if (!item) return null;
       return { statusCode: 200, stream: new Response(item.text).body, headers: new Headers(), blob: { etag: item.etag } };
     },
-    put: async (path: string, body: string, options: { access: string; ifMatch?: string; allowOverwrite?: boolean; addRandomSuffix?: boolean }) => {
+    put: async (path: string, body: string, options: { access: string; ifMatch?: string; allowOverwrite?: boolean; addRandomSuffix?: boolean; token?: string; storeId?: string }) => {
       calls.put++;
+      credentials.push({ token: options.token, storeId: options.storeId });
       expect(options.access).toBe("private");
       expect(options.addRandomSuffix).toBe(false);
       if (fail.put > 0) { fail.put--; throw new Error("Vercel Blob: service unavailable"); }
@@ -60,6 +63,7 @@ beforeEach(() => {
   remote.clear();
   calls.get = calls.put = 0;
   fail.get = fail.put = 0;
+  credentials.length = 0;
   db.resetForTests();
 });
 afterEach(() => vi.useRealTimers());
@@ -77,6 +81,27 @@ describe("the JSON database in Vercel Blob", () => {
     db.resetForTests();
     expect(await db.getJson("settings", null)).toEqual({ symbol: "XAUUSD" });
     expect((await db.activity(5)).map((a) => a.text)).toEqual(["hello"]);
+  });
+
+  it("signs in with the store's token, or with its id (OIDC) when that is how it is connected", async () => {
+    await db.setJson("a", 1);
+    await db.saveNow();
+    expect(credentials).toEqual([{ token: "vercel_blob_rw_test", storeId: undefined }, { token: "vercel_blob_rw_test", storeId: undefined }]);
+    const token = process.env.BLOB_READ_WRITE_TOKEN;
+    delete process.env.BLOB_READ_WRITE_TOKEN;
+    process.env.STORAGE_STORE_ID = "store_abc123"; // a custom prefix
+    process.env.VERCEL = "1";
+    try {
+      db.resetForTests();
+      credentials.length = 0;
+      expect(db.databaseKind()).toBe("blob");
+      expect(await db.getJson("a", 0)).toBe(1);
+      expect(credentials).toEqual([{ token: undefined, storeId: "store_abc123" }]);
+    } finally {
+      process.env.BLOB_READ_WRITE_TOKEN = token;
+      delete process.env.STORAGE_STORE_ID;
+      delete process.env.VERCEL;
+    }
   });
 
   it("reads the document once per instance, not at every request", async () => {
