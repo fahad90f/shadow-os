@@ -153,11 +153,16 @@ def unit(symbol, k, salt):
 def level(symbol, x, step_ms):
     """The price path at candle position x (a float: candle index plus fraction)."""
     base = BASE_PRICE.get(symbol, 100.0)
-    hours = x * step_ms / 3_600_000.0
-    # The trend is measured from when the server started, so prices stay near
-    # the base price: lower in the past for "up", higher for "down".
-    drift = {"up": 0.0009, "down": -0.0009, "flat": 0.0}[ARGS.trend] * (hours - START_HOURS)
+    # Hours since the server started: the path has the same shape in every
+    # run, whatever the time of day (a wave keyed to the clock could outrun
+    # the drift, and rising prices read "mixed" at some hours). Prices stay
+    # near the base price: lower in the past for "up", higher for "down",
+    # whose path mirrors the rising one.
+    hours = x * step_ms / 3_600_000.0 - START_HOURS
+    drift = {"up": 0.0009, "down": -0.0009, "flat": 0.0}[ARGS.trend] * hours
     wave = 0.006 * math.sin(hours / 9.0) + 0.0025 * math.sin(hours / 2.3)
+    if ARGS.trend == "down":
+        wave = -wave
     return base * math.exp(drift + wave)
 
 
