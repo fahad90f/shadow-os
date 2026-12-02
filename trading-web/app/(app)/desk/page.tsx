@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, TopBar } from "@/components/ui";
 import { clock } from "@/lib/format";
+import { BASE_PATH } from "@/lib/base";
 
 interface Message { id: number; time: number; role: "user" | "desk" | "note"; text: string; model: string; state: string }
 
@@ -16,7 +17,7 @@ export default function DeskPage() {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => {
-    const r = await fetch("/api/desk", { cache: "no-store" });
+    const r = await fetch(`${BASE_PATH}/api/desk`, { cache: "no-store" });
     if (r.ok) setMessages(((await r.json()).messages as Message[]) ?? []);
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -31,7 +32,7 @@ export default function DeskPage() {
     setMessages((m) => [...m, { id: -now, time: now, role: "user", text: question, model: "", state: "done" },
                               { id: -now - 1, time: now, role: "desk", text: "", model: "", state: "writing" }]);
     try {
-      const r = await fetch("/api/desk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }) });
+      const r = await fetch(`${BASE_PATH}/api/desk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }) });
       if (!r.ok || !r.body) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
       const reader = r.body.getReader();
       const decoder = new TextDecoder();
@@ -58,7 +59,7 @@ export default function DeskPage() {
         {state && !state.ai.hasKey && <div className="notice">The desk needs an NVIDIA key: set NVIDIA_API_KEY on the server (see the README).</div>}
         <Card title="Conversation" right={
           <button className="btn small" onClick={async () => {
-            await fetch("/api/desk", { method: "DELETE" });
+            await fetch(`${BASE_PATH}/api/desk`, { method: "DELETE" });
             await load();
           }}>Clear</button>}>
           <div className="chat" aria-live="polite">

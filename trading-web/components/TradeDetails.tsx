@@ -7,6 +7,7 @@ import { useApp } from "./StateProvider";
 import { SideBadge } from "./ui";
 import { duration, full, number, price, signedMoney, signedPct } from "@/lib/format";
 import type { TradeStory } from "@/lib/report";
+import { BASE_PATH } from "@/lib/base";
 
 const COLOR: Record<string, string> = { entry: "var(--accent)", exit: "var(--info)", best: "var(--up)", worst: "var(--down)", bos: "var(--accent)" };
 
@@ -18,7 +19,7 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
     if (id === null) return;
     setStory(null);
     setError("");
-    fetch(`/api/trades/${id}`, { cache: "no-store" })
+    fetch(`${BASE_PATH}/api/trades/${id}`, { cache: "no-store" })
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body.error || `error ${r.status}`);

@@ -4,6 +4,8 @@
 // serverless function has a time limit; one model's answer fits in it).
 // Only when asked: no setup is ever sent to the AI on its own.
 
+import { BASE_PATH } from "@/lib/base";
+
 export interface ReviewProgress {
   phase: "starting" | "round1" | "team" | "finishing" | "done" | "error";
   asked: number;
@@ -13,7 +15,7 @@ export interface ReviewProgress {
 }
 
 async function post(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const r = await fetch("/api/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`${BASE_PATH}/api/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const answer = (await r.json().catch(() => ({}))) as Record<string, unknown>;
   if (!r.ok) throw new Error(String(answer.error || `error ${r.status}`));
   return answer;

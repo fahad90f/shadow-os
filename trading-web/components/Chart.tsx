@@ -13,6 +13,7 @@ import type { Candle } from "@/lib/market/types";
 import { intervalMs } from "@/lib/market/types";
 import type { PositionView, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
+import { BASE_PATH } from "@/lib/base";
 
 const UP = "#22c38e", DOWN = "#f0506e", ACCENT = "#7c6cf2", MUTED = "#7d8699", TEXT = "#b3bac8";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
@@ -93,7 +94,7 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
     noOlder.current = false;
     const load = async () => {
       try {
-        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=1000`, { cache: "no-store" });
+        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=1000`, { cache: "no-store" });
         const body = await r.json();
         if (stopped) return;
         if (!r.ok) throw new Error(body.error || `error ${r.status}`);
@@ -108,7 +109,7 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
     const tail = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try {
-        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=3`, { cache: "no-store" });
+        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=3`, { cache: "no-store" });
         const body = await r.json();
         if (stopped || !r.ok) return;
         const fresh = body.candles as Candle[];
@@ -154,7 +155,7 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
       loadingOlder.current = true;
       try {
         const first = data.current[0].openTime;
-        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=1000&before=${first}`, { cache: "no-store" });
+        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=1000&before=${first}`, { cache: "no-store" });
         const body = await r.json();
         const older = ((body.candles ?? []) as Candle[]).filter((x) => x.openTime < first);
         if (!older.length) noOlder.current = true;

@@ -53,7 +53,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. With no settings at all it reads Kraken's public
+Open http://localhost:3000/trading (`/` leads there). With no settings at all it reads Kraken's public
 prices: EUR/USD, GBP/USD and the gold token PAXG/USD. The database is
 `data/shadow-trading.db`, a plain SQLite file.
 
@@ -77,9 +77,25 @@ compares it with the TypeScript port.
 
 ## Host it on Vercel (for testing)
 
-1. **Import the repository.** In Vercel, choose *Add New → Project* and pick
-   this repository. Set **Root Directory** to `trading-web`. Vercel detects
-   Next.js; keep the defaults.
+The repository deploys as **one Vercel project with two services**. The
+services are set in `vercel.json` at the repository root:
+
+| Service | Folder | Public path |
+|---|---|---|
+| `trading-web` | `trading-web/` (Next.js) | `/trading` and everything under it |
+| `website` | `website/` (Vite) | everything else (`/`) |
+
+Neither service calls the other, so there are no bindings.
+
+The app is mounted under `/trading`. Next.js's `basePath` comes from
+`lib/base.ts`. Pages, `<Link>` and `/_next` assets follow it on their own;
+the browser's `fetch()` calls and plain links add it themselves. To serve the
+app at the root of a project of its own instead, set `BASE_PATH` to `""`
+there.
+
+1. **Import the repository.** In Vercel, choose *Add New → Project*, pick the
+   repository and leave **Root Directory** at the repository root. Vercel
+   reads `vercel.json` and builds both services.
 2. **Add a database that persists.** A serverless function's disk is
    temporary, so an SQLite *file* is lost whenever the instance stops. Use
    Turso, which is hosted SQLite with a free tier:
@@ -98,38 +114,46 @@ compares it with the TypeScript port.
    under *Settings → Environment Variables*. The tables are created on the
    first request.
 
-   Without these two variables the site still works, with the database in
+   Without these two variables the app still works, with the database in
    `/tmp`. The paper account and settings then last only as long as the
-   instance, and the site says so on every page.
-3. **Set the other variables.** All are optional:
+   instance, and the app says so on every page.
+3. **Set the other variables.** All are optional. The project's variables
+   reach both services; only the trading app reads these:
 
    | Variable | What it does |
    |---|---|
    | `OANDA_TOKEN`, `OANDA_ACCOUNT` (`practice` or `live`) | Prices from OANDA |
    | `NVIDIA_API_KEY` | The AI review and the AI Desk |
-   | `APP_PASSWORD` | **Advised.** Without it, anyone with the address can use the site |
+   | `APP_PASSWORD` | **Advised.** Protects every page and API of `/trading`; without it, anyone with the address can use the app |
    | `CRON_SECRET` | For a scheduler, see step 5 |
 
    Keys and tokens stay on the server: they are never sent to the browser,
    written to the database or logged.
-4. **Deploy.** Then open the address.
+4. **Deploy.** Open `https://<your-project>.vercel.app/trading`.
 5. **Keep the bot running without a page open (optional).** The bot runs
-   while a page of the site is open, about every 8 seconds. To keep it
-   running with no page open, call `/api/tick` from a scheduler about every
-   minute, for example with cron-job.org:
+   while a page of the app is open, about every 8 seconds. To keep it
+   running with no page open, call `/trading/api/tick` from a scheduler about
+   every minute, for example with cron-job.org:
 
    ```
-   GET https://<your-app>.vercel.app/api/tick?secret=<CRON_SECRET>
+   GET https://<your-project>.vercel.app/trading/api/tick?secret=<CRON_SECRET>
    ```
 
    Vercel's own cron jobs run only once a day on the Hobby plan; on Pro you
-   can add this to `vercel.json`:
+   can add this to the root `vercel.json`:
 
    ```json
-   { "crons": [{ "path": "/api/tick", "schedule": "* * * * *" }] }
+   { "crons": [{ "path": "/trading/api/tick", "schedule": "* * * * *" }] }
    ```
 
    Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` by itself.
+
+**The update site in this project has no packages.** The `website` service
+here is the Shadow OS update page only. The packages it lists, and the
+address installed systems take updates from, are published by
+`scripts/publish-updates.sh` to its own Vercel project (`shadow-os-updates`)
+from the developer's machine. That upload is a separate deployment and does
+not read the root `vercel.json`.
 
 **Missed candles are history.** If the bot did not run for longer than 1.5
 candles of the chart's interval, it does not enter late. What happened
@@ -148,7 +172,8 @@ sleeps.
 | `lib/db.ts` | SQLite through `@libsql/client` (file or Turso), the activity log, a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
-| `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` |
+| `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
+| `lib/base.ts` | Where the app is mounted (`/trading`) |
 | `app/(app)/*` | The pages |
 | `parity/` | The differential test against the C++ engine |
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |

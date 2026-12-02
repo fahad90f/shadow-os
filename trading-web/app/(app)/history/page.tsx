@@ -8,6 +8,7 @@ import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { Card, Notices, Stat, TopBar } from "@/components/ui";
 import { money, number, pct, signedMoney } from "@/lib/format";
+import { BASE_PATH } from "@/lib/base";
 
 export default function HistoryPage() {
   const { state } = useApp();
@@ -18,7 +19,7 @@ export default function HistoryPage() {
   return (
     <>
       <TopBar title="Trade History">
-        <a className="btn" href="/api/report" download onClick={(e) => { e.currentTarget.href = `/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>
+        <a className="btn" href={`${BASE_PATH}/api/report`} download onClick={(e) => { e.currentTarget.href = `${BASE_PATH}/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>
       </TopBar>
       <div className="page">
         <Notices />

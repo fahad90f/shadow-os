@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
+import { BASE_PATH } from "@/lib/base";
 
 const ROLES = [
   { key: "analysis", title: "Analysis (the team)", sub: "Six seats, one per model: trend, momentum, volatility, structure, volume and candles, higher timeframe." },
@@ -20,7 +21,7 @@ export default function ModelsPage() {
   if (!state) return (<><TopBar title="Model Panel" /><div className="page"><Notices /></div></>);
   const test = async (model: string) => {
     setTests((t) => ({ ...t, [model]: "testing…" }));
-    const r = await fetch("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "test", model }) });
+    const r = await fetch(`${BASE_PATH}/api/models`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "test", model }) });
     const body = await r.json().catch(() => ({}));
     setTests((t) => ({ ...t, [model]: body.ok ? `answered in ${(body.ms / 1000).toFixed(1)} s` : body.error || `error ${r.status}` }));
   };

@@ -15,5 +15,6 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/|favicon.ico|icon.svg).*)"],
+  // "/" on its own: under a basePath the pattern below does not cover the app's front page.
+  matcher: ["/", "/((?!_next/|favicon.ico|icon.svg).*)"],
 };

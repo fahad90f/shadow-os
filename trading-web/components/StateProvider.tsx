@@ -4,6 +4,7 @@
 // server runs the bot on these calls when it is due), and the actions.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AppState } from "@/lib/view";
+import { BASE_PATH } from "@/lib/base";
 
 interface Toast { id: number; text: string; kind: "info" | "error" | "success" }
 
@@ -37,9 +38,9 @@ export function StateProvider({ children }: { children: ReactNode }) {
     if (busy.current) return;
     busy.current = true;
     try {
-      const r = await fetch("/api/state", { cache: "no-store" });
+      const r = await fetch(`${BASE_PATH}/api/state`, { cache: "no-store" });
       if (r.status === 401) {
-        window.location.href = "/login";
+        window.location.href = `${BASE_PATH}/login`;
         return;
       }
       const body = await r.json();
@@ -58,7 +59,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const answer = await r.json().catch(() => ({}));
       if (r.status === 401) {
-        window.location.href = "/login";
+        window.location.href = `${BASE_PATH}/login`;
         return "Sign in first.";
       }
       if (answer.state) setState(answer.state as AppState);
@@ -69,9 +70,9 @@ export function StateProvider({ children }: { children: ReactNode }) {
     }
   }, [refresh]);
 
-  const act = useCallback((action: string, body: Record<string, unknown> = {}) => post("/api/action", { action, ...body }), [post]);
+  const act = useCallback((action: string, body: Record<string, unknown> = {}) => post(`${BASE_PATH}/api/action`, { action, ...body }), [post]);
   const setSetting = useCallback(async (group: string, name: string, value: unknown) => {
-    const error = await post("/api/settings", { group, name, value });
+    const error = await post(`${BASE_PATH}/api/settings`, { group, name, value });
     if (error) toast(error, "error");
     return error;
   }, [post, toast]);

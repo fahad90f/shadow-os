@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useState } from "react";
 import { BrandMark } from "@/components/Icons";
+import { BASE_PATH } from "@/lib/base";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -13,9 +14,9 @@ export default function LoginPage() {
         e.preventDefault();
         setBusy(true);
         setError("");
-        const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
+        const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
         setBusy(false);
-        if (r.ok) window.location.href = "/";
+        if (r.ok) window.location.href = `${BASE_PATH}/`;
         else setError((await r.json().catch(() => ({}))).error || "That is not the password.");
       }}>
         <div className="row"><BrandMark width={32} height={32} aria-hidden /><h1 style={{ fontSize: 18 }}>Shadow Trading</h1></div>

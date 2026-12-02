@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "trading-web": {
+      "root": "trading-web",
+      "framework": "nextjs"
+    },
+    "website": {
+      "root": "website",
+      "framework": "vite"
+    }
+  },
+  "rewrites": [
+    { "source": "/trading", "destination": { "service": "trading-web" } },
+    { "source": "/trading/(.*)", "destination": { "service": "trading-web" } },
+    { "source": "/(.*)", "destination": { "service": "website" } }
+  ]
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { TopBar } from "@/components/ui";
+import { BASE_PATH } from "@/lib/base";
 
 export default function AboutPage() {
   return (
@@ -17,7 +18,7 @@ export default function AboutPage() {
             <li>No AI looks at a setup before it trades. The AI team (NVIDIA&apos;s hosted models) reviews a setup only when you ask, and its view is shown only.</li>
             <li>A buy&apos;s stop loss is at its previous demand, a sell&apos;s at its previous supply; the take profit is Level 3 (fixed pips are an option).</li>
             <li>No history: older candles are read only to find the present structure; only trades made on live prices are kept and shown.</li>
-            <li>The bot runs while the site is open (every few seconds) or when an outside scheduler calls /api/tick; see the README.</li>
+            <li>The bot runs while the site is open (every few seconds) or when an outside scheduler calls {BASE_PATH}/api/tick; see the README.</li>
           </ul>
           <h3 style={{ fontSize: 15 }}>Honest limits</h3>
           <p className="dim">
