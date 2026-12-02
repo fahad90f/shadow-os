@@ -4,7 +4,7 @@
 // answers; it never places or closes a trade.
 import { NextResponse } from "next/server";
 import { chatCompletion } from "@/lib/ai";
-import { addDeskMessage, clearDesk, deskMessages } from "@/lib/db";
+import { addDeskMessage, clearDesk, deskMessages, flush } from "@/lib/db";
 import { displayName } from "@/lib/market";
 import { loadSettings } from "@/lib/settings";
 import { buildState, hasNvidiaKey } from "@/lib/state";
@@ -70,5 +70,6 @@ export async function POST(req: Request) {
   const answer = await chatCompletion({ apiKey: process.env.NVIDIA_API_KEY!.trim(), model, system: SYSTEM, user, timeoutMs, attempts: 1 });
   const reply = answer.ok ? answer.text.trim() : `The desk could not answer (${answer.code}): ${answer.message}`;
   await addDeskMessage({ time: Date.now(), role: "desk", text: reply, market: settings.symbol, model, state: answer.ok ? "done" : "failed" });
+  await flush();
   return new Response(reply, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }

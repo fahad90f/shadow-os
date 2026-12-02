@@ -14,7 +14,7 @@
 // A serverless function keeps nothing between requests, so each tick replays
 // the candles from the start; what was already handled (traded setups, the
 // log) is kept in the JSON database (lib/db.ts).
-import { addEquity, clearEquity, getJson, loadReview, log, setJson, withLock } from "./db";
+import { addEquity, clearEquity, flush, getJson, loadReview, log, markUrgent, setJson, withLock } from "./db";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type RiskDecision, type Signal, type Trade,
@@ -93,6 +93,7 @@ export async function recordClosed(closed: Trade[]): Promise<void> {
 export async function afterAccountChange(acc: { account: PaperAccount; halted: boolean; lastCurve: number }, s: Settings,
                                          tradeClosed: boolean, now = Date.now()): Promise<void> {
   acc.account.mark(now);
+  if (tradeClosed) markUrgent(); // a trade opened or closed: saved at the end of this run
   const view = accountViewOf(acc.account, s.symbol, now, { halted: acc.halted });
   const risk = riskSettings(s);
   if (!acc.halted && drawdownReached(view, risk)) {
@@ -285,6 +286,8 @@ export async function tick(force = false): Promise<TickResult> {
   const lastRun = await getJson<number>("bot:lastRun", 0);
   if (!force && Date.now() - lastRun < TICK_EVERY_MS) return { ran: false, error: "" };
   const result = await withLock("tick", 55_000, () => runTick(settings));
+  // Vercel Blob: saved now after a trade, otherwise every DATABASE_SAVE_MINUTES.
+  await flush();
   return result ?? { ran: false, error: "" };
 }
 

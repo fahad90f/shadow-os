@@ -15,7 +15,7 @@ import {
 import { reviewContext } from "@/lib/bot";
 import { renderChartPng, CHART_LEGEND } from "@/lib/chartpng";
 import { consensus, makeConsensusInput } from "@/lib/core";
-import { deleteKey, deleteKeys, getJson, listJson, log, saveReview, setJson } from "@/lib/db";
+import { deleteKey, deleteKeys, getJson, listJson, log, saveNow, saveReview, setJson } from "@/lib/db";
 import { displayName } from "@/lib/market";
 import { loadSettings } from "@/lib/settings";
 import { hasNvidiaKey } from "@/lib/state";
@@ -149,6 +149,7 @@ export async function POST(req: Request) {
     await deleteKey(jobKey(id));
     await deleteKeys(`review-first:${id}:`);
     await deleteKeys(`review-final:${id}:`);
+    await saveNow(); // the review is kept at once
     return NextResponse.json({ ok: true, summary });
   }
   return bad("Unknown step.");

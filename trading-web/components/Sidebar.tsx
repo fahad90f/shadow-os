@@ -45,7 +45,7 @@ export function Sidebar() {
             </div>
             <div className="muted tiny">Bot checked {ago(state.bot.lastTick, state.now)}</div>
             <div className="muted tiny">
-              {state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : "Database: JSON file"}
+              {state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob (permanent)" : "Database: JSON file"}
             </div>
           </div>
         ) : (

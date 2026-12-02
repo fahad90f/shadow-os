@@ -31,8 +31,8 @@ export default function AboutPage() {
           <h3 style={{ fontSize: 15 }}>Credits</h3>
           <p className="dim small">
             Charts: TradingView Lightweight Charts (Apache-2.0), with TradingView&apos;s attribution; the TradingView tab embeds TradingView&apos;s
-            widget. Prices: OANDA (with your token), Kraken&apos;s public market data, or made-up demo prices. Database: one JSON file (no database
-            server, no outside service). Licence: GPL-3.0-or-later, as Shadow OS.
+            widget. Prices: OANDA (with your token), Kraken&apos;s public market data, or made-up demo prices. Database: one JSON document (a file on
+            your computer; on Vercel, kept in the project&apos;s Vercel Blob storage). Licence: GPL-3.0-or-later, as Shadow OS.
           </p>
         </section>
       </div>

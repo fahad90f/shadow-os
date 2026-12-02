@@ -72,11 +72,13 @@ describe("the JSON database", () => {
     expect(outer).toBe("first");
     expect(inner).toBeNull(); // busy
     expect(await db.withLock("tick", 10_000, async () => "again")).toBe("again"); // freed
-    // A lock left by a run that died is taken over once it expired.
-    const store = onDisk();
-    store.locks.tick = Date.now() - 1;
-    fs.writeFileSync(file, JSON.stringify(store, null, 2));
-    expect(await db.withLock("tick", 10_000, async () => "after expiry")).toBe("after expiry");
+    // A lock left by a run that died (still running past its time) is taken over once it expired.
+    let release = () => {};
+    const stuck = db.withLock("slow", 5, () => new Promise<string>((r) => { release = () => r("slow"); }));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(await db.withLock("slow", 10_000, async () => "after expiry")).toBe("after expiry");
+    release();
+    expect(await stuck).toBe("slow");
   });
 
   it("keeps the newest 2,000 log lines, newest first", async () => {
@@ -117,6 +119,16 @@ describe("the JSON database", () => {
     expect(fs.readdirSync(path.dirname(file)).some((f) => f.startsWith("store.json.damaged-"))).toBe(true);
     await db.setJson("settings", { ok: true });
     expect(onDisk().kv.settings.value).toEqual({ ok: true });
+  });
+
+  it("keeps the data in Vercel Blob when a Blob store is connected", () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_test";
+    try {
+      expect(db.databaseKind()).toBe("blob");
+    } finally {
+      delete process.env.BLOB_READ_WRITE_TOKEN;
+    }
+    expect(db.databaseKind()).toBe("file");
   });
 
   it("uses the server's temporary folder on Vercel when no file is named", () => {

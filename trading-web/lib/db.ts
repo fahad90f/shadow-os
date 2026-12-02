@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The site's database: one JSON file, no database server and no outside service.
+// The site's database: one JSON document, no database server.
 //
-//  - On your computer: data/shadow-trading.json.
-//  - DATABASE_FILE=/some/path.json: that file.
-//  - On Vercel: /tmp/shadow-trading.json. A serverless function has no disk
-//    that lasts: the file lives only as long as the server instance (and each
-//    instance has its own), so the paper account, the settings and the log
-//    start afresh after it. Fine for testing, which is what it is for.
+// Where it is kept:
+//  - On your computer: the file data/shadow-trading.json (DATABASE_FILE moves
+//    it), written at every change. Permanent.
+//  - On Vercel with a Blob store connected (BLOB_READ_WRITE_TOKEN, or
+//    BLOB_STORE_ID with Vercel's OIDC token): the same JSON document as one
+//    private file in the project's own Vercel Blob storage. Permanent.
+//  - On Vercel without one: /tmp/shadow-trading.json, which lasts only as long
+//    as the server instance (Vercel keeps no files between instances).
 //
-// The store is held in memory and written back after every change, atomically
-// (a temporary file renamed over the old one). When another process changed
-// the file meanwhile, it is read again first. Every read and write is
-// synchronous, so a change can never interleave with another in one process.
+// Vercel Blob counts every upload (2,000 a month on the Hobby plan) and every
+// read from storage (10,000), and it stops answering for the rest of the month
+// past them. So the document is read once when a server instance starts and
+// kept in memory; it is uploaded at once after what must not be lost (a trade
+// opened or closed, a setting, the account reset, a review: saveNow()), and
+// otherwise at most every DATABASE_SAVE_MINUTES (30) when something changed
+// (the log, the equity curve, the bot's scan state: flush()). A write is
+// accepted only if nobody else saved the document since it was read (ETag);
+// otherwise the newer document is read and this instance's changes are
+// applied to it again.
+import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -28,15 +37,29 @@ interface Store {
   reviews: Record<string, { time: number; result: unknown }>; // the AI team's review of a setup
   desk: DeskRow[]; // oldest first
   deskId: number;
-  locks: Record<string, number>; // name -> held until (ms)
 }
+
+type Edit = (store: Store) => unknown;
 
 const KEEP_ACTIVITY = 2000;
 const KEEP_EQUITY = 2000;
+export const BLOB_PATH = "shadow-trading/database.json";
 
 const empty = (): Store => ({
-  version: 1, kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0, locks: {},
+  version: 1, kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0,
 });
+
+function parse(text: string): Store {
+  const read = JSON.parse(text) as Partial<Store> & { locks?: unknown };
+  delete read.locks; // older files kept the run lock here
+  return { ...empty(), ...read, version: 1 };
+}
+
+// ---- where the document lives ---------------------------------------------------------
+
+function blobConfigured(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim() || (process.env.BLOB_STORE_ID?.trim() && process.env.VERCEL_OIDC_TOKEN));
+}
 
 export function databaseFile(): string {
   const file = (process.env.DATABASE_FILE ?? "").trim();
@@ -45,62 +68,233 @@ export function databaseFile(): string {
   return path.join(process.cwd(), "data", "shadow-trading.json");
 }
 
-// Whether the data outlives the server instance: never on Vercel, which keeps
-// no files between instances.
-export function databaseKind(): "file" | "temporary" {
+// "file": a file that stays (your computer); "blob": Vercel Blob (stays);
+// "temporary": Vercel's /tmp (lost with the server instance).
+export function databaseKind(): "file" | "blob" | "temporary" {
+  if (blobConfigured()) return "blob";
   return process.env.VERCEL ? "temporary" : "file";
 }
 
-let cache: { file: string; store: Store; mtimeMs: number; size: number } | null = null;
+export function saveEveryMs(): number {
+  const minutes = Number(process.env.DATABASE_SAVE_MINUTES);
+  return (Number.isFinite(minutes) && minutes >= 1 ? minutes : 30) * 60_000;
+}
+
+// ---- the file -------------------------------------------------------------------------------
+// (turbopackIgnore: the path is only known at run time; without it the build
+// would trace the whole project into the server bundle.)
+
+let fileCache: { file: string; store: Store; mtimeMs: number; size: number } | null = null;
 
 function stamp(file: string): { mtimeMs: number; size: number } | null {
   try {
-    const s = fs.statSync(file);
+    const s = fs.statSync(/*turbopackIgnore: true*/ file);
     return { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
     return null;
   }
 }
 
-function load(): Store {
+function loadFile(): Store {
   const file = databaseFile();
   const now = stamp(file);
-  if (cache && cache.file === file && (now ? now.mtimeMs === cache.mtimeMs && now.size === cache.size : cache.size < 0))
-    return cache.store;
+  if (fileCache && fileCache.file === file
+      && (now ? now.mtimeMs === fileCache.mtimeMs && now.size === fileCache.size : fileCache.size < 0))
+    return fileCache.store;
   let store = empty();
   if (now) {
     try {
-      const read = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Store>;
-      store = { ...empty(), ...read, version: 1 };
+      store = parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8"));
     } catch {
       // A damaged file is kept aside, never thrown away, and the site starts afresh.
       try {
-        fs.renameSync(file, `${file}.damaged-${Date.now()}`);
+        fs.renameSync(/*turbopackIgnore: true*/ file, `${file}.damaged-${Date.now()}`);
       } catch {
         /* nothing to keep */
       }
     }
   }
-  cache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
+  fileCache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
   return store;
 }
 
-function save(store: Store): void {
+function saveFile(store: Store): void {
   const file = databaseFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(store));
-  fs.renameSync(temp, file);
+  fs.writeFileSync(/*turbopackIgnore: true*/ temp, JSON.stringify(store));
+  fs.renameSync(/*turbopackIgnore: true*/ temp, file);
   const now = stamp(file);
-  cache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
+  fileCache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
 }
 
-// Reads and changes the store in one step (nothing else runs in between).
-function change<T>(edit: (store: Store) => T): T {
-  const store = load();
-  const result = edit(store);
-  save(store);
+// ---- Vercel Blob ----------------------------------------------------------------------------
+
+interface BlobState {
+  store: Store;
+  etag: string | null; // of the document this copy is based on; null: there was none
+  loaded: boolean;
+  loadError: string; // reading failed: nothing is saved until it succeeds (it would overwrite the data)
+  loadTried: number;
+  pending: Edit[]; // changes not saved yet, in order (applied again on a newer document)
+  urgent: boolean; // saveNow() wanted, or a trade changed since the last save
+  savedAt: number; // last successful save (or the load)
+  saveError: string;
+  loading: Promise<void> | null;
+  saving: Promise<void> | null;
+}
+
+let blob: BlobState = freshBlob();
+
+function freshBlob(): BlobState {
+  return {
+    store: empty(), etag: null, loaded: false, loadError: "", loadTried: 0, pending: [], urgent: false,
+    savedAt: 0, saveError: "", loading: null, saving: null,
+  };
+}
+
+// For the tests: forget what this instance holds, as a new server instance would.
+export function resetForTests(): void {
+  blob = freshBlob();
+  fileCache = null;
+  locks.clear();
+}
+
+async function readBlob(): Promise<{ store: Store; etag: string | null }> {
+  const got = await get(BLOB_PATH, { access: "private", useCache: false });
+  if (!got || got.statusCode !== 200) return { store: empty(), etag: null };
+  const text = await new Response(got.stream).text();
+  return { store: parse(text), etag: got.blob.etag };
+}
+
+async function ensureLoaded(): Promise<void> {
+  if (blob.loaded) return;
+  if (blob.loadError && Date.now() - blob.loadTried < 30_000) return; // try again in a while
+  blob.loading ??= (async () => {
+    blob.loadTried = Date.now();
+    try {
+      const { store, etag } = await readBlob();
+      // Changes made while it could not be read are applied to what was read.
+      for (const edit of blob.pending) edit(store);
+      blob.store = store;
+      blob.etag = etag;
+      blob.loaded = true;
+      blob.loadError = "";
+      blob.savedAt = Date.now();
+    } catch (e) {
+      blob.loadError = `The database could not be read from Vercel Blob: ${(e as Error).message}`;
+      console.error(blob.loadError);
+    } finally {
+      blob.loading = null;
+    }
+  })();
+  await blob.loading;
+}
+
+// Someone else saved the document since this copy was read (ETag), or created
+// it first.
+function isConflict(e: unknown): boolean {
+  return e instanceof BlobPreconditionFailedError || /precondition failed|already exists/i.test((e as Error)?.message ?? "");
+}
+
+async function saveBlob(): Promise<void> {
+  if (!blob.loaded || blob.pending.length === 0) return;
+  while (blob.saving) await blob.saving; // one upload at a time
+  if (blob.pending.length === 0) return;
+  blob.saving = (async () => {
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const sending = blob.pending.length;
+        try {
+          const result = await put(BLOB_PATH, JSON.stringify(blob.store), {
+            access: "private", addRandomSuffix: false, contentType: "application/json", cacheControlMaxAge: 60,
+            ...(blob.etag ? { ifMatch: blob.etag } : { allowOverwrite: false }),
+          });
+          blob.etag = result.etag;
+          blob.pending.splice(0, sending); // changes made while uploading stay pending
+          blob.urgent = blob.pending.length > 0 && blob.urgent;
+          blob.savedAt = Date.now();
+          blob.saveError = "";
+          return;
+        } catch (e) {
+          if (!isConflict(e)) throw e;
+          // Someone else saved since: take theirs and apply this instance's changes to it.
+          const { store, etag } = await readBlob();
+          for (const edit of blob.pending) edit(store);
+          blob.store = store;
+          blob.etag = etag;
+        }
+      }
+      throw new Error("the document kept changing while it was being saved");
+    } catch (e) {
+      blob.saveError = `The database could not be saved to Vercel Blob (it is kept in memory and tried again): ${(e as Error).message}`;
+      console.error(blob.saveError);
+    } finally {
+      blob.saving = null;
+    }
+  })();
+  await blob.saving;
+}
+
+// ---- reading and changing -------------------------------------------------------------------
+
+async function current(): Promise<Store> {
+  if (databaseKind() !== "blob") return loadFile();
+  await ensureLoaded();
+  return blob.store;
+}
+
+// Reads and changes the document in one step (nothing else runs in between).
+async function change<T>(edit: (store: Store) => T): Promise<T> {
+  if (databaseKind() !== "blob") {
+    const store = loadFile();
+    const result = edit(store);
+    saveFile(store);
+    return result;
+  }
+  await ensureLoaded();
+  const result = edit(blob.store);
+  blob.pending.push(edit);
   return result;
+}
+
+// Save now what must not be lost (a trade, a setting). The file is saved at
+// every change already.
+export async function saveNow(): Promise<void> {
+  if (databaseKind() !== "blob") return;
+  await ensureLoaded();
+  await saveBlob();
+}
+
+// Asks for the next flush() to save, whatever the time since the last save.
+export function markUrgent(): void {
+  blob.urgent = true;
+}
+
+// Save if a trade changed since the last save (markUrgent) or the last save is
+// DATABASE_SAVE_MINUTES old. Called at the end of every bot run.
+export async function flush(): Promise<void> {
+  if (databaseKind() !== "blob" || blob.pending.length === 0) return;
+  if (blob.urgent || Date.now() - blob.savedAt >= saveEveryMs()) await saveNow();
+}
+
+export interface DatabaseStatus {
+  kind: "file" | "blob" | "temporary";
+  savedAt: number; // Vercel Blob: the last save (0: not yet)
+  unsaved: number; // changes not saved yet
+  saveEveryMinutes: number;
+  error: string;
+}
+
+export function databaseStatus(): DatabaseStatus {
+  const kind = databaseKind();
+  return {
+    kind,
+    savedAt: kind === "blob" ? blob.savedAt : 0,
+    unsaved: kind === "blob" ? blob.pending.length : 0,
+    saveEveryMinutes: Math.round(saveEveryMs() / 60_000),
+    error: kind === "blob" ? blob.loadError || blob.saveError : "",
+  };
 }
 
 // A deep copy, so a caller changing what it read never changes the store.
@@ -109,60 +303,59 @@ const copy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON
 // ---- small key/value store: settings, the paper account, the bot's state ----
 
 export async function getJson<T>(key: string, fallback: T): Promise<T> {
-  const item = load().kv[key];
+  const item = (await current()).kv[key];
   return item ? copy(item.value as T) : fallback;
 }
 
 export async function setJson(key: string, value: unknown): Promise<void> {
   const stored = copy(value);
-  change((s) => {
-    s.kv[key] = { value: stored, updated: Date.now() };
+  const updated = Date.now();
+  await change((s) => {
+    s.kv[key] = { value: stored, updated };
   });
 }
 
 // The values whose key starts with 'prefix', oldest change first.
 export async function listJson<T>(prefix: string): Promise<T[]> {
-  return Object.entries(load().kv)
+  return Object.entries((await current()).kv)
     .filter(([k]) => k.startsWith(prefix))
     .sort((a, b) => a[1].updated - b[1].updated)
     .map(([, v]) => copy(v.value as T));
 }
 
 export async function deleteKey(key: string): Promise<void> {
-  change((s) => {
+  await change((s) => {
     delete s.kv[key];
   });
 }
 
 export async function deleteKeys(prefix: string): Promise<void> {
-  change((s) => {
+  await change((s) => {
     for (const k of Object.keys(s.kv)) if (k.startsWith(prefix)) delete s.kv[k];
   });
 }
 
 // ---- one bot run at a time: requests can overlap ------------------------------
+// Held in this server's memory (a lock in the document would cost an upload
+// each time); a lock left by a run that died expires after 'ms'.
+
+const locks = new Map<string, number>();
 
 export async function withLock<T>(name: string, ms: number, work: () => Promise<T>): Promise<T | null> {
-  const got = change((s) => {
-    const now = Date.now();
-    if ((s.locks[name] ?? 0) >= now) return false; // someone else is running it
-    s.locks[name] = now + ms;
-    return true;
-  });
-  if (!got) return null;
+  const now = Date.now();
+  if ((locks.get(name) ?? 0) >= now) return null; // someone else is running it
+  locks.set(name, now + ms);
   try {
     return await work();
   } finally {
-    change((s) => {
-      delete s.locks[name];
-    });
+    locks.delete(name);
   }
 }
 
 // ---- the activity log ---------------------------------------------------------
 
 export async function log(kind: string, text: string, time = Date.now()): Promise<void> {
-  change((s) => {
+  await change((s) => {
     s.activity.push({ id: ++s.activityId, time, kind, text });
     if (s.activity.length > KEEP_ACTIVITY) s.activity.splice(0, s.activity.length - KEEP_ACTIVITY);
   });
@@ -170,13 +363,13 @@ export async function log(kind: string, text: string, time = Date.now()): Promis
 
 // The newest lines first.
 export async function activity(limit = 200): Promise<ActivityRow[]> {
-  return load().activity.slice(-limit).reverse().map((a) => ({ ...a }));
+  return (await current()).activity.slice(-limit).reverse().map((a) => ({ ...a }));
 }
 
 // ---- the equity curve -------------------------------------------------------------
 
 export async function addEquity(time: number, value: number): Promise<void> {
-  change((s) => {
+  await change((s) => {
     const last = s.equity[s.equity.length - 1];
     if (!last || last.time < time) s.equity.push({ time, value }); // the usual case: a newer point
     else {
@@ -193,11 +386,11 @@ export async function addEquity(time: number, value: number): Promise<void> {
 
 // The newest points first.
 export async function equityPoints(limit: number): Promise<EquityRow[]> {
-  return load().equity.slice(-limit).reverse().map((p) => ({ ...p }));
+  return (await current()).equity.slice(-limit).reverse().map((p) => ({ ...p }));
 }
 
 export async function clearEquity(): Promise<void> {
-  change((s) => {
+  await change((s) => {
     s.equity = [];
   });
 }
@@ -206,13 +399,13 @@ export async function clearEquity(): Promise<void> {
 
 export async function saveReview(setupId: string, time: number, result: unknown): Promise<void> {
   const stored = copy(result);
-  change((s) => {
+  await change((s) => {
     s.reviews[setupId] = { time, result: stored };
   });
 }
 
 export async function loadReview<T>(setupId: string): Promise<T | null> {
-  const r = load().reviews[setupId];
+  const r = (await current()).reviews[setupId];
   return r ? copy(r.result as T) : null;
 }
 
@@ -229,11 +422,11 @@ export async function addDeskMessage(m: Omit<DeskRow, "id">): Promise<number> {
 
 // The newest messages first.
 export async function deskMessages(limit: number): Promise<DeskRow[]> {
-  return load().desk.slice(-limit).reverse().map((m) => ({ ...m }));
+  return (await current()).desk.slice(-limit).reverse().map((m) => ({ ...m }));
 }
 
 export async function clearDesk(): Promise<void> {
-  change((s) => {
+  await change((s) => {
     s.desk = [];
   });
 }

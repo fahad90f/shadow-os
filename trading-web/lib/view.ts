@@ -174,7 +174,8 @@ export interface WatchView {
 
 export interface AppState {
   now: number;
-  database: "file" | "temporary"; // the JSON file: kept, or in the server's temporary folder
+  database: "file" | "blob" | "temporary"; // the JSON document: a file kept, Vercel Blob (kept), or Vercel's /tmp (lost)
+  databaseStatus: { kind: "file" | "blob" | "temporary"; savedAt: number; unsaved: number; saveEveryMinutes: number; error: string };
   locked: boolean; // a password is set and this browser is not signed in
   source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
   settings: Settings;

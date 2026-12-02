@@ -1,8 +1,9 @@
 # Shadow Trading on the web
 
 The Shadow Trading assistant of Shadow OS as a website: **Next.js (React +
-TypeScript)** with a **JSON file** as its database (no database server, no
-outside service), ready to host on **Vercel** for testing.
+TypeScript)** with **one JSON document** as its database (no database
+server), ready to host on **Vercel**. On Vercel the JSON is kept permanently in
+the project's own **Vercel Blob** storage.
 
 - **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10, run behind one
   shared structure validation:
@@ -110,14 +111,41 @@ there.
 1. **Import the repository.** In Vercel, choose *Add New → Project*, pick the
    repository and leave **Root Directory** at the repository root. Vercel
    reads `vercel.json` and builds both services.
-2. **Know where the data goes.** The database is a JSON file, and Vercel
-   keeps no files: on Vercel it is `/tmp/shadow-trading.json`, which lasts
-   only as long as the server instance. When the instance stops (after a
-   while without requests, or on a new deployment), the paper account, the
-   settings and the log start afresh; two instances running at once each
-   have their own file. The app says so on every page. That is fine for
-   testing; to keep the data, run the site on your own computer, where the
-   file stays in `data/`.
+2. **Keep the data permanently: connect a Blob store.** Vercel keeps no
+   files between server instances, so the JSON document is kept in Vercel
+   Blob, Vercel's own file storage in your account:
+   1. In the Vercel dashboard open the project, then *Storage → Create
+      Database → Blob*, give it a name, and connect it to this project (all
+      environments). Vercel adds `BLOB_READ_WRITE_TOKEN` to the project by
+      itself.
+   2. Redeploy (*Deployments → … → Redeploy*), so the new variable reaches
+      the server.
+
+   The sidebar then reads *Database: JSON in Vercel Blob (permanent)*. The
+   document is one private file, `shadow-trading/database.json`, in that
+   store; nobody can open it without the token.
+
+   **How often it is saved.** The Hobby plan allows 2,000 uploads and 10,000
+   reads a month and blocks Blob for the rest of the month past them. So
+   the document is read once when a server instance starts and kept in
+   memory. It is uploaded **at once** after a trade opens or closes, a
+   setting changes, the account is reset or resumed, and an AI review
+   finishes. The log, the equity curve and the bot's scan state are uploaded
+   together **every 30 minutes** when something changed
+   (`DATABASE_SAVE_MINUTES`). *Settings → Database* shows when it was last
+   saved and has a *Save now* button. If a server instance stops between two
+   saves, the log lines and curve points of those minutes are lost; trades
+   and settings never are. With the bot running all day the saves stay near
+   1,500 a month; set `DATABASE_SAVE_MINUTES` higher if you also chat on the
+   AI Desk a lot, or lower on a paid plan.
+
+   Two server instances never overwrite each other: a save is accepted only
+   if nobody saved since the document was read; otherwise the newer document
+   is read and this instance's changes are applied to it.
+
+   Without a Blob store the app still works, with the JSON in `/tmp`, and
+   says on every page that the data lasts only as long as the server
+   instance.
 3. **Set the variables.** All are optional. The project's variables
    reach both services; only the trading app reads these:
 
@@ -127,6 +155,8 @@ there.
    | `NVIDIA_API_KEY` | The AI review and the AI Desk |
    | `APP_PASSWORD` | **Advised.** Protects every page and API of `/trading`; without it, anyone with the address can use the app |
    | `CRON_SECRET` | For a scheduler, see step 5 |
+   | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |
+   | `DATABASE_SAVE_MINUTES` | How often the log and the scan state are saved to Blob (30) |
 
    Keys and tokens stay on the server: they are never sent to the browser,
    written to the database or logged.
@@ -170,7 +200,7 @@ sleeps.
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
-| `lib/db.ts` | The JSON file database: settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation, a lock so runs never overlap |
+| `lib/db.ts` | The JSON database (a file on your computer, Vercel Blob on Vercel): settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation; a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
 import { displayName, pipSize } from "@/lib/market/types";
+import type { AppState } from "@/lib/view";
 
 const MODELS: { key: string; title: string; sub: string }[] = [
   { key: "model1", title: "SBT Model 1", sub: "Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure)." },
@@ -26,8 +27,27 @@ const SOURCES: Record<string, string> = {
   demo: "Demo: made-up prices from the site itself, for trying it without any price service.",
 };
 
+// Where the data is kept, and for Vercel Blob when it was last saved.
+function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; onSave: () => void }) {
+  if (status.kind === "file")
+    return <p className="small dim">A JSON file on this computer (data/shadow-trading.json), saved at every change. It stays.</p>;
+  if (status.kind === "temporary")
+    return (
+      <p className="small dim" style={{ lineHeight: 1.5 }}>
+        A JSON file in Vercel&apos;s temporary folder: it is lost when this server instance stops. To keep the data for good, connect a
+        Blob store to the project in Vercel (Storage → Create → Blob, then connect it to this project) and redeploy.
+      </p>
+    );
+  return (
+    <Setting title="JSON in Vercel Blob (permanent)"
+             sub={`Trades, settings, account changes and reviews are saved at once; the log, the equity curve and the bot's scan state every ${status.saveEveryMinutes} minutes when something changed (the Hobby plan allows 2,000 saves a month). ${status.savedAt ? `Last saved ${new Date(status.savedAt).toLocaleString()}.` : "Not saved yet."} ${status.unsaved ? `${status.unsaved} change${status.unsaved === 1 ? "" : "s"} not saved yet.` : "Everything is saved."}`}>
+      <button className="btn small" onClick={onSave} disabled={!status.unsaved}>Save now</button>
+    </Setting>
+  );
+}
+
 export default function SettingsPage() {
-  const { state, setSetting } = useApp();
+  const { state, setSetting, act, toast } = useApp();
   const [adding, setAdding] = useState("");
   if (!state) return (<><TopBar title="Settings" /><div className="page"><Notices /></div></>);
   const sbt = state.settings.sbt;
@@ -123,6 +143,12 @@ export default function SettingsPage() {
           <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the chart's interval. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
             <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
           </Setting>
+        </Card>
+        <Card title="Database">
+          <DatabaseInfo status={state.databaseStatus} onSave={async () => {
+            const error = await act("save");
+            toast(error || "Saved.", error ? "error" : "success");
+          }} />
         </Card>
       </div>
     </>

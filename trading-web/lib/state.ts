@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
-import { activity, databaseKind, equityPoints, getJson } from "./db";
+import { activity, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
 import { loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
@@ -55,6 +55,7 @@ export async function buildState(): Promise<AppState> {
   return {
     now,
     database: databaseKind(),
+    databaseStatus: databaseStatus(),
     locked: false,
     source: { name: src.name, label: src.label, available: availableSources(), hasOandaToken: !!oandaToken(), demo: src.name === "demo" },
     settings,

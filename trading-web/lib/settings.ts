@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
-import { getJson, setJson } from "./db";
+import { getJson, saveNow, setJson } from "./db";
 import { availableSources, defaultSource, INTERVALS, sourceFor, type SourceName } from "./market";
 
 export interface Member {
@@ -189,6 +189,7 @@ export async function loadSettings(): Promise<Settings> {
 
 export async function saveSettings(s: Settings): Promise<void> {
   await setJson("settings", s);
+  await saveNow(); // a setting is kept at once (Vercel Blob saves the rest in batches)
 }
 
 // One change from the window. Returns "" when done, else what is wrong.

@@ -117,8 +117,9 @@ export function Notices() {
       {state.dataError && <div className="notice error">{state.dataError}</div>}
       {state.source.demo && <div className="notice">Demo prices: made up by the site, not a real market. Choose OANDA or Kraken under Settings for real prices.</div>}
       {state.database === "temporary" && (
-        <div className="notice info">The database is a JSON file in the server&apos;s temporary folder: the paper account, the settings and the log last only as long as this server instance (Vercel keeps no files between instances). Fine for testing; run the site on your own computer to keep them.</div>
+        <div className="notice info">The database is a JSON file in the server&apos;s temporary folder: the paper account, the settings and the log last only as long as this server instance (Vercel keeps no files between instances). To keep them for good, connect a Blob store to this project in Vercel (Storage → Create → Blob) and redeploy; see the README.</div>
       )}
+      {state.databaseStatus.error && <div className="notice error">{state.databaseStatus.error}</div>}
       {state.account.halted && <div className="notice error">Trading is halted: the account fell past its drawdown limit. Resume on the Risk Manager page.</div>}
     </>
   );
