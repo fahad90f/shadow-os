@@ -220,7 +220,7 @@ const point = (p: { index: number; time: number; price: number }) => (p.index < 
 export function setupView(s: Setup, state: MarketState): SetupView {
   return {
     id: s.id, model: s.model, label: modelLabel(s.model), modelName: modelName(s), zoneName: zoneName(s), direction: s.direction,
-    status: statusName(s.status), note: s.note, level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
+    status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "", level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
     level3: point(s.level3), level3Confirmed: s.level3Confirmed,
     zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
     gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || s.model === 10 ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,

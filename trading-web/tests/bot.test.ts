@@ -157,7 +157,7 @@ describe("the bot", () => {
     const { buildState } = await import("@/lib/state");
     const app = await buildState();
     const row = app.watchlist.find((w) => w.symbol === "GBPUSD");
-    expect(row?.setup).toEqual({ label: "1", direction: "bullish", status: "entered" });
+    expect(row?.setup).toEqual({ label: "1", direction: "bullish", status: "entered", shiftedFrom: "" });
     expect(row?.scanned).toBeGreaterThan(0);
   });
 
@@ -230,6 +230,10 @@ describe("the bot", () => {
     const view = await bot.viewOf(bot.onMarket(s, "NZDUSD"));
     expect(view?.sbt?.label).toBe("1");
     expect(view?.sbt?.status).toBe("armed");
+    expect(view?.sbt?.shiftedFrom).toBe("4"); // the panel says "taken over from Model 4"
+    const { buildState } = await import("@/lib/state");
+    expect((await buildState()).watchlist.find((w) => w.symbol === "NZDUSD")?.setup)
+      .toEqual({ label: "1", direction: "bullish", status: "armed", shiftedFrom: "4" });
     expect(view?.signal.note).toContain("SBT Model 4 was invalidated: the structure carries on as SBT Model 1.");
     feeds.NZDUSD = feedOf(v, 34, 35, base); // the retest closes; 35 opens: the entry
     await bot.tick(true);

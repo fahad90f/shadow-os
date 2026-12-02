@@ -15,6 +15,7 @@ export interface SetupView {
   direction: "bullish" | "bearish";
   status: string; // armed | triggered | entered | target | stopped | invalidated | skipped | expired | wait
   note: string;
+  shiftedFrom: string; // Model 1: the model ("4") whose invalidation left the structure to it; "" otherwise
   level1: PointView | null;
   level2: PointView | null;
   bos: PointView | null;
@@ -167,7 +168,7 @@ export interface AccountView {
 export interface WatchView {
   symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string;
   // What the bot found on this market (every watchlist market is scanned).
-  setup: { label: string; direction: "bullish" | "bearish"; status: string } | null;
+  setup: { label: string; direction: "bullish" | "bearish"; status: string; shiftedFrom: string } | null;
   scanned: number; // when the bot last read it
 }
 

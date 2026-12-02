@@ -65,7 +65,7 @@ export async function buildState(): Promise<AppState> {
       const v = marketViews[i];
       return {
         symbol: sym, name: displayName(sym), price: v?.price || t?.price || 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0,
-        error: t?.error ?? "", setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status } : null, scanned: v?.time ?? 0,
+        error: t?.error ?? "", setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status, shiftedFrom: v.sbt.shiftedFrom ?? "" } : null, scanned: v?.time ?? 0,
       };
     }),
     quote: {

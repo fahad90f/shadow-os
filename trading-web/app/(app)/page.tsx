@@ -92,7 +92,7 @@ export default function LivePage() {
                         <span className="tiny" style={{ gridColumn: "1 / -1" }}>
                           {w.setup && ["armed", "triggered", "entered"].includes(w.setup.status) ? (
                             <span className={`badge ${w.setup.status === "entered" ? (w.setup.direction === "bullish" ? "up" : "down") : "accent"}`}>
-                              {w.setup.direction === "bullish" ? "BUY" : "SELL"} {w.setup.label} · {w.setup.status === "armed" ? "waiting for the retest" : w.setup.status === "triggered" ? "entry at the next open" : "entered"}
+                              {w.setup.direction === "bullish" ? "BUY" : "SELL"} {w.setup.label}{w.setup.shiftedFrom ? ` (from ${w.setup.shiftedFrom})` : ""} · {w.setup.status === "armed" ? "waiting for the retest" : w.setup.status === "triggered" ? "entry at the next open" : "entered"}
                             </span>
                           ) : (
                             <span className="muted">{w.scanned ? "Scanned: no setup in play" : "Not scanned yet"}</span>

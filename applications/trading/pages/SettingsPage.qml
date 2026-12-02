@@ -86,7 +86,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. The AI models do not trade on their own view; they review the setups the strategy finds.")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). The AI models do not trade on their own view; they review the setups the strategy finds.")
             Switch {
                 checked: trading.sbtSettings.model1
                 onToggled: page.setSbt("model1", checked)
@@ -116,7 +116,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 4")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's. While Model 4 has it, Model 1 is held back, and it takes the structure over if Model 4 is invalidated.")
             Switch {
                 checked: trading.sbtSettings.model4
                 onToggled: page.setSbt("model4", checked)
