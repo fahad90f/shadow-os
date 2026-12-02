@@ -13,8 +13,8 @@
 //
 // A serverless function keeps nothing between requests, so each tick replays
 // the candles from the start; what was already handled (traded setups, the
-// log) is kept in SQLite.
-import { db, getJson, log, rows, run, setJson, withLock } from "./db";
+// log) is kept in the JSON database (lib/db.ts).
+import { addEquity, clearEquity, getJson, loadReview, log, setJson, withLock } from "./db";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type RiskDecision, type Signal, type Trade,
@@ -78,8 +78,7 @@ export async function saveAccount(account: PaperAccount, halted: boolean, lastCu
 }
 
 export async function equityPoint(account: PaperAccount, now: number): Promise<void> {
-  await run({ sql: "INSERT OR REPLACE INTO equity(time, value) VALUES(?, ?)", args: [now, account.equity()] });
-  await run("DELETE FROM equity WHERE time <= (SELECT time FROM equity ORDER BY time DESC LIMIT 1 OFFSET 2000)");
+  await addEquity(now, account.equity());
 }
 
 export async function recordClosed(closed: Trade[]): Promise<void> {
@@ -560,16 +559,8 @@ export async function tickers(settings: Settings): Promise<Record<string, Ticker
 }
 
 export async function reviewOf(setupId: string): Promise<ReviewView | null> {
-  const r = await rows<{ result: string }>({ sql: "SELECT result FROM reviews WHERE setup_id = ?", args: [setupId] });
-  if (!r.length) return null;
-  try {
-    return JSON.parse(r[0].result) as ReviewView;
-  } catch {
-    return null;
-  }
+  return loadReview<ReviewView>(setupId);
 }
-
-export { db };
 
 // ---- what the user does by hand ---------------------------------------------------
 
@@ -667,7 +658,7 @@ export async function resetAccount(): Promise<string> {
   const result = await withLock("tick", 55_000, async () => {
     const settings = await loadSettings();
     const account = new PaperAccount(makePaperSettings({ startingBalance: settings.paper.starting_balance, feePct: settings.paper.fee_pct, slippagePct: settings.paper.slippage_pct }));
-    await run("DELETE FROM equity");
+    await clearEquity();
     await saveAccount(account, false, 0);
     await log("info", `Paper account reset to ${settings.paper.starting_balance.toFixed(2)} USD.`);
     await afterAccountChange({ account, halted: false, lastCurve: 0 }, settings, true);

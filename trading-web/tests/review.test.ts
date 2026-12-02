@@ -11,7 +11,7 @@ import type { Candle, MarketSource } from "@/lib/market/types";
 import { bullish } from "./fixtures/sbt-charts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-review-"));
-process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+process.env.DATABASE_FILE = path.join(dir, "test.json");
 process.env.NVIDIA_API_KEY = "nvapi-test-not-a-real-key";
 delete process.env.OANDA_TOKEN;
 

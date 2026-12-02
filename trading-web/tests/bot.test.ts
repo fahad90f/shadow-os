@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The bot end to end with a scripted price feed (one per market) and a fresh
-// SQLite file: every market in the watchlist is scanned, the history is never
+// JSON database file: every market in the watchlist is scanned, the history is never
 // traded, a live entry is placed at once by the rules alone (auto trade) on
 // any market of the watchlist, not only the one on the chart; the stop
 // closes it, and a trade's story and the CSV report come out of it.
@@ -13,7 +13,7 @@ import type { Candle as SbtCandle } from "@/lib/sbt";
 import { bar, bullish, handOverBullish } from "./fixtures/sbt-charts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-bot-"));
-process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+process.env.DATABASE_FILE = path.join(dir, "test.json");
 delete process.env.OANDA_TOKEN;
 delete process.env.MARKET_SOURCE;
 

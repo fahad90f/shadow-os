@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Everything the user can change, with the desktop application's defaults
-// and allowed ranges. Stored in SQLite (kv "settings").
+// and allowed ranges. Stored in the JSON database (kv "settings").
 import { getJson, setJson } from "./db";
 import { availableSources, defaultSource, INTERVALS, sourceFor, type SourceName } from "./market";
 

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-desk-"));
-process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+process.env.DATABASE_FILE = path.join(dir, "test.json");
 process.env.NVIDIA_API_KEY = "nvapi-secret-test-key-1234567890";
 process.env.OANDA_TOKEN = "oanda-secret-test-token-0987654321";
 

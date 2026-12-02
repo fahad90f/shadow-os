@@ -5,6 +5,7 @@ out/
 *.db-journal
 *.db-wal
 *.db-shm
+*.json.tmp
 .env
 .env.local
 .env.*.local

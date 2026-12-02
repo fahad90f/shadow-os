@@ -45,7 +45,7 @@ export function Sidebar() {
             </div>
             <div className="muted tiny">Bot checked {ago(state.bot.lastTick, state.now)}</div>
             <div className="muted tiny">
-              {state.database === "temporary" ? "Database: temporary (/tmp)" : state.database === "hosted" ? "Database: hosted SQLite" : "Database: SQLite file"}
+              {state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : "Database: JSON file"}
             </div>
           </div>
         ) : (

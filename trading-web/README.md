@@ -1,8 +1,8 @@
 # Shadow Trading on the web
 
 The Shadow Trading assistant of Shadow OS as a website: **Next.js (React +
-TypeScript)** with a **SQLite** database, ready to host on **Vercel** for
-testing.
+TypeScript)** with a **JSON file** as its database (no database server, no
+outside service), ready to host on **Vercel** for testing.
 
 - **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10, run behind one
   shared structure validation:
@@ -68,7 +68,8 @@ npm run dev
 
 Open http://localhost:3000/trading (`/` leads there). With no settings at all it reads Kraken's public
 prices: EUR/USD, GBP/USD and the gold token PAXG/USD. The database is
-`data/shadow-trading.db`, a plain SQLite file.
+`data/shadow-trading.json`, a plain JSON file (`DATABASE_FILE` puts it
+elsewhere).
 
 - **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD), silver
   and the dollar pairs from OANDA.
@@ -109,28 +110,15 @@ there.
 1. **Import the repository.** In Vercel, choose *Add New → Project*, pick the
    repository and leave **Root Directory** at the repository root. Vercel
    reads `vercel.json` and builds both services.
-2. **Add a database that persists.** A serverless function's disk is
-   temporary, so an SQLite *file* is lost whenever the instance stops. Use
-   Turso, which is hosted SQLite with a free tier:
-
-   ```bash
-   turso db create shadow-trading
-   ```
-   ```bash
-   turso db show shadow-trading --url
-   ```
-   ```bash
-   turso db tokens create shadow-trading
-   ```
-
-   Then add `DATABASE_URL` (the `libsql://…` URL) and `DATABASE_AUTH_TOKEN`
-   under *Settings → Environment Variables*. The tables are created on the
-   first request.
-
-   Without these two variables the app still works, with the database in
-   `/tmp`. The paper account and settings then last only as long as the
-   instance, and the app says so on every page.
-3. **Set the other variables.** All are optional. The project's variables
+2. **Know where the data goes.** The database is a JSON file, and Vercel
+   keeps no files: on Vercel it is `/tmp/shadow-trading.json`, which lasts
+   only as long as the server instance. When the instance stops (after a
+   while without requests, or on a new deployment), the paper account, the
+   settings and the log start afresh; two instances running at once each
+   have their own file. The app says so on every page. That is fine for
+   testing; to keep the data, run the site on your own computer, where the
+   file stays in `data/`.
+3. **Set the variables.** All are optional. The project's variables
    reach both services; only the trading app reads these:
 
    | Variable | What it does |
@@ -182,7 +170,7 @@ sleeps.
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
-| `lib/db.ts` | SQLite through `@libsql/client` (file or Turso), the activity log, a lock so runs never overlap |
+| `lib/db.ts` | The JSON file database: settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation, a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
@@ -195,5 +183,5 @@ sleeps.
 between requests, so every bot run replays the last 1,000 candles of each
 watchlist market (Kraken keeps 720; at most three markets are read at a
 time). Candles that closed before the bot first looked at the market,
-or during a gap, count as history. What was already handled stays in SQLite:
-traded setups, the log, the account.
+or during a gap, count as history. What was already handled stays in the
+JSON database: traded setups, the log, the account.

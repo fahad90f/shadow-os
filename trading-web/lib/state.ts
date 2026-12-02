@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
-import { activity, databaseKind, getJson, rows } from "./db";
+import { activity, databaseKind, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
 import { loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
@@ -18,7 +18,7 @@ export async function buildState(): Promise<AppState> {
   const src = sourceFor(settings.source);
   const [view, state, acc, prices, log, curve] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
-    rows<{ time: number; value: number }>("SELECT time, value FROM equity ORDER BY time DESC LIMIT 600"),
+    equityPoints(600),
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;

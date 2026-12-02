@@ -15,7 +15,7 @@ import {
 import { reviewContext } from "@/lib/bot";
 import { renderChartPng, CHART_LEGEND } from "@/lib/chartpng";
 import { consensus, makeConsensusInput } from "@/lib/core";
-import { deleteKeys, getJson, log, rows, run, setJson } from "@/lib/db";
+import { deleteKey, deleteKeys, getJson, listJson, log, saveReview, setJson } from "@/lib/db";
 import { displayName } from "@/lib/market";
 import { loadSettings } from "@/lib/settings";
 import { hasNvidiaKey } from "@/lib/state";
@@ -52,8 +52,7 @@ async function ask(q: { model: string; system: string; user: string; vision: boo
 }
 
 async function storedVerdicts(id: string, kind: "first" | "final"): Promise<Verdict[]> {
-  const r = await rows<{ value: string }>({ sql: "SELECT value FROM kv WHERE key LIKE ? ORDER BY updated", args: [`review-${kind}:${id}:%`] });
-  return r.map((x) => JSON.parse(x.value) as Verdict);
+  return listJson<Verdict>(`review-${kind}:${id}:`);
 }
 
 export async function POST(req: Request) {
@@ -139,7 +138,7 @@ export async function POST(req: Request) {
         takeProfit: v.takeProfit, reasoning: v.reasoning, error: v.error, ms: v.ms, reviewed: v.reviewed, firstAction: v.firstAction,
       })),
     };
-    await run({ sql: "INSERT OR REPLACE INTO reviews(setup_id, time, result) VALUES(?, ?, ?)", args: [id, review.time, JSON.stringify(review)] });
+    await saveReview(id, review.time, review);
     const name = `${displayName(job.symbol)} ${job.interval}`;
     const summary = confirmed
       ? `AI team on the ${job.direction} SBT setup, ${name}: agrees (${team.agreeing} of ${team.voters}, confidence ${team.confidence.toFixed(1)}); shown only, the rules decide.`
@@ -147,7 +146,7 @@ export async function POST(req: Request) {
     await log("signal", summary);
     const line = teamMessage(teamCounts(verdicts));
     if (line) await log("info", line);
-    await run({ sql: "DELETE FROM kv WHERE key = ?", args: [jobKey(id)] });
+    await deleteKey(jobKey(id));
     await deleteKeys(`review-first:${id}:`);
     await deleteKeys(`review-final:${id}:`);
     return NextResponse.json({ ok: true, summary });

@@ -10,8 +10,6 @@ const config: NextConfig = {
     // Run on its own (npm run dev, or a project of its own): / opens the app.
     return BASE_PATH ? [{ source: "/", destination: BASE_PATH, basePath: false, permanent: false }] : [];
   },
-  // The SQLite client has native parts: load it from node_modules at run time.
-  serverExternalPackages: ["@libsql/client", "libsql"],
   poweredByHeader: false,
   async headers() {
     return [{

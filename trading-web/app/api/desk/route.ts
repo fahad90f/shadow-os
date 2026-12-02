@@ -4,7 +4,7 @@
 // answers; it never places or closes a trade.
 import { NextResponse } from "next/server";
 import { chatCompletion } from "@/lib/ai";
-import { rows, run } from "@/lib/db";
+import { addDeskMessage, clearDesk, deskMessages } from "@/lib/db";
 import { displayName } from "@/lib/market";
 import { loadSettings } from "@/lib/settings";
 import { buildState, hasNvidiaKey } from "@/lib/state";
@@ -13,11 +13,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-interface Row { id: number; time: number; role: string; text: string; model: string; state: string }
-
 async function messages(limit = 60) {
-  const r = await rows<Row>({ sql: "SELECT id, time, role, text, model, state FROM desk_messages ORDER BY id DESC LIMIT ?", args: [limit] });
-  return r.reverse().map((m) => ({ id: Number(m.id), time: Number(m.time), role: String(m.role), text: String(m.text), model: String(m.model), state: String(m.state) }));
+  return (await deskMessages(limit)).reverse().map(({ id, time, role, text, model, state }) => ({ id, time, role, text, model, state }));
 }
 
 export async function GET() {
@@ -25,7 +22,7 @@ export async function GET() {
 }
 
 export async function DELETE() {
-  await run("DELETE FROM desk_messages");
+  await clearDesk();
   return NextResponse.json({ ok: true });
 }
 
@@ -44,7 +41,7 @@ export async function POST(req: Request) {
   const model = settings.deskModel || settings.panel.find((m) => m.enabled && m.role === "analysis")?.model || settings.panel[0]?.model || "";
   if (!model) return NextResponse.json({ error: "No model is switched on (Model Panel)." }, { status: 400 });
   const now = Date.now();
-  await run({ sql: "INSERT INTO desk_messages(time, role, text, market) VALUES(?, 'user', ?, ?)", args: [now, text, settings.symbol] });
+  await addDeskMessage({ time: now, role: "user", text, market: settings.symbol, model: "", state: "done" });
 
   const state = await buildState();
   const facts = {
@@ -72,7 +69,6 @@ export async function POST(req: Request) {
   const timeoutMs = Math.min(settings.modelTimeout * 1000, process.env.VERCEL ? 55_000 : 600_000);
   const answer = await chatCompletion({ apiKey: process.env.NVIDIA_API_KEY!.trim(), model, system: SYSTEM, user, timeoutMs, attempts: 1 });
   const reply = answer.ok ? answer.text.trim() : `The desk could not answer (${answer.code}): ${answer.message}`;
-  await run({ sql: "INSERT INTO desk_messages(time, role, text, market, model, state) VALUES(?, 'desk', ?, ?, ?, ?)",
-              args: [Date.now(), reply, settings.symbol, model, answer.ok ? "done" : "failed"] });
+  await addDeskMessage({ time: Date.now(), role: "desk", text: reply, market: settings.symbol, model, state: answer.ok ? "done" : "failed" });
   return new Response(reply, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }

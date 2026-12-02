@@ -173,7 +173,7 @@ export interface WatchView {
 
 export interface AppState {
   now: number;
-  database: "file" | "hosted" | "temporary";
+  database: "file" | "temporary"; // the JSON file: kept, or in the server's temporary folder
   locked: boolean; // a password is set and this browser is not signed in
   source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
   settings: Settings;

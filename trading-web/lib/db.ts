@@ -1,139 +1,239 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The site's database: SQLite, through the libSQL client.
+// The site's database: one JSON file, no database server and no outside service.
 //
-//  - DATABASE_URL unset, on your computer: the file data/shadow-trading.db.
-//  - DATABASE_URL=file:/some/path.db: that SQLite file.
-//  - DATABASE_URL=libsql://<name>.turso.io (+ DATABASE_AUTH_TOKEN): a hosted
-//    SQLite database (Turso). Use this on Vercel to keep the data: a
-//    serverless function's disk is temporary.
-//  - On Vercel without DATABASE_URL: /tmp/shadow-trading.db, which lasts only
-//    as long as the server instance (fine for a quick test, not more).
-import { createClient, type Client, type InStatement, type Row } from "@libsql/client";
+//  - On your computer: data/shadow-trading.json.
+//  - DATABASE_FILE=/some/path.json: that file.
+//  - On Vercel: /tmp/shadow-trading.json. A serverless function has no disk
+//    that lasts: the file lives only as long as the server instance (and each
+//    instance has its own), so the paper account, the settings and the log
+//    start afresh after it. Fine for testing, which is what it is for.
+//
+// The store is held in memory and written back after every change, atomically
+// (a temporary file renamed over the old one). When another process changed
+// the file meanwhile, it is read again first. Every read and write is
+// synchronous, so a change can never interleave with another in one process.
 import fs from "node:fs";
 import path from "node:path";
 
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS kv (
-     key TEXT PRIMARY KEY,
-     value TEXT NOT NULL,
-     updated INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS activity (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     time INTEGER NOT NULL,
-     kind TEXT NOT NULL,
-     text TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS activity_time ON activity(time)`,
-  `CREATE TABLE IF NOT EXISTS equity (
-     time INTEGER PRIMARY KEY,
-     value REAL NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS reviews (
-     setup_id TEXT PRIMARY KEY,
-     time INTEGER NOT NULL,
-     result TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS desk_messages (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     time INTEGER NOT NULL,
-     role TEXT NOT NULL,
-     text TEXT NOT NULL,
-     market TEXT NOT NULL DEFAULT '',
-     model TEXT NOT NULL DEFAULT '',
-     state TEXT NOT NULL DEFAULT 'done',
-     reply_to INTEGER NOT NULL DEFAULT 0)`,
-  `CREATE TABLE IF NOT EXISTS locks (
-     name TEXT PRIMARY KEY,
-     until INTEGER NOT NULL)`,
-];
+export interface ActivityRow { id: number; time: number; kind: string; text: string }
+export interface EquityRow { time: number; value: number }
+export interface DeskRow { id: number; time: number; role: string; text: string; market: string; model: string; state: string }
 
-let client: Client | null = null;
-let ready: Promise<void> | null = null;
-
-export function databaseUrl(): string {
-  const url = (process.env.DATABASE_URL ?? "").trim();
-  if (url) return url;
-  if (process.env.VERCEL) return "file:/tmp/shadow-trading.db";
-  return `file:${path.join(process.cwd(), "data", "shadow-trading.db")}`;
+interface Store {
+  version: 1;
+  kv: Record<string, { value: unknown; updated: number }>; // settings, the paper account, the bot's state
+  activity: ActivityRow[]; // oldest first
+  activityId: number;
+  equity: EquityRow[]; // oldest first, one point per time
+  reviews: Record<string, { time: number; result: unknown }>; // the AI team's review of a setup
+  desk: DeskRow[]; // oldest first
+  deskId: number;
+  locks: Record<string, number>; // name -> held until (ms)
 }
 
-// Whether the data outlives the server instance.
-export function databaseKind(): "file" | "hosted" | "temporary" {
-  const url = databaseUrl();
-  if (!url.startsWith("file:")) return "hosted";
-  return url.startsWith("file:/tmp/") ? "temporary" : "file";
+const KEEP_ACTIVITY = 2000;
+const KEEP_EQUITY = 2000;
+
+const empty = (): Store => ({
+  version: 1, kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0, locks: {},
+});
+
+export function databaseFile(): string {
+  const file = (process.env.DATABASE_FILE ?? "").trim();
+  if (file) return path.resolve(file);
+  if (process.env.VERCEL) return "/tmp/shadow-trading.json";
+  return path.join(process.cwd(), "data", "shadow-trading.json");
 }
 
-export async function db(): Promise<Client> {
-  if (!client) {
-    const url = databaseUrl();
-    if (url.startsWith("file:")) fs.mkdirSync(path.dirname(url.slice(5)), { recursive: true });
-    client = createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN?.trim() || undefined });
-    ready = (async () => {
-      for (const sql of SCHEMA) await client!.execute(sql);
-    })();
+// Whether the data outlives the server instance: never on Vercel, which keeps
+// no files between instances.
+export function databaseKind(): "file" | "temporary" {
+  return process.env.VERCEL ? "temporary" : "file";
+}
+
+let cache: { file: string; store: Store; mtimeMs: number; size: number } | null = null;
+
+function stamp(file: string): { mtimeMs: number; size: number } | null {
+  try {
+    const s = fs.statSync(file);
+    return { mtimeMs: s.mtimeMs, size: s.size };
+  } catch {
+    return null;
   }
-  await ready;
-  return client;
 }
 
-export async function run(statement: InStatement) {
-  return (await db()).execute(statement);
+function load(): Store {
+  const file = databaseFile();
+  const now = stamp(file);
+  if (cache && cache.file === file && (now ? now.mtimeMs === cache.mtimeMs && now.size === cache.size : cache.size < 0))
+    return cache.store;
+  let store = empty();
+  if (now) {
+    try {
+      const read = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Store>;
+      store = { ...empty(), ...read, version: 1 };
+    } catch {
+      // A damaged file is kept aside, never thrown away, and the site starts afresh.
+      try {
+        fs.renameSync(file, `${file}.damaged-${Date.now()}`);
+      } catch {
+        /* nothing to keep */
+      }
+    }
+  }
+  cache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
+  return store;
 }
 
-export async function rows<T = Row>(statement: InStatement): Promise<T[]> {
-  return (await run(statement)).rows as unknown as T[];
+function save(store: Store): void {
+  const file = databaseFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(store));
+  fs.renameSync(temp, file);
+  const now = stamp(file);
+  cache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
 }
+
+// Reads and changes the store in one step (nothing else runs in between).
+function change<T>(edit: (store: Store) => T): T {
+  const store = load();
+  const result = edit(store);
+  save(store);
+  return result;
+}
+
+// A deep copy, so a caller changing what it read never changes the store.
+const copy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T));
 
 // ---- small key/value store: settings, the paper account, the bot's state ----
 
 export async function getJson<T>(key: string, fallback: T): Promise<T> {
-  const r = await rows<{ value: string }>({ sql: "SELECT value FROM kv WHERE key = ?", args: [key] });
-  if (!r.length) return fallback;
-  try {
-    return JSON.parse(r[0].value) as T;
-  } catch {
-    return fallback;
-  }
+  const item = load().kv[key];
+  return item ? copy(item.value as T) : fallback;
 }
 
 export async function setJson(key: string, value: unknown): Promise<void> {
-  await run({
-    sql: "INSERT INTO kv(key, value, updated) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
-    args: [key, JSON.stringify(value), Date.now()],
+  const stored = copy(value);
+  change((s) => {
+    s.kv[key] = { value: stored, updated: Date.now() };
+  });
+}
+
+// The values whose key starts with 'prefix', oldest change first.
+export async function listJson<T>(prefix: string): Promise<T[]> {
+  return Object.entries(load().kv)
+    .filter(([k]) => k.startsWith(prefix))
+    .sort((a, b) => a[1].updated - b[1].updated)
+    .map(([, v]) => copy(v.value as T));
+}
+
+export async function deleteKey(key: string): Promise<void> {
+  change((s) => {
+    delete s.kv[key];
   });
 }
 
 export async function deleteKeys(prefix: string): Promise<void> {
-  await run({ sql: "DELETE FROM kv WHERE key LIKE ?", args: [`${prefix}%`] });
+  change((s) => {
+    for (const k of Object.keys(s.kv)) if (k.startsWith(prefix)) delete s.kv[k];
+  });
 }
 
-// ---- one bot run at a time: serverless requests can overlap ----------------
+// ---- one bot run at a time: requests can overlap ------------------------------
 
 export async function withLock<T>(name: string, ms: number, work: () => Promise<T>): Promise<T | null> {
-  const now = Date.now();
-  const got = await run({
-    sql: `INSERT INTO locks(name, until) VALUES(?, ?)
-          ON CONFLICT(name) DO UPDATE SET until = excluded.until WHERE locks.until < ?`,
-    args: [name, now + ms, now],
+  const got = change((s) => {
+    const now = Date.now();
+    if ((s.locks[name] ?? 0) >= now) return false; // someone else is running it
+    s.locks[name] = now + ms;
+    return true;
   });
-  if (got.rowsAffected === 0) return null; // someone else is running it
+  if (!got) return null;
   try {
     return await work();
   } finally {
-    await run({ sql: "DELETE FROM locks WHERE name = ?", args: [name] });
+    change((s) => {
+      delete s.locks[name];
+    });
   }
 }
 
 // ---- the activity log ---------------------------------------------------------
 
 export async function log(kind: string, text: string, time = Date.now()): Promise<void> {
-  await run({ sql: "INSERT INTO activity(time, kind, text) VALUES(?, ?, ?)", args: [time, kind, text] });
-  // Kept to the newest 2,000 lines.
-  await run("DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET 2000)");
+  change((s) => {
+    s.activity.push({ id: ++s.activityId, time, kind, text });
+    if (s.activity.length > KEEP_ACTIVITY) s.activity.splice(0, s.activity.length - KEEP_ACTIVITY);
+  });
 }
 
-export async function activity(limit = 200): Promise<{ id: number; time: number; kind: string; text: string }[]> {
-  const r = await rows<{ id: number; time: number; kind: string; text: string }>({
-    sql: "SELECT id, time, kind, text FROM activity ORDER BY id DESC LIMIT ?",
-    args: [limit],
+// The newest lines first.
+export async function activity(limit = 200): Promise<ActivityRow[]> {
+  return load().activity.slice(-limit).reverse().map((a) => ({ ...a }));
+}
+
+// ---- the equity curve -------------------------------------------------------------
+
+export async function addEquity(time: number, value: number): Promise<void> {
+  change((s) => {
+    const last = s.equity[s.equity.length - 1];
+    if (!last || last.time < time) s.equity.push({ time, value }); // the usual case: a newer point
+    else {
+      const at = s.equity.findIndex((p) => p.time === time);
+      if (at >= 0) s.equity[at].value = value;
+      else {
+        s.equity.push({ time, value });
+        s.equity.sort((a, b) => a.time - b.time);
+      }
+    }
+    if (s.equity.length > KEEP_EQUITY) s.equity.splice(0, s.equity.length - KEEP_EQUITY);
   });
-  return r.map((x) => ({ id: Number(x.id), time: Number(x.time), kind: String(x.kind), text: String(x.text) }));
+}
+
+// The newest points first.
+export async function equityPoints(limit: number): Promise<EquityRow[]> {
+  return load().equity.slice(-limit).reverse().map((p) => ({ ...p }));
+}
+
+export async function clearEquity(): Promise<void> {
+  change((s) => {
+    s.equity = [];
+  });
+}
+
+// ---- the AI team's reviews ------------------------------------------------------
+
+export async function saveReview(setupId: string, time: number, result: unknown): Promise<void> {
+  const stored = copy(result);
+  change((s) => {
+    s.reviews[setupId] = { time, result: stored };
+  });
+}
+
+export async function loadReview<T>(setupId: string): Promise<T | null> {
+  const r = load().reviews[setupId];
+  return r ? copy(r.result as T) : null;
+}
+
+// ---- the AI Desk's conversation ------------------------------------------------
+
+export async function addDeskMessage(m: Omit<DeskRow, "id">): Promise<number> {
+  return change((s) => {
+    const id = ++s.deskId;
+    s.desk.push({ id, ...m });
+    if (s.desk.length > KEEP_ACTIVITY) s.desk.splice(0, s.desk.length - KEEP_ACTIVITY);
+    return id;
+  });
+}
+
+// The newest messages first.
+export async function deskMessages(limit: number): Promise<DeskRow[]> {
+  return load().desk.slice(-limit).reverse().map((m) => ({ ...m }));
+}
+
+export async function clearDesk(): Promise<void> {
+  change((s) => {
+    s.desk = [];
+  });
 }
