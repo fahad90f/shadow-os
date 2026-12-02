@@ -20,7 +20,8 @@
 //     zone (its range: low to high, or low to open with zone = body).
 //  4. Level 3 is the high of the leg after the BOS; it is confirmed by a
 //     valid pullback (a candle closing below the low of the candle that made
-//     it) without a new high first.
+//     it) without a new high first. Once confirmed it stays where it is: a
+//     later new high moves neither Level 3 nor the target.
 //  5. Wait for the market to come back to the zone: a closed candle whose
 //     low reaches the zone (without making a new high: that candle also
 //     confirms Level 3). If that candle (or any candle before it) CLOSES
@@ -41,7 +42,8 @@
 //     back into it);
 //  3. 7A: after Level 3 the market creates a SUPPORT above the area of 2 (the
 //     pullback's low, confirmed by a candle closing above the high of the
-//     candle that made it) to induce buyers to buy early; 7B: before the BOS
+//     candle that made it; one made before the final Level 3 does not
+//     count) to induce buyers to buy early; 7B: before the BOS
 //     the market created an IDM ORDER BLOCK above the area of 2 (a bearish
 //     candle whose high a later candle closed above);
 //  4. the market breaks that support (order block) and tests the area of 2;
@@ -68,8 +70,9 @@
 // array on it (as in Model 8) and no inducement (neither 8A's support nor
 // 8B's order block forms; when one does, the setup ends). The NEXT PD ARRAY
 // below the area of 1 (the nearest unbroken one above Level 2) is waited for:
-//  1st condition: a candle wicks into it and closes within the area of 1:
-//     entry at the next candle's open;
+//  1st condition: a candle wicks into it and closes within the area of 1
+//     (a close beyond the area's far edge is not within it): entry at the
+//     next candle's open;
 //  2nd condition: a candle touches it and closes below the area of 1: entry
 //     only after a candle closes back in the area of 1, at the next open.
 // A close below the PD array ends the setup; the stop sits below it; target

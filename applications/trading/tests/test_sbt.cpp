@@ -374,14 +374,38 @@ static void testOutcomeNeverFromBeforeTheEntry()
 
 static void testLevel3FollowsANewHighBeforeTheRetest()
 {
-    std::vector<Candle> v = bullish();
-    v.resize(33);
-    v.push_back(bar(33, 103.2, 107.5, 103.1, 107.2)); // a new high instead of the retest
-    Run r;
-    r.closeAll(v, 34);
-    const Setup &s = r.engine.setups().back();
-    NEAR(s.level3.price, 107.5, 1e-9);
-    CHECK(!s.level3Confirmed);
+    // Before Level 3 is confirmed, a new high moves it: 29 (106.0), then 30.
+    {
+        std::vector<Candle> v = bullish();
+        Run r;
+        r.closeAll(v, 31);
+        const Setup *s = nullptr;
+        for (const Setup &x : r.engine.setups())
+            s = x.id == "bullish:" + std::to_string(v[22].openTime) ? &x : s;
+        CHECK(s != nullptr);
+        if (s) {
+            NEAR(s->level3.price, 106.5, 1e-9);
+            CHECK(s->level3.time == v[30].openTime);
+        }
+    }
+    // Once a pullback confirmed it (31 and 32 close below 30's low), Level 3
+    // and the target stay where they are: a later new high does not move them.
+    {
+        std::vector<Candle> v = bullish();
+        v.resize(33);
+        v.push_back(bar(33, 103.2, 107.5, 103.1, 107.2)); // a new high instead of the retest
+        Run r;
+        r.closeAll(v, 34);
+        const Setup *s = nullptr;
+        for (const Setup &x : r.engine.setups())
+            s = x.id == "bullish:" + std::to_string(v[22].openTime) ? &x : s;
+        CHECK(s != nullptr);
+        if (s) {
+            NEAR(s->level3.price, 106.5, 1e-9);
+            CHECK(s->level3.time == v[30].openTime);
+            CHECK(s->level3Confirmed);
+        }
+    }
 }
 
 static void testNoBosWithoutAClose()
@@ -1428,6 +1452,26 @@ static std::vector<Candle> model7aBullish()
     return v;
 }
 
+// SBT Model 7A with the support made too early: 32-33 make a support while
+// the leg is still rising (Level 3 not confirmed), 34 makes a new high (the
+// real Level 3), and the market falls to the area of 2 at 38 without making
+// a new support: the early support does not count, so the test ends 7A.
+static std::vector<Candle> model7aEarlySupport()
+{
+    std::vector<Candle> v = model7aBullish();
+    v.resize(31);
+    v.push_back(bar(31, 104.4, 105.2, 104.2, 104.9));
+    v.push_back(bar(32, 104.9, 105.0, 104.5, 104.6)); // a dip
+    v.push_back(bar(33, 104.6, 105.1, 104.5, 105.05)); // closes above 32's high: a support, before Level 3
+    v.push_back(bar(34, 105.05, 106.5, 105.0, 105.2)); // a new high: Level 3
+    v.push_back(bar(35, 105.2, 105.3, 104.0, 104.2)); // the pullback confirms it
+    v.push_back(bar(36, 104.2, 104.3, 103.0, 103.2));
+    v.push_back(bar(37, 103.2, 103.3, 102.4, 102.5));
+    v.push_back(bar(38, 102.5, 102.6, 101.2, 101.6)); // the test of the area of 2
+    v.push_back(bar(39, 101.6, 103.0, 101.5, 102.9));
+    return v;
+}
+
 // SBT Model 7B (bullish): the area of 2 tested at 28, the IDM order block at
 // 30 (101.9..102.6, above the area of 2, taken out by 31) before the BOS at
 // 32, Level 3 at 34, a straight pullback through the order block to the test
@@ -1703,6 +1747,13 @@ static void testModels7and8and9()
             CHECK(findModel(r, "entered", 81) == nullptr);
             CHECK(findModel(r, "entered", 82) == nullptr);
         }
+        // 7A: a support made before the final Level 3 does not count.
+        {
+            Run r{all()};
+            r.closeAll(M(model7aEarlySupport()), 40);
+            CHECK(findModel(r, "triggered", 71) == nullptr);
+            CHECK(findModel(r, "entered", 71) == nullptr);
+        }
         // 9, the 2nd condition: 34 closes below the area of 1, 35 closes back in it.
         {
             std::vector<Candle> v = model9Bullish();
@@ -1716,6 +1767,15 @@ static void testModels7and8and9()
             CHECK(findModel(r, "triggered", 9) == nullptr); // closed below the area: wait
             Run q{all()};
             tradeOf(w, bull, 9, 35, 103.2, 107.0, 100.5, 101.4, q);
+        }
+        // 9: a wick into the PD array that closes ABOVE the area of 1 (beyond
+        // its far edge) is not a close within it: no entry on that candle.
+        {
+            std::vector<Candle> v = model9Bullish();
+            v[34] = bar(34, 103.8, 103.9, 102.6, 103.7); // area of 1 103.0..103.5
+            Run r{all()};
+            r.closeAll(M(v), 35);
+            CHECK(findModel(r, "triggered", 9) == nullptr);
         }
         // 9: a close below the PD array ends it.
         {

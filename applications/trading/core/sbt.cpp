@@ -259,6 +259,9 @@ std::vector<Event> Engine::close(const Candle &input)
         std::vector<Setup> waiting;
         waiting.swap(m_waitingGap);
         for (Setup &m : waiting) {
+            // This candle completes the gap: it is part of the move away from
+            // the area (its wick into the area of 1 is the gap's own edge),
+            // not a return to it, so it only extends Level 3.
             const bool bull = m.direction == Direction::Bullish;
             if (c.high > m.level3.price && bull)
                 m.level3 = {c.openTime, c.high, n};
@@ -923,10 +926,17 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     const bool reached = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
     const bool pullback = inWindow(s.level3.index)
         && (bull ? c.close < at(s.level3.index).low : c.close > at(s.level3.index).high);
-    if (newExtreme) {
+    if (newExtreme && !s.level3Confirmed) {
         s.level3 = {c.openTime, bull ? c.high : c.low, n};
-        s.level3Confirmed = false;
+        // 7A/8A: the support must come after Level 3; one made earlier in
+        // the leg does not count once the leg makes a new extreme.
+        if ((s.model == 71 || s.model == 81) && s.induced && !s.inducedByOb) {
+            s.induced = false;
+            s.inducement = Point();
+            s.pullbackIndex = -1;
+        }
     } else if (!s.level3Confirmed && (pullback || reached)) {
+        // Once confirmed, Level 3 (the target) stays where it is.
         s.level3Confirmed = true;
     }
     s.updated = c.openTime;
@@ -1001,11 +1011,13 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         }
         const bool touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
         const bool outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
+        // A close beyond the far edge of the area is not "within" it.
+        const bool beyond = bull ? c.close > s.zoneTop : c.close < s.zoneBottom;
         if (s.level3Confirmed && !newExtreme) {
             s.pdTouched = s.pdTouched || touch;
             if (outside) {
                 s.closedOutside = true;
-            } else if (s.pdTouched && (touch || s.closedOutside)) {
+            } else if (!beyond && s.pdTouched && (touch || s.closedOutside)) {
                 // 1st condition: the wick into the PD array closed within the
                 // area of 1; 2nd: a close back in the area after closing beyond it.
                 s.retest = {c.openTime, c.close, n};
