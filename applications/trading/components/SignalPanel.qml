@@ -48,8 +48,9 @@ ColumnLayout {
         var model = signalData.sbt && signalData.sbt.modelName ? signalData.sbt.modelName : qsTr("SBT")
         if (!review || !review.done)
             return qsTr("%1 %2 entry · by the rules").arg(model).arg(side)
-        return review.confirmed ? qsTr("%1 %2 entry · AI team confirmed, %3 of %4").arg(model).arg(side).arg(review.agreeing).arg(review.voters)
-                                : qsTr("%1 %2 entry · AI team did not confirm").arg(model).arg(side)
+        // The team's view is shown only: the rules alone place the trade.
+        return review.confirmed ? qsTr("%1 %2 entry · by the rules (AI team agrees, %3 of %4)").arg(model).arg(side).arg(review.agreeing).arg(review.voters)
+                                : qsTr("%1 %2 entry · by the rules (AI team does not agree)").arg(model).arg(side)
     }
 
     spacing: Theme.spaceSm

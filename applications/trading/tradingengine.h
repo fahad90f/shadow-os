@@ -369,6 +369,7 @@ private:
     void updateSbtHistory();
     QVariantMap buildSbtHistory() const;
     // 'setup': the strategy setup the order comes from, kept with the trade.
+    Trading::RiskSettings sbtRisk() const;
     QString execute(const Trading::Signal &signal, const Trading::RiskDecision &decision,
                     const Trading::Sbt::Setup *setup = nullptr);
     Trading::AccountView accountView(const QString &symbol, qint64 nowMs) const;

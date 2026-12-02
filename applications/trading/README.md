@@ -61,7 +61,7 @@ real ones.
       before it) closes **below** the zone, the setup is invalid;
    6. **entry at the next candle's open**, target **Level 3**, the stop past
       the zone and Level 2 by a quarter ATR (*Stop beyond the zone*); entered
-      only when reward/risk meets the minimum of the risk rules.
+      whatever its reward/risk (no minimum).
 
    These follow the strategy's own 7 rules (a proper 1-2-3, a BOS, the
    lowest bearish candle at 2 marked, wait for the test, the testing candle
@@ -287,13 +287,15 @@ real ones.
    candles, indicators, structure, the higher timeframe) and the setup, with
    the strategy's rules in its instructions, and answers with one JSON
    object: the setup's direction to confirm it, hold to reject it, a
-   confidence and its reasoning. The review happens while the setup waits,
-   so an entry need not wait for it; an entry that comes first waits for the
-   review and is then filled at the price of that moment. *Review setup now*
-   asks again. With *AI team confirms each setup* on (the default) an entry
-   is placed only when the team confirms: the setup's direction wins the
-   consensus with at least the minimum confidence and agreement of the risk
-   rules. Without a key, or with it off, the rules alone decide.
+   confidence and its reasoning. *Review setup now* asks again. **The
+   review is shown only: it never decides a trade.** When an SBT setup is
+   made (the retest, entry at the next open) the trade is opened at once by
+   the rules alone, with **no AI confirmation, no confidence or agreement
+   minimum and no reward/risk minimum** (no stop-distance limits or
+   cooldown after a loss either). What still applies is what an order needs
+   (a stop and target on the right sides, a size) and the account's own
+   limits on the Risk page: one position per market, the number of open
+   positions, the daily loss limit and the drawdown halt.
 
    Every model is one of **NVIDIA's hosted models**, reached through one
    endpoint (`https://integrate.api.nvidia.com/v1`, `/chat/completions`)
@@ -328,11 +330,11 @@ real ones.
    The rule-based analyst and the models' own buy/sell analysis of earlier
    versions no longer take part in trading.
 5. **Risk Engine** (`core/risk.cpp`). Fixed arithmetic that no model takes
-   part in, applied to the strategy's entry: minimum confidence and agreement
-   (of the review; the rules alone count as one voter at 100), a stop on the right side and
-   within range, minimum reward to risk, one position per market and a
-   maximum in total, a daily loss limit, a drawdown limit that halts trading
-   until you resume it, a cooldown after a loss, and the order size: a set
+   part in, applied to the strategy's entry. For an SBT trade it checks only
+   a stop and target on the right sides, one position per market and a
+   maximum in total, a daily loss limit and a drawdown limit that halts
+   trading until you resume it (no confidence, agreement or reward/risk
+   minimum, no stop-distance range and no cooldown), and sets the order size: a set
    share of the account lost if the stop is hit, never more than the balance
    covers, and never more than one position's share of the account (a third
    with three positions allowed), so a tight stop cannot put everything into
@@ -359,7 +361,7 @@ current setup only: the Level 2 zone, the lines of Levels 1, 2 and 3 (3
 dashed while it forms), the BOS and retest marks and the entry; past setups
 are not drawn. The PD arrays in play (FVG blue, order blocks violet, demand
 green, supply red, dashed) are drawn only with the PD filter on. The strategy's settings are under
-*Settings → Strategy: SBT Model 1* (`[sbt]` in the file: `ai_confirm`,
+*Settings → Strategy: SBT Model 1* (`[sbt]` in the file:
 `require_pd_array`, `zone=wick|body`, `stop_buffer_atr`,
 `pd_distance_atr`, `max_wait_candles`, `min_correction_atr`, `model1`, `model2`, `model3`, `model4`, `model5`, `model7a`, `model7b`,
 `model8a`, `model8b`, `model9`, `model10`, `conditions`, `validation`).
@@ -547,8 +549,8 @@ two nor changed).
   reason, duration, quantity, fees, profit, R, highest and lowest price with
   their times, the most in profit and against, and the setup's levels and
   times. Only setups that were entered are trades: one skipped at its
-  entry candle (reward/risk under the minimum, or the candle opening beyond
-  Level 3 or the stop) is not listed, on the chart or in the report.
+  entry candle (the candle opening beyond Level 3 or the stop) is not
+  listed, on the chart or in the report.
 - **Portfolio** (account value over time, open positions,
   reset), **Risk Manager** (all limits), **Model Panel** (the key, the models
   of each role, connection tests), **Settings**, **About**.
@@ -700,7 +702,7 @@ prints the conversation, the analysis, the status and a timed event log).
 |---|---|---|
 | `tests/test_skills.cpp` | indicators and patterns against hand-worked values (3276 checks) | build command in the file's header; plain `g++`, sanitizers |
 | `tests/test_core.cpp` | consensus, rule-based analyst, risk rules, paper account (with each trade's timeframe, setup and highest and lowest price), markets priced in another currency (356 checks) | as above |
-| `tests/test_sbt.cpp` | The shared validation: each impulse-correction pattern alone (1 with a one-candle and a three-candle impulse, a hammer at the turn, 2, three correction candles as none, the inside bar rule), the impulse no later than the BOS, none (bullish and bearish); the 1-ATR structure pullback (a 0.9-ATR dip ignored and the leg going on, a deeper one making the Level 1, 0 for any pullback), every model behind it on its own chart with an earlier structure (the same entry, zone and target as its own rules) and WAIT without one, one result for all models, an invalid formation, a Level 2 that is not a higher low, switched off; the conditions when Models 1–5 do not apply, bullish and bearish (a Level 2 zone and an MCOB tested before the BOS, a second test, the old area of 1 as the new area of 2, each switched off); SBT Model 10: the owner's picture drawn as candles, bullish and bearish (the area of 2 tested, the next PD array under it, the 1st and 2nd conditions, a close below the PD array, an inducement ending it, no PD array tested at the area of 2, switched off); SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles, bullish and bearish (the area of 2 tested before the BOS, the support or IDM order block, the test, the entry, the target, the stop; a test with no inducement, the area of 2 not tested, no PD array on the area of 1, the BOS candle's gap on it, Model 9's 1st and 2nd conditions, an inducement ending Model 9, a close below its PD array, switched off; the labels 7A … 9); SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); the fixes from the full audit (a confirmed Level 3 that stays put, a 7A support made before the final Level 3, a Model 9 close beyond the far edge of the area of 1); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), reward/risk and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13386 checks) | `tests/run-unit.sh sbt` |
+| `tests/test_sbt.cpp` | The shared validation: each impulse-correction pattern alone (1 with a one-candle and a three-candle impulse, a hammer at the turn, 2, three correction candles as none, the inside bar rule), the impulse no later than the BOS, none (bullish and bearish); the 1-ATR structure pullback (a 0.9-ATR dip ignored and the leg going on, a deeper one making the Level 1, 0 for any pullback), every model behind it on its own chart with an earlier structure (the same entry, zone and target as its own rules) and WAIT without one, one result for all models, an invalid formation, a Level 2 that is not a higher low, switched off; the conditions when Models 1–5 do not apply, bullish and bearish (a Level 2 zone and an MCOB tested before the BOS, a second test, the old area of 1 as the new area of 2, each switched off); SBT Model 10: the owner's picture drawn as candles, bullish and bearish (the area of 2 tested, the next PD array under it, the 1st and 2nd conditions, a close below the PD array, an inducement ending it, no PD array tested at the area of 2, switched off); SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles, bullish and bearish (the area of 2 tested before the BOS, the support or IDM order block, the test, the entry, the target, the stop; a test with no inducement, the area of 2 not tested, no PD array on the area of 1, the BOS candle's gap on it, Model 9's 1st and 2nd conditions, an inducement ending Model 9, a close below its PD array, switched off; the labels 7A … 9); SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); the fixes from the full audit (a confirmed Level 3 that stays put, a 7A support made before the final Level 3, a Model 9 close beyond the far edge of the area of 1); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), no reward/risk minimum (a setup under 1.5 is entered) and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13629 checks) | `tests/run-unit.sh sbt` |
 | `tests/test_desk.cpp` | the desk's reading of messages (markets, levels and the numbers that are not levels, observations, intent, Roman Urdu questions) and its analysis state (books per market, merging, plan and reward/risk, levels against the live price) (134 checks) | `tests/run-unit.sh desk` |
 | `tests/test_app.py` | the real binary against `tests/fake_services.py` (62 tests): the watchlist and markets the data service does not list, adding and removing markets, the forex markets (the other service's requests and stream, what is offered, a dollar-base pair counted in dollars, switching kinds, recorded answers and messages of the real service), an open position staying on show after a hold, models that are slow or fail once (asked again, left out after two tries, only so many at a time), the live stream (prices, a stop hit between two polls, a stream that drops or is switched off, recorded messages of the real service), older candles back to the start of history, the panel and its skill briefs, the analysis team's seats and its review (a changed call, a failed review, review off, a team of one), signals, trade placement, stops and targets as the price moves, the candle-close loop, manual placing and closing, halts, key handling, failing models, bad files; and the AI Desk (9 tests): messages accepted at once and built on (the answer sees the earlier messages, the model reads each message once), messages taken while a slow answer is written (two answers under way, a double send is one message, the chart following the conversation), live facts and no key, level alerts from the live price, the team started for a trade question and its call forming, a model's reading adding what the quick reading missed, stopping an answer, the conversation surviving a restart, gold found where it is listed | `SHADOW_TRADING_BIN=… python3 -B tests/test_app.py` |
 

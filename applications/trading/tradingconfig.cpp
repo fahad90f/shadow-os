@@ -385,7 +385,6 @@ void TradingConfig::reload()
     m_sbt.model10 = ini.value(QStringLiteral("sbt/model10"), sd.model10).toBool();
     m_sbt.conditions = ini.value(QStringLiteral("sbt/conditions"), sd.conditions).toBool();
     m_sbt.validation = ini.value(QStringLiteral("sbt/validation"), sd.validation).toBool();
-    m_sbtAiConfirm = ini.value(QStringLiteral("sbt/ai_confirm"), true).toBool();
     m_risk = d;
     m_risk.riskPerTradePct = clampOr(number("risk/risk_per_trade_pct", d.riskPerTradePct), 0.1, 5, d.riskPerTradePct);
     m_risk.maxDailyLossPct = clampOr(number("risk/max_daily_loss_pct", d.maxDailyLossPct), 0.5, 20, d.maxDailyLossPct);
@@ -814,14 +813,12 @@ QString TradingConfig::setDeskModel(const QString &which, const QString &model)
 
 Trading::Sbt::Settings TradingConfig::sbt() const
 {
-    Trading::Sbt::Settings s = m_sbt;
-    s.minRewardRisk = m_risk.minRewardRisk; // one minimum for the whole desk
-    return s;
+    return m_sbt;
 }
 
 bool TradingConfig::setSbt(const QString &name, const QVariant &value)
 {
-    if (name == QLatin1String("ai_confirm") || name == QLatin1String("require_pd_array")
+    if (name == QLatin1String("require_pd_array")
         || name == QLatin1String("model1") || name == QLatin1String("model2") || name == QLatin1String("model3")
         || name == QLatin1String("model4") || name == QLatin1String("model5") || name == QLatin1String("model7a")
         || name == QLatin1String("model7b") || name == QLatin1String("model8a") || name == QLatin1String("model8b")

@@ -18,13 +18,6 @@ bool bullishCandle(const Candle &c) { return c.close > c.open; }
 bool bearishCandle(const Candle &c) { return c.close < c.open; }
 double body(const Candle &c) { return std::fabs(c.close - c.open); }
 
-std::string fixed(double v, int decimals)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
-    return buf;
-}
-
 } // namespace
 
 const char *directionName(Direction d)
@@ -1110,8 +1103,9 @@ void Engine::enter(Setup &s, const Candle &e, std::vector<Event> *events)
         why = "the entry candle opened at or beyond Level 3";
     else if (risk <= 0)
         why = "the entry candle opened beyond the stop";
-    else if (s.rewardRisk + 1e-9 < m_settings.minRewardRisk)
-        why = "reward/risk " + fixed(s.rewardRisk, 2) + " is below " + fixed(m_settings.minRewardRisk, 2);
+    // No reward/risk minimum: a setup the rules made is entered whatever its
+    // reward/risk (only an entry already beyond the target or the stop,
+    // which cannot be a trade, is skipped).
     if (!why.empty()) {
         s.status = Status::Skipped;
         s.note = why;

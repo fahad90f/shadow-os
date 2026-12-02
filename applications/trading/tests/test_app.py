@@ -694,7 +694,8 @@ class AppTest(unittest.TestCase):
                        moves=[(2.5, dict(plan, **{"*": HOLD}))])
         self.assertEqual(out["actions"][2]["result"], "")         # the second review did run
         self.assertEqual(out["signal"]["symbol"], "BTCUSDT")
-        positions = out["account"]["positions"]
+        # (ETH/USDT's own setup is traded too, by the rules: only BTC/USDT's is looked at.)
+        positions = [p for p in out["account"]["positions"] if p["symbol"] == "BTCUSDT"]
         self.assertEqual(len(positions), 1)
         shown = out["account"]["position"]
         self.assertEqual(shown["id"], positions[0]["id"])
@@ -702,7 +703,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual((shown["entry"], shown["stop"], shown["takeProfit"]),
                          (positions[0]["entry"], positions[0]["stop"], positions[0]["takeProfit"]))
         said = [a["text"] for a in out["account"]["activity"]]
-        self.assertTrue(any("not confirmed" in text for text in said), said)   # the second review did say hold
+        self.assertTrue(any("does not agree" in text for text in said), said)   # the second review did say hold
 
     def test_the_position_shown_is_the_selected_markets(self):
         # One position at most: ETH/USDT's own setup is refused for it, so
@@ -1014,14 +1015,15 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(out["account"]["account"]["balance"], 10000 + gross - fees, places=4)
 
     def test_switching_between_crypto_and_forex(self):
-        out = self.act("kind:forex,kind:forex,analyze,kind:crypto,close-all,kind:crypto,kind:metals",
+        # (BTC/USDT's own setup is traded by the rules as soon as it is read: closed first.)
+        out = self.act("close-all,kind:forex,kind:forex,analyze,kind:crypto,close-all,kind:crypto,kind:metals",
                        {"*": BUY, "market": self.BULL}, settings=AUTO + "[market]\nforex_source=kraken\n")
-        results = [a["result"] for a in out["actions"]]
+        results = [a["result"] for a in out["actions"]][1:]
         self.assertEqual(results[:2], ["", ""])
         self.assertIn("Close the open positions first", results[3])    # a position on EUR/USD is open
         self.assertEqual(results[5], "")
         self.assertIn("Unknown kind", results[6])
-        trade = out["account"]["trades"][0]
+        trade = [t for t in out["account"]["trades"] if t["symbol"] == "EURUSD"][0]
         self.assertEqual((trade["symbol"], trade["name"]), ("EURUSD", "EUR/USD"))
         self.assertEqual([m["symbol"] for m in out["market"]["watchlist"]],
                          ["BTCUSDT", "ETHUSDT", "SOLUSDT", "PAXGUSDT", "EURUSDT"])
@@ -1225,9 +1227,10 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(chats), 20)                                      # fourteen first calls, six reviews
         self.assertEqual(max(c["inflight"] for c in chats), 3)
 
-    def test_a_split_panel_means_no_trade(self):
+    def test_a_split_panel_does_not_stop_the_trade(self):
         # Half the panel confirms the bullish setup, half calls it a sell: the
-        # team does not confirm it, so the strategy's entry is not traded.
+        # team does not confirm it. Its view is shown only: the strategy's
+        # entry is traded by the rules.
         plan = {model: (BUY if index % 2 == 0 else SELL) for index, model in enumerate(PANEL_MODELS)}
         plan["market"] = self.BULL
         self.serve(plan)
@@ -1244,10 +1247,8 @@ class AppTest(unittest.TestCase):
         self.assertTrue(sbt["review"]["done"])
         self.assertFalse(sbt["review"]["confirmed"])
         self.assertEqual(signal["voters"], 14)
-        self.assertFalse(signal["traded"])
-        self.assertFalse(sbt["traded"])
-        self.assertIn("did not confirm", sbt["outcome"])
-        self.assertEqual(out["account"]["positions"], [])
+        self.assertTrue(sbt["traded"], sbt["outcome"])
+        self.assertEqual(len(out["account"]["positions"]), 1)
 
     # Agreeing and opposing are counted against the setup's direction, also when the team turns it down.
     def test_the_counts_of_a_review_the_team_turns_down_add_up(self):
@@ -1302,10 +1303,11 @@ class AppTest(unittest.TestCase):
             self.assertIn("did not accept the API key", verdicts[model]["error"])
         self.assertNotIn("nvapi-wrong", self.last_output)
         self.assertNotIn("abcd", self.last_output)  # the service's echo of the key is not passed on
-        # Nobody could answer: nobody confirmed the setup, so its entry is not traded.
+        # Nobody could answer: the review confirms nothing, and the entry is
+        # traded by the rules all the same.
         self.assertEqual(signal["voters"], 0)
         self.assertFalse(signal["sbt"]["review"]["confirmed"])
-        self.assertEqual(out["account"]["positions"], [])
+        self.assertEqual(len(out["account"]["positions"]), 1)
 
     def test_a_model_the_service_no_longer_offers_is_left_out(self):
         gone = "z-ai/glm-5.3-flash"
@@ -1592,8 +1594,8 @@ class AppTest(unittest.TestCase):
         self.serve({"*": BUY, "market": self.BULL2})
         self.key = TEST_KEY
         # The picture's BOS leaves a gap at 1 too, and its demand candle is a SCOB with a gap after it:
-        # Models 3 and 5 would take it.
-        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel5=false\n")
+        # Models 3 and 5 would take it; and with no reward/risk minimum Model 4's MCOB is traded too.
+        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel4=false\nmodel5=false\n")
         out = self.dump("signal")
         signal = out["signal"]
         sbt = signal["sbt"]
@@ -1622,7 +1624,7 @@ class AppTest(unittest.TestCase):
 
     def test_sbt_model2_bearish_and_its_switch(self):
         self.serve({"*": SELL, "market": self.BEAR2}, trend="down")
-        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel5=false\n")   # no key: the rules alone
+        self.settings(AUTO + "[sbt]\nmodel3=false\nmodel4=false\nmodel5=false\n")   # no key: the rules alone
         out = self.dump("signal")
         sbt = out["signal"]["sbt"]
         self.assertEqual((sbt["model"], sbt["direction"], sbt["status"]), (2, "bearish", "entered"))
@@ -1637,7 +1639,7 @@ class AppTest(unittest.TestCase):
 
     def test_sbt_model2_can_be_switched_off(self):
         self.serve({"*": BUY, "market": self.BULL2})
-        self.settings(AUTO + "[sbt]\nmodel2=false\nmodel3=false\nmodel5=false\n")
+        self.settings(AUTO + "[sbt]\nmodel2=false\nmodel3=false\nmodel4=false\nmodel5=false\n")
         out = self.dump("signal")
         self.assertNotEqual(out["signal"].get("sbt", {}).get("model"), 2)
         self.assertEqual(out["account"]["positions"], [])   # Model 1's Level 2 zone is never tested here
@@ -1857,7 +1859,8 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(p["takeProfit"], (200 - 106.5) * self.SCALE, delta=0.01)
         self.assertGreater(p["stop"], 100.0 * self.SCALE)
 
-    def test_sbt_setup_the_team_rejects_is_not_traded(self):
+    def test_sbt_setup_the_team_rejects_is_traded_by_the_rules(self):
+        # No AI confirmation: the team's "hold" is shown, the trade is opened.
         self.serve({"*": HOLD, "market": self.BULL})
         self.key = TEST_KEY
         self.settings(AUTO)
@@ -1866,9 +1869,13 @@ class AppTest(unittest.TestCase):
         self.assertEqual(sbt["status"], "entered")  # the rules were met
         self.assertTrue(sbt["review"]["done"])
         self.assertFalse(sbt["review"]["confirmed"])
-        self.assertFalse(sbt["traded"])
-        self.assertIn("did not confirm", sbt["outcome"])
-        self.assertEqual(out["account"]["positions"], [])
+        self.assertTrue(sbt["traded"], sbt["outcome"])
+        self.assertEqual(len(out["account"]["positions"]), 1)
+        # Its risk checks: no confidence, agreement or reward/risk minimum.
+        checks = {c["key"]: c for c in out["signal"]["risk"]["checks"]}
+        for key in ("confidence", "agreement", "reward", "stop", "cooldown"):
+            self.assertTrue(checks[key]["pass"], checks[key])
+        self.assertFalse("ai_confirm" in self.dump("config")["sbt"])
 
     def test_sbt_without_a_key_trades_by_the_rules_alone(self):
         self.serve({"*": BUY, "market": self.BULL})
@@ -2020,7 +2027,7 @@ class AppTest(unittest.TestCase):
         # Only entered setups are trades: a setup skipped for its reward/risk
         # (it has an entry time too) is never listed as an open trade.
         history = out["market"]["sbtHistory"]["setups"]
-        self.assertTrue(all(h["rewardRisk"] >= 1.5 - 1e-9 for h in history), history)
+        self.assertTrue(all(h["rewardRisk"] > 0 for h in history), history)
         for row in rows[1:]:
             self.assertIn(row["status"], ("open", "target", "stop"))
         # A click on the strategy's past entry on the chart.

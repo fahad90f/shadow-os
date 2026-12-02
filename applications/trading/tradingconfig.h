@@ -146,9 +146,7 @@ public:
     // ---- SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10 --------------------------
     // The trader's strategy: every trade comes from it ([sbt] in the file).
     Trading::Sbt::Settings sbt() const;
-    // The AI team must confirm a setup before it is traded (when there is a key).
-    bool sbtAiConfirm() const { return m_sbtAiConfirm; }
-    // name: ai_confirm, require_pd_array (bool), zone ("wick" | "body"),
+    // name: require_pd_array (bool), zone ("wick" | "body"),
     // swing_strength, stop_buffer_atr, pd_distance_atr, max_wait_candles.
     bool setSbt(const QString &name, const QVariant &value);
 
@@ -189,7 +187,6 @@ private:
     int m_modelTimeout = 180;
     int m_modelParallel = 6;
     Trading::Sbt::Settings m_sbt;
-    bool m_sbtAiConfirm = true;
     QString m_deskFast;
     QString m_deskDeep;
     bool m_deskFollow = true;

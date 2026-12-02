@@ -1256,14 +1256,16 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "- confidence is 0 to 100: how clearly the setup follows the rules and the snapshot supports it. It is not a "
         "probability of profit. Use 0 for hold.\n"
         "- stop_loss and take_profit: the setup's stop and target (Level 3); you do not move them. The strategy "
-        "needs a reward/risk of at least %1.\n"
+        "takes its setups whatever their reward/risk, and your answer is shown to the trader only: it does not "
+        "decide the trade.\n"
         "- reasoning: at most 60 words of plain language naming the rules and readings that decided it.\n\n"
-        "Your focus: %2\n\n"
+        "Your focus: %1\n\n"
         "Answer with one JSON object and nothing else:\n"
         "{\"action\": \"buy\" | \"sell\" | \"hold\", \"confidence\": number, \"stop_loss\": number, "
         "\"take_profit\": number, \"reasoning\": string}\n"
         "For hold, stop_loss and take_profit are 0.")
-        .arg(minRewardRisk, 0, 'g', 3).arg(focus);
+        .arg(focus);
+    Q_UNUSED(minRewardRisk)
     // The skill briefs are compiled into the binary (prompts/skill-*.md).
     const QStringList skills = skillsOf(role);
     for (const QString &skill : skills) {
@@ -1730,10 +1732,10 @@ void TradingEngine::finishAnalysis()
         const QString dir = setup->direction == Sbt::Direction::Bullish ? tr("bullish") : tr("bearish");
         log(QStringLiteral("signal"),
             review.confirmed
-                ? tr("AI team on the %1 SBT setup, %2 %3: confirmed (%4 of %5 agree, confidence %6).")
+                ? tr("AI team on the %1 SBT setup, %2 %3: agrees (%4 of %5, confidence %6); shown only, the rules decide.")
                       .arg(dir, symbolName(), m_analysisInterval).arg(team.agreeing).arg(team.voters)
                       .arg(team.confidence, 0, 'f', 1)
-                : tr("AI team on the %1 SBT setup, %2 %3: not confirmed (%4 of %5 answered; %6).")
+                : tr("AI team on the %1 SBT setup, %2 %3: does not agree (%4 of %5 answered; %6); shown only, the rules decide.")
                       .arg(dir, symbolName(), m_analysisInterval).arg(team.voters)
                       .arg(int(m_verdicts.size()))
                       .arg(team.action == want ? tr("too little agreement") : qs(team.note).isEmpty()
@@ -1761,26 +1763,9 @@ void TradingEngine::finishAnalysis()
                       .arg(members).arg(calls));
         }
     }
-    // An entry that waited for this review is placed now, or not at all.
-    if (setup && m_pendingEntries.contains(id)) {
-        m_pendingEntries.remove(id);
-        onSbtEntry(*setup);
-    }
-    // Other entries waiting behind this review: the next one is reviewed.
-    const QStringList waiting = m_pendingEntries.values();
-    for (const QString &next : waiting) {
-        if (m_analyzing)
-            break;
-        if (m_reviews.value(next).done) {
-            m_pendingEntries.remove(next);
-            if (const Sbt::Setup *other = sbtSetup(next))
-                onSbtEntry(*other);
-        } else if (!startReview(next)) {
-            m_pendingEntries.remove(next);
-            m_traded.insert(next);
-            m_outcomes.insert(next, tr("Not traded: the AI team could not be asked to review the setup."));
-        }
-    }
+    // The team's view is shown only (it never decides a trade): a new call
+    // for the panel and the desk.
+    m_lastSignalAt = now;
     refreshSignal();
     Q_EMIT analystsChanged();
     Q_EMIT analysisFinished();
@@ -1836,7 +1821,8 @@ QString TradingEngine::placeSuggestedTrade()
     Signal signal = m_lastSignal;
     signal.entry = m_candles.back().close;
     signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
-    const RiskDecision decision = evaluate(signal, accountView(m_analysisSymbol, now), m_config->risk(), now);
+    // Every signal comes from the strategy: its own (lighter) risk rules.
+    const RiskDecision decision = evaluate(signal, accountView(m_analysisSymbol, now), sbtRisk(), now);
     if (!decision.allowed)
         return qs(decision.reason);
     // The trade remembers its model: the chart labels it BUY 1, SELL 2, ….

@@ -422,16 +422,20 @@ static void testNoBosWithoutAClose()
 static void testRewardRiskAndPdRequirement()
 {
     {
+        // No reward/risk minimum: a wide stop (2 ATR past the zone) leaves a
+        // reward/risk under the old 1.5, and the setup is still entered.
         Settings s = modelOne();
-        s.minRewardRisk = 5;
+        s.stopBufferAtr = 2;
         Run r(s);
         const std::vector<Candle> v = bullish();
         r.closeAll(v, 36); // the entry candle closes without a forming update first
-        const Event *e = r.find("skipped");
+        CHECK(r.find("skipped") == nullptr);
+        const Event *e = r.find("entered");
         CHECK(e != nullptr);
-        if (e)
-            CHECK(e->setup.note.find("reward/risk") == 0);
-        CHECK(r.find("entered") == nullptr);
+        if (e) {
+            CHECK(e->setup.rewardRisk > 0 && e->setup.rewardRisk < 1.5);
+            NEAR(e->setup.entry, 101.6, 1e-9);
+        }
     }
     {
         Settings s = modelOne();
@@ -593,7 +597,7 @@ static void testLongRun()
                 ids.push_back(ev.setup.id);
                 CHECK(ev.setup.direction == Direction::Bullish ? ev.setup.stop < ev.setup.entry && ev.setup.entry < ev.setup.target
                                                                : ev.setup.target < ev.setup.entry && ev.setup.entry < ev.setup.stop);
-                CHECK(ev.setup.rewardRisk >= 1.5 - 1e-9);
+                CHECK(ev.setup.rewardRisk > 0); // no minimum, but a real trade
             }
         }
         CHECK(e.setups().size() <= 40);

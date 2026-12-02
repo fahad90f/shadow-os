@@ -33,8 +33,8 @@
 //     confirm the retest. The candle that marks the zone never counts as its
 //     own confirmation.
 //  7. Entry at the OPEN of the next candle; target Level 3; the stop below
-//     the zone and Level 2 by a fraction of the ATR. Entered only when
-//     reward/risk meets the minimum.
+//     the zone and Level 2 by a fraction of the ATR. Entered whatever its
+//     reward/risk (there is no minimum).
 //
 // SBT Models 7A and 7B (bullish; bearish mirrors them): the zone is the AREA
 // OF 2 (Model 1's zone: the lowest bearish candle at Level 2), and
@@ -214,7 +214,7 @@ enum class Status {
     Target,      // after entry, Level 3 was reached
     Stopped,     // after entry, the stop was reached
     Invalidated, // a structural condition failed (closed through the zone, …)
-    Skipped,     // the rules were met but the trade was not taken (reward/risk, no PD array, gap past target)
+    Skipped,     // the rules were met but no trade is possible (the entry opened beyond the target or the stop; no PD array with the PD filter on)
     Expired,     // no retest within the allowed number of candles
 };
 
@@ -306,7 +306,6 @@ struct Settings
     int swingStrength = 2;        // candles on each side of a recorded (internal) swing point: context only
     bool zoneBody = false;        // zone = low..open of the bearish candle instead of its whole range
     double stopBufferAtr = 0.25;  // the stop beyond the zone, in ATRs
-    double minRewardRisk = 1.5;
     bool model1 = true;           // SBT Model 1: the Level 2 zone
     bool model2 = true;           // SBT Model 2: the area of 1 with a demand (supply) candle
     bool model3 = true;           // SBT Model 3: the area of 1 with a fair value gap

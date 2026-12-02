@@ -214,16 +214,6 @@ NxPage {
             }
         }
         NxRow {
-            icon: "users"
-            title: qsTr("AI team confirms each setup")
-            subtitle: qsTr("The analysis team reviews every setup against the rules while it waits for its retest, and an entry is placed only when the team confirms it. Off, or without an NVIDIA key: the rules alone decide.")
-            Switch {
-                checked: trading.sbtSettings.ai_confirm
-                onToggled: page.setSbt("ai_confirm", checked)
-                Accessible.name: qsTr("AI team confirms each setup")
-            }
-        }
-        NxRow {
             icon: "layers"
             title: qsTr("Also require a PD array")
             subtitle: qsTr("An extra filter, not one of the 7 rules (off by default): a fair value gap, order block or demand zone at or below Level 2 (bearish: supply above it), still unbroken and reached by the move into the zone, must also confirm the retest.")

@@ -205,7 +205,7 @@ bool TradingEngine::sbtSettingsDiffer() const
 {
     const Sbt::Settings a = m_sbt.settings(), b = m_config->sbt();
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
-        || a.minRewardRisk != b.minRewardRisk || a.requirePdArray != b.requirePdArray
+        || a.requirePdArray != b.requirePdArray
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
         || a.minCorrectionAtr != b.minCorrectionAtr
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
@@ -262,32 +262,9 @@ void TradingEngine::onSbtEntry(const Sbt::Setup &s)
     const QString id = qs(s.id);
     if (m_traded.contains(id) || s.historical)
         return; // never twice for one setup
-    if (m_config->sbtAiConfirm() && aiAvailable()) {
-        const Review r = m_reviews.value(id);
-        if (!r.done) {
-            m_pendingEntries.insert(id);
-            log(QStringLiteral("info"), tr("%1 entry on %2: waiting for the AI team to confirm the setup.")
-                                            .arg(modelName(s), symbolName()));
-            if (!r.running && !m_analyzing && !startReview(id)) {
-                // The team cannot be asked (no price history to show it): not traded.
-                m_pendingEntries.remove(id);
-                m_traded.insert(id);
-                m_outcomes.insert(id, tr("Not traded: the AI team could not be asked to review the setup."));
-                log(QStringLiteral("risk"), m_outcomes.value(id));
-            }
-            refreshSignal();
-            return;
-        }
-        if (!r.confirmed) {
-            m_traded.insert(id);
-            const Signal counted = signalFor(s);
-            m_outcomes.insert(id, tr("Not traded: the AI team did not confirm the setup (%1 of %2 agree).")
-                                      .arg(counted.agreeing).arg(counted.voters));
-            log(QStringLiteral("risk"), m_outcomes.value(id));
-            refreshSignal();
-            return;
-        }
-    }
+    // The setup the rules made is traded at once: no AI confirmation, no
+    // confidence or reward/risk minimum (the AI team's view, when it has
+    // one, is shown only).
     executeSbt(id);
 }
 
@@ -375,6 +352,24 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     return sig;
 }
 
+// The risk rules for a trade of the strategy: no confidence, agreement or
+// reward/risk minimum, no stop-distance limits and no cooldown after a loss;
+// what still applies is what an order needs (a direction, a stop and target
+// on the right sides, a size) and the account's own limits (one position
+// per market, the number of open positions, the daily loss limit and the
+// drawdown halt, all on the Risk page).
+RiskSettings TradingEngine::sbtRisk() const
+{
+    RiskSettings r = m_config->risk();
+    r.minConfidence = 0;
+    r.minAgreeing = 0;
+    r.minRewardRisk = 0;
+    r.minStopPct = 0;
+    r.maxStopPct = 1e9;
+    r.cooldownMinutes = 0;
+    return r;
+}
+
 void TradingEngine::executeSbt(const QString &id)
 {
     const Sbt::Setup *found = sbtSetup(id);
@@ -389,11 +384,11 @@ void TradingEngine::executeSbt(const QString &id)
         return;
     }
     const qint64 now = nowMs();
-    const RiskSettings risk = m_config->risk();
+    const RiskSettings risk = sbtRisk();
     m_analysisSymbol = m_config->symbol();
     m_analysisInterval = m_config->interval();
-    // With "AI team confirms" off the strategy decides alone, whatever a review said.
-    Signal signal = signalFor(s, !m_config->sbtAiConfirm());
+    // The strategy decides alone, whatever a review said.
+    Signal signal = signalFor(s, true);
     // The order is filled at the price now: at the open when it goes in at once.
     const double price = m_candles.back().close;
     signal.entry = price;
@@ -576,7 +571,6 @@ QVariantMap TradingEngine::sbt() const
         {QStringLiteral("pdArrays"), arrays},
         {QStringLiteral("watching"), QVariantMap{{QStringLiteral("bullish"), candidate(Sbt::Direction::Bullish)},
                                                  {QStringLiteral("bearish"), candidate(Sbt::Direction::Bearish)}}},
-        {QStringLiteral("aiConfirm"), m_config->sbtAiConfirm()},
         {QStringLiteral("aiAvailable"), aiAvailable()},
     };
 }
@@ -584,8 +578,7 @@ QVariantMap TradingEngine::sbt() const
 QVariantMap TradingEngine::sbtSettings() const
 {
     const Sbt::Settings s = m_config->sbt();
-    return {{QStringLiteral("ai_confirm"), m_config->sbtAiConfirm()},
-            {QStringLiteral("require_pd_array"), s.requirePdArray},
+    return {{QStringLiteral("require_pd_array"), s.requirePdArray},
             {QStringLiteral("zone"), s.zoneBody ? QStringLiteral("body") : QStringLiteral("wick")},
             {QStringLiteral("swing_strength"), s.swingStrength},
             {QStringLiteral("stop_buffer_atr"), s.stopBufferAtr},
@@ -612,10 +605,8 @@ bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
     if (!m_config->setSbt(name, value))
         return false;
     // The detection rules changed: the history is read again with them.
-    if (name != QLatin1String("ai_confirm")) {
-        m_sbtKey.clear();
-        feedSbt();
-    }
+    m_sbtKey.clear();
+    feedSbt();
     refreshSignal();
     return true;
 }
@@ -636,9 +627,21 @@ void TradingEngine::refreshSignal()
     } else {
         const Signal sig = signalFor(*s);
         const QString id = qs(s->id);
-        const RiskDecision decision = m_lastDecisionFor == id ? m_lastDecision
-                                                              : evaluate(sig, accountView(m_config->symbol(), now), m_config->risk(), now);
-        map = signalMap(m_lastDecisionFor == id ? m_lastSignal : sig, decision);
+        // The trade is decided by the rules alone (signalFor(…, true)) under
+        // the strategy's risk rules; the team's view, if any, is shown.
+        const RiskDecision decision = m_lastDecisionFor == id
+            ? m_lastDecision
+            : evaluate(signalFor(*s, true), accountView(m_config->symbol(), now), sbtRisk(), now);
+        // Shown: the setup with the team's view (it may come after the
+        // trade), and once traded, the order's own entry and levels.
+        Signal shown = sig;
+        if (m_lastDecisionFor == id) {
+            shown.entry = m_lastSignal.entry;
+            shown.stop = m_lastSignal.stop;
+            shown.takeProfit = m_lastSignal.takeProfit;
+            shown.rewardRisk = m_lastSignal.rewardRisk;
+        }
+        map = signalMap(shown, decision);
         map.insert(QStringLiteral("state"), QStringLiteral("ready"));
         map.insert(QStringLiteral("sbt"), setupMap(*s));
         const bool placed = m_placed.contains(id);
@@ -680,7 +683,6 @@ void TradingEngine::updateSbtHistory()
         || m_sbtHistory.settings().zoneBody != m_config->sbt().zoneBody
         || m_sbtHistory.settings().requirePdArray != m_config->sbt().requirePdArray
         || m_sbtHistory.settings().stopBufferAtr != m_config->sbt().stopBufferAtr
-        || m_sbtHistory.settings().minRewardRisk != m_config->sbt().minRewardRisk
         || m_sbtHistory.settings().pdDistanceAtr != m_config->sbt().pdDistanceAtr
         || m_sbtHistory.settings().minCorrectionAtr != m_config->sbt().minCorrectionAtr
         || [this] {
