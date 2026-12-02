@@ -1762,7 +1762,8 @@ class AppTest(unittest.TestCase):
                     self.serve(plan, trend="up" if bull else "down")
                     # This model alone, no key: the rules alone.
                     only = "".join(f"{n}={'true' if n == 'model' + label.lower() else 'false'}\n" for n in names)
-                    self.settings(AUTO + "[sbt]\n" + only)
+                    # (7A, 7B and 10 test the area of 2 before the BOS: no 1 + 1 or 2 + 2 impulse.)
+                    self.settings(AUTO + "[sbt]\n" + only + "strict_impulse=false\n")
                     out = self.dump("signal")
                     signal = out["signal"]
                     sbt = signal["sbt"]
@@ -1795,7 +1796,8 @@ class AppTest(unittest.TestCase):
         # before the BOS. With the trader's conditions (on by default) Model 1 does
         # not apply; switched off, Model 1 trades the zone.
         names = ("model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10")
-        only_one = "[sbt]\n" + "".join(f"{n}=false\n" for n in names)
+        # (7A's chart tests the area of 2 before the BOS: no 1 + 1 or 2 + 2 impulse.)
+        only_one = "[sbt]\nstrict_impulse=false\n" + "".join(f"{n}=false\n" for n in names)
         for conditions in (True, False):
             with self.subTest(conditions=conditions):
                 self.setUp()

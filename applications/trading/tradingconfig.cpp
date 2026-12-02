@@ -385,6 +385,7 @@ void TradingConfig::reload()
     m_sbt.model10 = ini.value(QStringLiteral("sbt/model10"), sd.model10).toBool();
     m_sbt.conditions = ini.value(QStringLiteral("sbt/conditions"), sd.conditions).toBool();
     m_sbt.validation = ini.value(QStringLiteral("sbt/validation"), sd.validation).toBool();
+    m_sbt.strictImpulse = ini.value(QStringLiteral("sbt/strict_impulse"), sd.strictImpulse).toBool();
     m_risk = d;
     m_risk.riskPerTradePct = clampOr(number("risk/risk_per_trade_pct", d.riskPerTradePct), 0.1, 5, d.riskPerTradePct);
     m_risk.maxDailyLossPct = clampOr(number("risk/max_daily_loss_pct", d.maxDailyLossPct), 0.5, 20, d.maxDailyLossPct);
@@ -823,7 +824,7 @@ bool TradingConfig::setSbt(const QString &name, const QVariant &value)
         || name == QLatin1String("model4") || name == QLatin1String("model5") || name == QLatin1String("model7a")
         || name == QLatin1String("model7b") || name == QLatin1String("model8a") || name == QLatin1String("model8b")
         || name == QLatin1String("model9") || name == QLatin1String("model10") || name == QLatin1String("conditions")
-        || name == QLatin1String("validation")) {
+        || name == QLatin1String("validation") || name == QLatin1String("strict_impulse")) {
         store(QStringLiteral("sbt/") + name, value.toBool());
     } else if (name == QLatin1String("zone")) {
         const QString zone = value.toString();

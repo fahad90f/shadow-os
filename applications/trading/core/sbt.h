@@ -92,34 +92,34 @@
 // next candle's open. A close below that PD array ends the setup; the stop
 // sits below it; target the area of 3.
 //
-// THE SHARED VALIDATION ('validation', on by default). Before any model looks
-// at a structure (a 1-2-3 and its BOS), one shared check runs once, in this
-// order, and every model uses its result; when it fails no model is armed on
-// that structure (WAIT):
-//  1. the trend: the BOS's direction;
-//  2-3. a valid impulse-correction at Level 2, ANY ONE of three patterns
+// THE SHARED VALIDATION ('validation', on by default): the trader's order of
+// work. Before any model looks at a structure, one check runs once per break,
+// in this order, and every model uses its result; when it fails no model is
+// armed on that structure (WAIT, with the step's reason):
+//  1. the MOMENTUM SHIFT: the first close beyond the old trend's last lower
+//     high (bearish: last higher low), i.e. the first break against the trend
+//     (or the first break at all), switches the trend. It is NOT traded; its
+//     Level 1 and Level 2 are the shift's high and low (msHigh, msLow);
+//  2. the BREAK OF STRUCTURE: the next close beyond Level 1 in the new trend
+//     (Level 1 an external point: a high becomes one only when the pullback
+//     from it closes below its candle's low AND reaches 'minCorrectionAtr'
+//     ATRs, measured with the ATR of when the high was made; smaller dips are
+//     not a structure). A newer break, either way, replaces the structure:
+//     every model's setup still waiting on an older one ends (Model 10 not by
+//     an opposite break, which its 2nd condition allows);
+//  3. a valid IMPULSE-CORRECTION at Level 2, ANY ONE of three patterns
 //     (bullish; bearish mirrors it):
-//       Pattern 1: one correction candle (bearish) at the turn;
-//       Pattern 2: two correction candles in a row at the turn;
-//       Pattern 3 (inside bar): a candle inside the previous candle's range
-//                  is merged into that mother candle, and Pattern 1 or 2 is
-//                  read on the candles that are left;
-//     then the impulse: the candles after the correction, as many as it
-//     takes, until one closes above the correction's highest high, no later
-//     than the BOS (three or more correction candles in a row: no pattern);
-//  The structure itself: a high (bearish: a low) becomes a Level 1 only when
-//  the pullback from it closes below its candle's low AND reaches
-//  'minCorrectionAtr' ATRs (1 by default); a smaller dip inside a move is
-//  not a structure, the move goes on;
-//  4. the external structure: Level 1 is an external point (as before);
-//  5. ONLY THE PRESENT STRUCTURE DECIDES: whether Level 2 is above the
-//     previous bullish structure's Level 2 (HH/HL; bearish: LL/LH) is shown,
-//     not required, so the first structure after a change of trend is
-//     traded on its own rules; and a newer break of structure (either way)
-//     replaces the structure: every model's setup still waiting for its
-//     test on an older structure ends (Model 10 not by an opposite break,
-//     which its 2nd condition allows);
-//  6. the BOS is a candle's close beyond Level 1 (as before).
+//       Pattern 1: one correction (bearish) candle, then one impulse candle
+//                  closing above its high;
+//       Pattern 2: two correction candles in a row, then two impulse
+//                  candles, one closing above their highest high;
+//       Pattern 3 (inside bar): inside bars are merged into their mother
+//                  candle and Pattern 1 or 2 is read on what is left;
+//     three or more correction candles in a row: no pattern. With
+//     'strictImpulse' off the impulse may take more candles, until one closes
+//     beyond the correction no later than the BOS;
+//  4. HH and HL (bearish: LL and LH): Level 2 beyond the momentum shift's low
+//     and beyond the previous Level 2 of this trend.
 // Then each model applies its own rules, unchanged.
 //
 // When Models 1 to 5 do not apply (the trader's conditions, 'conditions'):
@@ -326,6 +326,7 @@ struct Settings
     bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
     bool validation = true;       // the shared structure and impulse-correction validation before every model
     double minCorrectionAtr = 1.0; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
+    bool strictImpulse = true;    // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
@@ -360,7 +361,9 @@ int modelOfLabel(const std::string &label);
 // The impulse-correction at a turn (bullish: a low; bearish: a high): 'turn'
 // is its index in 'c', 'last' the last candle that may complete the impulse.
 // 1, 2 or 3: the first of the three patterns that holds; 0: none (WAIT).
-int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish);
+// 'strict': the impulse has as many candles as the correction (1 + 1, 2 + 2);
+// otherwise it may take more, until 'last'.
+int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish, bool strict = true);
 
 // The shared validation of one structure, as every model received it.
 struct Validation
@@ -372,6 +375,9 @@ struct Validation
     int pattern = 0;          // the impulse-correction pattern that held (1, 2, 3), 0 when none
     bool trend = false;       // HH and HL (bearish: LL and LH)
     double previousLevel2 = 0; // the previous structure's Level 2 on this side (0: none)
+    bool momentumShift = false; // this break was the momentum shift (the first against the old trend): not traded
+    double msHigh = 0;        // the momentum shift of the trend in force: the broken lower high (bearish: higher low)
+    double msLow = 0;         // and the bottom of the old trend (bearish: its top)
     std::string reason;       // why it is WAIT
 };
 
@@ -438,6 +444,11 @@ private:
     Point m_extLow;                 // external low not yet broken
     Point m_legHigh;                // the leg up after a bullish break, until its pullback
     Point m_legLow;                 // the leg down after a bearish break
+    double m_legHighAtr = 0;        // the ATR when m_legHigh was made (the 1-ATR pullback is measured with it)
+    double m_legLowAtr = 0;
+    int m_trend = 0;                // the trend in force: 1 bullish, -1 bearish, 0 none yet (no momentum shift)
+    double m_msHigh = 0;            // that trend's momentum shift (see Validation)
+    double m_msLow = 0;
     double m_legHighDip = 0;        // the deepest pullback from m_legHigh so far
     double m_legLowDip = 0;         // the highest bounce from m_legLow so far
     bool m_legHighBroke = false;    // a close went below the low of m_legHigh's candle

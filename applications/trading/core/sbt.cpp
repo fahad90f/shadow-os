@@ -95,7 +95,7 @@ bool againstTrend(const Candle &x, bool bull) { return bull ? x.close < x.open :
 // until one closes beyond the correction's far end (bullish: above its
 // highest high), no later than 'last'. A run of 1 candle is Pattern 1, of 2
 // Pattern 2; a longer run, or no close beyond it, is neither (0).
-int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bull)
+int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bull, bool strict)
 {
     const int size = int(c.size());
     if (turn < 0 || turn >= size)
@@ -118,7 +118,9 @@ int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bul
     double edge = bull ? c[size_t(s)].high : c[size_t(s)].low;
     for (int k = s + 1; k <= e; ++k)
         edge = bull ? std::max(edge, c[size_t(k)].high) : std::min(edge, c[size_t(k)].low);
-    for (int k = e + 1; k <= last && k < size; ++k) {
+    // The impulse: as many candles as the correction had (1 + 1, 2 + 2), one
+    // of them closing beyond the correction, no later than 'last' (the BOS).
+    for (int k = e + 1; (!strict || k <= e + run) && k <= last && k < size; ++k) {
         if (bull ? c[size_t(k)].close > edge : c[size_t(k)].close < edge)
             return run;
     }
@@ -127,12 +129,12 @@ int correctionImpulse(const std::vector<Candle> &c, int turn, int last, bool bul
 
 } // namespace
 
-int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish)
+int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bullish, bool strict)
 {
     if (turn < 0 || turn >= int(c.size()))
         return 0;
     last = std::min(last, int(c.size()) - 1);
-    const int p = correctionImpulse(c, turn, last, bullish);
+    const int p = correctionImpulse(c, turn, last, bullish, strict);
     if (p != 0)
         return p;
     // Pattern 3, the inside bar rule: a candle within the previous candle's
@@ -151,7 +153,7 @@ int impulseCorrection(const std::vector<Candle> &c, int turn, int last, bool bul
     }
     if (!inside)
         return 0;
-    return correctionImpulse(merged, at[size_t(turn)], at[size_t(last)], bullish) != 0 ? 3 : 0;
+    return correctionImpulse(merged, at[size_t(turn)], at[size_t(last)], bullish, strict) != 0 ? 3 : 0;
 }
 
 std::string modelLabel(int model)
@@ -358,17 +360,18 @@ void Engine::updateLegs(const Candle &c)
     // a structure: when the move goes on to a new extreme, the leg simply
     // continues from there.
     const int n = m_count - 1;
-    const double deep = std::max(0.0, m_settings.minCorrectionAtr) * m_atr;
+    const double depth = std::max(0.0, m_settings.minCorrectionAtr);
     if (m_legHigh.index >= 0) {
         if (c.high > m_legHigh.price) {
             m_legHigh = {c.openTime, c.high, n};
+            m_legHighAtr = m_atr;
             m_legHighDip = 0;
             m_legHighBroke = false;
         } else {
             m_legHighDip = std::max(m_legHighDip, m_legHigh.price - c.low);
             if (inWindow(m_legHigh.index) && c.close < at(m_legHigh.index).low)
                 m_legHighBroke = true;
-            if (m_legHighBroke && m_legHighDip >= deep) {
+            if (m_legHighBroke && m_legHighDip >= depth * m_legHighAtr) {
                 m_extHigh = m_legHigh;
                 m_extHighReal = true;
                 m_legHigh = Point();
@@ -378,13 +381,14 @@ void Engine::updateLegs(const Candle &c)
     if (m_legLow.index >= 0) {
         if (c.low < m_legLow.price) {
             m_legLow = {c.openTime, c.low, n};
+            m_legLowAtr = m_atr;
             m_legLowDip = 0;
             m_legLowBroke = false;
         } else {
             m_legLowDip = std::max(m_legLowDip, c.high - m_legLow.price);
             if (inWindow(m_legLow.index) && c.close > at(m_legLow.index).high)
                 m_legLowBroke = true;
-            if (m_legLowBroke && m_legLowDip >= deep) {
+            if (m_legLowBroke && m_legLowDip >= depth * m_legLowAtr) {
                 m_extLow = m_legLow;
                 m_extLowReal = true;
                 m_legLow = Point();
@@ -441,6 +445,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         (bull ? m_legLow : m_legHigh) = Point(); // a leg of the other side ends here
         m_legHighDip = m_legLowDip = 0;
         m_legHighBroke = m_legLowBroke = false;
+        m_legHighAtr = m_legLowAtr = m_atr;
         if (!real || l2 < 0 || n - one.index < 2 || !inWindow(one.index) || l2 <= one.index)
             continue;
         // ---- THE SHARED VALIDATION, once for this structure, before every model.
@@ -454,20 +459,45 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
             std::vector<Candle> around;
             for (int i = start; i <= n; ++i)
                 around.push_back(at(i));
-            check.pattern = impulseCorrection(around, l2 - start, n - start, bull);
+            check.pattern = impulseCorrection(around, l2 - start, n - start, bull, m_settings.strictImpulse);
             // 5. HH and HL (bearish: LL and LH): Level 2 beyond the previous
             // structure's Level 2 on this side. (The BOS, 6, is this candle's
             // close beyond Level 1, the external point of 4.)
             Point &previous = bull ? m_previousTwoBull : m_previousTwoBear;
             const double two = bull ? at(l2).low : at(l2).high;
-            check.previousLevel2 = previous.index >= 0 ? previous.price : 0;
-            check.trend = previous.index >= 0 && (bull ? two > previous.price : two < previous.price);
-            previous = Point{at(l2).openTime, two, l2};
-            // Only the present structure decides: the comparison with the
-            // previous structure (higher low / lower high) is shown, not required.
-            if (check.pattern == 0)
-                check.reason = "no valid impulse-correction at Level 2 (none of the three patterns)";
-            check.passed = check.pattern != 0;
+            const int dir = bull ? 1 : -1;
+            if (m_trend != dir) {
+                // 1. The momentum shift: the first close beyond the old
+                // trend's last lower high (bearish: higher low). It switches
+                // the trend and is not traded; the next BOS this way is, with
+                // a Level 2 beyond this one (the bottom of the old trend).
+                m_trend = dir;
+                m_msHigh = one.price;
+                m_msLow = two;
+                check.momentumShift = true;
+                check.trend = false;
+                check.previousLevel2 = 0;
+                previous = Point{at(l2).openTime, two, l2};
+                (bull ? m_previousTwoBear : m_previousTwoBull) = Point();
+                check.reason = bull ? "momentum shift: the bearish trend is broken (a close above its last lower high); "
+                                      "not traded, the next bullish BOS is"
+                                    : "momentum shift: the bullish trend is broken (a close below its last higher low); "
+                                      "not traded, the next bearish BOS is";
+                check.passed = false;
+            } else {
+                // 4. HH and HL (bearish: LL and LH): Level 2 beyond the
+                // previous Level 2 of this trend (the momentum shift's at first).
+                check.previousLevel2 = previous.index >= 0 ? previous.price : 0;
+                check.trend = previous.index >= 0 && (bull ? two > previous.price : two < previous.price);
+                previous = Point{at(l2).openTime, two, l2};
+                if (check.pattern == 0)
+                    check.reason = "no valid impulse-correction at Level 2 (none of the three patterns)";
+                else if (!check.trend)
+                    check.reason = bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high";
+                check.passed = check.pattern != 0 && check.trend;
+            }
+            check.msHigh = m_msHigh;
+            check.msLow = m_msLow;
         }
         m_validation = check;
         if (m_settings.validation && !check.passed) {
@@ -1126,6 +1156,18 @@ void Engine::enter(Setup &s, const Candle &e, std::vector<Event> *events)
         s.outcomeTime = e.openTime;
         emit("skipped", s, events);
         return;
+    }
+    // One trade per structure: another model already entered the identical
+    // trade (the same entry candle, stop and target) on it.
+    for (const Setup &o : m_setups) {
+        if (&o != &s && o.direction == s.direction && o.entryTime == s.entryTime && wasEntered(o.status)
+            && std::fabs(o.stop - s.stop) < 1e-9 && std::fabs(o.target - s.target) < 1e-9) {
+            s.status = Status::Skipped;
+            s.note = "the same trade as SBT Model " + modelLabel(o.model) + " (one trade per structure)";
+            s.outcomeTime = e.openTime;
+            emit("skipped", s, events);
+            return;
+        }
     }
     s.status = Status::Entered;
     s.historical = !m_live;

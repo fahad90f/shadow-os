@@ -211,7 +211,8 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
-        || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation;
+        || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation
+        || a.strictImpulse != b.strictImpulse;
 }
 
 void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
@@ -559,6 +560,10 @@ QVariantMap TradingEngine::sbt() const
         {QStringLiteral("pattern"), check.pattern},
         {QStringLiteral("trend"), check.trend},
         {QStringLiteral("previousLevel2"), check.previousLevel2},
+        {QStringLiteral("momentumShift"), check.momentumShift},
+        {QStringLiteral("msHigh"), check.msHigh},
+        {QStringLiteral("msLow"), check.msLow},
+        {QStringLiteral("strictImpulse"), m_sbt.settings().strictImpulse},
         {QStringLiteral("reason"), qs(check.reason)}};
     return {
         {QStringLiteral("strategy"), QStringLiteral("SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10")},
@@ -597,7 +602,8 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model9"), s.model9},
             {QStringLiteral("model10"), s.model10},
             {QStringLiteral("conditions"), s.conditions},
-            {QStringLiteral("validation"), s.validation}};
+            {QStringLiteral("validation"), s.validation},
+            {QStringLiteral("strict_impulse"), s.strictImpulse}};
 }
 
 bool TradingEngine::setSbtSetting(const QString &name, const QVariant &value)
@@ -692,7 +698,8 @@ void TradingEngine::updateSbtHistory()
                return a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
                    || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b
                    || a.model8a != b.model8a || a.model8b != b.model8b || a.model9 != b.model9
-                   || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation;
+                   || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation
+                   || a.strictImpulse != b.strictImpulse;
            }();
     if (rebuild) {
         Sbt::Settings settings = m_config->sbt();

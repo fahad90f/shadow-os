@@ -196,11 +196,21 @@ NxPage {
         NxRow {
             icon: "shield"
             title: qsTr("Shared structure validation (every model)")
-            subtitle: qsTr("Before any SBT model looks at a structure, one shared check: the trend (the break's direction), a valid impulse-correction at Level 2 — any ONE of: 1 correction candle, 2 correction candles, or the same with inside bars merged into their mother candle, and then an impulse (one candle or several) that closes beyond the correction by the break — the external structure, and the break of structure by a close. Only the present structure decides: Higher High / Higher Low against the previous structure is shown, not required, and a newer break of structure ends every setup of an older one. When it fails, no model trades that structure (WAIT); when it passes, each model applies its own rules.")
+            subtitle: qsTr("Before any SBT model looks at a structure, in this order: 1) the MOMENTUM SHIFT: the first close beyond the old trend's last lower high (bearish: higher low) switches the trend and is not traded; 2) the BREAK OF STRUCTURE: the next close beyond Level 1 in the new trend; 3) a valid IMPULSE-CORRECTION at Level 2, any ONE of: 1 correction candle + 1 impulse candle closing beyond it, 2 + 2, or the same with inside bars merged into their mother candle; 4) HH and HL (bearish: LL and LH): Level 2 beyond the momentum shift's low and the previous Level 2 of the trend. Only then does a model apply its own rules. Otherwise WAIT, with the reason. A newer break of structure ends every setup of an older one.")
             Switch {
                 checked: trading.sbtSettings.validation
                 onToggled: page.setSbt("validation", checked)
                 Accessible.name: qsTr("Shared structure validation for every SBT model")
+            }
+        }
+        NxRow {
+            icon: "candles"
+            title: qsTr("Strict impulse (1 + 1, 2 + 2)")
+            subtitle: qsTr("On: the impulse after the correction has as many candles as the correction (1 + 1, 2 + 2), one closing beyond it. Off: the impulse may take more candles, until one closes beyond the correction by the break of structure. Models 7A, 7B and 10 test the area of 2 before the break, so with this on they rarely pass.")
+            Switch {
+                checked: trading.sbtSettings.strict_impulse
+                onToggled: page.setSbt("strict_impulse", checked)
+                Accessible.name: qsTr("Strict impulse")
             }
         }
         NxRow {

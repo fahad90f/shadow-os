@@ -1685,7 +1685,9 @@ static void testModels7and8and9()
         // ---- 7A -----------------------------------------------------------
         {
             const std::vector<Candle> v = M(model7aBullish());
-            Run r{all()};
+            // (Model 4's MCOB gives the identical trade on this chart: one
+            // trade per structure would leave 7A's to it. 7A alone here.)
+            Run r{[] { Settings s = all(); s.model4 = false; return s; }()};
             r.closeAll(v, 31);
             const Event *a = findModel(r, "armed", 71);
             CHECK(a != nullptr);
@@ -2011,7 +2013,9 @@ static void testConditions()
             r.closeAll(M(model7aBullish()), 40); // (40 closes above Level 3: a new structure)
             CHECK(findModel(r, "armed", 1) == nullptr);
             CHECK(noteOf(r, 1, "invalidated") == "the Level 2 zone was already tested before the BOS (mitigated)");
-            CHECK(findModel(r, "entered", 71) != nullptr); // Model 7A is the one for it
+            // Model 7A is the one for it; Model 4's MCOB gives the identical
+            // trade, which is opened once (one trade per structure).
+            CHECK(findModel(r, "entered", 71) != nullptr || noteOf(r, 71, "skipped").find("the same trade as SBT Model") == 0);
             Settings noFour = off;
             noFour.model4 = false; // (Model 4 takes this structure otherwise)
             Run q(noFour);
@@ -2151,14 +2155,18 @@ static void testImpulseCorrectionPatterns()
         {
             const std::vector<Candle> v = M({k(9.5, 10.5, 9.4, 10.4), k(10.4, 10.5, 9.0, 9.2), k(9.2, 9.9, 9.1, 9.8),
                                              k(9.8, 10.4, 9.7, 10.3), k(10.3, 10.9, 10.2, 10.8)});
-            CHECK(impulseCorrection(v, 1, 4, bull) == 1);
+            // strict: no 1 + 1; but 2 and 3 are inside 1 (merged), and 4 closes
+            // above the mother candle's high: the inside bar rule.
+            CHECK(impulseCorrection(v, 1, 4, bull) == 3);
+            CHECK(impulseCorrection(v, 1, 4, bull, false) == 1); // flexible: the impulse may take 3 candles
             // The impulse must close above it no later than 'last' (the BOS).
-            CHECK(impulseCorrection(v, 1, 3, bull) == 0);
+            CHECK(impulseCorrection(v, 1, 3, bull, false) == 0);
             // The turn candle going with the trend (a hammer at the low): the
             // correction is the candle before it.
             const std::vector<Candle> h = M({k(9.5, 10.5, 9.4, 10.4), k(10.4, 10.5, 9.4, 9.5), k(9.5, 9.9, 9.0, 9.8),
                                              k(9.8, 10.7, 9.7, 10.6)});
-            CHECK(impulseCorrection(h, 2, 3, bull) == 1);
+            CHECK(impulseCorrection(h, 2, 3, bull) == 0);        // strict: the hammer is the impulse and closes under 10.5
+            CHECK(impulseCorrection(h, 2, 3, bull, false) == 1);
         }
         // Pattern 2: two correction candles, then the impulse closing above
         // the higher of their highs (10.5), here on its second candle.
@@ -2255,21 +2263,38 @@ static void testSharedValidation()
         {1, bullish()}, {2, model2Bullish()}, {3, model3Bullish()}, {4, model4Bullish()}, {5, model5Bullish()},
         {71, model7aBullish()}, {72, model7bBullish()}, {81, model8aBullish()}, {82, model8bBullish()},
         {9, model9Bullish()}, {10, model10Bullish()}};
+    const std::string shiftUp = "WAIT: momentum shift: the bearish trend is broken (a close above its last lower high); "
+                                "not traded, the next bullish BOS is";
+    const std::string shiftDown = "WAIT: momentum shift: the bullish trend is broken (a close below its last higher low); "
+                                  "not traded, the next bearish BOS is";
     for (bool bull : {true, false}) {
         const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
         for (const auto &chart : charts) {
             const int model = chart.first;
-            // Validation first: the earlier structure makes this one HH and
-            // HL; each model then trades by its own rules, as without it.
+            // Models 7A, 7B and 10 test the area of 2 BEFORE the BOS: the move
+            // from Level 2 is no 1 + 1 or 2 + 2 impulse, so they need the
+            // flexible impulse (the strict one is a WAIT on their charts).
+            const bool slow = model == 71 || model == 72 || model == 10;
+            // 1. The earlier structure in front is the momentum shift (not
+            // traded); 2-4. this chart's BOS follows it with a higher low and a
+            // valid impulse-correction; 5. the model trades by its own rules.
             {
-                Run r{only(model)};
+                Settings s = only(model);
+                s.strictImpulse = !slow;
+                Run r(s);
                 const std::vector<Candle> v = M(trended(chart.second));
                 r.closeAll(v, v.size());
+                const Event *first = nullptr;
+                for (const Event &e : r.events)
+                    first = !first && e.kind == "wait" ? &e : first;
+                CHECK(first != nullptr);
+                if (first)
+                    CHECK(first->setup.note == (bull ? shiftUp : shiftDown));
                 const Event *in = findModel(r, "entered", model);
                 CHECK(in != nullptr);
                 CHECK(findModel(r, "target", model) != nullptr);
                 // The same entry, stop and target as the model's own run.
-                Run plain{[model] { Settings s = only(model); s.validation = false; return s; }()};
+                Run plain{[model] { Settings x = only(model); x.validation = false; return x; }()};
                 const std::vector<Candle> u = M(chart.second);
                 plain.closeAll(u, u.size());
                 const Event *own = findModel(plain, "entered", model);
@@ -2280,49 +2305,58 @@ static void testSharedValidation()
                     NEAR(in->setup.stop, own->setup.stop, 0.05); // (the ATR of the longer chart differs a little)
                     CHECK(in->setup.zoneTop == own->setup.zoneTop && in->setup.zoneBottom == own->setup.zoneBottom);
                 }
-                // Only the present structure decides: no WAIT for lack of (or
-                // against) a previous structure.
-                for (const Event &e : r.events)
-                    CHECK(!(e.kind == "wait" && e.setup.note.find("impulse-correction") == std::string::npos));
+                if (slow) {
+                    Run strict{only(model)};
+                    strict.closeAll(v, v.size());
+                    CHECK(findModel(strict, "entered", model) == nullptr);
+                }
             }
-            // Without an earlier structure: the present structure alone
-            // decides, so the model trades it (the first structure after a
-            // change of trend is not a WAIT any more).
+            // Without the earlier structure, this chart's break is the momentum
+            // shift itself: WAIT, no model armed on it.
             {
                 Run r{only(model)};
                 const std::vector<Candle> v = M(chart.second);
                 r.closeAll(v, v.size());
+                const Event *wait = nullptr;
                 for (const Event &e : r.events)
-                    CHECK(!(e.kind == "wait" && e.setup.note.find("impulse-correction") == std::string::npos));
-                CHECK(findModel(r, "entered", model) != nullptr);
+                    wait = !wait && e.kind == "wait" ? &e : wait;
+                CHECK(wait != nullptr);
+                if (wait) {
+                    CHECK(wait->setup.note == (bull ? shiftUp : shiftDown));
+                    for (const Event &e : r.events)
+                        CHECK(!(e.kind == "armed" && e.setup.bos.time == wait->setup.bos.time));
+                }
             }
         }
-        // The validation runs once per structure, before every model, on the
-        // present structure only: the first structure (no previous one to
-        // compare with) passes on its own impulse-correction.
+        // The momentum shift with every model on: one WAIT, nothing armed.
         {
             Settings every;
             Run r(every);
             const std::vector<Candle> v = M(bullish());
             r.closeAll(v, 29);
-            CHECK(waits(r) == 0);
-            CHECK(r.engine.validation().passed);
-            CHECK(r.engine.validation().reason.empty());
-            CHECK(!r.engine.validation().trend); // shown: there is no previous structure
+            CHECK(waits(r) == 1);
+            for (const Event &e : r.events)
+                CHECK(e.kind == "wait" || e.setup.model == 0);
+            const Validation &check = r.engine.validation();
+            CHECK(!check.passed && check.momentumShift);
+            CHECK(check.reason == (bull ? shiftUp : shiftDown).substr(6));
+            NEAR(check.msHigh, bull ? 103.5 : 200 - 103.5, 1e-9); // the broken lower high (Level 1)
+            NEAR(check.msLow, bull ? 100.0 : 200 - 100.0, 1e-9);  // the bottom of the old trend (Level 2)
             // The turn itself was valid: 23 is inside 22 (merged into it), so
             // the correction is 24-25, the inside bar rule.
-            CHECK(r.engine.validation().pattern == 3);
-            CHECK(findModel(r, "armed", 4) != nullptr);
+            CHECK(check.pattern == 3);
         }
-        // With the earlier structure the result is shared by all of them.
+        // After the momentum shift (96.2) the result is shared by all of them.
         {
             Settings every;
             Run r(every);
             const std::vector<Candle> v = M(trended(bullish()));
             r.closeAll(v, 15 + 29);
             const Validation &check = r.engine.validation();
-            CHECK(check.passed && check.trend && check.pattern == 3);
+            CHECK(check.passed && check.trend && check.pattern == 3 && !check.momentumShift);
             NEAR(check.previousLevel2, bull ? 96.2 : 200 - 96.2, 1e-9);
+            NEAR(check.msLow, bull ? 96.2 : 200 - 96.2, 1e-9);
+            NEAR(check.msHigh, bull ? 98.0 : 200 - 98.0, 1e-9);
             CHECK(check.direction == (bull ? Direction::Bullish : Direction::Bearish));
             int armed = 0;
             for (const Event &e : r.events)
@@ -2341,8 +2375,7 @@ static void testSharedValidation()
             CHECK(r.engine.validation().passed == false);
             CHECK(r.engine.validation().pattern == 0);
             CHECK(r.engine.validation().reason == "no valid impulse-correction at Level 2 (none of the three patterns)");
-            for (const Event &e : r.events)
-                CHECK(!(e.kind == "armed" && e.setup.bos.time == w[15 + 28].openTime));
+            CHECK(findModel(r, "armed", 1) == nullptr);
             // The same with 27 an impulse candle closing above 25's high: the
             // inside bar rule (Pattern 3) lets it pass.
             v[27] = bar(27, 101.2, 101.6, 101.1, 101.5);
@@ -2353,34 +2386,33 @@ static void testSharedValidation()
             CHECK(q.engine.validation().pattern == 3);
             CHECK(findModel(q, "armed", 1) != nullptr);
         }
-        // Not a higher low: after Model 1's structure (Level 2 100.0) the
-        // market breaks down, then up again from 98.0: Level 2 98.0 is lower.
-        // That is shown (trend false), not required: the present structure
-        // passes on its own and the models arm on it.
+        // Not a higher low: in the bullish trend, after the chart's structure
+        // (Level 2 100.0), a pullback wicks to 99.5 without closing below
+        // 100.0 (no bearish break), then a valid 2 + 2 impulse and a close
+        // above Level 3 (106.5): Level 2 99.5 is lower -> WAIT.
         {
             std::vector<Candle> v = trended(bullish());
             const int base = 15;
             v.resize(size_t(base + 37));
             const auto t = [&](int i, double o, double h, double l, double c) { return bar(base + i, o, h, l, c); };
-            v.push_back(t(37, 106.2, 106.3, 103.0, 103.2));
-            v.push_back(t(38, 102.6, 103.6, 101.0, 103.4));
-            v.push_back(t(39, 103.4, 103.5, 99.0, 99.2));   // closes under Level 2 (100.0): a bearish BOS
-            v.push_back(t(40, 99.2, 99.3, 98.0, 98.2));     // the next Level 2, 98.0
-            v.push_back(t(41, 98.2, 99.8, 98.1, 99.7));     // a valid impulse
-            v.push_back(t(42, 99.7, 104.0, 99.6, 103.9));
-            v.push_back(t(43, 103.9, 106.8, 103.8, 106.7)); // closes above 106.6: a bullish BOS
+            v.push_back(t(37, 106.2, 106.3, 104.5, 104.7));
+            v.push_back(t(38, 104.7, 105.0, 104.0, 104.9));
+            v.push_back(t(39, 104.9, 105.0, 101.0, 101.2));  // the correction: 39 and 40
+            v.push_back(t(40, 101.2, 101.3, 99.5, 100.4));   // Level 2 99.5, closing above 100.0
+            v.push_back(t(41, 100.4, 103.0, 100.3, 102.9));
+            v.push_back(t(42, 102.9, 105.2, 102.8, 105.1));  // the impulse closes above 105.0
+            v.push_back(t(43, 105.1, 106.8, 105.0, 106.7));  // closes above 106.5: a bullish BOS
             Settings every;
             Run r(every);
             const std::vector<Candle> w = M(v);
             r.closeAll(w, w.size());
             const Validation &check = r.engine.validation();
             CHECK(check.time == w.back().openTime);
-            CHECK(check.passed && check.pattern != 0 && !check.trend);
-            CHECK(check.reason.empty());
-            int armed = 0;
+            CHECK(!check.momentumShift);
+            CHECK(!check.passed && check.pattern != 0 && !check.trend);
+            CHECK(check.reason == (bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high"));
             for (const Event &e : r.events)
-                armed += e.kind == "armed" && e.setup.bos.time == check.time;
-            CHECK(armed >= 1);
+                CHECK(!(e.kind == "armed" && e.setup.bos.time == check.time));
         }
         // Switched off: the models' own rules alone (as before the layer).
         {
