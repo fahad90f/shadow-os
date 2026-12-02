@@ -1,0 +1,266 @@
+"use client";
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The strategy chart: TradingView's open-source Lightweight Charts drawing the
+// candles the strategy reads, the setup in play (1, 2 with its zone, BOS, 3
+// and the entry) and the paper trades made on live prices (BUY 1, SELL 7A …).
+// No history: the strategy's entries in older candles are not shown.
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, LineSeries, LineStyle,
+  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
+} from "lightweight-charts";
+import type { Candle } from "@/lib/market/types";
+import { intervalMs } from "@/lib/market/types";
+import type { PositionView, SetupView, TradeView } from "@/lib/view";
+import { price } from "@/lib/format";
+
+const UP = "#22c38e", DOWN = "#f0506e", ACCENT = "#7c6cf2", MUTED = "#7d8699", TEXT = "#b3bac8";
+const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+
+interface Props {
+  symbol: string;
+  interval: string;
+  setup: SetupView | null;
+  trades: TradeView[];
+  positions: PositionView[];
+  onPick?: (trade: { kind: "trade" | "position"; id: number }) => void;
+}
+
+export function Chart({ symbol, interval, setup, trades, positions, onPick }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const chart = useRef<IChartApi | null>(null);
+  const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const overlay = useRef<ISeriesApi<"Line">[]>([]);
+  const data = useRef<Candle[]>([]);
+  const loadingOlder = useRef(false);
+  const noOlder = useRef(false);
+  const [error, setError] = useState("");
+  const [hover, setHover] = useState<Candle | null>(null);
+  const [count, setCount] = useState(0);
+
+  // ---- the chart itself ----
+  useEffect(() => {
+    if (!box.current) return;
+    const c = createChart(box.current, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "#11151d" }, textColor: TEXT, fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
+      grid: { vertLines: { color: "#1b2130" }, horzLines: { color: "#1b2130" } },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderColor: "#252c3b" },
+      timeScale: { borderColor: "#252c3b", timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    });
+    const s = c.addSeries(CandlestickSeries, {
+      upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+      priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
+    });
+    chart.current = c;
+    candles.current = s;
+    markers.current = createSeriesMarkers(s, []);
+    c.subscribeCrosshairMove((p) => {
+      const bar = p.time !== undefined ? data.current.find((x) => sec(x.openTime) === p.time) : undefined;
+      setHover(bar ?? null);
+    });
+    return () => {
+      c.remove();
+      chart.current = null;
+      candles.current = null;
+      markers.current = null;
+      overlay.current = [];
+    };
+  }, []);
+
+  const precision = useCallback((p: number) => (p >= 100 ? 2 : p >= 10 ? 3 : 5), []);
+
+  const show = useCallback((list: Candle[], keepView: boolean) => {
+    const s = candles.current;
+    if (!s) return;
+    data.current = list;
+    const last = list[list.length - 1];
+    if (last) {
+      const d = precision(last.close);
+      s.applyOptions({ priceFormat: { type: "price", precision: d, minMove: Math.pow(10, -d) } });
+    }
+    const range = keepView ? chart.current?.timeScale().getVisibleLogicalRange() : null;
+    s.setData(list.map((c) => ({ time: sec(c.openTime), open: c.open, high: c.high, low: c.low, close: c.close })));
+    if (range && keepView) chart.current?.timeScale().setVisibleLogicalRange(range);
+    setCount(list.length);
+  }, [precision]);
+
+  // ---- candles: all at a market change, then the newest ones ----
+  useEffect(() => {
+    let stopped = false;
+    noOlder.current = false;
+    const load = async () => {
+      try {
+        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=1000`, { cache: "no-store" });
+        const body = await r.json();
+        if (stopped) return;
+        if (!r.ok) throw new Error(body.error || `error ${r.status}`);
+        setError("");
+        show(body.candles as Candle[], false);
+        chart.current?.timeScale().scrollToRealTime();
+      } catch (e) {
+        if (!stopped) setError((e as Error).message);
+      }
+    };
+    void load();
+    const tail = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=3`, { cache: "no-store" });
+        const body = await r.json();
+        if (stopped || !r.ok) return;
+        const fresh = body.candles as Candle[];
+        const s = candles.current;
+        if (!s || !data.current.length) return;
+        const list = data.current.slice();
+        let changedOlder = false;
+        for (const c of fresh) {
+          const at = list.findIndex((x) => x.openTime === c.openTime);
+          if (at >= 0) {
+            const o = list[at];
+            const same = o.open === c.open && o.high === c.high && o.low === c.low && o.close === c.close && o.closed === c.closed;
+            if (!same) {
+              changedOlder = changedOlder || at < list.length - 1;
+              list[at] = c;
+            }
+          } else if (c.openTime > list[list.length - 1].openTime) list.push(c);
+        }
+        if (changedOlder) {
+          show(list, true); // a candle before the newest one changed (it closed): draw them again
+        } else {
+          data.current = list;
+          const newest = list[list.length - 1];
+          s.update({ time: sec(newest.openTime), open: newest.open, high: newest.high, low: newest.low, close: newest.close });
+          setCount(list.length);
+        }
+      } catch {
+        /* the next one */
+      }
+    }, 5000);
+    return () => {
+      stopped = true;
+      clearInterval(tail);
+    };
+  }, [symbol, interval, show]);
+
+  // ---- older candles when the chart reaches its left edge ----
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    const handler = async (range: { from: number; to: number } | null) => {
+      if (!range || range.from > 10 || loadingOlder.current || noOlder.current || !data.current.length) return;
+      loadingOlder.current = true;
+      try {
+        const first = data.current[0].openTime;
+        const r = await fetch(`/api/candles?symbol=${symbol}&interval=${interval}&count=1000&before=${first}`, { cache: "no-store" });
+        const body = await r.json();
+        const older = ((body.candles ?? []) as Candle[]).filter((x) => x.openTime < first);
+        if (!older.length) noOlder.current = true;
+        else show([...older, ...data.current], true);
+      } finally {
+        loadingOlder.current = false;
+      }
+    };
+    c.timeScale().subscribeVisibleLogicalRangeChange(handler);
+    return () => c.timeScale().unsubscribeVisibleLogicalRangeChange(handler);
+  }, [symbol, interval, show]);
+
+  // ---- the setup and the trades on top ----
+  useEffect(() => {
+    const c = chart.current, s = candles.current;
+    if (!c || !s) return;
+    for (const line of overlay.current) c.removeSeries(line);
+    overlay.current = [];
+    const step = intervalMs(interval);
+    const lastTime = data.current.length ? data.current[data.current.length - 1].openTime : Date.now();
+    const segment = (from: number, to: number, value: number, color: string, style = LineStyle.Solid, width: 1 | 2 = 1) => {
+      if (!(value > 0) || !(to > from)) return;
+      const line = c.addSeries(LineSeries, {
+        color, lineWidth: width, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      });
+      line.setData([{ time: sec(from), value }, { time: sec(to), value }]);
+      overlay.current.push(line);
+    };
+    const marks: SeriesMarker<Time>[] = [];
+    const onChart = (t: number) => data.current.length && t >= data.current[0].openTime && t <= lastTime;
+    if (setup) {
+      const bull = setup.direction === "bullish";
+      const tone = bull ? UP : DOWN;
+      const end = Math.max(lastTime, setup.updated);
+      if (setup.zone.top > 0) {
+        const z0 = Math.max(setup.zone.time, data.current[0]?.openTime ?? setup.zone.time);
+        segment(z0, Math.max(end, z0 + step), setup.zone.top, tone, LineStyle.Solid, 1);
+        segment(z0, Math.max(end, z0 + step), setup.zone.bottom, tone, LineStyle.Solid, 1);
+      }
+      if (setup.gap) segment(setup.gap.time, Math.max(end, setup.gap.time + step), setup.gap.top, "#4aa8f0", LineStyle.Dashed);
+      if (setup.gap) segment(setup.gap.time, Math.max(end, setup.gap.time + step), setup.gap.bottom, "#4aa8f0", LineStyle.Dashed);
+      if (setup.level1) segment(setup.level1.time, Math.max(setup.bos?.time ?? end, setup.level1.time + step), setup.level1.price, MUTED, LineStyle.Dotted);
+      if (setup.level3) segment(setup.level3.time, Math.max(end, setup.level3.time + step), setup.level3.price, MUTED, setup.level3Confirmed ? LineStyle.Dotted : LineStyle.Dashed);
+      if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#f2b84b", LineStyle.Dashed);
+      const pt = (p: { time: number } | null, text: string, above: boolean, color = MUTED) => {
+        if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });
+      };
+      pt(setup.level1, "1", bull);
+      pt(setup.level2, "2", !bull);
+      pt(setup.level3, "3", bull);
+      if (setup.bos && onChart(setup.bos.time))
+        marks.push({ time: sec(setup.bos.time), position: bull ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: "BOS" });
+      if (setup.retest && onChart(setup.retest.time))
+        marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "test" });
+      if (setup.entryTime > 0 && onChart(setup.entryTime)) {
+        marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: tone, shape: bull ? "arrowUp" : "arrowDown",
+                     text: `${bull ? "BUY" : "SELL"} ${setup.label}` });
+      }
+    }
+    // The paper trades on this market, made on live prices.
+    const bar = (t: number) => Math.floor(t / step) * step;
+    for (const t of trades.filter((x) => x.symbol === symbol).slice(0, 60)) {
+      const buy = t.side === "buy";
+      if (onChart(bar(t.openedAt)))
+        marks.push({ time: sec(bar(t.openedAt)), position: buy ? "belowBar" : "aboveBar", color: buy ? UP : DOWN, shape: buy ? "arrowUp" : "arrowDown",
+                     text: `${buy ? "BUY" : "SELL"}${t.model ? ` ${t.model}` : ""}`, id: `t${t.id}` });
+      if (onChart(bar(t.closedAt)))
+        marks.push({ time: sec(bar(t.closedAt)), position: buy ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? UP : DOWN, shape: "circle",
+                     text: t.reason === "take_profit" ? "TP" : t.reason === "stop_loss" ? "SL" : "exit", id: `x${t.id}` });
+    }
+    const priceLines: ReturnType<typeof s.createPriceLine>[] = [];
+    for (const p of positions.filter((x) => x.symbol === symbol)) {
+      const buy = p.side === "buy";
+      if (onChart(bar(p.openedAt)))
+        marks.push({ time: sec(bar(p.openedAt)), position: buy ? "belowBar" : "aboveBar", color: ACCENT, shape: buy ? "arrowUp" : "arrowDown",
+                     text: `${buy ? "BUY" : "SELL"}${p.model ? ` ${p.model}` : ""}`, id: `p${p.id}` });
+      priceLines.push(s.createPriceLine({ price: p.entry, color: ACCENT, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Entry" }));
+    }
+    marks.sort((a, b) => (a.time as number) - (b.time as number));
+    markers.current?.setMarkers(marks);
+    return () => {
+      for (const l of priceLines) s.removePriceLine(l);
+    };
+  }, [setup, trades, positions, symbol, interval, count]);
+
+  // ---- a click on a trade's marker opens its story ----
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || !onPick) return;
+    const handler = (p: { hoveredObjectId?: unknown; time?: Time }) => {
+      const id = String(p.hoveredObjectId ?? "");
+      if (/^[tx]\d+$/.test(id)) onPick({ kind: "trade", id: Number(id.slice(1)) });
+      else if (/^p\d+$/.test(id)) onPick({ kind: "position", id: Number(id.slice(1)) });
+    };
+    c.subscribeClick(handler);
+    return () => c.unsubscribeClick(handler);
+  }, [onPick]);
+
+  const last = hover ?? data.current[data.current.length - 1];
+  return (
+    <div className="chart-box">
+      <div className="chart-legend mono">
+        {last ? <>O {price(last.open)} H {price(last.high)} L {price(last.low)} C {price(last.close)}</> : "Loading candles…"}
+      </div>
+      {error && <div className="notice error" style={{ position: "absolute", top: 34, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
+      <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
+    </div>
+  );
+}

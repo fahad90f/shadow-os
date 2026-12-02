@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The SBT engine's data types: a line-for-line TypeScript port of the C++
+// declarations in applications/trading/core/sbt.h (and the Candle of
+// applications/trading/skills/candle.h). Field names, order and defaults are
+// the C++ ones; enums are string unions whose values are the C++ names
+// (directionName, statusName), so JSON output compares directly.
+//
+// See engine.ts for the rules (the C++ header's long comment is kept there).
+
+// One candle of a price series, oldest first. Times are epoch milliseconds.
+export interface Candle {
+  openTime: number; // ms since the epoch, start of the candle (C++ long long)
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+  // false for the candle that is still forming. As in C++ the default is
+  // true: a candle given without it counts as closed.
+  closed?: boolean;
+}
+
+export const Direction = { Bullish: "bullish", Bearish: "bearish" } as const;
+export type Direction = (typeof Direction)[keyof typeof Direction];
+
+export const Status = {
+  Armed: "armed", // structure and BOS confirmed; waiting for the retest
+  Triggered: "triggered", // retest confirmed at a candle close; entry at the next open
+  Entered: "entered", // the signal: entry at that open
+  Target: "target", // after entry, Level 3 was reached
+  Stopped: "stopped", // after entry, the stop was reached
+  Invalidated: "invalidated", // a structural condition failed (closed through the zone, …)
+  Skipped: "skipped", // the rules were met but no trade is possible
+  Expired: "expired", // no retest within the allowed number of candles
+} as const;
+export type Status = (typeof Status)[keyof typeof Status];
+
+// The C++ PdKind: FairValueGap, OrderBlock, Zone. pdName() gives the
+// trader's name ("fvg" | "order_block" | "demand" | "supply").
+export const PdKind = { FairValueGap: "fvg", OrderBlock: "order_block", Zone: "zone" } as const;
+export type PdKind = (typeof PdKind)[keyof typeof PdKind];
+
+// "armed" | "triggered" | "entered" | "target" | "stopped" | "invalidated" |
+// "skipped" | "expired", and "wait" (the shared validation failed).
+export type EventKind = Status | "wait";
+
+export interface PdArray {
+  kind: PdKind;
+  bullish: boolean;
+  top: number;
+  bottom: number;
+  time: number; // the candle it belongs to
+  index: number; // position in the engine's candle count (not the window)
+  formed: number; // the candle that completed it (its pattern is known from then on)
+  broken: boolean; // a candle closed beyond its far edge
+  filled: boolean; // a gap price traded fully through
+  touched: boolean; // price came back into it after it formed
+}
+
+export interface Point {
+  time: number;
+  price: number;
+  index: number; // -1: none
+}
+
+export interface Setup {
+  id: string; // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
+  model: number; // 1, 2, 3, 4, 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 or 10 (0: a WAIT)
+  // Models 7A, 8A, 8B and 9: what the pullback is watched for (engine indexes).
+  pullbackIndex: number; // the pullback's lowest candle so far (bearish: highest), above the zone
+  obCandidate: number; // the last opposite candle above the zone, not yet an order block
+  induced: boolean; // Models 7 and 8: the inducement formed (Model 9: it ends the setup)
+  inducedByOb: boolean; // it is an order block (7B, 8B), not a support (7A, 8A)
+  inducement: Point; // its candle: the support's low (bearish: the resistance's high), or the IDM OB's
+  inducementTop: number;
+  inducementBottom: number;
+  pdTouched: boolean; // Model 9: the next PD array (gapTop..gapBottom) was reached
+  closedOutside: boolean; // Model 9: a candle closed below the area of 1 (bearish: above)
+  testedOnce: boolean; // Models 1 to 5: the zone was reached once without a retest (condition 3)
+  gapTop: number; // Model 3: the fair value gap that overlaps the area of 1
+  gapBottom: number;
+  gapTime: number; // its middle candle
+  demand: Point; // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
+  demandLow: number; // Model 2: that candle's range
+  demandHigh: number;
+  direction: Direction;
+  level1: Point;
+  level2: Point;
+  bos: Point; // the candle that closed beyond Level 1 (its close)
+  level3: Point;
+  level3Confirmed: boolean;
+  zoneTop: number;
+  zoneBottom: number;
+  zoneTime: number; // the candle that marks the zone
+  status: Status;
+  note: string; // why it was invalidated, skipped or expired
+  retest: Point; // the candle that retested the zone (its close)
+  intrabar: boolean; // the forming candle is in the zone now (not confirmed)
+  entry: number; // the open of the entry candle
+  entryTime: number;
+  stop: number;
+  target: number;
+  rewardRisk: number; // at the entry (before it: estimated from the retest close)
+  historical: boolean; // entered while the history was replayed: never traded
+  confirmations: PdArray[]; // the PD arrays that confirmed it
+  updated: number; // time of the candle that last changed it
+  outcomeTime: number;
+}
+
+export interface Settings {
+  swingStrength: number; // candles on each side of a recorded (internal) swing point: context only (int, clamped 1..10)
+  zoneBody: boolean; // zone = low..open of the bearish candle instead of its whole range
+  stopBufferAtr: number; // the stop beyond the zone, in ATRs
+  model1: boolean; // SBT Model 1: the Level 2 zone
+  model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
+  model3: boolean; // SBT Model 3: the area of 1 with a fair value gap
+  model4: boolean; // SBT Model 4: the MCOB with a fair value gap after it
+  model5: boolean; // SBT Model 5: the SCOB (on the area of 1) with a fair value gap after it
+  model7a: boolean; // SBT Model 7A: the area of 2 after a support that induces buyers
+  model7b: boolean; // SBT Model 7B: the area of 2 after an IDM order block
+  model8a: boolean; // SBT Model 8A: the area of 1 (no PD array) after a support
+  model8b: boolean; // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
+  model9: boolean; // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
+  model10: boolean; // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
+  conditions: boolean; // the trader's conditions when Models 1 to 5 do not apply
+  validation: boolean; // the shared structure and impulse-correction validation before every model
+  minCorrectionAtr: number; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
+  strictImpulse: boolean; // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
+  requirePdArray: boolean; // an extra filter; the original 7 rules have no PD arrays
+  pdDistanceAtr: number; // how far beyond the zone a PD array may lie, in ATRs
+  displacementAtr: number; // a candle body this large is a displacement
+  minGapAtr: number; // smaller gaps are ignored
+  maxArmedCandles: number; // a setup waits this long for its retest (int)
+  // Optional fixed exits, as price distances from the entry (the app sets
+  // them from pips, off by default). > 0: every model's stop (target) is
+  // this far from its entry; 0: the model's own, the stop beyond its demand
+  // (supply) zone and the target Level 3.
+  fixedStop: number;
+  fixedTarget: number;
+  keepFinished: number; // finished setups kept (the history view keeps many) (int)
+}
+
+// The C++ Settings defaults.
+export function defaultSettings(): Settings {
+  return {
+    swingStrength: 2,
+    zoneBody: false,
+    stopBufferAtr: 0.25,
+    model1: true,
+    model2: true,
+    model3: true,
+    model4: true,
+    model5: true,
+    model7a: true,
+    model7b: true,
+    model8a: true,
+    model8b: true,
+    model9: true,
+    model10: true,
+    conditions: true,
+    validation: true,
+    minCorrectionAtr: 1.0,
+    strictImpulse: true,
+    requirePdArray: false,
+    pdDistanceAtr: 1.5,
+    displacementAtr: 1.2,
+    minGapAtr: 0.05,
+    maxArmedCandles: 200,
+    fixedStop: 0,
+    fixedTarget: 0,
+    keepFinished: 12,
+  };
+}
+
+export interface Event {
+  kind: EventKind;
+  setup: Setup; // as it is after the event (a copy)
+  live: boolean; // false while the history is replayed
+}
+
+export interface Swing {
+  point: Point;
+  high: boolean;
+}
+
+// The shared validation of one structure, as every model received it.
+export interface Validation {
+  direction: Direction;
+  time: number; // the BOS candle
+  level1Time: number;
+  passed: boolean; // the models may apply their rules
+  pattern: number; // the impulse-correction pattern that held (1, 2, 3), 0 when none
+  trend: boolean; // HH and HL (bearish: LL and LH)
+  previousLevel2: number; // the previous structure's Level 2 on this side (0: none)
+  momentumShift: boolean; // this break was the momentum shift (the first against the old trend): not traded
+  msHigh: number; // the momentum shift of the trend in force: the broken lower high (bearish: higher low)
+  msLow: number; // and the bottom of the old trend (bearish: its top)
+  reason: string; // why it is WAIT
+}
+
+// ---- constructors with the C++ default member values ----
+
+export function makePoint(time = 0, price = 0, index = -1): Point {
+  return { time, price, index };
+}
+
+export const NO_POINT: Readonly<Point> = Object.freeze(makePoint());
+
+export function makeSetup(): Setup {
+  return {
+    id: "",
+    model: 1,
+    pullbackIndex: -1,
+    obCandidate: -1,
+    induced: false,
+    inducedByOb: false,
+    inducement: makePoint(),
+    inducementTop: 0,
+    inducementBottom: 0,
+    pdTouched: false,
+    closedOutside: false,
+    testedOnce: false,
+    gapTop: 0,
+    gapBottom: 0,
+    gapTime: 0,
+    demand: makePoint(),
+    demandLow: 0,
+    demandHigh: 0,
+    direction: Direction.Bullish,
+    level1: makePoint(),
+    level2: makePoint(),
+    bos: makePoint(),
+    level3: makePoint(),
+    level3Confirmed: false,
+    zoneTop: 0,
+    zoneBottom: 0,
+    zoneTime: 0,
+    status: Status.Armed,
+    note: "",
+    retest: makePoint(),
+    intrabar: false,
+    entry: 0,
+    entryTime: 0,
+    stop: 0,
+    target: 0,
+    rewardRisk: 0,
+    historical: false,
+    confirmations: [],
+    updated: 0,
+    outcomeTime: 0,
+  };
+}
+
+export function makeValidation(): Validation {
+  return {
+    direction: Direction.Bullish,
+    time: 0,
+    level1Time: 0,
+    passed: false,
+    pattern: 0,
+    trend: false,
+    previousLevel2: 0,
+    momentumShift: false,
+    msHigh: 0,
+    msLow: 0,
+    reason: "",
+  };
+}
+
+// C++ value semantics: copies, as std::vector / struct assignment makes them.
+export function copyPoint(p: Point): Point {
+  return { time: p.time, price: p.price, index: p.index };
+}
+
+export function copyPdArray(a: PdArray): PdArray {
+  return { ...a };
+}
+
+export function copySetup(s: Setup): Setup {
+  return {
+    ...s,
+    inducement: copyPoint(s.inducement),
+    demand: copyPoint(s.demand),
+    level1: copyPoint(s.level1),
+    level2: copyPoint(s.level2),
+    bos: copyPoint(s.bos),
+    level3: copyPoint(s.level3),
+    retest: copyPoint(s.retest),
+    confirmations: s.confirmations.map(copyPdArray),
+  };
+}
+
+export function copyValidation(v: Validation): Validation {
+  return { ...v };
+}

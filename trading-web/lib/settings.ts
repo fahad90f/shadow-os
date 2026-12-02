@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Everything the user can change, with the desktop application's defaults
+// and allowed ranges. Stored in SQLite (kv "settings").
+import { getJson, setJson } from "./db";
+import { availableSources, defaultSource, INTERVALS, sourceFor, type SourceName } from "./market";
+
+export interface Member {
+  model: string;
+  role: "analysis" | "reasoning" | "vision" | "compute";
+  enabled: boolean;
+}
+
+// The built-in panel: fourteen of NVIDIA's hosted models. Six form the
+// analysis team (one per seat), three argue the other side, three read the
+// picture and two work the numbers.
+export const BUILTIN_PANEL: Member[] = [
+  { role: "analysis", model: "mistralai/mistral-large-4-1t-a52b", enabled: true },
+  { role: "analysis", model: "z-ai/glm-5.3-flash", enabled: true },
+  { role: "analysis", model: "google/gemma-3-12b-it", enabled: true },
+  { role: "analysis", model: "nvidia/nemotron-3.5-lightning-30b-a3b", enabled: true },
+  { role: "analysis", model: "poolside/laguna-xs-2.1", enabled: true },
+  { role: "analysis", model: "google/gemma-3-4b-it", enabled: true },
+  { role: "reasoning", model: "moonshotai/kimi-k3.1-pro", enabled: true },
+  { role: "reasoning", model: "nvidia/nemotron-3-ultra-550b-a55b", enabled: true },
+  { role: "reasoning", model: "stepfun-ai/step-5-preview", enabled: true },
+  { role: "vision", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", enabled: true },
+  { role: "vision", model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", enabled: true },
+  { role: "vision", model: "nvidia/cosmos-reason2-8b", enabled: true },
+  { role: "compute", model: "minimaxai/minimax-m3.1-flash", enabled: true },
+  { role: "compute", model: "nvidia/nemotron-3.5-bolt-e4b", enabled: true },
+];
+
+export interface SbtSettings {
+  swing_strength: number;
+  zone: "wick" | "body";
+  stop_buffer_atr: number;
+  pd_distance_atr: number;
+  max_wait_candles: number;
+  min_correction_atr: number;
+  require_pd_array: boolean;
+  model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
+  model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
+  conditions: boolean;
+  validation: boolean;
+  strict_impulse: boolean;
+  sl_pips: number; // 0: the stop at the previous demand (supply)
+  tp_pips: number; // 0: the take profit at Level 3
+}
+
+export interface RiskValues {
+  risk_per_trade_pct: number;
+  max_daily_loss_pct: number;
+  max_drawdown_pct: number;
+  min_reward_risk: number;
+  min_confidence: number;
+  min_agreeing: number;
+  max_open_positions: number;
+  cooldown_minutes: number;
+}
+
+export interface PaperValues {
+  starting_balance: number;
+  fee_pct: number;
+  slippage_pct: number;
+}
+
+export interface Settings {
+  source: SourceName;
+  symbol: string;
+  interval: string;
+  watchlist: Partial<Record<SourceName, string[]>>;
+  autoTrade: boolean;
+  teamReview: boolean;
+  modelTimeout: number; // seconds a model gets to answer
+  panel: Member[];
+  deskModel: string;
+  sbt: SbtSettings;
+  risk: RiskValues;
+  paper: PaperValues;
+}
+
+export const SBT_DEFAULTS: SbtSettings = {
+  swing_strength: 2, zone: "wick", stop_buffer_atr: 0.25, pd_distance_atr: 1.5, max_wait_candles: 200,
+  min_correction_atr: 1.0, require_pd_array: false,
+  model1: true, model2: true, model3: true, model4: true, model5: true,
+  model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
+  conditions: true, validation: true, strict_impulse: true, sl_pips: 0, tp_pips: 0,
+};
+
+export const RISK_DEFAULTS: RiskValues = {
+  risk_per_trade_pct: 1, max_daily_loss_pct: 3, max_drawdown_pct: 10, min_reward_risk: 1.5,
+  min_confidence: 60, min_agreeing: 2, max_open_positions: 3, cooldown_minutes: 30,
+};
+
+export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0.1, slippage_pct: 0.02 };
+
+// [low, high, whole number]
+export const SBT_RANGES: Record<string, [number, number, boolean]> = {
+  swing_strength: [1, 5, true], stop_buffer_atr: [0, 2, false], pd_distance_atr: [0.2, 5, false],
+  max_wait_candles: [10, 1000, true], min_correction_atr: [0, 5, false], sl_pips: [0, 100000, false],
+  tp_pips: [0, 100000, false],
+};
+export const RISK_RANGES: Record<keyof RiskValues, [number, number, boolean]> = {
+  risk_per_trade_pct: [0.1, 5, false], max_daily_loss_pct: [0.5, 20, false], max_drawdown_pct: [1, 50, false],
+  min_reward_risk: [1, 10, false], min_confidence: [30, 100, false], min_agreeing: [1, 5, true],
+  max_open_positions: [1, 10, true], cooldown_minutes: [0, 1440, true],
+};
+export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> = {
+  starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false],
+};
+
+const SBT_SWITCHES = ["require_pd_array", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
+  "model8a", "model8b", "model9", "model10", "conditions", "validation", "strict_impulse"] as const;
+
+export function defaultWatchlist(source: SourceName): string[] {
+  if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];
+  return ["XAUUSD", "XAGUSD", "EURUSD"];
+}
+
+export function defaults(): Settings {
+  const source = defaultSource();
+  return {
+    source,
+    symbol: defaultWatchlist(source)[0],
+    interval: "15m",
+    watchlist: {},
+    autoTrade: false, // off until the user turns it on
+    teamReview: true,
+    modelTimeout: 180,
+    panel: BUILTIN_PANEL.map((m) => ({ ...m })),
+    deskModel: "",
+    sbt: { ...SBT_DEFAULTS },
+    risk: { ...RISK_DEFAULTS },
+    paper: { ...PAPER_DEFAULTS },
+  };
+}
+
+function clamp(v: unknown, [low, high, whole]: [number, number, boolean], fallback: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < low || n > high) return fallback;
+  return whole ? Math.floor(n) : n;
+}
+
+// Anything stored, made valid: unknown or out-of-range values fall back to
+// the defaults, as the desktop's settings file does.
+export function normalize(raw: Partial<Settings> | null | undefined): Settings {
+  const d = defaults();
+  const s = { ...d, ...(raw ?? {}) } as Settings;
+  const sources = availableSources();
+  if (!sources.includes(s.source)) s.source = d.source;
+  const offered = sourceFor(s.source).markets();
+  const watch: Partial<Record<SourceName, string[]>> = {};
+  for (const name of sources) {
+    const list = (raw?.watchlist?.[name] ?? []).filter((m) => sourceFor(name).markets().includes(m));
+    watch[name] = list.length ? [...new Set(list)].slice(0, 12) : defaultWatchlist(name);
+  }
+  s.watchlist = watch;
+  if (!offered.includes(s.symbol)) s.symbol = watch[s.source]![0];
+  if (!(INTERVALS as readonly string[]).includes(s.interval)) s.interval = "15m";
+  s.autoTrade = raw?.autoTrade === true;
+  s.teamReview = raw?.teamReview !== false;
+  s.modelTimeout = clamp(raw?.modelTimeout, [2, 600, true], 180);
+  s.panel = Array.isArray(raw?.panel) && raw!.panel.length
+    ? raw!.panel.filter((m) => m && typeof m.model === "string" && ["analysis", "reasoning", "vision", "compute"].includes(m.role))
+        .map((m) => ({ model: m.model, role: m.role, enabled: m.enabled !== false }))
+    : d.panel;
+  s.deskModel = typeof raw?.deskModel === "string" ? raw.deskModel : "";
+  const sbt = { ...SBT_DEFAULTS } as SbtSettings;
+  const rs = (raw?.sbt ?? {}) as Partial<SbtSettings>;
+  for (const key of SBT_SWITCHES) if (typeof rs[key] === "boolean") (sbt[key] as boolean) = rs[key] as boolean;
+  sbt.zone = rs.zone === "body" ? "body" : "wick";
+  for (const [key, range] of Object.entries(SBT_RANGES))
+    (sbt as unknown as Record<string, number>)[key] = clamp((rs as Record<string, unknown>)[key], range, (SBT_DEFAULTS as unknown as Record<string, number>)[key]);
+  s.sbt = sbt;
+  const risk = { ...RISK_DEFAULTS };
+  for (const key of Object.keys(RISK_RANGES) as (keyof RiskValues)[])
+    risk[key] = clamp(raw?.risk?.[key], RISK_RANGES[key], RISK_DEFAULTS[key]);
+  s.risk = risk;
+  const paper = { ...PAPER_DEFAULTS };
+  for (const key of Object.keys(PAPER_RANGES) as (keyof PaperValues)[])
+    paper[key] = clamp(raw?.paper?.[key], PAPER_RANGES[key], PAPER_DEFAULTS[key]);
+  s.paper = paper;
+  return s;
+}
+
+export async function loadSettings(): Promise<Settings> {
+  return normalize(await getJson<Partial<Settings> | null>("settings", null));
+}
+
+export async function saveSettings(s: Settings): Promise<void> {
+  await setJson("settings", s);
+}
+
+// One change from the window. Returns "" when done, else what is wrong.
+export async function changeSetting(group: string, name: string, value: unknown): Promise<string> {
+  const s = await loadSettings();
+  if (group === "sbt") {
+    if ((SBT_SWITCHES as readonly string[]).includes(name)) {
+      if (typeof value !== "boolean") return "Expected on or off.";
+      (s.sbt as unknown as Record<string, boolean>)[name] = value;
+    } else if (name === "zone") {
+      if (value !== "wick" && value !== "body") return "The zone is the whole candle or its body.";
+      s.sbt.zone = value;
+    } else if (SBT_RANGES[name]) {
+      const [low, high, whole] = SBT_RANGES[name];
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < low || n > high) return `That value is outside the allowed range (${low} to ${high}).`;
+      (s.sbt as unknown as Record<string, number>)[name] = whole ? Math.floor(n) : n;
+    } else return "Unknown setting.";
+  } else if (group === "risk" || group === "paper") {
+    const ranges = (group === "risk" ? RISK_RANGES : PAPER_RANGES) as Record<string, [number, number, boolean]>;
+    const range = ranges[name];
+    if (!range) return "Unknown setting.";
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < range[0] || n > range[1]) return `That value is outside the allowed range (${range[0]} to ${range[1]}).`;
+    (s[group] as unknown as Record<string, number>)[name] = range[2] ? Math.floor(n) : n;
+  } else if (group === "engine") {
+    if (name === "autoTrade" || name === "teamReview") {
+      if (typeof value !== "boolean") return "Expected on or off.";
+      s[name] = value;
+    } else if (name === "modelTimeout") {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 30 || n > 600) return "Between 30 and 600 seconds.";
+      s.modelTimeout = n;
+    } else if (name === "deskModel") {
+      s.deskModel = String(value ?? "");
+    } else return "Unknown setting.";
+  } else if (group === "market") {
+    if (name === "source") {
+      if (!availableSources().includes(value as SourceName)) return "That price service is not available here.";
+      s.source = value as SourceName;
+      s.symbol = (s.watchlist[s.source] ?? defaultWatchlist(s.source))[0];
+    } else if (name === "symbol") {
+      if (!sourceFor(s.source).markets().includes(String(value))) return `${value} is not offered by ${sourceFor(s.source).label}.`;
+      s.symbol = String(value);
+      const list = s.watchlist[s.source] ?? [];
+      if (!list.includes(s.symbol)) s.watchlist[s.source] = [...list, s.symbol].slice(0, 12);
+    } else if (name === "interval") {
+      if (!(INTERVALS as readonly string[]).includes(String(value))) return "Unknown interval.";
+      s.interval = String(value);
+    } else if (name === "add" || name === "remove") {
+      const symbol = String(value).toUpperCase().replace("/", "");
+      const list = [...(s.watchlist[s.source] ?? defaultWatchlist(s.source))];
+      if (name === "add") {
+        if (!sourceFor(s.source).markets().includes(symbol)) return `${symbol} is not offered by ${sourceFor(s.source).label}.`;
+        if (list.includes(symbol)) return `${symbol} is already in the watchlist.`;
+        if (list.length >= 12) return "At most 12 markets.";
+        list.push(symbol);
+      } else {
+        if (list.length <= 1) return "The watchlist keeps at least one market.";
+        const at = list.indexOf(symbol);
+        if (at < 0) return `${symbol} is not in the watchlist.`;
+        list.splice(at, 1);
+        if (s.symbol === symbol) s.symbol = list[0];
+      }
+      s.watchlist[s.source] = list;
+    } else return "Unknown setting.";
+  } else if (group === "panel") {
+    const v = value as { model?: string; role?: Member["role"]; enabled?: boolean };
+    if (name === "enable") {
+      const m = s.panel.find((x) => x.model === v.model);
+      if (!m) return "No such model on the panel.";
+      m.enabled = v.enabled !== false;
+    } else if (name === "add") {
+      const model = String(v.model ?? "").trim();
+      if (!/^[\w.-]+\/[\w.:-]+$/.test(model)) return "A model id looks like vendor/name.";
+      if (!["analysis", "reasoning", "vision", "compute"].includes(String(v.role))) return "Choose a role.";
+      if (s.panel.some((x) => x.model === model && x.role === v.role)) return "That model has that role already.";
+      s.panel.push({ model, role: v.role!, enabled: true });
+    } else if (name === "remove") {
+      s.panel = s.panel.filter((x) => !(x.model === v.model && (!v.role || x.role === v.role)));
+    } else if (name === "reset") {
+      s.panel = BUILTIN_PANEL.map((m) => ({ ...m }));
+    } else return "Unknown setting.";
+  } else return "Unknown setting.";
+  await saveSettings(normalize(s));
+  return "";
+}

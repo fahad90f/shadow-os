@@ -1,0 +1,106 @@
+"use client";
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Live Trading: the chart, the watchlist, the SBT signal and the account.
+import Link from "next/link";
+import { useCallback, useState } from "react";
+import { Chart } from "@/components/Chart";
+import { runReview } from "@/components/review";
+import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
+import { useApp } from "@/components/StateProvider";
+import { PositionsTable, TradesTable } from "@/components/Tables";
+import { TradeDetails } from "@/components/TradeDetails";
+import { TradingViewWidget } from "@/components/TradingViewWidget";
+import { Card, Notices, Stat, Switch, TopBar } from "@/components/ui";
+import { money, pct, price, signedMoney, signedPct } from "@/lib/format";
+
+export default function LivePage() {
+  const { state, setSetting, refresh, toast } = useApp();
+  const [view, setView] = useState<"strategy" | "tradingview">("strategy");
+  const [picked, setPicked] = useState<number | null>(null);
+  const pick = useCallback((p: { id: number }) => setPicked(p.id), []);
+  const review = useCallback(async () => {
+    toast("The AI team is reviewing the setup (progress on AI Analysis).", "info");
+    const error = await runReview(() => {});
+    await refresh();
+    toast(error || "The AI team's review is in. Shown only: the rules decide.", error ? "error" : "success");
+  }, [refresh, toast]);
+
+  return (
+    <>
+      <TopBar title="Live Trading" />
+      <div className="page">
+        <Notices />
+        {state && (
+          <>
+            <div className="grid grid-4">
+              <Stat label="Equity" value={money(state.account.equity)} sub={`${state.account.currency} · balance ${money(state.account.balance)}`} />
+              <Stat label="Open P&L" value={signedMoney(state.account.unrealized)} tone={state.account.unrealized >= 0 ? "up" : "down"}
+                    sub={`${state.positions.length} open position${state.positions.length === 1 ? "" : "s"}`} />
+              <Stat label="Today" value={signedMoney(state.account.realizedToday)} tone={state.account.realizedToday >= 0 ? "up" : "down"} sub="closed trades today" />
+              <Stat label="Win rate" value={state.account.trades ? pct(state.account.winRatePct) : "—"}
+                    sub={`${state.account.wins} won · ${state.account.losses} lost`} />
+            </div>
+            <div className="live-grid">
+              <div className="col" style={{ gap: 16, minWidth: 0 }}>
+                <Card
+                  title={<>{state.quote.name} · {state.settings.interval} <span className="mono dim">{price(state.quote.price)}</span>
+                    <span className={state.quote.changePct >= 0 ? "up small" : "down small"}>{signedPct(state.quote.changePct)}</span></>}
+                  right={
+                    <div className="tabs">
+                      <button className={view === "strategy" ? "on" : ""} onClick={() => setView("strategy")}>Strategy chart</button>
+                      <button className={view === "tradingview" ? "on" : ""} onClick={() => setView("tradingview")}>TradingView</button>
+                    </div>
+                  }>
+                  {view === "strategy" ? (
+                    <Chart symbol={state.settings.symbol} interval={state.settings.interval} setup={state.sbt}
+                           trades={state.trades} positions={state.positions} onPick={pick} />
+                  ) : (
+                    <TradingViewWidget symbol={state.settings.symbol} interval={state.settings.interval} />
+                  )}
+                  <p className="tiny muted" style={{ marginTop: 8 }}>
+                    {view === "strategy"
+                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). Scroll left for older candles. Charting by TradingView."
+                      : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
+                  </p>
+                </Card>
+                <Card title={`Open positions (${state.positions.length})`}>
+                  <PositionsTable positions={state.positions} onPick={setPicked} />
+                </Card>
+                <Card title="Recent trades" right={<Link className="btn small ghost" href="/history">View all</Link>}>
+                  <TradesTable trades={state.trades} onPick={setPicked} limit={8} />
+                </Card>
+              </div>
+              <div className="col" style={{ gap: 16 }}>
+                <Card title="Auto trade" right={<Switch label="Auto trade" checked={state.settings.autoTrade}
+                                                         onChange={(on) => setSetting("engine", "autoTrade", on)} />}>
+                  <p className="small muted" style={{ lineHeight: 1.5 }}>
+                    {state.settings.autoTrade
+                      ? "On: every SBT entry made on live prices is placed on the paper account by the rules alone, at once. No AI looks at it first."
+                      : "Off: entries are shown; place them by hand with Place paper trade."}
+                  </p>
+                </Card>
+                <Card title="Watchlist" right={<Link className="btn small ghost" href="/settings#markets">Edit</Link>}>
+                  <div className="watch">
+                    {state.watchlist.map((w) => (
+                      <div key={w.symbol} className={`watch-item${w.symbol === state.settings.symbol ? " on" : ""}`}
+                           role="button" tabIndex={0} onClick={() => setSetting("market", "symbol", w.symbol)}
+                           onKeyDown={(e) => e.key === "Enter" && setSetting("market", "symbol", w.symbol)}>
+                        <strong>{w.name}</strong>
+                        <span className="mono">{price(w.price)}</span>
+                        <span className="tiny muted">{w.error || `H ${price(w.high)} · L ${price(w.low)}`}</span>
+                        <span className={`tiny ${w.changePct >= 0 ? "up" : "down"}`} style={{ textAlign: "right" }}>{signedPct(w.changePct)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+                <SignalPanel state={state} onReview={review} />
+                <RiskChecks state={state} />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      <TradeDetails id={picked} onClose={() => setPicked(null)} />
+    </>
+  );
+}

@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The bot: one run ("tick") reads the candles of the market on the chart,
+// runs the SBT strategy over them and acts on what happened on live prices,
+// as the desktop application's TradingEngine does:
+//
+//  - the price history is read only to find the present structure: setups
+//    and entries in it are never traded or listed (no history);
+//  - an entry made on live prices is placed on the paper account at once, by
+//    the rules alone (no AI looks at it first), when auto trade is on;
+//  - open positions are watched against their stop and target;
+//  - candles missed while nobody ran the bot (the page closed, no scheduler)
+//    are read as history, not traded late.
+//
+// A serverless function keeps nothing between requests, so each tick replays
+// the candles from the start; what was already handled (traded setups, the
+// log) is kept in SQLite.
+import { db, getJson, log, rows, run, setJson, withLock } from "./db";
+import {
+  Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
+  makePaperSettings, rewardRisk, sbtRisk, type RiskDecision, type Signal, type Trade,
+} from "./core";
+import { Engine, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
+import {
+  displayName, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
+} from "./market";
+import { loadSettings, type Settings } from "./settings";
+import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
+
+const CANDLES = 1000; // read on every tick (Kraken keeps 720)
+const TICK_EVERY_MS = 8_000; // the browser asks every 5 s; the bot runs at most this often
+const TICKERS_EVERY_MS = 30_000;
+
+// ---- what is kept between ticks -----------------------------------------------
+
+interface MarketState {
+  liveSince: number; // candles that closed before this are history
+  lastTick: number;
+  traded: string[]; // setups whose entry was handled (never twice)
+  placed: string[]; // setups that went on the paper account
+  outcomes: Record<string, string>;
+  logged: string[]; // events already written to the log
+  lastDecision: { id: string; signal: Signal; decision: RiskDecision } | null;
+}
+
+interface BotView {
+  key: string;
+  time: number;
+  candles: number;
+  price: number;
+  sbt: SetupView | null;
+  setups: SetupView[];
+  validation: ValidationView | null;
+  pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];
+  signal: SignalView;
+  error: string;
+}
+
+interface AccountBlob { account: unknown; halted: boolean; lastCurve: number }
+
+export function marketKey(s: Settings): string {
+  return `${s.source}:${s.symbol}:${s.interval}`;
+}
+
+const keep = (list: string[], max: number) => (list.length > max ? list.slice(list.length - max) : list);
+
+// ---- the paper account ----------------------------------------------------------
+
+export async function loadAccount(s: Settings): Promise<{ account: PaperAccount; halted: boolean; lastCurve: number }> {
+  const blob = await getJson<AccountBlob | null>("account", null);
+  const settings = makePaperSettings({ startingBalance: s.paper.starting_balance, feePct: s.paper.fee_pct, slippagePct: s.paper.slippage_pct });
+  const account = new PaperAccount(settings);
+  if (blob?.account) account.restoreJSON(blob.account, { feePct: s.paper.fee_pct, slippagePct: s.paper.slippage_pct });
+  return { account, halted: blob?.halted === true, lastCurve: blob?.lastCurve ?? 0 };
+}
+
+export async function saveAccount(account: PaperAccount, halted: boolean, lastCurve: number): Promise<void> {
+  await setJson("account", { account: account.toJSON(), halted, lastCurve } satisfies AccountBlob);
+}
+
+export async function equityPoint(account: PaperAccount, now: number): Promise<void> {
+  await run({ sql: "INSERT OR REPLACE INTO equity(time, value) VALUES(?, ?)", args: [now, account.equity()] });
+  await run("DELETE FROM equity WHERE time <= (SELECT time FROM equity ORDER BY time DESC LIMIT 1 OFFSET 2000)");
+}
+
+export async function recordClosed(closed: Trade[]): Promise<void> {
+  for (const t of closed) {
+    const reason = t.reason === "take_profit" ? "target reached" : t.reason === "stop_loss" ? "stopped out"
+      : t.reason === "signal_flip" ? "signal reversed" : t.reason === "risk_halt" ? "risk halt" : "closed by you";
+    await log("trade", `Closed ${t.isLong ? "long" : "short"} ${displayName(t.symbol)} at ${+t.exit.toPrecision(8)} (${reason}): ${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(2)} USD`);
+  }
+}
+
+// After every change of the account: the drawdown halt and the equity curve.
+export async function afterAccountChange(acc: { account: PaperAccount; halted: boolean; lastCurve: number }, s: Settings,
+                                         tradeClosed: boolean, now = Date.now()): Promise<void> {
+  acc.account.mark(now);
+  const view = accountViewOf(acc.account, s.symbol, now, { halted: acc.halted });
+  const risk = riskSettings(s);
+  if (!acc.halted && drawdownReached(view, risk)) {
+    acc.halted = true;
+    await log("risk", `Trading halted: the account is ${drawdownPct(view.equity, view.peakEquity).toFixed(1)} % below its peak (limit ${risk.maxDrawdownPct.toFixed(0)} %). Open positions keep their stops; no new trade is placed until you resume.`);
+    tradeClosed = true;
+  }
+  // A point on the equity curve at every closed trade and every five minutes.
+  if (tradeClosed || now - acc.lastCurve >= 300_000) {
+    acc.lastCurve = now;
+    await equityPoint(acc.account, now);
+  }
+  await saveAccount(acc.account, acc.halted, acc.lastCurve);
+}
+
+export function riskSettings(s: Settings) {
+  return makeRiskSettings({
+    riskPerTradePct: s.risk.risk_per_trade_pct, maxDailyLossPct: s.risk.max_daily_loss_pct, maxDrawdownPct: s.risk.max_drawdown_pct,
+    minRewardRisk: s.risk.min_reward_risk, minConfidence: s.risk.min_confidence, minAgreeing: s.risk.min_agreeing,
+    maxOpenPositions: s.risk.max_open_positions, cooldownMinutes: s.risk.cooldown_minutes,
+  });
+}
+
+// ---- the strategy's settings for the market on the chart ------------------------
+
+export function sbtRules(s: Settings) {
+  const pip = pipSize(s.symbol);
+  return {
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr,
+    model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
+    model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
+    model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, validation: s.sbt.validation,
+    minCorrectionAtr: s.sbt.min_correction_atr, strictImpulse: s.sbt.strict_impulse, requirePdArray: s.sbt.require_pd_array,
+    pdDistanceAtr: s.sbt.pd_distance_atr, maxArmedCandles: s.sbt.max_wait_candles,
+    // Fixed exits in pips are an option (off: the stop at the previous
+    // demand or supply, the target at Level 3).
+    fixedStop: s.sbt.sl_pips * pip, fixedTarget: s.sbt.tp_pips * pip,
+  };
+}
+
+export const modelName = (setup: Setup) => `SBT Model ${modelLabel(setup.model)}`;
+const actionOf = (setup: Setup) => (setup.direction === "bullish" ? Action.Buy : Action.Sell);
+
+// ---- the setup as the panel shows it (TradingEngine::signalFor) -----------------
+
+export function signalFor(engine: Engine, s: Setup): Signal {
+  const bull = s.direction === "bullish";
+  const signal = s.status === "triggered" || s.status === "entered";
+  const sig = makeSignal({ action: signal ? actionOf(s) : Action.Hold, leaning: actionOf(s) });
+  const rules = engine.settings();
+  // Before the retest the levels are the plan: entry at the zone, the stop
+  // beyond it, the target at Level 3 as it stands.
+  const buffer = rules.stopBufferAtr * engine.atr();
+  sig.stop = s.stop > 0 ? s.stop : plannedStop(s, buffer);
+  sig.takeProfit = s.target > 0 ? s.target : s.level3.price;
+  sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : bull ? s.zoneTop : s.zoneBottom;
+  if (s.stop <= 0 && rules.fixedStop > 0) sig.stop = bull ? sig.entry - rules.fixedStop : sig.entry + rules.fixedStop;
+  if (s.target <= 0 && rules.fixedTarget > 0) sig.takeProfit = bull ? sig.entry + rules.fixedTarget : sig.entry - rules.fixedTarget;
+  sig.rewardRisk = rewardRisk(actionOf(s), sig.entry, sig.stop, sig.takeProfit);
+  // The rules alone: the strategy itself is the one voter.
+  sig.confidence = signal ? 100 : 0;
+  sig.voters = 1;
+  sig.agreeing = 1;
+  sig.lead = "sbt";
+  const pd = s.confirmations.map((a) => pdName(a.kind, a.bullish)).join(", ");
+  const zone = zoneName(s);
+  const middle =
+    s.model === 2 ? `${bull ? ", a demand candle" : ", a supply candle"} whose body touches the area of 1, `
+    : s.model === 3 ? ", a fair value gap overlapping the area of 1, "
+    : s.model === 4 ? `${bull ? ", the last bearish candle before the BOS (the MCOB)" : ", the last bullish candle before the BOS (the MCOB)"} with a fair value gap after it, `
+    : s.model === 5 ? `${bull ? ", the last bearish candle on the area of 1 (the SCOB)" : ", the last bullish candle on the area of 1 (the SCOB)"} with a fair value gap after it, `
+    : s.model === 71 || s.model === 72
+      ? `, the demand at the area of 2 tested before the BOS, ${s.model === 71 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
+    : s.model === 81 || s.model === 82
+      ? `, no PD array on the area of 1, ${s.model === 81 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
+    : s.model === 9 ? ", no PD array on the area of 1 and no inducement, the next PD array tested and a close in the area of 1, "
+    : s.model === 10 ? ", a PD array tested at the area of 2 and no inducement, the next PD array tested and a close in the area of 2, "
+    : ", ";
+  sig.reasoning = `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
+    + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
+    + (pd ? `; PD arrays: ${pd}` : "") + ".";
+  switch (s.status) {
+    case "armed": sig.note = `Setup armed: waiting for the retest of the ${zone}.`; break;
+    case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
+    case "entered": break;
+    case "target": sig.note = "Level 3 was reached."; break;
+    case "stopped": sig.note = "The stop was reached."; break;
+    default: sig.note = s.note;
+  }
+  return sig;
+}
+
+// The setup the panel shows: one entered (on live prices), then triggered,
+// then armed (of two on one structure, the nearer zone), else the one that
+// changed last, never a trade made in the history.
+export function currentSetup(engine: Engine, price: number): Setup | null {
+  const all = engine.setups();
+  for (const want of ["entered", "triggered", "armed"] as const) {
+    let found: Setup | null = null;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const it = all[i];
+      if (it.status !== want || (want === "entered" && it.historical)) continue;
+      if (!found) { found = it; continue; }
+      if (want === "armed" && it.level1.time === found.level1.time && it.direction === found.direction) {
+        const distance = (x: Setup) => (price > x.zoneTop ? price - x.zoneTop : price < x.zoneBottom ? x.zoneBottom - price : 0);
+        if (distance(it) < distance(found)) found = it;
+      }
+    }
+    if (found) return found;
+  }
+  let last: Setup | null = null;
+  let lastTime = -1;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const t = Math.max(all[i].updated, all[i].outcomeTime);
+    if (!all[i].historical && t > lastTime) { last = all[i]; lastTime = t; }
+  }
+  return last;
+}
+
+const point = (p: { index: number; time: number; price: number }) => (p.index < 0 && p.time === 0 ? null : { price: p.price, time: p.time });
+
+export function setupView(s: Setup, state: MarketState): SetupView {
+  return {
+    id: s.id, model: s.model, label: modelLabel(s.model), modelName: modelName(s), zoneName: zoneName(s), direction: s.direction,
+    status: statusName(s.status), note: s.note, level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
+    level3: point(s.level3), level3Confirmed: s.level3Confirmed,
+    zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
+    gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || s.model === 10 ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
+    demand: s.model === 2 || s.model === 4 || s.model === 5 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
+    inducement: s.induced ? { time: s.inducement.time, price: s.inducement.price, top: s.inducementTop, bottom: s.inducementBottom, orderBlock: s.inducedByOb } : null,
+    entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : s.level3.price, rewardRisk: s.rewardRisk,
+    confirmations: s.confirmations.map((a) => ({ kind: pdName(a.kind, a.bullish), top: a.top, bottom: a.bottom, time: a.time })),
+    traded: state.placed.includes(s.id), outcome: state.outcomes[s.id] ?? "", updated: s.updated,
+  };
+}
+
+// What the models get about the setup (TradingEngine::setupJson), also kept
+// with the trade for its story.
+export function setupJson(engine: Engine, s: Setup, state: MarketState): Record<string, unknown> {
+  const v = setupView(s, state) as unknown as Record<string, unknown>;
+  const o: Record<string, unknown> = { ...v };
+  for (const key of ["traded", "outcome", "updated", "id"]) delete o[key];
+  o.strategy = modelName(s);
+  o.atr = engine.atr();
+  if (s.stop <= 0) {
+    const planned = signalFor(engine, s);
+    o.planned_stop = planned.stop;
+    o.planned_entry = planned.entry;
+  }
+  return o;
+}
+
+function checksOf(decision: RiskDecision) {
+  return decision.checks.map((c) => ({ name: c.label, passed: c.pass, detail: c.detail }));
+}
+
+// ---- one run of the bot -------------------------------------------------------
+
+export interface TickResult { ran: boolean; error: string }
+
+async function candlesSince(src: MarketSource, symbol: string, since: number): Promise<Candle[]> {
+  const minutes = Math.min(1000, Math.max(5, Math.ceil((Date.now() - since) / 60000) + 2));
+  return src.candles(symbol, "1m", minutes);
+}
+
+export async function tick(force = false): Promise<TickResult> {
+  const settings = await loadSettings();
+  const key = marketKey(settings);
+  const state = await getJson<MarketState | null>(`bot:${key}`, null);
+  if (!force && state && Date.now() - state.lastTick < TICK_EVERY_MS) return { ran: false, error: "" };
+  const result = await withLock("tick", 55_000, () => runTick(settings, key, state));
+  return result ?? { ran: false, error: "" };
+}
+
+async function runTick(settings: Settings, key: string, saved: MarketState | null): Promise<TickResult> {
+  const now = Date.now();
+  const src = sourceFor(settings.source);
+  const step = intervalMs(settings.interval);
+  const state: MarketState = saved ?? { liveSince: now, lastTick: 0, traded: [], placed: [], outcomes: {}, logged: [], lastDecision: null };
+  let error = "";
+  let candles: Candle[] = [];
+  try {
+    candles = await src.candles(settings.symbol, settings.interval, CANDLES);
+  } catch (e) {
+    error = e instanceof MarketError ? e.message : `The prices could not be read: ${(e as Error).message}`;
+  }
+  const acc = await loadAccount(settings);
+  let closedAny = false;
+
+  // ---- open positions against their stops and targets ----
+  for (const sym of [...new Set(acc.account.positions().map((p) => p.symbol))]) {
+    try {
+      const since = Math.max(state.lastTick || 0, Math.min(...acc.account.positions().filter((p) => p.symbol === sym).map((p) => p.openedAt)));
+      let recent: Candle[];
+      if (sym === settings.symbol && candles.length) recent = candles.filter((c) => c.openTime + step > since);
+      else recent = (await candlesSince(src, sym, since)).filter((c) => c.openTime + 60_000 > since);
+      if (!recent.length) continue;
+      const last = recent[recent.length - 1].close;
+      const high = Math.max(...recent.map((c) => c.high));
+      const low = Math.min(...recent.map((c) => c.low));
+      const closed = acc.account.onPrice(sym, last, high, low, now);
+      if (closed.length) {
+        closedAny = true;
+        await recordClosed(closed);
+      }
+    } catch {
+      /* a market this service does not offer keeps its last price */
+    }
+  }
+
+  let view: BotView | null = null;
+  if (candles.length) {
+    // ---- the gap rule: candles missed while nobody ran the bot are history ----
+    if (state.lastTick > 0 && now - state.lastTick > Math.max(1.5 * step, 90_000)) {
+      state.liveSince = now;
+      await log("info", `SBT: candles were missed on ${displayName(settings.symbol)} ${settings.interval} (the bot did not run for ${Math.round((now - state.lastTick) / 60000)} min); what happened meanwhile is read as history and not traded.`);
+    }
+    if (!saved) {
+      await log("info", `SBT read the price history of ${displayName(settings.symbol)} ${settings.interval} to find the present structure. Nothing in the history is traded or listed: only setups made on live prices are.`);
+    }
+    // ---- the strategy over the candles: history first, then live ----
+    const engine = new Engine(sbtRules(settings));
+    engine.setIdPrefix(`${key}:`);
+    engine.setLive(false);
+    const events: SbtEvent[] = [];
+    let live = false;
+    for (const c of candles) {
+      if (!c.closed) continue;
+      if (!live && c.openTime + step > state.liveSince) {
+        engine.setLive(true);
+        live = true;
+      }
+      events.push(...engine.close(c));
+    }
+    engine.setLive(true);
+    const last = candles[candles.length - 1];
+    if (!last.closed) events.push(...engine.forming(last));
+    const price = last.close;
+    await handleEvents(events, engine, settings, state, acc, price, now);
+    view = buildView(engine, settings, state, acc.account, acc.halted, price, candles.length, now, key);
+  }
+  if (closedAny || view) await afterAccountChange(acc, settings, closedAny, now);
+  state.lastTick = now;
+  state.logged = keep(state.logged, 3000);
+  state.traded = keep(state.traded, 2000);
+  state.placed = keep(state.placed, 2000);
+  await setJson(`bot:${key}`, state);
+  if (view) await setJson(`view:${key}`, view);
+  else await setJson(`view-error:${key}`, { error, time: now });
+  return { ran: true, error };
+}
+
+async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settings, state: MarketState,
+                            acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number) {
+  const name = `${displayName(settings.symbol)} ${settings.interval}`;
+  const logged = new Set(state.logged);
+  const once = async (e: SbtEvent, kind: string, text: string) => {
+    const k = `${e.setup.id}|${e.kind}`;
+    if (logged.has(k)) return;
+    logged.add(k);
+    state.logged.push(k);
+    await log(kind, text);
+  };
+  for (const e of events) {
+    if (!e.live) continue; // history: never acted on
+    const s = e.setup;
+    const dir = s.direction;
+    if (e.kind === "armed") {
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
+    } else if (e.kind === "wait") {
+      await once(e, "info", `${name} ${dir}: break of structure, WAIT for every SBT model: ${s.note.startsWith("WAIT: ") ? s.note.slice(6) : s.note}.`);
+    } else if (e.kind === "triggered") {
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target Level 3 ${+s.target.toPrecision(8)}.`);
+    } else if (e.kind === "entered") {
+      if (!state.traded.includes(s.id) && !s.historical) await executeSbt(engine, s, settings, state, acc, price, now);
+    } else if (e.kind === "invalidated" || e.kind === "skipped" || e.kind === "expired") {
+      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "invalidated" ? "invalidated" : e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
+    } else if ((e.kind === "target" || e.kind === "stopped") && !s.historical) {
+      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${e.kind === "target" ? "Level 3 reached" : "the stop was reached"}.`);
+    }
+  }
+}
+
+// The setup the rules made is traded at once: no AI confirmation, no
+// confidence or reward/risk minimum (TradingEngine::executeSbt).
+async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: MarketState,
+                          acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number) {
+  state.traded.push(s.id);
+  const risk = sbtRisk(riskSettings(settings));
+  const signal = signalFor(engine, s);
+  // The order is filled at the price now.
+  signal.entry = price;
+  signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
+  const symbol = settings.symbol;
+  const inverse = inverseOf(symbol);
+  let opposite = acc.account.positionOn(symbol);
+  if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
+  const view = accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse });
+  if (opposite) {
+    view.positionOnSymbol = false;
+    view.openPositions = Math.max(0, view.openPositions - 1);
+  }
+  let decision = evaluate(signal, view, risk, now);
+  if (decision.allowed && opposite && settings.autoTrade) {
+    const closed = acc.account.close(opposite.id, price, now, "signal_flip");
+    if (closed) await recordClosed([closed]);
+    decision = evaluate(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), risk, now);
+  }
+  await log("signal", `${modelName(s)} ${signal.action === Action.Buy ? "BUY" : "SELL"} on ${displayName(symbol)} ${settings.interval}: entry ${+signal.entry.toPrecision(8)}, stop ${+signal.stop.toPrecision(8)}, target ${+signal.takeProfit.toPrecision(8)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
+  let outcome: string;
+  if (!decision.allowed) {
+    outcome = `Not traded. ${decision.reason}`;
+    await log("risk", outcome);
+  } else if (settings.autoTrade) {
+    const placed = { ...signal, reasoning: `[SBT Model ${modelLabel(s.model)}] ${signal.reasoning}` };
+    const error = await placeOrder(engine, s, placed, decision, settings, state, acc, now);
+    outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
+    if (!error) {
+      state.placed.push(s.id);
+      decision = evaluate(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), risk, now);
+    }
+  } else {
+    outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
+    state.traded = state.traded.filter((x) => x !== s.id); // it can still be placed by hand, once
+  }
+  state.lastDecision = { id: s.id, signal, decision };
+  state.outcomes[s.id] = outcome;
+}
+
+export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decision: RiskDecision, settings: Settings,
+                                 state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
+  const symbol = settings.symbol;
+  const result = acc.account.open(symbol, signal.action === Action.Buy, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
+  if (!result.ok) {
+    await log("error", `Order refused: ${result.error}`);
+    return result.error;
+  }
+  const p = result.position;
+  // The trade's story: the timeframe, and what the strategy saw.
+  const story = setupJson(engine, s, state);
+  const check = engine.validation();
+  if (check.time === s.bos.time && check.direction === s.direction) {
+    story.pattern = check.pattern;
+    story.previousLevel2 = check.previousLevel2;
+  }
+  story.signalTime = now;
+  acc.account.describe(p.id, settings.interval, JSON.stringify(story));
+  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${+p.quantity.toPrecision(6)} at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
+  await afterAccountChange(acc, settings, true, now);
+  return "";
+}
+
+// ---- the view the browser gets ---------------------------------------------------
+
+function buildView(engine: Engine, settings: Settings, state: MarketState, account: PaperAccount, halted: boolean,
+                   price: number, candles: number, now: number, key: string): BotView {
+  const s = currentSetup(engine, price);
+  const symbol = settings.symbol;
+  const base: SignalView = {
+    state: "ready", symbol, symbolName: displayName(symbol), interval: settings.interval, strategy: "", action: "hold", leaning: "hold",
+    entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0, reasoning: "",
+    note: "No SBT setup yet: watching for a 1-2-3 with a break of structure.", time: now, allowed: false, quantity: 0, riskReason: "",
+    checks: [], traded: false, placeable: false, outcome: "",
+  };
+  let signal = base;
+  if (s) {
+    const sig = signalFor(engine, s);
+    const last = state.lastDecision && state.lastDecision.id === s.id ? state.lastDecision : null;
+    const decision = last ? last.decision
+      : evaluate(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), sbtRisk(riskSettings(settings)), now);
+    const shown = last ? { ...sig, entry: last.signal.entry, stop: last.signal.stop, takeProfit: last.signal.takeProfit, rewardRisk: last.signal.rewardRisk } : sig;
+    const placed = state.placed.includes(s.id);
+    signal = {
+      ...base, strategy: modelName(s), action: shown.action, leaning: shown.leaning, entry: shown.entry, stop: shown.stop,
+      takeProfit: shown.takeProfit, rewardRisk: shown.rewardRisk, confidence: shown.confidence, reasoning: shown.reasoning, note: shown.note,
+      allowed: decision.allowed, quantity: decision.quantity, riskReason: decision.reason, checks: checksOf(decision), traded: placed,
+      placeable: s.status === "entered" && !placed && !state.traded.includes(s.id) && !!last && decision.allowed,
+      outcome: state.outcomes[s.id] ?? "",
+    };
+  }
+  const check = engine.validation();
+  const all = engine.setups();
+  const setups: SetupView[] = [];
+  for (let i = all.length - 1; i >= 0 && setups.length < 10; i--) if (!all[i].historical) setups.push(setupView(all[i], state));
+  return {
+    key, time: now, candles, price,
+    sbt: s ? setupView(s, state) : null,
+    setups,
+    validation: check.time > 0 ? {
+      enabled: engine.settings().validation, time: check.time, direction: check.direction, passed: check.passed, pattern: check.pattern,
+      trend: check.trend ? (check.direction === "bullish" ? 1 : -1) : 0, momentumShift: check.momentumShift, note: check.reason,
+    } : null,
+    pdArrays: engine.pdArrays().filter((a) => !a.broken && !(a.kind === "fvg" && a.filled))
+      .map((a) => ({ kind: pdName(a.kind, a.bullish), bullish: a.bullish, top: a.top, bottom: a.bottom, time: a.time })),
+    signal,
+    error: "",
+  };
+}
+
+export async function viewOf(settings: Settings): Promise<BotView | null> {
+  return getJson<BotView | null>(`view:${marketKey(settings)}`, null);
+}
+
+export async function marketState(settings: Settings): Promise<MarketState | null> {
+  return getJson<MarketState | null>(`bot:${marketKey(settings)}`, null);
+}
+
+export async function saveMarketState(settings: Settings, state: MarketState): Promise<void> {
+  await setJson(`bot:${marketKey(settings)}`, state);
+}
+
+// ---- the watchlist's prices, every half minute -------------------------------------
+
+export async function tickers(settings: Settings): Promise<Record<string, Ticker & { error: string; time: number }>> {
+  const key = `tickers:${settings.source}`;
+  const cached = await getJson<Record<string, Ticker & { error: string; time: number }>>(key, {});
+  const list = settings.watchlist[settings.source] ?? [];
+  const stale = list.filter((sym) => !cached[sym] || Date.now() - cached[sym].time > TICKERS_EVERY_MS);
+  if (!stale.length) return cached;
+  const src = sourceFor(settings.source);
+  await Promise.all(stale.map(async (sym) => {
+    try {
+      cached[sym] = { ...(await src.ticker(sym)), error: "", time: Date.now() };
+    } catch (e) {
+      cached[sym] = { symbol: sym, price: cached[sym]?.price ?? 0, high: 0, low: 0, changePct: 0, error: (e as Error).message.slice(0, 120), time: Date.now() };
+    }
+  }));
+  await setJson(key, cached);
+  return cached;
+}
+
+export async function reviewOf(setupId: string): Promise<ReviewView | null> {
+  const r = await rows<{ result: string }>({ sql: "SELECT result FROM reviews WHERE setup_id = ?", args: [setupId] });
+  if (!r.length) return null;
+  try {
+    return JSON.parse(r[0].result) as ReviewView;
+  } catch {
+    return null;
+  }
+}
+
+export { db };
+
+// ---- what the user does by hand ---------------------------------------------------
+
+function replay(settings: Settings, candles: Candle[], state: MarketState): Engine {
+  const step = intervalMs(settings.interval);
+  const engine = new Engine(sbtRules(settings));
+  engine.setIdPrefix(`${marketKey(settings)}:`);
+  engine.setLive(false);
+  let live = false;
+  for (const c of candles) {
+    if (!c.closed) continue;
+    if (!live && c.openTime + step > state.liveSince) {
+      engine.setLive(true);
+      live = true;
+    }
+    engine.close(c);
+  }
+  engine.setLive(true);
+  const last = candles[candles.length - 1];
+  if (last && !last.closed) engine.forming(last);
+  return engine;
+}
+
+// Place the current entry on the paper account by hand, once
+// (TradingEngine::placeSuggestedTrade).
+export async function placeByHand(): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const state = await marketState(settings);
+    const last = state?.lastDecision;
+    if (!state || !last || last.signal.action === Action.Hold) return "There is no trade signal for this market.";
+    if (state.placed.includes(last.id) || state.traded.includes(last.id)) return "This setup was placed already.";
+    const candles = await sourceFor(settings.source).candles(settings.symbol, settings.interval, CANDLES);
+    if (!candles.length) return "No prices.";
+    const engine = replay(settings, candles, state);
+    const setup = engine.setups().find((x) => x.id === last.id);
+    if (!setup || setup.status !== "entered") return "The setup is not entered any more.";
+    const now = Date.now();
+    if (now - setup.entryTime > 2 * intervalMs(settings.interval)) return "The signal is out of date.";
+    const signal = { ...last.signal, entry: candles[candles.length - 1].close };
+    signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
+    const acc = await loadAccount(settings);
+    const decision = evaluate(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }),
+                              sbtRisk(riskSettings(settings)), now);
+    if (!decision.allowed) return decision.reason;
+    signal.reasoning = `[SBT Model ${modelLabel(setup.model)}] ${signal.reasoning}`;
+    const error = await placeOrder(engine, setup, signal, decision, settings, state, acc, now);
+    if (!error) {
+      state.traded.push(last.id);
+      state.placed.push(last.id);
+      state.outcomes[last.id] = "Placed on the paper account by hand.";
+      state.lastDecision = { id: last.id, signal, decision };
+      await saveMarketState(settings, state);
+    }
+    return error;
+  });
+  return result ?? "The bot is busy; try again in a moment.";
+}
+
+async function priceNow(settings: Settings, symbol: string): Promise<number> {
+  const src = sourceFor(settings.source);
+  const c = await src.candles(symbol, "1m", 2);
+  return c.length ? c[c.length - 1].close : 0;
+}
+
+export async function closeByHand(id: number): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const acc = await loadAccount(settings);
+    const p = acc.account.positions().find((x) => x.id === id);
+    if (!p) return "No such open position.";
+    let price = p.lastPrice;
+    try {
+      price = (await priceNow(settings, p.symbol)) || price;
+    } catch {
+      /* the last price seen */
+    }
+    const closed = acc.account.close(id, price, Date.now(), "manual");
+    if (!closed) return "The position could not be closed.";
+    await recordClosed([closed]);
+    await afterAccountChange(acc, settings, true);
+    return "";
+  });
+  return result ?? "The bot is busy; try again in a moment.";
+}
+
+export async function resetAccount(): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const account = new PaperAccount(makePaperSettings({ startingBalance: settings.paper.starting_balance, feePct: settings.paper.fee_pct, slippagePct: settings.paper.slippage_pct }));
+    await run("DELETE FROM equity");
+    await saveAccount(account, false, 0);
+    await log("info", `Paper account reset to ${settings.paper.starting_balance.toFixed(2)} USD.`);
+    await afterAccountChange({ account, halted: false, lastCurve: 0 }, settings, true);
+    return "";
+  });
+  return result ?? "The bot is busy; try again in a moment.";
+}
+
+export async function resumeTrading(): Promise<string> {
+  const settings = await loadSettings();
+  const acc = await loadAccount(settings);
+  if (!acc.halted) return "";
+  // The peak starts again from here; otherwise the limit would halt trading
+  // again on the very next price.
+  const state = acc.account.state();
+  state.peakEquity = acc.account.equity();
+  acc.account.restore(state);
+  await saveAccount(acc.account, false, acc.lastCurve);
+  await log("risk", "Trading resumed by you. Drawdown is measured from the current equity.");
+  return "";
+}
+
+// The setup on the chart now, with its engine and candles, for the AI team's
+// review (asked for by the user only; never before a trade).
+export async function reviewContext(): Promise<
+  | { ok: true; settings: Settings; engine: Engine; setup: Setup; candles: Candle[]; higher: Candle[] | null; state: MarketState; setupJson: Record<string, unknown> }
+  | { ok: false; error: string }
+> {
+  const settings = await loadSettings();
+  const state = await marketState(settings);
+  const view = await viewOf(settings);
+  if (!state || !view?.sbt) return { ok: false, error: `No SBT setup on ${displayName(settings.symbol)} ${settings.interval} to review yet.` };
+  if (!["armed", "triggered", "entered"].includes(view.sbt.status)) return { ok: false, error: "This setup is finished; there is nothing to review." };
+  const src = sourceFor(settings.source);
+  const candles = await src.candles(settings.symbol, settings.interval, CANDLES);
+  const engine = replay(settings, candles, state);
+  const setup = engine.setups().find((x) => x.id === view.sbt!.id);
+  if (!setup) return { ok: false, error: "The setup is not on the chart any more." };
+  const up = { "1m": "15m", "5m": "1h", "15m": "1h", "1h": "4h", "4h": "1d" }[settings.interval];
+  let higher: Candle[] | null = null;
+  if (up) higher = await src.candles(settings.symbol, up, 300).catch(() => null);
+  return { ok: true, settings, engine, setup, candles, higher, state, setupJson: setupJson(engine, setup, state) };
+}

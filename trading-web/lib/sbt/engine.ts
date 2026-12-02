@@ -1,0 +1,1612 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The SBT engine: a line-for-line TypeScript port of the C++ engine in
+// applications/trading/core/sbt.cpp (rules documented in core/sbt.h, kept
+// below in short). Same names in camelCase, same order of work, same
+// arithmetic: a differential test (parity/run-parity.ts) runs both on the
+// same candles and requires identical events and state.
+//
+// Porting notes (what keeps it identical):
+// - std::min / std::max are min()/max() below (b < a ? b : a, a < b ? b : a),
+//   not Math.min/max (they differ on signed zeros).
+// - C++ value semantics: a Setup passed or stored by value is copied
+//   (copySetup); a Point is never changed in place, only replaced.
+// - std::sort (unstable) is stdSort(), libstdc++'s algorithm.
+// - std::to_string of an integer is String(n).
+//
+// ---- The rules (from sbt.h) ----------------------------------------------
+//
+// Bullish (bearish mirrors it):
+//  1. A proper 1-2-3 of the EXTERNAL structure: Level 1 is the external high
+//     (the top of the last leg, confirmed by a real pullback), Level 2 the
+//     low of the pullback after it. Swings inside a leg (internal structure)
+//     are never Level 1, 2 or 3.
+//  2. A break of structure (BOS): a candle CLOSES above Level 1.
+//  3. The lowest BEARISH candle between Level 1 and the BOS marks the Level 2
+//     zone (its range: low to high, or low to open with zone = body).
+//  4. Level 3 is the high of the leg after the BOS; it is confirmed by a
+//     valid pullback (a candle closing below the low of the candle that made
+//     it) without a new high first. Once confirmed it stays where it is.
+//  5. Wait for a closed candle whose low reaches the zone (without making a
+//     new high) AND that CLOSES INSIDE it (for Models 3 to 5 also inside its
+//     fair value gap). A candle that CLOSES below the zone invalidates it.
+//  6. PD arrays (fair value gaps, order blocks, demand/supply zones) at or
+//     below the zone, unbroken, reached by the move into the zone, are listed
+//     with it; only with 'requirePdArray' must one confirm the retest. The
+//     candle that marks the zone never counts as its own confirmation.
+//  7. Entry at the OPEN of the next candle; target Level 3; the stop below
+//     the zone, Level 2 and (Model 1) the testing candle's own wick by a
+//     fraction of the ATR. No reward/risk minimum.
+//
+// Model 2: the area of 1 (the Level 1 candle from its high down to its body)
+//   overlaps a demand candle (the last bearish candle before the BOS whose
+//   body touches the area); the zone is the area of 1.
+// Model 3: a fair value gap of the move through Level 1 overlaps the area of
+//   1 (maybe the BOS candle's own, complete one candle later); Level 3 must
+//   be a new extreme made after the BOS candle.
+// Model 4: the MCOB (the last bearish candle before the BOS) with a fair
+//   value gap after it; Model 1 and Model 4 never share a structure.
+// Model 5: the SCOB (the last bearish candle on the area of 1) with a fair
+//   value gap right after it; an MCOB on the area of 1 is Model 5's.
+// Models 7A / 7B: the area of 2 already tested before the BOS; 7A waits for
+//   a support above it after Level 3, 7B has an IDM order block before the
+//   BOS; the test before the inducement ends the setup.
+// Models 8A / 8B: the area of 1 with no PD array on it; 8A a support after
+//   Level 3, 8B an IDM order block in the leg to Level 3.
+// Model 9: the area of 1, no PD array, no inducement: the next PD array below
+//   it is waited for (a wick into it closing within the area, or a close
+//   back in the area after closing below it). Model 10: the same at the area
+//   of 2 (its PD array tested or overlapping).
+//
+// THE SHARED VALIDATION ('validation'): once per break, before any model:
+//  1. the momentum shift (the first break against the trend) is not traded;
+//  2. the BOS (Level 1 an external point: the pullback from it closes below
+//     its candle's low AND reaches 'minCorrectionAtr' ATRs);
+//  3. an impulse-correction at Level 2 (Patterns 1, 2, 3 = inside bar);
+//  4. HH and HL (bearish: LL and LH).
+// When it fails no model is armed (a "wait" event with the reason).
+//
+// The trader's conditions ('conditions') when Models 1 to 5 do not apply:
+// the zone already tested before the BOS (mitigated); no PD array; a second
+// test; the area of 2 overlapping the previous structure's area of 1.
+//
+// Only closed candles decide. The forming candle is used for the open of the
+// entry candle and an "intrabar" note (shown, never acted on).
+
+import { stdSort } from "./stdsort";
+import {
+  Direction,
+  PdKind,
+  Status,
+  copyPoint,
+  copySetup,
+  defaultSettings,
+  makePoint,
+  makeSetup,
+  makeValidation,
+  type Candle,
+  type Event,
+  type EventKind,
+  type PdArray,
+  type Point,
+  type Settings,
+  type Setup,
+  type Swing,
+  type Validation,
+} from "./types";
+
+const kMinWindow = 400; // closed candles kept at least
+const kMaxWindow = 3000; // and at most
+const kMaxArrays = 80;
+const kAtrPeriod = 14;
+
+// std::min / std::max (not Math.min / Math.max: those differ on -0).
+function min(a: number, b: number): number {
+  return b < a ? b : a;
+}
+function max(a: number, b: number): number {
+  return a < b ? b : a;
+}
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : hi < v ? hi : v;
+}
+
+function bullishCandle(c: Candle): boolean {
+  return c.close > c.open;
+}
+function bearishCandle(c: Candle): boolean {
+  return c.close < c.open;
+}
+function body(c: Candle): number {
+  return Math.abs(c.close - c.open);
+}
+
+// std::to_string of an integer (long long, int).
+function toString(n: number): string {
+  return String(n);
+}
+
+export function directionName(d: Direction): string {
+  return d === Direction.Bullish ? "bullish" : "bearish";
+}
+
+// A setup that became a trade (entered, then at its target or stop). A
+// skipped setup has an entry time but was never entered.
+export function wasEntered(s: Status): boolean {
+  return s === Status.Entered || s === Status.Target || s === Status.Stopped;
+}
+
+export function statusName(s: Status): string {
+  switch (s) {
+    case Status.Armed: return "armed";
+    case Status.Triggered: return "triggered";
+    case Status.Entered: return "entered";
+    case Status.Target: return "target";
+    case Status.Stopped: return "stopped";
+    case Status.Invalidated: return "invalidated";
+    case Status.Skipped: return "skipped";
+    case Status.Expired: return "expired";
+  }
+  return "armed";
+}
+
+// No further change can come.
+export function finished(s: Status): boolean {
+  return s === Status.Target || s === Status.Stopped || s === Status.Invalidated || s === Status.Skipped
+    || s === Status.Expired;
+}
+
+// "fvg" | "order_block" | "demand" | "supply"
+export function pdName(kind: PdKind, bullish: boolean): string {
+  switch (kind) {
+    case PdKind.FairValueGap: return "fvg";
+    case PdKind.OrderBlock: return "order_block";
+    case PdKind.Zone: return bullish ? "demand" : "supply";
+  }
+  return "fvg";
+}
+
+// The stop of a setup before its entry: beyond its zone and, for Model 1,
+// Level 2, for Model 2 the demand (supply) candle, by 'buffer'.
+export function plannedStop(s: Setup, buffer: number): number {
+  const bull = s.direction === Direction.Bullish;
+  if (s.model === 2)
+    return bull ? min(s.zoneBottom, s.demandLow) - buffer : max(s.zoneTop, s.demandHigh) + buffer;
+  if (s.model === 3)
+    return bull ? min(s.zoneBottom, s.gapBottom) - buffer : max(s.zoneTop, s.gapTop) + buffer;
+  if (s.model === 5 || s.model === 81 || s.model === 82)
+    return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
+  if (s.model === 9 || s.model === 10) // beyond the next PD array
+    return bull ? s.gapBottom - buffer : s.gapTop + buffer;
+  // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
+  return bull ? min(s.zoneBottom, s.level2.price) - buffer : max(s.zoneTop, s.level2.price) + buffer;
+}
+
+// "Level 2 zone", "area of 1", "area of 2", "MCOB zone" or "SCOB zone".
+export function zoneName(s: Setup): string {
+  switch (s.model) {
+    case 1: return "Level 2 zone";
+    case 4: return "MCOB zone";
+    case 5: return "SCOB zone";
+    case 71:
+    case 72:
+    case 10: return "area of 2";
+    default: return "area of 1";
+  }
+}
+
+function againstTrend(x: Candle, bull: boolean): boolean {
+  return bull ? x.close < x.open : x.close > x.open;
+}
+
+// Patterns 1 and 2 on 'c'. The correction is the run of candles against the
+// trend at the turn (the turn candle, or the one before it when the turn
+// candle itself goes with the trend, and the candles of the same kind next
+// to it). The impulse is what follows: it may take any number of candles,
+// until one closes beyond the correction's far end (bullish: above its
+// highest high), no later than 'last'. A run of 1 candle is Pattern 1, of 2
+// Pattern 2; a longer run, or no close beyond it, is neither (0).
+function correctionImpulse(c: readonly Candle[], turn: number, last: number, bull: boolean, strict: boolean): number {
+  const size = c.length;
+  if (turn < 0 || turn >= size)
+    return 0;
+  let s = -1;
+  if (againstTrend(c[turn], bull))
+    s = turn;
+  else if (turn > 0 && againstTrend(c[turn - 1], bull))
+    s = turn - 1;
+  if (s < 0)
+    return 0;
+  let e = s;
+  while (s > 0 && againstTrend(c[s - 1], bull))
+    --s;
+  while (e + 1 < size && e + 1 <= last && againstTrend(c[e + 1], bull))
+    ++e;
+  const run = e - s + 1;
+  if (run > 2)
+    return 0;
+  let edge = bull ? c[s].high : c[s].low;
+  for (let k = s + 1; k <= e; ++k)
+    edge = bull ? max(edge, c[k].high) : min(edge, c[k].low);
+  // The impulse: as many candles as the correction had (1 + 1, 2 + 2), one
+  // of them closing beyond the correction, no later than 'last' (the BOS).
+  for (let k = e + 1; (!strict || k <= e + run) && k <= last && k < size; ++k) {
+    if (bull ? c[k].close > edge : c[k].close < edge)
+      return run;
+  }
+  return 0;
+}
+
+// The impulse-correction at a turn (bullish: a low; bearish: a high): 'turn'
+// is its index in 'c', 'last' the last candle that may complete the impulse.
+// 1, 2 or 3: the first of the three patterns that holds; 0: none (WAIT).
+// 'strict': the impulse has as many candles as the correction (1 + 1, 2 + 2);
+// otherwise it may take more, until 'last'.
+export function impulseCorrection(c: readonly Candle[], turn: number, last: number, bullish: boolean, strict = true): number {
+  if (turn < 0 || turn >= c.length)
+    return 0;
+  last = min(last, c.length - 1);
+  const p = correctionImpulse(c, turn, last, bullish, strict);
+  if (p !== 0)
+    return p;
+  // Pattern 3, the inside bar rule: a candle within the previous candle's
+  // range is merged into that mother candle; Pattern 1 or 2 is read on the
+  // candles that are left.
+  const merged: Candle[] = [];
+  const at: number[] = new Array<number>(c.length).fill(0);
+  let inside = false;
+  for (let i = 0; i < c.length; ++i) {
+    if (merged.length > 0 && c[i].high <= merged[merged.length - 1].high && c[i].low >= merged[merged.length - 1].low) {
+      inside = true;
+    } else {
+      merged.push(c[i]);
+    }
+    at[i] = merged.length - 1;
+  }
+  if (!inside)
+    return 0;
+  // (C++: at[size_t(last)] with last < 0 reads out of bounds; the engine
+  // never passes one.)
+  return correctionImpulse(merged, at[turn], at[last], bullish, strict) !== 0 ? 3 : 0;
+}
+
+// The model as the trader names it: "1" to "5", "7A", "7B", "8A", "8B", "9", "10".
+export function modelLabel(model: number): string {
+  switch (model) {
+    case 71: return "7A";
+    case 72: return "7B";
+    case 81: return "8A";
+    case 82: return "8B";
+    default: return toString(model);
+  }
+}
+
+// The model number of a label ("7A": 71); 0 when there is none.
+export function modelOfLabel(label: string): number {
+  for (const m of [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10]) {
+    if (modelLabel(m) === label)
+      return m;
+  }
+  return 0;
+}
+
+// The area of 1 of the last structure on each side (condition 4).
+interface Area {
+  top: number;
+  bottom: number;
+  valid: boolean;
+}
+
+function makeArea(): Area {
+  return { top: 0, bottom: 0, valid: false };
+}
+
+function makePd(kind: PdKind, bullish: boolean, top: number, bottom: number, time: number, index: number): PdArray {
+  return { kind, bullish, top, bottom, time, index, formed: 0, broken: false, filled: false, touched: false };
+}
+
+export class Engine {
+  private m_settings: Settings;
+  private m_window: Candle[] = []; // the newest closed candles
+  private m_first = 0; // engine index of m_window[0]
+  private m_count = 0; // closed candles seen
+  private m_atr = 0;
+  private m_atrCount = 0;
+  private m_swings: Swing[] = [];
+  private m_extHigh: Point = makePoint(); // external high not yet broken
+  private m_extLow: Point = makePoint(); // external low not yet broken
+  private m_legHigh: Point = makePoint(); // the leg up after a bullish break, until its pullback
+  private m_legLow: Point = makePoint(); // the leg down after a bearish break
+  private m_legHighAtr = 0; // the ATR when m_legHigh was made (the 1-ATR pullback is measured with it)
+  private m_legLowAtr = 0;
+  private m_trend = 0; // the trend in force: 1 bullish, -1 bearish, 0 none yet (no momentum shift)
+  private m_msHigh = 0; // that trend's momentum shift (see Validation)
+  private m_msLow = 0;
+  private m_legHighDip = 0; // the deepest pullback from m_legHigh so far
+  private m_legLowDip = 0; // the highest bounce from m_legLow so far
+  private m_legHighBroke = false; // a close went below the low of m_legHigh's candle
+  private m_legLowBroke = false; // a close went above the high of m_legLow's candle
+  // False for the first candle's range the structure starts from: a break
+  // of it starts the structure but is not a setup.
+  private m_extHighReal = false;
+  private m_extLowReal = false;
+  private m_setups: Setup[] = [];
+  // Model 3 (4, 5) structures whose gap may be the BOS candle's own: checked
+  // when the next candle closes.
+  private m_waitingGap: Setup[] = [];
+  private m_previousOneBull: Area = makeArea();
+  private m_previousOneBear: Area = makeArea();
+  // The shared validation: the previous structure's Level 2 on each side
+  // (for HL / LH), and the newest result.
+  private m_previousTwoBull: Point = makePoint();
+  private m_previousTwoBear: Point = makePoint();
+  private m_validation: Validation = makeValidation();
+  private m_arrays: PdArray[] = [];
+  private m_formingTime = 0; // the forming candle last seen
+  private m_live = false;
+  private m_prefix = "";
+
+  /** The C++ Settings defaults for any field not given. */
+  constructor(settings: Partial<Settings> = {}) {
+    const s = defaultSettings();
+    for (const key of Object.keys(settings) as (keyof Settings)[]) {
+      const value = settings[key];
+      if (value !== undefined)
+        (s as unknown as Record<string, unknown>)[key] = value;
+    }
+    this.m_settings = s;
+    this.m_settings.swingStrength = clamp(this.m_settings.swingStrength, 1, 10);
+  }
+
+  // Back to a new engine with the same settings and live flag (as C++: the
+  // id prefix is not kept).
+  reset(): void {
+    const keep = this.m_settings;
+    const live = this.m_live;
+    Object.assign(this, new Engine(keep));
+    this.m_live = live;
+  }
+
+  // While false, events are history: an entry made then is "historical".
+  setLive(live: boolean): void {
+    this.m_live = live;
+  }
+  // Put in front of every setup id ("BTCUSDT:15m:"), so ids are unique
+  // across markets and the same setup read again has the same id.
+  setIdPrefix(prefix: string): void {
+    this.m_prefix = prefix;
+  }
+  live(): boolean {
+    return this.m_live;
+  }
+
+  setups(): readonly Setup[] {
+    return this.m_setups; // oldest first
+  }
+  pdArrays(): readonly PdArray[] {
+    return this.m_arrays;
+  }
+  swings(): readonly Swing[] {
+    return this.m_swings;
+  }
+  // The structure being watched for a BOS: the external high (bullish) or
+  // low (bearish); index -1 while a leg is still running (no pullback yet).
+  candidate(d: Direction): Point {
+    return copyPoint(d === Direction.Bullish ? this.m_extHigh : this.m_extLow);
+  }
+  // The leg after the last break, until a valid pullback confirms its end
+  // as the new external point; index -1 when there is none.
+  leg(d: Direction): Point {
+    return copyPoint(d === Direction.Bullish ? this.m_legHigh : this.m_legLow);
+  }
+  atr(): number {
+    return this.m_atr;
+  }
+  closedCount(): number {
+    return this.m_count;
+  }
+  // The shared validation of the newest structure (time 0 before the first).
+  validation(): Readonly<Validation> {
+    return this.m_validation;
+  }
+  lastTime(): number {
+    return this.m_window.length === 0 ? 0 : this.m_window[this.m_window.length - 1].openTime;
+  }
+  settings(): Readonly<Settings> {
+    return this.m_settings;
+  }
+
+  private inWindow(index: number): boolean {
+    return index >= this.m_first && index < this.m_first + this.m_window.length;
+  }
+
+  // By engine index; must be in the window.
+  private at(index: number): Candle {
+    return this.m_window[index - this.m_first];
+  }
+
+  private updateAtr(c: Candle): void {
+    let tr = c.high - c.low;
+    if (this.m_window.length >= 2) {
+      const prev = this.m_window[this.m_window.length - 2];
+      tr = max(max(tr, Math.abs(c.high - prev.close)), Math.abs(c.low - prev.close));
+    }
+    ++this.m_atrCount;
+    if (this.m_atrCount <= kAtrPeriod)
+      this.m_atr += (tr - this.m_atr) / this.m_atrCount; // the plain average while there are fewer than 14
+    else
+      this.m_atr = (this.m_atr * (kAtrPeriod - 1) + tr) / kAtrPeriod;
+  }
+
+  private emit(kind: EventKind, s: Setup, events: Event[]): void {
+    events.push({ kind, setup: copySetup(s), live: this.m_live });
+  }
+
+  // The next closed candle, in order. A candle not newer than the last one
+  // is ignored (returns nothing).
+  close(input: Candle): Event[] {
+    const events: Event[] = [];
+    if (this.m_window.length > 0 && input.openTime <= this.m_window[this.m_window.length - 1].openTime)
+      return events;
+    const c: Candle = { ...input, closed: true };
+    const n = this.m_count;
+    this.m_window.push(c);
+    ++this.m_count;
+    this.updateAtr(c);
+
+    for (const s of this.m_setups) {
+      if (s.status === Status.Triggered)
+        this.enter(s, c, events); // no forming candle was seen: this one opened the trade
+      else if (s.status === Status.Entered && c.openTime >= s.entryTime)
+        this.outcome(s, c, true, events); // never from a candle before the entry
+      else if (s.status === Status.Armed && s.bos.index < n)
+        this.advance(s, c, events);
+    }
+    this.updateArrays(c);
+    this.detectArrays();
+    if (n === 0) {
+      // The structure starts from the first candle's range; the first
+      // break and the first valid pullbacks put the external points in place.
+      this.m_extHigh = makePoint(c.openTime, c.high, 0);
+      this.m_extLow = makePoint(c.openTime, c.low, 0);
+      this.m_extHighReal = this.m_extLowReal = false;
+    }
+    this.updateLegs(c);
+    // Model 3 structures waiting for the BOS candle's own gap: this candle completes it.
+    if (this.m_waitingGap.length > 0) {
+      const waiting = this.m_waitingGap;
+      this.m_waitingGap = [];
+      for (const m of waiting) {
+        // This candle completes the gap: it is part of the move away from
+        // the area (its wick into the area of 1 is the gap's own edge),
+        // not a return to it, so it only extends Level 3.
+        const bull = m.direction === Direction.Bullish;
+        if (c.high > m.level3.price && bull)
+          m.level3 = makePoint(c.openTime, c.high, n);
+        else if (!bull && c.low < m.level3.price)
+          m.level3 = makePoint(c.openTime, c.low, n);
+        if (m.model === 4) {
+          // Model 1 and Model 4 never share a structure: one that Model 1
+          // already traded (or is trading) is not Model 4's; once Model 4
+          // is made, Model 1's setup on it is left.
+          let one: Setup | null = null;
+          const oneId = this.m_prefix + directionName(m.direction) + ":" + toString(m.level1.time);
+          for (const s of this.m_setups) {
+            if (s.id === oneId)
+              one = s;
+          }
+          if (one && (one.status === Status.Triggered || one.status === Status.Entered
+                      || one.status === Status.Target || one.status === Status.Stopped))
+            continue;
+          if (this.armModel4(m, n, n, events) && this.m_setups[this.m_setups.length - 1].status === Status.Armed) {
+            for (const s of this.m_setups) {
+              if (s.id === oneId && s.status === Status.Armed) {
+                s.status = Status.Invalidated;
+                s.note = "Model 4's structure: a fair value gap followed the MCOB";
+                s.outcomeTime = c.openTime;
+                this.emit("invalidated", s, events);
+              }
+            }
+          }
+        } else if (m.model === 5) {
+          this.armModel4(m, n, n, events);
+        } else {
+          this.armModel3(m, n, n, events);
+        }
+      }
+    }
+    this.checkBos(c, events);
+    this.confirmSwing();
+    for (const s of this.m_setups) {
+      if (s.status === Status.Armed)
+        s.intrabar = false;
+    }
+    this.trim();
+    return events;
+  }
+
+  // The forming candle (newer than the last closed one): the entry of a
+  // triggered setup at its open, the intrabar note, targets and stops.
+  forming(c: Candle): Event[] {
+    const events: Event[] = [];
+    if (this.m_window.length === 0 || c.openTime <= this.m_window[this.m_window.length - 1].openTime)
+      return events;
+    this.m_formingTime = c.openTime;
+    for (const s of this.m_setups) {
+      if (s.status === Status.Triggered) {
+        this.enter(s, c, events);
+      } else if (s.status === Status.Entered && c.openTime >= s.entryTime) {
+        this.outcome(s, c, false, events);
+      } else if (s.status === Status.Armed) {
+        // Shown only: a retest counts when the candle has closed.
+        const bull = s.direction === Direction.Bullish;
+        const inZone = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
+        const newExtreme = bull ? c.high > s.level3.price : c.low < s.level3.price;
+        s.intrabar = inZone && !newExtreme;
+      }
+    }
+    return events;
+  }
+
+  // A swing point 'k' candles back, now that 'k' candles have closed after it.
+  // Recorded as context only: swing points of this size are internal
+  // structure and never Level 1, 2 or 3.
+  private confirmSwing(): void {
+    const k = this.m_settings.swingStrength;
+    const p = this.m_count - 1 - k;
+    if (p - k < this.m_first || p < 0)
+      return;
+    const mid = this.at(p);
+    let high = true, low = true;
+    for (let i = 1; i <= k; ++i) {
+      high = high && mid.high > this.at(p - i).high && mid.high >= this.at(p + i).high;
+      low = low && mid.low < this.at(p - i).low && mid.low <= this.at(p + i).low;
+    }
+    if (high)
+      this.m_swings.push({ point: makePoint(mid.openTime, mid.high, p), high: true });
+    if (low)
+      this.m_swings.push({ point: makePoint(mid.openTime, mid.low, p), high: false });
+    if (this.m_swings.length > 60)
+      this.m_swings.splice(0, this.m_swings.length - 60);
+  }
+
+  // The leg after a break follows new extremes; a valid pullback (a close
+  // beyond the far side of the candle that made the extreme) ends it, and its
+  // extreme becomes the external point.
+  private updateLegs(c: Candle): void {
+    // A leg's extreme becomes a Level 1 once a candle closes beyond the far
+    // side of the extreme candle and the pullback from the extreme is at
+    // least minCorrectionAtr deep. A smaller dip inside a move does not make
+    // a structure: when the move goes on to a new extreme, the leg simply
+    // continues from there.
+    const n = this.m_count - 1;
+    const depth = max(0.0, this.m_settings.minCorrectionAtr);
+    if (this.m_legHigh.index >= 0) {
+      if (c.high > this.m_legHigh.price) {
+        this.m_legHigh = makePoint(c.openTime, c.high, n);
+        this.m_legHighAtr = this.m_atr;
+        this.m_legHighDip = 0;
+        this.m_legHighBroke = false;
+      } else {
+        this.m_legHighDip = max(this.m_legHighDip, this.m_legHigh.price - c.low);
+        if (this.inWindow(this.m_legHigh.index) && c.close < this.at(this.m_legHigh.index).low)
+          this.m_legHighBroke = true;
+        if (this.m_legHighBroke && this.m_legHighDip >= depth * this.m_legHighAtr) {
+          this.m_extHigh = this.m_legHigh;
+          this.m_extHighReal = true;
+          this.m_legHigh = makePoint();
+        }
+      }
+    }
+    if (this.m_legLow.index >= 0) {
+      if (c.low < this.m_legLow.price) {
+        this.m_legLow = makePoint(c.openTime, c.low, n);
+        this.m_legLowAtr = this.m_atr;
+        this.m_legLowDip = 0;
+        this.m_legLowBroke = false;
+      } else {
+        this.m_legLowDip = max(this.m_legLowDip, c.high - this.m_legLow.price);
+        if (this.inWindow(this.m_legLow.index) && c.close > this.at(this.m_legLow.index).high)
+          this.m_legLowBroke = true;
+        if (this.m_legLowBroke && this.m_legLowDip >= depth * this.m_legLowAtr) {
+          this.m_extLow = this.m_legLow;
+          this.m_extLowReal = true;
+          this.m_legLow = makePoint();
+        }
+      }
+    }
+  }
+
+  private checkBos(c: Candle, events: Event[]): void {
+    const n = this.m_count - 1;
+    for (const d of [Direction.Bullish, Direction.Bearish]) {
+      const bull = d === Direction.Bullish;
+      const level1 = bull ? this.m_extHigh : this.m_extLow;
+      if (level1.index < 0)
+        continue;
+      const broken = bull ? c.close > level1.price : c.close < level1.price;
+      if (!broken)
+        continue;
+      const one = level1;
+      const real = bull ? this.m_extHighReal : this.m_extLowReal;
+      if (bull) this.m_extHigh = makePoint(); else this.m_extLow = makePoint(); // broken once
+      // Every model trades only the present structure: a newer break of
+      // structure (either way) replaces it, and a setup still waiting for
+      // its test on an older one ends with it. (Model 10's 2nd condition is
+      // a close below the area of 2, which is below Level 2: an opposite
+      // break is part of that rule, and its own end is a close beyond its
+      // next PD array.)
+      for (const s of this.m_setups) {
+        if (s.status === Status.Armed && s.bos.index < n && !(s.model === 10 && s.direction !== d)) {
+          s.status = Status.Invalidated;
+          s.note = "a newer break of structure replaced its structure";
+          s.outcomeTime = c.openTime;
+          s.updated = c.openTime;
+          this.emit("invalidated", s, events);
+        }
+      }
+      // Level 2: the extreme between Level 1 and the BOS. It is the new
+      // external point on the other side; the leg after the break is
+      // followed until its pullback. (Level 1 on the candle just before:
+      // that candle's other end.)
+      let l2 = -1;
+      const from = max(this.m_first, min(one.index + 1, n - 1));
+      for (let i = from; i < n; ++i) {
+        const x = this.at(i);
+        if (l2 < 0 || (bull ? x.low < this.at(l2).low : x.high > this.at(l2).high))
+          l2 = i;
+      }
+      if (l2 >= 0) {
+        const p = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
+        if (bull) {
+          this.m_extLow = p;
+          this.m_extLowReal = true;
+        } else {
+          this.m_extHigh = p;
+          this.m_extHighReal = true;
+        }
+      }
+      if (bull) {
+        this.m_legHigh = makePoint(c.openTime, c.high, n);
+        this.m_legLow = makePoint(); // a leg of the other side ends here
+      } else {
+        this.m_legLow = makePoint(c.openTime, c.low, n);
+        this.m_legHigh = makePoint();
+      }
+      this.m_legHighDip = this.m_legLowDip = 0;
+      this.m_legHighBroke = this.m_legLowBroke = false;
+      this.m_legHighAtr = this.m_legLowAtr = this.m_atr;
+      if (!real || l2 < 0 || n - one.index < 2 || !this.inWindow(one.index) || l2 <= one.index)
+        continue;
+      // ---- THE SHARED VALIDATION, once for this structure, before every model.
+      const check = makeValidation();
+      check.direction = d;
+      check.time = c.openTime;
+      check.level1Time = one.time;
+      {
+        // 2-3. A valid impulse-correction at Level 2, any one of the three patterns.
+        const start = max(this.m_first, l2 - 8);
+        const around: Candle[] = [];
+        for (let i = start; i <= n; ++i)
+          around.push(this.at(i));
+        check.pattern = impulseCorrection(around, l2 - start, n - start, bull, this.m_settings.strictImpulse);
+        // 5. HH and HL (bearish: LL and LH): Level 2 beyond the previous
+        // structure's Level 2 on this side. (The BOS, 6, is this candle's
+        // close beyond Level 1, the external point of 4.)
+        const previous = bull ? this.m_previousTwoBull : this.m_previousTwoBear;
+        const two = bull ? this.at(l2).low : this.at(l2).high;
+        const dir = bull ? 1 : -1;
+        const setPrevious = (p: Point) => {
+          if (bull) this.m_previousTwoBull = p; else this.m_previousTwoBear = p;
+        };
+        if (this.m_trend !== dir) {
+          // 1. The momentum shift: the first close beyond the old
+          // trend's last lower high (bearish: higher low). It switches
+          // the trend and is not traded; the next BOS this way is, with
+          // a Level 2 beyond this one (the bottom of the old trend).
+          this.m_trend = dir;
+          this.m_msHigh = one.price;
+          this.m_msLow = two;
+          check.momentumShift = true;
+          check.trend = false;
+          check.previousLevel2 = 0;
+          setPrevious(makePoint(this.at(l2).openTime, two, l2));
+          if (bull) this.m_previousTwoBear = makePoint(); else this.m_previousTwoBull = makePoint();
+          check.reason = bull ? "momentum shift: the bearish trend is broken (a close above its last lower high); "
+                                + "not traded, the next bullish BOS is"
+                              : "momentum shift: the bullish trend is broken (a close below its last higher low); "
+                                + "not traded, the next bearish BOS is";
+          check.passed = false;
+        } else {
+          // 4. HH and HL (bearish: LL and LH): Level 2 beyond the
+          // previous Level 2 of this trend (the momentum shift's at first).
+          check.previousLevel2 = previous.index >= 0 ? previous.price : 0;
+          check.trend = previous.index >= 0 && (bull ? two > previous.price : two < previous.price);
+          setPrevious(makePoint(this.at(l2).openTime, two, l2));
+          if (check.pattern === 0)
+            check.reason = "no valid impulse-correction at Level 2 (none of the three patterns)";
+          else if (!check.trend)
+            check.reason = bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high";
+          check.passed = check.pattern !== 0 && check.trend;
+        }
+        check.msHigh = this.m_msHigh;
+        check.msLow = this.m_msLow;
+      }
+      this.m_validation = check;
+      if (this.m_settings.validation && !check.passed) {
+        // WAIT: no model is armed on this structure.
+        const wait = makeSetup();
+        wait.model = 0;
+        wait.direction = d;
+        wait.level1 = one;
+        wait.bos = makePoint(c.openTime, c.close, n);
+        wait.level2 = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
+        wait.status = Status.Invalidated;
+        wait.note = "WAIT: " + check.reason;
+        wait.updated = c.openTime;
+        this.emit("wait", wait, events);
+        // The structure is still the external one: Model 1-5's condition 4
+        // compares the next one with this area of 1.
+        const oc = this.at(one.index);
+        const area: Area = { top: bull ? oc.high : min(oc.open, oc.close), bottom: bull ? max(oc.open, oc.close) : oc.low, valid: true };
+        if (bull) this.m_previousOneBull = area; else this.m_previousOneBear = area;
+        continue;
+      }
+      const base = makeSetup();
+      base.direction = d;
+      base.level1 = one;
+      base.bos = makePoint(c.openTime, c.close, n);
+      base.updated = c.openTime;
+      base.level2 = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
+      base.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      const known = (id: string): boolean => {
+        for (const other of this.m_setups) {
+          if (other.id === id)
+            return true;
+        }
+        return false;
+      };
+      // The area of 1 (Models 2, 3 and 5): bullish, the Level 1 candle from
+      // its high down to the top of its body; bearish, from its low up to
+      // the bottom of its body. A candle is on it when its range touches it.
+      const oneCandle = this.at(one.index);
+      const oneTop = bull ? oneCandle.high : min(oneCandle.open, oneCandle.close);
+      const oneBottom = bull ? max(oneCandle.open, oneCandle.close) : oneCandle.low;
+      const onArea = (x: Candle): boolean => x.high >= oneBottom && x.low <= oneTop;
+      // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
+      // lowest bearish candle (bullish setup) or the highest bullish candle
+      // (bearish setup) between Level 1 and the BOS.
+      let z = -1;
+      for (let i = one.index + 1; i < n; ++i) {
+        const x = this.at(i);
+        if (bull ? !bearishCandle(x) : !bullishCandle(x))
+          continue;
+        if (z < 0 || (bull ? x.low < this.at(z).low : x.high > this.at(z).high))
+          z = i;
+      }
+      let zTop = 0, zBottom = 0;
+      if (z >= 0) {
+        const zc = this.at(z);
+        if (bull) {
+          zBottom = zc.low;
+          zTop = this.m_settings.zoneBody ? max(zc.open, zc.close) : zc.high;
+        } else {
+          zTop = zc.high;
+          zBottom = this.m_settings.zoneBody ? min(zc.open, zc.close) : zc.low;
+        }
+      }
+      // When Models 1 to 5 do not apply (the trader's conditions; Models
+      // 7A to 10 are for these markets). 4: the area of 2 overlaps the
+      // previous structure's area of 1 on the same side (the old area of 1
+      // became the new area of 2: both demands overlap).
+      const prev: Area = { ...(bull ? this.m_previousOneBull : this.m_previousOneBear) };
+      const area: Area = { top: oneTop, bottom: oneBottom, valid: true };
+      if (bull) this.m_previousOneBull = area; else this.m_previousOneBear = area;
+      const conditions = this.m_settings.conditions;
+      let overlap = "";
+      if (conditions && prev.valid && z >= 0 && zTop >= prev.bottom && zBottom <= prev.top)
+        overlap = "the area of 2 overlaps the previous structure's area of 1";
+      // 1: a zone already tested before the BOS (price left it and came
+      // back into it) is mitigated.
+      const mitigated = (zoneIndex: number, top: number, bottom: number): boolean => {
+        let left = false;
+        for (let i = zoneIndex + 1; i < n; ++i) {
+          const inZone = bull ? this.at(i).low <= top : this.at(i).high >= bottom;
+          if (!inZone)
+            left = true;
+          else if (left)
+            return true;
+        }
+        return false;
+      };
+      const notApplied = (m: Setup, why: string): void => {
+        if (why.length > 0 && m.status !== Status.Invalidated) {
+          m.status = Status.Invalidated;
+          m.note = why;
+        }
+      };
+      // SBT Model 2: the area of 1 (the Level 1 candle from its extreme to
+      // its body) and the last opposite candle before the BOS whose body
+      // touches it: a demand candle (bullish setup) or a supply candle.
+      if (this.m_settings.model2) {
+        // The area of 1: bullish, the Level 1 candle from its high down to
+        // the top of its body; bearish, from its low up to the bottom of its body.
+        const oc = this.at(one.index);
+        const areaTop = bull ? oc.high : min(oc.open, oc.close);
+        const areaBottom = bull ? max(oc.open, oc.close) : oc.low;
+        let dc = -1;
+        for (let i = n - 1; i > l2; --i) {
+          const x = this.at(i);
+          if (bull ? !bearishCandle(x) : !bullishCandle(x))
+            continue;
+          // Its body touches the area of 1 (and so the candle overlaps it).
+          if (max(x.open, x.close) >= areaBottom && min(x.open, x.close) <= areaTop) {
+            dc = i;
+            break;
+          }
+        }
+        const m = copySetup(base);
+        m.model = 2;
+        m.id = this.m_prefix + "m2:" + directionName(d) + ":" + toString(one.time);
+        if (dc >= 0 && !known(m.id)) {
+          const x = this.at(dc);
+          m.zoneTime = oc.openTime;
+          m.zoneTop = areaTop;
+          m.zoneBottom = areaBottom;
+          m.demand = makePoint(x.openTime, bull ? x.low : x.high, dc);
+          m.demandLow = x.low;
+          m.demandHigh = x.high;
+          notApplied(m, overlap);
+          this.add(m, events);
+        }
+      }
+      // SBT Model 3: a fair value gap of the move through Level 1 that
+      // overlaps the area of 1. Gaps complete by now are looked at here; the
+      // BOS candle's own gap when the next candle closes.
+      if (this.m_settings.model3) {
+        const oc = this.at(one.index);
+        const m = copySetup(base);
+        m.model = 3;
+        m.id = this.m_prefix + "m3:" + directionName(d) + ":" + toString(one.time);
+        m.zoneTime = oc.openTime;
+        m.zoneTop = bull ? oc.high : min(oc.open, oc.close);
+        m.zoneBottom = bull ? max(oc.open, oc.close) : oc.low;
+        notApplied(m, overlap);
+        if (!known(m.id) && !this.armModel3(m, max(this.m_first + 2, l2 + 2), n, events))
+          this.m_waitingGap.push(copySetup(m));
+      }
+      // SBT Model 4: the last bearish candle before the BOS (bearish: the last
+      // bullish one) is the MCOB, and a fair value gap must follow it: the
+      // first one of the move after it, up to the BOS. When none is complete
+      // yet, the BOS candle's own gap is checked when the next candle closes.
+      // A structure Model 4 takes is not Model 1's (and the other way round).
+      let fourMade = false;
+      if (this.m_settings.model4) {
+        let mc = -1;
+        for (let i = n - 1; i > one.index; --i) {
+          if (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i))) {
+            mc = i;
+            break;
+          }
+        }
+        // On the area of 1 the candle is a SCOB: Model 5's setup.
+        if (mc >= 0 && this.m_settings.model5 && mc > l2 && onArea(this.at(mc)))
+          mc = -1;
+        const m = copySetup(base);
+        m.model = 4;
+        m.id = this.m_prefix + "m4:" + directionName(d) + ":" + toString(one.time);
+        if (mc >= 0 && !known(m.id)) {
+          const x = this.at(mc);
+          m.demand = makePoint(x.openTime, bull ? x.low : x.high, mc);
+          m.demandLow = x.low;
+          m.demandHigh = x.high;
+          m.zoneTime = x.openTime;
+          m.zoneTop = x.high;
+          m.zoneBottom = x.low;
+          notApplied(m, overlap);
+          if (conditions && mitigated(mc, x.high, x.low))
+            notApplied(m, "the MCOB zone was already tested before the BOS (mitigated)");
+          if (mc + 2 <= n && this.armModel4(m, mc + 2, n, events))
+            fourMade = this.m_setups[this.m_setups.length - 1].status === Status.Armed;
+          else
+            this.m_waitingGap.push(copySetup(m));
+        }
+      }
+      // SBT Model 5: the last bearish candle on the area of 1 before the BOS
+      // (bearish: the last bullish one) is the SCOB, and a fair value gap
+      // must follow it.
+      if (this.m_settings.model5) {
+        let sc = -1;
+        for (let i = n - 1; i > l2; --i) {
+          const x = this.at(i);
+          if ((bull ? bearishCandle(x) : bullishCandle(x)) && onArea(x)) {
+            sc = i;
+            break;
+          }
+        }
+        const m = copySetup(base);
+        m.model = 5;
+        m.id = this.m_prefix + "m5:" + directionName(d) + ":" + toString(one.time);
+        if (sc >= 0 && !known(m.id)) {
+          const x = this.at(sc);
+          m.demand = makePoint(x.openTime, bull ? x.low : x.high, sc);
+          m.demandLow = x.low;
+          m.demandHigh = x.high;
+          m.zoneTime = x.openTime;
+          m.zoneTop = x.high;
+          m.zoneBottom = x.low;
+          notApplied(m, overlap);
+          if (conditions && mitigated(sc, x.high, x.low))
+            notApplied(m, "the SCOB zone was already tested before the BOS (mitigated)");
+          if (sc + 2 <= n)
+            this.armModel4(m, sc + 2, sc + 2, events);
+          else
+            this.m_waitingGap.push(copySetup(m));
+        }
+      }
+      const arm = (input: Setup): void => {
+        const m = copySetup(input);
+        m.status = Status.Armed;
+        this.m_setups.push(m);
+        this.emit("armed", m, events);
+      };
+      // SBT Models 7A and 7B: the area of 2, already tested before the BOS
+      // (price left it and came back into it).
+      if ((this.m_settings.model7a || this.m_settings.model7b || this.m_settings.model10) && z >= 0) {
+        let left = false, tested = false;
+        for (let i = z + 1; i < n && !tested; ++i) {
+          const inZone = bull ? this.at(i).low <= zTop : this.at(i).high >= zBottom;
+          if (!inZone)
+            left = true;
+          else if (left)
+            tested = true;
+        }
+        const m = copySetup(base);
+        m.zoneTime = this.at(z).openTime;
+        m.zoneTop = zTop;
+        m.zoneBottom = zBottom;
+        if (tested && this.m_settings.model7a) {
+          m.model = 71;
+          m.id = this.m_prefix + "m7a:" + directionName(d) + ":" + toString(one.time);
+          if (!known(m.id))
+            arm(m);
+        }
+        if (tested && this.m_settings.model7b) {
+          // The IDM order block: an opposite candle above the area of 2,
+          // before the BOS, whose high (bearish: low) a later candle
+          // closed beyond; the one nearest the area.
+          let ob = -1;
+          for (let i = z + 1; i < n; ++i) {
+            const x = this.at(i);
+            if (bull ? !bearishCandle(x) : !bullishCandle(x))
+              continue;
+            if (bull ? x.low <= zTop : x.high >= zBottom)
+              continue;
+            let taken = false;
+            for (let k = i + 1; k <= n && !taken; ++k)
+              taken = bull ? this.at(k).close > x.high : this.at(k).close < x.low;
+            if (taken && (ob < 0 || (bull ? x.low < this.at(ob).low : x.high > this.at(ob).high)))
+              ob = i;
+          }
+          m.model = 72;
+          m.id = this.m_prefix + "m7b:" + directionName(d) + ":" + toString(one.time);
+          if (ob >= 0 && !known(m.id)) {
+            const x = this.at(ob);
+            m.induced = m.inducedByOb = true;
+            m.inducement = makePoint(x.openTime, bull ? x.low : x.high, ob);
+            m.inducementTop = x.high;
+            m.inducementBottom = x.low;
+            arm(m);
+          }
+        }
+        // SBT Model 10: a PD array tested at the area of 2 (the test above)
+        // or one of the setup's side overlapping it, and the next PD array
+        // below it (bearish: above), the nearest unbroken one.
+        if (this.m_settings.model10) {
+          let pd = tested;
+          let next: PdArray | null = null;
+          for (const a of this.m_arrays) {
+            if (a.bullish !== bull || a.broken)
+              continue;
+            if (a.top >= zBottom && a.bottom <= zTop)
+              pd = true;
+            if (a.kind === PdKind.FairValueGap && a.filled)
+              continue;
+            if (bull ? a.top >= zBottom : a.bottom <= zTop)
+              continue;
+            if (!next || (bull ? a.top > next.top : a.bottom < next.bottom))
+              next = a;
+          }
+          const t = copySetup(base);
+          t.zoneTime = this.at(z).openTime;
+          t.zoneTop = zTop;
+          t.zoneBottom = zBottom;
+          t.model = 10;
+          t.id = this.m_prefix + "m10:" + directionName(d) + ":" + toString(one.time);
+          if (pd && next && !known(t.id)) {
+            t.gapTop = next.top;
+            t.gapBottom = next.bottom;
+            t.gapTime = next.time;
+            arm(t);
+          }
+        }
+      }
+      // SBT Models 8A, 8B and 9: the area of 1 with no PD array on it or
+      // overlapping it: no fair value gap, order block or demand (supply)
+      // zone of the setup's side from around Level 1 on, and no opposite
+      // candle on it between Level 2 and the BOS (Models 2 and 5).
+      if (this.m_settings.model8a || this.m_settings.model8b || this.m_settings.model9) {
+        let pd = false;
+        for (const a of this.m_arrays) {
+          if (a.bullish === bull && !a.broken && a.index >= one.index - 2
+              && a.top >= oneBottom && a.bottom <= oneTop)
+            pd = true;
+        }
+        for (let i = l2 + 1; i < n && !pd; ++i)
+          pd = (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i))) && onArea(this.at(i));
+        const m = copySetup(base);
+        m.zoneTime = oneCandle.openTime;
+        m.zoneTop = oneTop;
+        m.zoneBottom = oneBottom;
+        if (!pd && this.m_settings.model8a) {
+          m.model = 81;
+          m.id = this.m_prefix + "m8a:" + directionName(d) + ":" + toString(one.time);
+          if (!known(m.id))
+            arm(m);
+        }
+        if (!pd && this.m_settings.model8b) {
+          m.model = 82;
+          m.id = this.m_prefix + "m8b:" + directionName(d) + ":" + toString(one.time);
+          if (!known(m.id))
+            arm(m);
+        }
+        if (!pd && this.m_settings.model9) {
+          // The next PD array: the nearest unbroken one of the setup's
+          // side below the area of 1 (bearish: above), not beyond Level 2.
+          let next: PdArray | null = null;
+          for (const a of this.m_arrays) {
+            if (a.bullish !== bull || a.broken || (a.kind === PdKind.FairValueGap && a.filled) || a.index < l2 - 3)
+              continue;
+            if (bull ? (a.top >= oneBottom || a.bottom < base.level2.price)
+                     : (a.bottom <= oneTop || a.top > base.level2.price))
+              continue;
+            if (!next || (bull ? a.top > next.top : a.bottom < next.bottom))
+              next = a;
+          }
+          m.model = 9;
+          m.id = this.m_prefix + "m9:" + directionName(d) + ":" + toString(one.time);
+          if (next && !known(m.id)) {
+            m.gapTop = next.top;
+            m.gapBottom = next.bottom;
+            m.gapTime = next.time;
+            arm(m);
+          }
+        }
+      }
+      if (!this.m_settings.model1)
+        continue;
+      const s = copySetup(base);
+      s.id = this.m_prefix + directionName(d) + ":" + toString(one.time);
+      if (known(s.id))
+        continue;
+      if (z < 0) {
+        s.status = Status.Invalidated;
+        s.note = bull ? "no bearish candle at Level 2" : "no bullish candle at Level 2";
+        this.m_setups.push(copySetup(s));
+        this.emit("invalidated", s, events);
+        continue;
+      }
+      s.zoneTime = this.at(z).openTime;
+      s.zoneTop = zTop;
+      s.zoneBottom = zBottom;
+      notApplied(s, overlap);
+      if (conditions && mitigated(z, zTop, zBottom))
+        notApplied(s, "the Level 2 zone was already tested before the BOS (mitigated)");
+      if (fourMade)
+        notApplied(s, "Model 4's structure: a fair value gap followed the MCOB");
+      this.add(s, events);
+    }
+  }
+
+  // A setup found at a BOS: armed, or, when one of the trader's conditions
+  // says the model does not apply, recorded as invalidated with the reason.
+  private add(input: Setup, events: Event[]): void {
+    const m = copySetup(input);
+    if (m.status !== Status.Invalidated)
+      m.status = Status.Armed;
+    this.m_setups.push(m);
+    this.emit(m.status === Status.Invalidated ? "invalidated" : "armed", m, events);
+  }
+
+  // Arms a Model 3 setup when a fair value gap whose third candle is one of
+  // 'from'..'to' (engine indexes) overlaps the area of 1. False when none does.
+  private armModel3(input: Setup, from: number, to: number, events: Event[]): boolean {
+    const m = copySetup(input);
+    const bull = m.direction === Direction.Bullish;
+    const minGap = this.m_settings.minGapAtr * this.m_atr;
+    for (let i = to; i >= from; --i) {
+      if (!this.inWindow(i - 2) || !this.inWindow(i))
+        continue;
+      const a = this.at(i - 2), c = this.at(i);
+      const bottom = bull ? a.high : c.high;
+      const top = bull ? c.low : a.low;
+      if (top - bottom <= max(minGap, 0.0) || top <= bottom)
+        continue;
+      if (top < m.zoneBottom || bottom > m.zoneTop)
+        continue; // does not overlap the area of 1
+      m.gapTop = top;
+      m.gapBottom = bottom;
+      m.gapTime = this.at(i - 1).openTime;
+      m.updated = c.openTime;
+      this.add(m, events);
+      return true;
+    }
+    return false;
+  }
+
+  // Arms a Model 4 (5) setup when a fair value gap follows the MCOB (SCOB):
+  // the first gap, in the direction of the move, whose third candle is one of
+  // 'from'..'to' (engine indexes) and whose first candle is the MCOB or later
+  // (bullish: a candle's high below the low of the candle two later). Model 5
+  // asks for the gap right after its SCOB ('from' = 'to' = SCOB + 2). False
+  // when there is none.
+  private armModel4(input: Setup, from: number, to: number, events: Event[]): boolean {
+    const m = copySetup(input);
+    const bull = m.direction === Direction.Bullish;
+    const mc = m.demand.index;
+    for (let i = max(from, mc + 2); i <= to; ++i) {
+      if (!this.inWindow(i - 2) || !this.inWindow(i))
+        continue;
+      const a = this.at(i - 2), c = this.at(i);
+      const bottom = bull ? a.high : c.high;
+      const top = bull ? c.low : a.low;
+      if (top <= bottom || top - bottom <= this.m_settings.minGapAtr * this.m_atr)
+        continue;
+      m.gapTop = top;
+      m.gapBottom = bottom;
+      m.gapTime = this.at(i - 1).openTime;
+      m.updated = c.openTime;
+      this.add(m, events);
+      return true;
+    }
+    return false;
+  }
+
+  private advance(s: Setup, c: Candle, events: Event[]): void {
+    const n = this.m_count - 1;
+    const bull = s.direction === Direction.Bullish;
+    // Level 3 follows the leg after the BOS until a valid pullback confirms
+    // it (a close beyond the far side of the candle that made it), the
+    // external way. A candle that reaches the zone without a new extreme
+    // confirms it too: the turn is plain.
+    const newExtreme = bull ? c.high > s.level3.price : c.low < s.level3.price;
+    const reached = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
+    const pullback = this.inWindow(s.level3.index)
+      && (bull ? c.close < this.at(s.level3.index).low : c.close > this.at(s.level3.index).high);
+    if (newExtreme && !s.level3Confirmed) {
+      s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      // 7A/8A: the support must come after Level 3; one made earlier in
+      // the leg does not count once the leg makes a new extreme.
+      if ((s.model === 71 || s.model === 81) && s.induced && !s.inducedByOb) {
+        s.induced = false;
+        s.inducement = makePoint();
+        s.pullbackIndex = -1;
+      }
+    } else if (!s.level3Confirmed && (pullback || reached)) {
+      // Once confirmed, Level 3 (the target) stays where it is.
+      s.level3Confirmed = true;
+    }
+    s.updated = c.openTime;
+    // Models 9 and 10 wait for the next PD array.
+    const nine = s.model === 9 || s.model === 10;
+    const end = (status: Status, why: string): void => {
+      s.status = status;
+      s.note = why;
+      s.outcomeTime = c.openTime;
+      this.emit(statusName(status) as EventKind, s, events);
+    };
+    // Models 8A, 8B and 9: a fair value gap the BOS candle leaves on the area
+    // of 1 is a PD array there (complete now, one candle after the BOS).
+    if ((s.model === 81 || s.model === 82 || s.model === 9) && n === s.bos.index + 1 && this.inWindow(n - 2)) {
+      const a = this.at(n - 2);
+      const bottom = bull ? a.high : c.high, top = bull ? c.low : a.low;
+      if (top > bottom && top >= s.zoneBottom && bottom <= s.zoneTop) {
+        end(Status.Invalidated, "a fair value gap is on the area of 1");
+        return;
+      }
+    }
+    // The inducement: a support (bearish: a resistance) the pullback makes
+    // above the zone (7A, 8A), or an IDM order block above it in the leg to
+    // Level 3 (8B). Model 9 watches for both: either one ends it. Only a
+    // candle that does not reach the zone can confirm one.
+    const wantSupport = s.model === 71 || s.model === 81 || nine;
+    const wantOb = s.model === 82 || nine;
+    const aboveZone = bull ? c.low > s.zoneTop : c.high < s.zoneBottom;
+    if (!s.induced && wantSupport) {
+      if (newExtreme) {
+        s.pullbackIndex = -1;
+      } else {
+        if (s.pullbackIndex >= 0 && this.inWindow(s.pullbackIndex) && !reached) {
+          const p = this.at(s.pullbackIndex);
+          if (bull ? c.close > p.high : c.close < p.low) {
+            s.induced = true;
+            s.inducedByOb = false;
+            s.inducement = makePoint(p.openTime, bull ? p.low : p.high, s.pullbackIndex);
+            s.inducementTop = p.high;
+            s.inducementBottom = p.low;
+          }
+        }
+        if (!s.induced && aboveZone
+            && (s.pullbackIndex < 0 || !this.inWindow(s.pullbackIndex)
+                || (bull ? c.low < this.at(s.pullbackIndex).low : c.high > this.at(s.pullbackIndex).high)))
+          s.pullbackIndex = n;
+      }
+    }
+    if (!s.induced && wantOb) {
+      if (s.obCandidate >= 0 && this.inWindow(s.obCandidate) && newExtreme) {
+        const x = this.at(s.obCandidate);
+        if (bull ? c.close > x.high : c.close < x.low) {
+          s.induced = s.inducedByOb = true;
+          s.inducement = makePoint(x.openTime, bull ? x.low : x.high, s.obCandidate);
+          s.inducementTop = x.high;
+          s.inducementBottom = x.low;
+        }
+      }
+      if (!s.induced && aboveZone && (bull ? bearishCandle(c) : bullishCandle(c)))
+        s.obCandidate = n;
+    }
+    if (nine) {
+      if (s.induced) {
+        end(Status.Invalidated, (s.inducedByOb ? "an order block" : bull ? "a support" : "a resistance")
+                                + " formed above the " + zoneName(s) + ": an inducement (Model "
+                                + (s.model === 10 ? "7" : "8") + ")");
+        return;
+      }
+      if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
+        end(Status.Invalidated, (bull ? "a candle closed below" : "a candle closed above") + " the next PD array");
+        return;
+      }
+      const touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
+      const outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
+      // A close beyond the far edge of the area is not "within" it.
+      const beyond = bull ? c.close > s.zoneTop : c.close < s.zoneBottom;
+      if (s.level3Confirmed && !newExtreme) {
+        s.pdTouched = s.pdTouched || touch;
+        if (outside) {
+          s.closedOutside = true;
+        } else if (!beyond && s.pdTouched && (touch || s.closedOutside)) {
+          // 1st condition: the wick into the PD array closed within the
+          // area of 1; 2nd: a close back in the area after closing beyond it.
+          s.retest = makePoint(c.openTime, c.close, n);
+          s.confirmations = this.confirmationsFor(s, c);
+          s.target = s.level3.price;
+          s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+          const risk = bull ? c.close - s.stop : s.stop - c.close;
+          s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
+          this.fixedExits(s, c.close);
+          s.status = Status.Triggered;
+          this.emit("triggered", s, events);
+          return;
+        }
+      }
+      if (n - s.bos.index > this.m_settings.maxArmedCandles)
+        end(Status.Expired, "no test of the next PD array within " + toString(this.m_settings.maxArmedCandles) + " candles");
+      return;
+    }
+    // A close through the zone ends it, retest or not.
+    if (bull ? c.close < s.zoneBottom : c.close > s.zoneTop) {
+      s.status = Status.Invalidated;
+      s.note = (bull ? "a candle closed below the " : "a candle closed above the ") + zoneName(s);
+      s.outcomeTime = c.openTime;
+      this.emit("invalidated", s, events);
+      return;
+    }
+    // The test is a candle that CLOSES inside the latest order block or fair
+    // value gap of the setup: its zone, or for Models 3 to 5 also the gap. A
+    // candle that only touches it and closes outside is waited past (it is
+    // not the test); one that closes through the zone ended it above.
+    const hasGap = s.model >= 3 && s.model <= 5 && s.gapTop > s.gapBottom;
+    const closesIn = (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
+      || (hasGap && c.close >= s.gapBottom && c.close <= s.gapTop);
+    const tested = reached && closesIn;
+    // Model 3: Level 3 is the leg after the break, a new extreme made after
+    // the BOS candle. The area of 1 tested before there is one (the market
+    // back at it right after the BOS candle) is not the model's test.
+    if (s.model === 3 && tested && !newExtreme && s.level3.index <= s.bos.index) {
+      end(Status.Invalidated, "the area of 1 was tested before Level 3 formed (no leg after the BOS)");
+      return;
+    }
+    // Condition 3 (Models 1 to 5): only the first test of the zone counts. A
+    // candle that reached it while still making a new extreme was that test.
+    const upToFive = s.model >= 1 && s.model <= 5;
+    if (upToFive && this.m_settings.conditions && reached && newExtreme)
+      s.testedOnce = true;
+    if (s.level3Confirmed && tested && !newExtreme) {
+      if (upToFive && this.m_settings.conditions && s.testedOnce) {
+        end(Status.Invalidated, "the market came back to the " + zoneName(s) + " a second time");
+        return;
+      }
+      // Models 7 and 8: the zone is tested only after the inducement formed.
+      if ((s.model === 71 || s.model === 72 || s.model === 81 || s.model === 82) && !s.induced) {
+        end(Status.Invalidated, "the " + zoneName(s) + " was tested before "
+                                + (s.model === 72 || s.model === 82 ? "an order block"
+                                   : bull ? "a support" : "a resistance")
+                                + " formed above it");
+        return;
+      }
+      s.retest = makePoint(c.openTime, c.close, n);
+      s.confirmations = this.confirmationsFor(s, c);
+      s.target = s.level3.price;
+      // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
+      s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+      // Model 1: also past the testing candle's own wick (the trader's
+      // pictures put the stop beyond the whole retest).
+      if (s.model === 1)
+        s.stop = bull ? min(s.stop, c.low - this.m_settings.stopBufferAtr * this.m_atr)
+                      : max(s.stop, c.high + this.m_settings.stopBufferAtr * this.m_atr);
+      const risk = bull ? c.close - s.stop : s.stop - c.close;
+      s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
+      this.fixedExits(s, c.close);
+      if (this.m_settings.requirePdArray && s.confirmations.length === 0) {
+        s.status = Status.Skipped;
+        s.note = bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
+                      : "no PD array (FVG, order block, supply) at or above Level 2 confirms the retest";
+        s.outcomeTime = c.openTime;
+        this.emit("skipped", s, events);
+        return;
+      }
+      s.status = Status.Triggered;
+      this.emit("triggered", s, events);
+      return;
+    }
+    if (n - s.bos.index > this.m_settings.maxArmedCandles) {
+      s.status = Status.Expired;
+      s.note = "no retest within " + toString(this.m_settings.maxArmedCandles) + " candles";
+      s.outcomeTime = c.openTime;
+      this.emit("expired", s, events);
+    }
+  }
+
+  // The fixed exits (Settings.fixedStop, fixedTarget), measured from 'entry':
+  // the close of the retest for the plan, the next candle's open at the entry.
+  private fixedExits(s: Setup, entry: number): void {
+    const bull = s.direction === Direction.Bullish;
+    if (this.m_settings.fixedStop > 0)
+      s.stop = bull ? entry - this.m_settings.fixedStop : entry + this.m_settings.fixedStop;
+    if (this.m_settings.fixedTarget > 0)
+      s.target = bull ? entry + this.m_settings.fixedTarget : entry - this.m_settings.fixedTarget;
+    const risk = bull ? entry - s.stop : s.stop - entry;
+    s.rewardRisk = risk > 0 ? (bull ? s.target - entry : entry - s.target) / risk : 0;
+  }
+
+  private enter(s: Setup, e: Candle, events: Event[]): void {
+    const bull = s.direction === Direction.Bullish;
+    s.entry = e.open;
+    this.fixedExits(s, s.entry);
+    s.entryTime = e.openTime;
+    s.updated = e.openTime;
+    s.intrabar = false;
+    const risk = bull ? s.entry - s.stop : s.stop - s.entry;
+    const reward = bull ? s.target - s.entry : s.entry - s.target;
+    s.rewardRisk = risk > 0 && reward > 0 ? reward / risk : 0;
+    let why = "";
+    if (reward <= 0)
+      why = "the entry candle opened at or beyond Level 3";
+    else if (risk <= 0)
+      why = "the entry candle opened beyond the stop";
+    // No reward/risk minimum: a setup the rules made is entered whatever its
+    // reward/risk (only an entry already beyond the target or the stop,
+    // which cannot be a trade, is skipped).
+    if (why.length > 0) {
+      s.status = Status.Skipped;
+      s.note = why;
+      s.outcomeTime = e.openTime;
+      this.emit("skipped", s, events);
+      return;
+    }
+    // One trade per structure: another model already entered the identical
+    // trade (the same entry candle, stop and target) on it.
+    for (const o of this.m_setups) {
+      if (o !== s && o.direction === s.direction && o.entryTime === s.entryTime && wasEntered(o.status)
+          && Math.abs(o.stop - s.stop) < 1e-9 && Math.abs(o.target - s.target) < 1e-9) {
+        s.status = Status.Skipped;
+        s.note = "the same trade as SBT Model " + modelLabel(o.model) + " (one trade per structure)";
+        s.outcomeTime = e.openTime;
+        this.emit("skipped", s, events);
+        return;
+      }
+    }
+    s.status = Status.Entered;
+    s.historical = !this.m_live;
+    this.emit("entered", s, events);
+    // A closed entry candle happened after the entry: its whole range counts.
+    // (C++ Candle::closed defaults to true: a candle without it is closed.)
+    if (e.closed !== false)
+      this.outcome(s, e, true, events);
+  }
+
+  private outcome(s: Setup, c: Candle, _closed: boolean, events: Event[]): void {
+    const bull = s.direction === Direction.Bullish;
+    // Within one candle the order of high and low is unknown: the stop is
+    // assumed to come first.
+    const stop = bull ? c.low <= s.stop : c.high >= s.stop;
+    const target = bull ? c.high >= s.target : c.low <= s.target;
+    if (!stop && !target)
+      return;
+    s.status = stop ? Status.Stopped : Status.Target;
+    s.outcomeTime = c.openTime;
+    s.updated = c.openTime;
+    this.emit(stop ? "stopped" : "target", s, events);
+  }
+
+  private confirmationsFor(s: Setup, r: Candle): PdArray[] {
+    const found: PdArray[] = [];
+    const bull = s.direction === Direction.Bullish;
+    const reach = this.m_settings.pdDistanceAtr * this.m_atr;
+    const slack = 0.1 * this.m_atr;
+    const n = this.m_count - 1;
+    for (const a of this.m_arrays) {
+      if (a.bullish !== bull || a.formed >= n || a.broken)
+        continue;
+      if (a.time === s.zoneTime)
+        continue; // the zone's own candle is not an additional confirmation
+      if (a.kind === PdKind.FairValueGap && a.filled)
+        continue;
+      const overlap = a.top >= s.zoneBottom && a.bottom <= s.zoneTop;
+      let placed: boolean, reached: boolean;
+      if (bull) {
+        // At or below Level 2: its top no higher than the zone's, not too far under it.
+        placed = a.top <= s.zoneTop + slack && a.top >= s.zoneBottom - reach;
+        reached = r.low <= a.top || overlap;
+        if (r.close < a.bottom)
+          continue; // the retest closed through it
+      } else {
+        placed = a.bottom >= s.zoneBottom - slack && a.bottom <= s.zoneTop + reach;
+        reached = r.high >= a.bottom || overlap;
+        if (r.close > a.top)
+          continue;
+      }
+      if (placed && reached)
+        found.push({ ...a });
+    }
+    // Nearest to the zone first; a few are enough.
+    stdSort(found, (x, y) => {
+      const dx = bull ? s.zoneTop - x.top : x.bottom - s.zoneBottom;
+      const dy = bull ? s.zoneTop - y.top : y.bottom - s.zoneBottom;
+      return Math.abs(dx) < Math.abs(dy);
+    });
+    if (found.length > 4)
+      found.length = 4;
+    return found;
+  }
+
+  private detectArrays(): void {
+    if (this.m_atrCount < 5 || this.m_atr <= 0)
+      return;
+    const n = this.m_count - 1;
+    const c = this.at(n);
+    const add = (a: PdArray): void => {
+      for (const o of this.m_arrays) {
+        if (o.kind === a.kind && o.bullish === a.bullish && o.index === a.index)
+          return;
+      }
+      a.formed = n;
+      this.m_arrays.push(a);
+    };
+    // Fair value gaps: candle n-1 left a gap between candles n-2 and n.
+    if (n - 2 >= this.m_first) {
+      const a = this.at(n - 2), mid = this.at(n - 1);
+      if (c.low > a.high && c.low - a.high >= this.m_settings.minGapAtr * this.m_atr)
+        add(makePd(PdKind.FairValueGap, true, c.low, a.high, mid.openTime, n - 1));
+      if (c.high < a.low && a.low - c.high >= this.m_settings.minGapAtr * this.m_atr)
+        add(makePd(PdKind.FairValueGap, false, a.low, c.high, mid.openTime, n - 1));
+    }
+    // A displacement: a large body. Before it, an order block (the last
+    // opposite candle) and a demand or supply zone (the small-bodied base).
+    const up = bullishCandle(c) && body(c) >= this.m_settings.displacementAtr * this.m_atr;
+    const down = bearishCandle(c) && body(c) >= this.m_settings.displacementAtr * this.m_atr;
+    if (!up && !down)
+      return;
+    for (let j = n - 1; j >= n - 3 && j >= this.m_first; --j) {
+      const x = this.at(j);
+      if (up && bearishCandle(x) && c.close > x.high) {
+        add(makePd(PdKind.OrderBlock, true, x.high, x.low, x.openTime, j));
+        break;
+      }
+      if (down && bullishCandle(x) && c.close < x.low) {
+        add(makePd(PdKind.OrderBlock, false, x.high, x.low, x.openTime, j));
+        break;
+      }
+    }
+    let base = 0;
+    let low = 0, high = 0;
+    let time = 0;
+    let first = n;
+    for (let j = n - 1; j >= n - 3 && j >= this.m_first; --j) {
+      const x = this.at(j);
+      if (body(x) > 0.5 * this.m_atr)
+        break;
+      const bodyHigh = max(x.open, x.close), bodyLow = min(x.open, x.close);
+      if (base === 0) {
+        low = up ? x.low : bodyLow;
+        high = up ? bodyHigh : x.high;
+      } else {
+        low = min(low, up ? x.low : bodyLow);
+        high = max(high, up ? bodyHigh : x.high);
+      }
+      ++base;
+      time = x.openTime;
+      first = j;
+    }
+    if (base > 0 && high > low)
+      add(makePd(PdKind.Zone, up, high, low, time, first));
+  }
+
+  private updateArrays(c: Candle): void {
+    const n = this.m_count - 1;
+    for (const a of this.m_arrays) {
+      if (a.formed >= n)
+        continue;
+      if (a.bullish) {
+        a.broken = a.broken || c.close < a.bottom;
+        a.touched = a.touched || c.low <= a.top;
+        if (a.kind === PdKind.FairValueGap)
+          a.filled = a.filled || c.low <= a.bottom;
+      } else {
+        a.broken = a.broken || c.close > a.top;
+        a.touched = a.touched || c.high >= a.bottom;
+        if (a.kind === PdKind.FairValueGap)
+          a.filled = a.filled || c.high >= a.top;
+      }
+    }
+  }
+
+  private trim(): void {
+    const n = this.m_count - 1;
+    // PD arrays: the ones that can still matter.
+    const kept: PdArray[] = [];
+    for (const a of this.m_arrays) {
+      const dead = a.broken || (a.kind === PdKind.FairValueGap && a.filled);
+      if (!(dead && n - a.formed > 50) && n - a.formed <= kMaxWindow)
+        kept.push(a);
+    }
+    if (kept.length > kMaxArrays)
+      kept.splice(0, kept.length - kMaxArrays);
+    this.m_arrays = kept;
+    // Setups: every open one, and the newest finished ones.
+    let done = 0;
+    for (const s of this.m_setups)
+      done += finished(s.status) ? 1 : 0;
+    const keep = max(0, this.m_settings.keepFinished);
+    if (done > keep) {
+      let drop = done - keep;
+      const next: Setup[] = [];
+      for (const s of this.m_setups) {
+        if (drop > 0 && finished(s.status)) {
+          --drop;
+          continue;
+        }
+        next.push(s);
+      }
+      this.m_setups = next;
+    }
+    // Candles: back to the oldest external point or leg still watched, and
+    // the Level 3 candle of every open setup, within limits.
+    let need = n - kMinWindow;
+    for (const p of [this.m_extHigh, this.m_extLow, this.m_legHigh, this.m_legLow]) {
+      if (p.index >= 0)
+        need = min(need, p.index - this.m_settings.swingStrength - 1);
+    }
+    for (const s of this.m_setups) {
+      if (!finished(s.status) && s.level3.index >= 0)
+        need = min(need, s.level3.index);
+    }
+    need = max(need, n - kMaxWindow);
+    if (need > this.m_first) {
+      this.m_window.splice(0, need - this.m_first);
+      this.m_first = need;
+    }
+    // An external point older than the window stays the structure; only a
+    // setup cannot be drawn from it.
+  }
+}

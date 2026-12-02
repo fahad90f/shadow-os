@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the server sends the browser: one state object (GET /api/state) that
+// every page reads. Plain JSON; no keys or tokens are ever part of it.
+import type { Settings } from "./settings";
+import type { SourceName } from "./market/types";
+
+export interface PointView { price: number; time: number }
+
+export interface SetupView {
+  id: string;
+  model: number;
+  label: string; // "1", "7A" …
+  modelName: string; // "SBT Model 7A"
+  zoneName: string;
+  direction: "bullish" | "bearish";
+  status: string; // armed | triggered | entered | target | stopped | invalidated | skipped | expired | wait
+  note: string;
+  level1: PointView | null;
+  level2: PointView | null;
+  bos: PointView | null;
+  level3: PointView | null;
+  level3Confirmed: boolean;
+  zone: { top: number; bottom: number; time: number };
+  retest: PointView | null;
+  gap: { top: number; bottom: number; time: number } | null;
+  demand: { high: number; low: number; time: number } | null;
+  inducement: { time: number; price: number; top: number; bottom: number; orderBlock: boolean } | null;
+  entry: number;
+  entryTime: number;
+  stop: number;
+  target: number;
+  rewardRisk: number;
+  confirmations: { kind: string; top: number; bottom: number; time: number }[];
+  traded: boolean;
+  outcome: string;
+  updated: number;
+}
+
+export interface ValidationView {
+  enabled: boolean;
+  time: number;
+  direction: string;
+  passed: boolean;
+  pattern: number;
+  trend: number;
+  momentumShift: boolean;
+  note: string;
+}
+
+export interface VerdictView {
+  source: string; // the model
+  role: string;
+  seat: string;
+  ok: boolean;
+  action: "buy" | "sell" | "hold";
+  confidence: number;
+  stop: number;
+  takeProfit: number;
+  reasoning: string;
+  error: string;
+  ms: number;
+  reviewed: boolean;
+  firstAction: string;
+}
+
+export interface ReviewView {
+  setupId: string;
+  time: number;
+  done: boolean;
+  confirmed: boolean;
+  action: "buy" | "sell" | "hold";
+  confidence: number;
+  agreeing: number;
+  voters: number;
+  reasoning: string;
+  lead: string;
+  verdicts: VerdictView[];
+}
+
+export interface CheckView { name: string; passed: boolean; detail: string }
+
+export interface SignalView {
+  state: "none" | "ready" | "error";
+  symbol: string;
+  symbolName: string;
+  interval: string;
+  strategy: string; // "SBT Model 2" or ""
+  action: "buy" | "sell" | "hold";
+  leaning: "buy" | "sell" | "hold";
+  entry: number;
+  stop: number;
+  takeProfit: number;
+  rewardRisk: number;
+  confidence: number;
+  reasoning: string;
+  note: string;
+  time: number;
+  allowed: boolean; // the risk rules
+  quantity: number;
+  riskReason: string;
+  checks: CheckView[];
+  traded: boolean;
+  placeable: boolean;
+  outcome: string;
+}
+
+export interface PositionView {
+  id: number;
+  symbol: string;
+  name: string;
+  side: "buy" | "sell";
+  quantity: number;
+  entry: number;
+  price: number;
+  stop: number;
+  takeProfit: number;
+  value: number;
+  pnl: number;
+  pnlPct: number;
+  openedAt: number;
+  model: string;
+  interval: string;
+  reasoning: string;
+}
+
+export interface TradeView {
+  id: number;
+  symbol: string;
+  name: string;
+  side: "buy" | "sell";
+  quantity: number;
+  entry: number;
+  exit: number;
+  stop: number;
+  takeProfit: number;
+  openedAt: number;
+  closedAt: number;
+  pnl: number;
+  pnlPct: number;
+  fees: number;
+  reason: string;
+  model: string;
+  interval: string;
+}
+
+export interface AccountView {
+  currency: string;
+  startingBalance: number;
+  balance: number;
+  equity: number;
+  available: number;
+  peakEquity: number;
+  dayStartEquity: number;
+  realizedToday: number;
+  unrealized: number;
+  openRisk: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  totalPnl: number;
+  maxDrawdownPct: number;
+  drawdownPct: number;
+  halted: boolean;
+}
+
+export interface WatchView { symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string }
+
+export interface AppState {
+  now: number;
+  database: "file" | "hosted" | "temporary";
+  locked: boolean; // a password is set and this browser is not signed in
+  source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
+  settings: Settings;
+  ai: { hasKey: boolean };
+  markets: string[];
+  watchlist: WatchView[];
+  quote: { symbol: string; name: string; price: number; changePct: number; candles: number; time: number };
+  dataError: string;
+  bot: { lastTick: number; liveSince: number; error: string };
+  sbt: SetupView | null;
+  setups: SetupView[]; // the newest few, newest first
+  validation: ValidationView | null;
+  pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];
+  signal: SignalView;
+  review: ReviewView | null;
+  account: AccountView;
+  positions: PositionView[];
+  trades: TradeView[];
+  activity: { id: number; time: number; kind: string; text: string }[];
+  equityCurve: { t: number; v: number }[];
+}

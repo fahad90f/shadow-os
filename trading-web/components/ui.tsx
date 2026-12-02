@@ -1,0 +1,127 @@
+"use client";
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Small building blocks shared by the pages.
+import { useEffect, useState, type ReactNode } from "react";
+import { useApp } from "./StateProvider";
+import { INTERVALS } from "@/lib/market/types";
+import { displayName } from "@/lib/market/types";
+import { price, signedPct } from "@/lib/format";
+
+export function Card({ title, right, children, className = "" }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`card ${className}`}>
+      {(title || right) && (
+        <div className="card-title">
+          {title}
+          {right && <span className="spacer" />}
+          {right}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <label className="switch" title={label}>
+      <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span />
+    </label>
+  );
+}
+
+export function Setting({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="setting">
+      <div className="setting-text">
+        <div className="setting-title">{title}</div>
+        {sub && <div className="setting-sub">{sub}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// A number that is saved when the field loses focus or Enter is pressed.
+export function NumberField({ value, onSave, step = 1, min, max, unit, label }: {
+  value: number; onSave: (v: number) => void; step?: number; min?: number; max?: number; unit?: string; label: string;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const save = () => {
+    const n = Number(text);
+    if (Number.isFinite(n) && n !== value) onSave(n);
+    else setText(String(value));
+  };
+  return (
+    <div className="row" style={{ gap: 6 }}>
+      <input className="input mono" type="number" inputMode="decimal" step={step} min={min} max={max} value={text} aria-label={label}
+             onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      {unit && <span className="muted small" style={{ minWidth: 32 }}>{unit}</span>}
+    </div>
+  );
+}
+
+export function Stat({ label, value, tone, sub }: { label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode }) {
+  return (
+    <div className="card">
+      <div className="stat-label">{label}</div>
+      <div className={`stat-value ${tone ?? ""}`}>{value}</div>
+      {sub && <div className="muted small" style={{ marginTop: 4 }}>{sub}</div>}
+    </div>
+  );
+}
+
+export function SideBadge({ side, model }: { side: "buy" | "sell" | "hold"; model?: string }) {
+  if (side === "hold") return <span className="badge">HOLD</span>;
+  return <span className={`badge ${side === "buy" ? "up" : "down"}`}>{side === "buy" ? "BUY" : "SELL"}{model ? ` ${model}` : ""}</span>;
+}
+
+// The page header: title, the market and interval on the chart, the source.
+export function TopBar({ title, children }: { title: string; children?: ReactNode }) {
+  const { state, setSetting } = useApp();
+  return (
+    <header className="topbar">
+      <h1>{title}</h1>
+      {children}
+      {state && (
+        <>
+          <select className="select" aria-label="Market" value={state.settings.symbol} onChange={(e) => setSetting("market", "symbol", e.target.value)}>
+            {state.markets.map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
+          </select>
+          <div className="tabs" role="tablist" aria-label="Interval">
+            {INTERVALS.map((i) => (
+              <button key={i} role="tab" aria-selected={state.settings.interval === i} className={state.settings.interval === i ? "on" : ""}
+                      onClick={() => setSetting("market", "interval", i)}>{i}</button>
+            ))}
+          </div>
+          <span className={`badge ${state.quote.changePct >= 0 ? "up" : "down"}`} title="The price now and its change today">
+            <span className="mono">{price(state.quote.price)}</span> {signedPct(state.quote.changePct)}
+          </span>
+          <span className={`badge ${state.settings.autoTrade ? "accent" : ""}`} title="Auto trade: the strategy's entries are placed on the paper account">
+            <span className="dot" /> Auto trade {state.settings.autoTrade ? "on" : "off"}
+          </span>
+        </>
+      )}
+    </header>
+  );
+}
+
+export function Notices() {
+  const { state, error } = useApp();
+  if (!state) return error ? <div className="notice error">The server could not be reached: {error}</div> : <div className="empty"><span className="spin" /> Loading…</div>;
+  return (
+    <>
+      {error && <div className="notice error">The server could not be reached: {error}</div>}
+      {state.dataError && <div className="notice error">{state.dataError}</div>}
+      {state.source.demo && <div className="notice">Demo prices: made up by the site, not a real market. Choose OANDA or Kraken under Settings for real prices.</div>}
+      {state.database === "temporary" && (
+        <div className="notice info">The database is in the server&apos;s temporary folder: the paper account and settings last only as long as this server instance. Set DATABASE_URL to a hosted SQLite database (Turso) to keep them; see the README.</div>
+      )}
+      {state.account.halted && <div className="notice error">Trading is halted: the account fell past its drawdown limit. Resume on the Risk Manager page.</div>}
+    </>
+  );
+}
+
+export const interval = INTERVALS;

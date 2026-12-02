@@ -1,0 +1,57 @@
+"use client";
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { BrandMark, IconAbout, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
+import { useApp } from "./StateProvider";
+import { ago } from "@/lib/format";
+
+const PAGES = [
+  { href: "/", title: "Live Trading", icon: IconLive },
+  { href: "/analysis", title: "AI Analysis", icon: IconAnalysis },
+  { href: "/desk", title: "AI Desk", icon: IconDesk },
+  { href: "/history", title: "Trade History", icon: IconHistory },
+  { href: "/portfolio", title: "Portfolio", icon: IconPortfolio },
+  { href: "/risk", title: "Risk Manager", icon: IconRisk },
+  { href: "/models", title: "Model Panel", icon: IconModels },
+  { href: "/settings", title: "Settings", icon: IconSettings },
+  { href: "/about", title: "About", icon: IconAbout },
+];
+
+export function Sidebar() {
+  const path = usePathname();
+  const { state } = useApp();
+  return (
+    <nav className="sidebar" aria-label="Pages">
+      <div className="brand">
+        <BrandMark className="brand-mark" aria-hidden />
+        <div>
+          <div className="brand-name">Shadow Trading</div>
+          <div className="brand-sub">SBT strategy · paper account</div>
+        </div>
+      </div>
+      {PAGES.map(({ href, title, icon: Icon }) => (
+        <Link key={href} href={href} className={`nav-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={title}>
+          <Icon aria-hidden />
+          <span>{title}</span>
+        </Link>
+      ))}
+      <div className="sidebar-foot small">
+        {state ? (
+          <div className="col" style={{ gap: 4 }}>
+            <div className="row">
+              <span className={`dot ${state.dataError ? "down" : "up"}`} />
+              <span className="dim">{state.source.label}</span>
+            </div>
+            <div className="muted tiny">Bot checked {ago(state.bot.lastTick, state.now)}</div>
+            <div className="muted tiny">
+              {state.database === "temporary" ? "Database: temporary (/tmp)" : state.database === "hosted" ? "Database: hosted SQLite" : "Database: SQLite file"}
+            </div>
+          </div>
+        ) : (
+          <span className="muted tiny">Connecting…</span>
+        )}
+      </div>
+    </nav>
+  );
+}

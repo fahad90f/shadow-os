@@ -1,0 +1,130 @@
+"use client";
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Settings: where the prices come from, the markets, the strategy, automation.
+import { useState } from "react";
+import { useApp } from "@/components/StateProvider";
+import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
+import { displayName, pipSize } from "@/lib/market/types";
+
+const MODELS: { key: string; title: string; sub: string }[] = [
+  { key: "model1", title: "SBT Model 1", sub: "Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3." },
+  { key: "model2", title: "SBT Model 2", sub: "The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. A retest of the area that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the area and the demand (supply) candle." },
+  { key: "model3", title: "SBT Model 3", sub: "The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 must overlap it. A retest of the area that does not close through it, after Level 3 formed and on the same external structure, entry at the next candle's open, target Level 3. The stop sits beyond the area and the gap." },
+  { key: "model4", title: "SBT Model 4", sub: "The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it. The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure." },
+  { key: "model5", title: "SBT Model 5", sub: "The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the SCOB." },
+  { key: "model7a", title: "SBT Model 7A", sub: "The area of 2 (Model 1's zone): its demand already tested before the break of structure; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 2. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2." },
+  { key: "model7b", title: "SBT Model 7B", sub: "The area of 2, its demand already tested before the break of structure, with an IDM order block above it formed before the break; the market breaks that order block and tests the area of 2. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2." },
+  { key: "model8a", title: "SBT Model 8A", sub: "The area of 1 with no PD array on it or overlapping it; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1." },
+  { key: "model8b", title: "SBT Model 8B", sub: "The area of 1 with no PD array on it; an IDM order block forms above it in the leg to Level 3, and the market breaks it and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1." },
+  { key: "model9", title: "SBT Model 9", sub: "The area of 1 with no PD array on it and no inducement: a candle that wicks into the next PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array." },
+  { key: "model10", title: "SBT Model 10", sub: "Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the next PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array." },
+];
+
+const SOURCES: Record<string, string> = {
+  oanda: "OANDA: gold, silver and the dollar pairs, with the server's OANDA token (OANDA_TOKEN).",
+  kraken: "Kraken: public prices of the dollar pairs and the gold tokens (PAXG, XAUT); no account needed.",
+  demo: "Demo: made-up prices from the site itself, for trying it without any price service.",
+};
+
+export default function SettingsPage() {
+  const { state, setSetting } = useApp();
+  const [adding, setAdding] = useState("");
+  if (!state) return (<><TopBar title="Settings" /><div className="page"><Notices /></div></>);
+  const sbt = state.settings.sbt;
+  const sym = state.settings.symbol;
+  const pip = pipSize(sym);
+  const watch = state.settings.watchlist[state.settings.source] ?? [];
+  const sw = (key: keyof typeof sbt, label: string) => (
+    <Switch label={label} checked={sbt[key] as boolean} onChange={(on) => setSetting("sbt", key, on)} />
+  );
+  return (
+    <>
+      <TopBar title="Settings" />
+      <div className="page">
+        <Notices />
+        <Card title="Prices">
+          <Setting title="Price service" sub={SOURCES[state.settings.source]}>
+            <select className="select" aria-label="Price service" value={state.settings.source} onChange={(e) => setSetting("market", "source", e.target.value)}>
+              {state.source.available.map((s) => <option key={s} value={s}>{s === "oanda" ? "OANDA" : s === "kraken" ? "Kraken" : "Demo"}</option>)}
+            </select>
+          </Setting>
+          {!state.source.hasOandaToken && (
+            <p className="small muted" style={{ lineHeight: 1.5 }}>
+              OANDA needs your own token in the server&apos;s environment: OANDA_TOKEN (and OANDA_ACCOUNT=live for a live account; practice is the
+              default). A free practice account is enough: oanda.com → open a demo account → My Services → Manage API Access → Generate. The token
+              is sent only to OANDA and never to the browser.
+            </p>
+          )}
+        </Card>
+        <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
+          <div id="markets" className="col" style={{ gap: 0 }}>
+            {watch.map((m) => (
+              <Setting key={m} title={displayName(m)} sub={m === sym ? "On the chart" : undefined}>
+                <button className="btn small" onClick={() => setSetting("market", "symbol", m)} disabled={m === sym}>Chart</button>
+                <button className="btn small ghost" onClick={() => setSetting("market", "remove", m)} disabled={watch.length <= 1}>Remove</button>
+              </Setting>
+            ))}
+          </div>
+          <form className="row" style={{ marginTop: 10 }} onSubmit={async (e) => {
+            e.preventDefault();
+            if (adding && !(await setSetting("market", "add", adding))) setAdding("");
+          }}>
+            <select className="select" value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Market to add">
+              <option value="">Add a market…</option>
+              {state.markets.filter((m) => !watch.includes(m)).map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
+            </select>
+            <button className="btn" type="submit" disabled={!adding}>Add</button>
+          </form>
+        </Card>
+        <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
+          {MODELS.map((m) => <Setting key={m.key} title={m.title} sub={m.sub}>{sw(m.key as keyof typeof sbt, m.title)}</Setting>)}
+          <Setting title="Shared structure validation (every model)"
+                   sub="Before any SBT model looks at a structure, in this order: 1) the MOMENTUM SHIFT: the first close beyond the old trend's last lower high (bearish: higher low) switches the trend and is not traded; 2) the BREAK OF STRUCTURE: the next close beyond Level 1 in the new trend; 3) a valid IMPULSE-CORRECTION at Level 2, any ONE of: 1 correction candle + 1 impulse candle closing beyond it, 2 + 2, or the same with inside bars merged into their mother candle; 4) HH and HL (bearish: LL and LH). Only then does a model apply its own rules. Otherwise WAIT, with the reason. A newer break of structure ends every setup of an older one.">
+            {sw("validation", "Shared structure validation")}
+          </Setting>
+          <Setting title="Strict impulse (1 + 1, 2 + 2)" sub="On: the impulse after the correction has as many candles as the correction (1 + 1, 2 + 2), one closing beyond it. Off: the impulse may take more candles, until one closes beyond the correction by the break of structure. Models 7A, 7B and 10 test the area of 2 before the break, so with this on they rarely pass.">
+            {sw("strict_impulse", "Strict impulse")}
+          </Setting>
+          <Setting title="When Models 1–5 do not apply" sub="Your four conditions: 1) the PD array is already mitigated; 2) there is no PD array; 3) the market comes back to the level a second time (only the first test counts); 4) the old area of 1 became the new area of 2. Such a setup is shown as invalidated with the reason; Models 7A–10 are the ones for these markets.">
+            {sw("conditions", "When Models 1 to 5 do not apply")}
+          </Setting>
+          <Setting title="Also require a PD array" sub="An extra filter, not one of the 7 rules (off by default): a fair value gap, order block or demand zone at or below Level 2 (bearish: supply above it) must also confirm the retest.">
+            {sw("require_pd_array", "Also require a PD array")}
+          </Setting>
+          <Setting title="Level 2 zone" sub="The marked candle's whole range, or from its low (bearish: high) to its body only.">
+            <div className="tabs">
+              <button className={sbt.zone === "wick" ? "on" : ""} onClick={() => setSetting("sbt", "zone", "wick")}>Whole candle</button>
+              <button className={sbt.zone === "body" ? "on" : ""} onClick={() => setSetting("sbt", "zone", "body")}>Body</button>
+            </div>
+          </Setting>
+          <Setting title="Stop loss in pips"
+                   sub={sbt.sl_pips > 0
+                     ? `Every SBT model's stop loss, in pips from the entry (a pip: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001 on EUR/USD). On ${displayName(sym)}: ${sbt.sl_pips} pips = ${+(sbt.sl_pips * pip).toFixed(5)} from the entry. 0: at the previous demand (sell: supply).`
+                     : "Off (0): a buy's stop loss is at its previous demand and a sell's at its previous supply, just beyond the setup's zone (by the buffer below). Set pips here only for a fixed distance from the entry instead."}>
+            <NumberField label="Stop loss in pips" value={sbt.sl_pips} onSave={(v) => setSetting("sbt", "sl_pips", v)} step={10} min={0} unit="pips" />
+          </Setting>
+          <Setting title="Take profit in pips"
+                   sub={sbt.tp_pips > 0
+                     ? `Every SBT model's take profit, in pips from the entry. On ${displayName(sym)}: ${sbt.tp_pips} pips = ${+(sbt.tp_pips * pip).toFixed(5)} from the entry. 0: at Level 3.`
+                     : "Off (0): the take profit is at Level 3, buy or sell. Set pips here only for a fixed distance from the entry instead."}>
+            <NumberField label="Take profit in pips" value={sbt.tp_pips} onSave={(v) => setSetting("sbt", "tp_pips", v)} step={10} min={0} unit="pips" />
+          </Setting>
+          <Setting title="Stop beyond the zone" sub="How far past the demand (sell: supply) zone the stop loss sits, in units of the average true range. 0: exactly at the zone's edge.">
+            <NumberField label="Stop beyond the zone" value={sbt.stop_buffer_atr} onSave={(v) => setSetting("sbt", "stop_buffer_atr", v)} step={0.05} min={0} max={2} unit="ATR" />
+          </Setting>
+          <Setting title="Smallest structure pullback" sub="A pullback from a high (or a bounce from a low) has to reach this many average true ranges before that high or low counts as a Level 1. 0 = any pullback that closes beyond the extreme candle.">
+            <NumberField label="Smallest structure pullback" value={sbt.min_correction_atr} onSave={(v) => setSetting("sbt", "min_correction_atr", v)} step={0.1} min={0} max={5} unit="ATR" />
+          </Setting>
+          <Setting title="Wait for the retest" sub="Candles a setup waits for its retest before it expires.">
+            <NumberField label="Wait for the retest" value={sbt.max_wait_candles} onSave={(v) => setSetting("sbt", "max_wait_candles", v)} step={10} min={10} max={1000} unit="candles" />
+          </Setting>
+        </Card>
+        <Card title="Automation">
+          <Setting title="Auto trade" sub="Place every SBT entry made on live prices on the paper account, at once, by the rules alone (no AI looks at it first). The account's limits on the Risk Manager page still apply.">
+            <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
+          </Setting>
+        </Card>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { TopBar } from "@/components/ui";
+
+export default function AboutPage() {
+  return (
+    <>
+      <TopBar title="About" />
+      <div className="page" style={{ maxWidth: 860 }}>
+        <section className="card col" style={{ gap: 12, lineHeight: 1.6 }}>
+          <h2 style={{ fontSize: 18 }}>Shadow Trading on the web</h2>
+          <p className="dim">
+            The Shadow Trading assistant of Shadow OS as a website. The trader&apos;s own strategy, SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10
+            behind one shared structure validation, reads live forex prices and trades a paper account by its rules alone. The same strategy
+            code as the desktop application, ported line for line and checked against it on the same candles.
+          </p>
+          <ul className="dim" style={{ margin: 0, paddingLeft: 20 }}>
+            <li>No AI looks at a setup before it trades. The AI team (NVIDIA&apos;s hosted models) reviews a setup only when you ask, and its view is shown only.</li>
+            <li>A buy&apos;s stop loss is at its previous demand, a sell&apos;s at its previous supply; the take profit is Level 3 (fixed pips are an option).</li>
+            <li>No history: older candles are read only to find the present structure; only trades made on live prices are kept and shown.</li>
+            <li>The bot runs while the site is open (every few seconds) or when an outside scheduler calls /api/tick; see the README.</li>
+          </ul>
+          <h3 style={{ fontSize: 15 }}>Honest limits</h3>
+          <p className="dim">
+            Paper trading only: no real orders are sent anywhere. Past results, of the strategy or of the paper account, do not predict future
+            ones, and nothing here is financial advice. Language models describe the snapshot they are given; agreement between models is not
+            evidence that a trade will win.
+          </p>
+          <h3 style={{ fontSize: 15 }}>Credits</h3>
+          <p className="dim small">
+            Charts: TradingView Lightweight Charts (Apache-2.0), with TradingView&apos;s attribution; the TradingView tab embeds TradingView&apos;s
+            widget. Prices: OANDA (with your token), Kraken&apos;s public market data, or made-up demo prices. Database: SQLite through the libSQL
+            client. Licence: GPL-3.0-or-later, as Shadow OS.
+          </p>
+        </section>
+      </div>
+    </>
+  );
+}

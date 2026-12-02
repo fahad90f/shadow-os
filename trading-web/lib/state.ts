@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The one state object the browser reads (GET /api/state).
+import { activity, databaseKind, getJson, rows } from "./db";
+import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
+import { loadAccount, marketKey, marketState, reviewOf, riskSettings, tickers, viewOf } from "./bot";
+import { availableSources, displayName, oandaToken, sourceFor } from "./market";
+import { modelOfReasoning } from "./report";
+import { loadSettings } from "./settings";
+import type { AppState, PositionView, SignalView, TradeView } from "./view";
+
+export function hasNvidiaKey(): boolean {
+  return (process.env.NVIDIA_API_KEY ?? "").trim().length > 0;
+}
+
+export async function buildState(): Promise<AppState> {
+  const now = Date.now();
+  const settings = await loadSettings();
+  const src = sourceFor(settings.source);
+  const [view, state, acc, prices, log, curve] = await Promise.all([
+    viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
+    rows<{ time: number; value: number }>("SELECT time, value FROM equity ORDER BY time DESC LIMIT 600"),
+  ]);
+  const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
+  const account = acc.account;
+  const stats = account.stats();
+  const accView = accountViewOf(account, settings.symbol, now, { halted: acc.halted });
+  const positions: PositionView[] = account.positions().map((p) => {
+    const price = p.lastPrice > 0 ? p.lastPrice : p.entry;
+    const pnl = moveValue(p.inverse, p.entry, price, p.quantity) * (p.isLong ? 1 : -1);
+    const value = notionalOf(p.inverse, p.entry, p.quantity);
+    return {
+      id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity, entry: p.entry,
+      price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
+      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
+    };
+  });
+  const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map((t) => ({
+    id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity, entry: t.entry,
+    exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
+    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval,
+  }));
+  const openRisk = account.positions().reduce((sum, p) => sum + Math.abs(moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity)), 0);
+  const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
+  const chart = prices[settings.symbol];
+  const emptySignal: SignalView = {
+    state: "none", symbol: settings.symbol, symbolName: displayName(settings.symbol), interval: settings.interval, strategy: "",
+    action: "hold", leaning: "hold", entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0, reasoning: "",
+    note: "Reading the market…", time: now, allowed: false, quantity: 0, riskReason: "", checks: [], traded: false, placeable: false, outcome: "",
+  };
+  const review = view?.sbt ? await reviewOf(view.sbt.id) : null;
+  void riskSettings;
+  return {
+    now,
+    database: databaseKind(),
+    locked: false,
+    source: { name: src.name, label: src.label, available: availableSources(), hasOandaToken: !!oandaToken(), demo: src.name === "demo" },
+    settings,
+    ai: { hasKey: hasNvidiaKey() },
+    markets: src.markets(),
+    watchlist: (settings.watchlist[settings.source] ?? []).map((sym) => {
+      const t = prices[sym];
+      return { symbol: sym, name: displayName(sym), price: t?.price ?? 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0, error: t?.error ?? "" };
+    }),
+    quote: {
+      symbol: settings.symbol, name: displayName(settings.symbol), price: view?.price || chart?.price || 0, changePct: chart?.changePct ?? 0,
+      candles: view?.candles ?? 0, time: view?.time ?? 0,
+    },
+    dataError: viewError,
+    bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError },
+    sbt: view?.sbt ?? null,
+    setups: view?.setups ?? [],
+    validation: view?.validation ?? null,
+    pdArrays: view?.pdArrays ?? [],
+    signal: view?.signal ?? emptySignal,
+    review,
+    account: {
+      currency: "USD", startingBalance: account.settings().startingBalance, balance: account.balance(), equity: account.equity(),
+      available: account.available(), peakEquity: account.peakEquity(), dayStartEquity: account.dayStartEquity(),
+      realizedToday: accView.realizedToday, unrealized, openRisk, trades: stats.trades, wins: stats.wins, losses: stats.losses,
+      winRatePct: stats.winRatePct, totalPnl: stats.totalPnl, maxDrawdownPct: stats.maxDrawdownPct,
+      drawdownPct: drawdownPct(account.equity(), account.peakEquity()), halted: acc.halted,
+    },
+    positions,
+    trades,
+    activity: log,
+    equityCurve: curve.map((r) => ({ t: Number(r.time), v: Number(r.value) })).reverse(),
+  };
+}

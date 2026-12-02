@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.local
+.env.*.local
+next-env.d.ts
+*.tsbuildinfo
+parity/build/
+.vercel/
+/data/
