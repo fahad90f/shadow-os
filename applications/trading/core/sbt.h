@@ -137,6 +137,21 @@
 // Such a setup is recorded as invalidated with the reason; Models 7A to 10
 // are the ones for these markets.
 //
+// THE ORDER OF THE MODELS ('modelOrder', on by default; the trader's order):
+// the market is read for the FIRST models, 2, 3, 5, 8A, 8B and 9 (the area of
+// 1), before the others, 1, 4, 7A, 7B and 10 (the area of 2 and the MCOB),
+// which trade a structure only when none of the first models forms on it.
+//  - While a first model is armed on a structure, the others on it are held
+//    back: they follow the market without trading (a test of their zone
+//    meanwhile is gone with it, as for Model 1 behind Model 4).
+//  - When every first model on it has ended invalidated (by its own rules),
+//    the ones held back carry on, armed (triggered when that candle was their
+//    test); Model 1 still waits behind Model 4.
+//  - When a first model trades it, skips it or runs out of time, the others
+//    are closed and the models wait for the market to make a new structure.
+//  - A first model whose gap completes a candle after the BOS (3, 5) is not
+//    armed when one of the others already traded the structure.
+//
 // Model numbers: 1 to 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 and 10.
 //
 // SBT Model 5 (bullish; bearish mirrors it), on the same 1-2-3 and BOS:
@@ -305,14 +320,19 @@ struct Setup
     std::vector<PdArray> confirmations; // the PD arrays that confirmed it
     long long updated = 0;    // time of the candle that last changed it
     long long outcomeTime = 0;
-    // The hand-over to SBT Model 1. When a setup of Models 2 to 5 is
-    // invalidated, its structure carries on as Model 1 (the Level 2 zone) if
-    // Model 1's own rules still allow it; otherwise the structure is closed.
-    // Models 7A to 10 are never handed on.
-    bool standby = false;     // Model 1 held back while Model 4 has its structure (invalidated, "Model 4's
-                              // structure"): it follows the market and is armed if Model 4 is invalidated
-    int shiftedFrom = 0;      // Model 1: the model (2 to 5) whose invalidation left the structure to it
-    int handedTo = 0;         // Models 2 to 5, invalidated: 1 when the structure carries on as Model 1
+    // The hand-over. When a setup of Models 2 to 5 is invalidated, its
+    // structure carries on as Model 1 (the Level 2 zone) if Model 1's own rules
+    // still allow it; otherwise the structure is closed. With the order of the
+    // models, the others (1, 4, 7A, 7B, 10) held back behind a first model
+    // carry on when every first model on the structure is invalidated.
+    bool standby = false;     // held back (invalidated): Model 1 while Model 4 has its structure, or one of
+                              // Models 1, 4, 7A, 7B and 10 while a first model has it; it follows the market
+                              // and is armed again when they are invalidated
+    int leftFor = 0;          // Models 1, 4, 7A, 7B and 10: the first model (2, 3, 5, 8A, 8B, 9) that has
+                              // (or traded) its structure; 0 otherwise
+    int shiftedFrom = 0;      // armed again after a hand-over: the model whose invalidation left the structure
+                              // to it (Model 1: 2 to 5; the others: a first model)
+    int handedTo = 0;         // invalidated: the model the structure carries on as (Models 2 to 5: 1)
     // Model 10's mitigation: the test of the area of 2 before the BOS. When the
     // price sweeps beyond it after Level 3 and a candle closes in the area of 2,
     // Model 10 trades too, without waiting for the previous PD array.
@@ -338,6 +358,8 @@ struct Settings
     bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the previous PD array
     bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the previous PD array
     bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
+    bool modelOrder = true;       // the order of the models: 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10
+                                  // only when none of them forms on the structure
     bool validation = true;       // the shared structure and impulse-correction validation before every model
     double minCorrectionAtr = 1.0; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
     bool strictImpulse = true;    // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
@@ -377,10 +399,13 @@ double plannedStop(const Setup &s, double buffer);
 // "Level 2 zone", "area of 1", "area of 2", "MCOB zone" or "SCOB zone".
 const char *zoneName(const Setup &s);
 // What follows an invalidated setup, for the log: Models 2 to 5 hand their
-// structure to Model 1 when it can take it (Setup::handedTo); every other
-// model is closed and waits for the market to make a new structure. Empty
-// after a newer break of structure (its note says so already).
+// structure to Model 1 when it can take it (Setup::handedTo), the first models
+// to the ones held back behind them; a setup held back says what it waits
+// for; every other model is closed and waits for the market to make a new
+// structure. Empty after a newer break of structure (its note says so already).
 std::string afterInvalidation(const Setup &s);
+// The order of the models: true for the first ones, 2, 3, 5, 8A, 8B and 9.
+bool firstModel(int model);
 // The model as the trader names it: "1" to "5", "7A", "7B", "8A", "8B", "9".
 std::string modelLabel(int model);
 // The model number of a label ("7A": 71); 0 when there is none.
@@ -457,6 +482,7 @@ private:
     void advance(Setup &s, const Candle &c, std::vector<Event> *events);
     void follow(Setup &s, const Candle &c);
     bool touch(Setup &s, const Candle &c, int n, bool newExtreme, std::vector<Event> *events);
+    void order(const Candle &c, std::vector<Event> *events);
     void handOver(const Candle &c, std::vector<Event> *events);
     void fixedExits(Setup &s, double entry) const;
     void enter(Setup &s, const Candle &entryCandle, std::vector<Event> *events);
@@ -493,7 +519,7 @@ private:
     // Model 3 structures whose gap may be the BOS candle's own: checked when
     // the next candle closes.
     std::vector<Setup> m_waitingGap;
-    std::vector<Setup> m_heldTests; // this candle: Model 1 setups held back whose zone it tested (see follow())
+    std::vector<Setup> m_heldTests; // this candle: setups held back whose zone it tested (see follow())
     bool armModel3(Setup m, int from, int to, std::vector<Event> *events);
     bool armModel4(Setup m, int from, int to, std::vector<Event> *events);
     void add(Setup m, std::vector<Event> *events);

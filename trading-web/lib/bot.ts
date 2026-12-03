@@ -125,7 +125,8 @@ export function sbtRules(s: Settings) {
     swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
-    model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, validation: s.sbt.validation,
+    model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
+    validation: s.sbt.validation,
     minCorrectionAtr: s.sbt.min_correction_atr, strictImpulse: s.sbt.strict_impulse, requirePdArray: s.sbt.require_pd_array,
     touchEntry: s.sbt.touch_entry,
     pdDistanceAtr: s.sbt.pd_distance_atr, maxArmedCandles: s.sbt.max_wait_candles,
@@ -184,7 +185,7 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   switch (s.status) {
     case "armed":
       sig.note = `Setup armed: waiting for the retest of the ${zone}.`
-        + (s.shiftedFrom > 0 ? ` SBT Model ${modelLabel(s.shiftedFrom)} was invalidated: the structure carries on as SBT Model 1.` : "");
+        + (s.shiftedFrom > 0 ? ` SBT Model ${modelLabel(s.shiftedFrom)} was invalidated: the structure carries on as SBT Model ${modelLabel(s.model)}.` : "");
       break;
     case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case "entered": break;
@@ -442,8 +443,9 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     const s = e.setup;
     const dir = s.direction;
     if (e.kind === "armed" && s.shiftedFrom > 0) {
-      // Held back while Model 4 had the structure: Model 4 was invalidated.
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} was invalidated, so the structure carries on as SBT Model 1. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
+      // Held back while the model ahead of it had the structure (Model 4 for
+      // Model 1; a first model for the others): it was invalidated.
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} was invalidated, so the structure carries on as SBT Model ${modelLabel(s.model)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {

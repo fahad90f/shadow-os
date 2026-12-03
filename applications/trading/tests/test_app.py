@@ -95,10 +95,16 @@ class AppTest(unittest.TestCase):
             f.write(self.entry_rule(text))
 
     def entry_rule(self, text):
-        """The configuration with this test's entry rule (sbt/touch_entry), unless it sets one."""
-        if "touch_entry" in text:
+        """The configuration with this test's entry rule (sbt/touch_entry) and the models side by
+        side (sbt/model_order off: the stand-in's charts pin each model's own rules, and
+        test_the_area_of_1_models_come_first pins the order), unless it sets them."""
+        line = ""
+        if "touch_entry" not in text:
+            line += f"touch_entry={'true' if self.touch_entry else 'false'}\n"
+        if "model_order" not in text:
+            line += "model_order=false\n"
+        if not line:
             return text
-        line = f"touch_entry={'true' if self.touch_entry else 'false'}\n"
         if "[sbt]\n" in text:
             return text.replace("[sbt]\n", "[sbt]\n" + line, 1)
         return text + ("\n" if text and not text.endswith("\n") else "") + "[sbt]\n" + line
@@ -1114,6 +1120,16 @@ class AppTest(unittest.TestCase):
         # First calls: each member of the team is told its own seat, nobody else has one.
         first = {c["model"]: c for c in self.requests("chat")}
         self.assertEqual([first[model]["seat"] for model in team], SEATS)
+        # Their instructions, character for character: the website's systemPrompt("analysis", seat)
+        # is pinned to the same SHA-256 and length (trading-web/tests/ai-review.test.ts).
+        self.assertEqual([(first[model]["system_sha"], first[model]["system_length"]) for model in team], [
+            ("6a66c2a31c35752f1558879d4dcbe0cf816fc361a098eff64d985c27df2f750d", 12409),
+            ("0a361d752c84500f50db0e621f6b0742081d5ca97e8304a6403eb06b1a37b7dd", 12421),
+            ("caf4eff6426e3c2c322d4d56366d0e00ec04556b41cff25a8e37e761fb5ead35", 12435),
+            ("709d03deffa7832e0fa0bfe9f64a437d3e56e4ff35b6b9270fd85e015e8065e4", 12507),
+            ("bfd498641f95d794d48ab81d213128cb1c2caea33b7406081150429de61f9b15", 12396),
+            ("d63a1d50cb27bc157cc9f7fe4912e86df605715ad8f5401fff03203dec162aa7", 12379),
+        ])
         for model in PANEL_MODELS:
             if model not in team:
                 self.assertEqual(first[model]["seat"], "", model)
@@ -2016,6 +2032,35 @@ class AppTest(unittest.TestCase):
         self.assertEqual([(s["status"], s["note"]) for s in ones],
                          [("invalidated", "Model 4's structure: a fair value gap followed the MCOB")])
         self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [4])
+
+    def test_the_area_of_1_models_come_first(self):
+        # The order of the models, on by default: Models 2, 3, 5, 8A, 8B and 9 are read
+        # first. On Model 4's chart (the others' tests switch the order off), 8A, 8B and 9
+        # arm at the BOS and hold Models 1, 4 and 10 back; the BOS candle's gap on the area
+        # of 1 ends those three, and Model 3 has the structure then: it trades the area of 1
+        # before the live candles (not traded: history) and is stopped. Models 1, 4 and 10
+        # never trade it.
+        self.serve({"*": BUY, "market": self.BULL})
+        os.makedirs(self.conf_dir, exist_ok=True)
+        with open(os.path.join(self.conf_dir, "trading.conf"), "w", encoding="utf-8") as f:
+            f.write(AUTO + "[sbt]\ntouch_entry=false\n")   # no model_order: the default
+        self.assertTrue(self.dump("config")["sbt"]["model_order"])
+        out = self.dump("signal")
+        chart = {s["model"]: s for s in out["market"]["sbt"]["setups"]
+                 if s["direction"] == "bullish" and abs(s["level1"]["price"] - 103.5 * self.SCALE) < 0.01}
+        self.assertEqual(chart[3]["status"], "stopped")
+        for model in (81, 82, 9):
+            self.assertEqual((chart[model]["status"], chart[model]["note"]),
+                             ("invalidated", "a fair value gap is on the area of 1"), model)
+        for model in (1, 4, 10):
+            self.assertEqual((chart[model]["status"], chart[model]["note"]),
+                             ("invalidated", "SBT Model 3 traded the structure first"), model)
+        self.assertEqual(out["account"]["positions"], [])
+        self.assertEqual([t for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [])
+        # Off: each model by its own rules, side by side (Model 4 then trades this chart:
+        # test_model_4_takes_the_structure_and_model_1_leaves_it).
+        self.settings(AUTO + "[sbt]\nmodel_order=false\n")
+        self.assertFalse(self.dump("config")["sbt"]["model_order"])
 
     def test_sbt_close_through_the_zone_is_not_a_retest(self):
         self.serve({"*": BUY, "market": dict(self.BULL, stage="invalid")})

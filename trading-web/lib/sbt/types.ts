@@ -106,14 +106,19 @@ export interface Setup {
   confirmations: PdArray[]; // the PD arrays that confirmed it
   updated: number; // time of the candle that last changed it
   outcomeTime: number;
-  // The hand-over to SBT Model 1. When a setup of Models 2 to 5 is
-  // invalidated, its structure carries on as Model 1 (the Level 2 zone) if
-  // Model 1's own rules still allow it; otherwise the structure is closed.
-  // Models 7A to 10 are never handed on.
-  standby: boolean; // Model 1 held back while Model 4 has its structure (invalidated, "Model 4's
-                    // structure"): it follows the market and is armed if Model 4 is invalidated
-  shiftedFrom: number; // Model 1: the model (2 to 5) whose invalidation left the structure to it
-  handedTo: number; // Models 2 to 5, invalidated: 1 when the structure carries on as Model 1
+  // The hand-over. When a setup of Models 2 to 5 is invalidated, its
+  // structure carries on as Model 1 (the Level 2 zone) if Model 1's own rules
+  // still allow it; otherwise the structure is closed. With the order of the
+  // models, the others (1, 4, 7A, 7B, 10) held back behind a first model
+  // carry on when every first model on the structure is invalidated.
+  standby: boolean; // held back (invalidated): Model 1 while Model 4 has its structure, or one of
+                    // Models 1, 4, 7A, 7B and 10 while a first model has it; it follows the market
+                    // and is armed again when they are invalidated
+  leftFor: number; // Models 1, 4, 7A, 7B and 10: the first model (2, 3, 5, 8A, 8B, 9) that has
+                   // (or traded) its structure; 0 otherwise
+  shiftedFrom: number; // armed again after a hand-over: the model whose invalidation left the structure
+                       // to it (Model 1: 2 to 5; the others: a first model)
+  handedTo: number; // invalidated: the model the structure carries on as (Models 2 to 5: 1)
   // Model 10's mitigation: the test of the area of 2 before the BOS. When the
   // price sweeps beyond it after Level 3 and a candle closes in the area of 2,
   // Model 10 trades too, without waiting for the previous PD array.
@@ -138,6 +143,8 @@ export interface Settings {
   model9: boolean; // SBT Model 9: the area of 1, no PD array, no inducement, the previous PD array
   model10: boolean; // SBT Model 10: the area of 2, its PD array tested, no inducement, the previous PD array
   conditions: boolean; // the trader's conditions when Models 1 to 5 do not apply
+  modelOrder: boolean; // the order of the models: 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10
+                       // only when none of them forms on the structure
   validation: boolean; // the shared structure and impulse-correction validation before every model
   minCorrectionAtr: number; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
   strictImpulse: boolean; // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
@@ -176,6 +183,7 @@ export function defaultSettings(): Settings {
     model9: true,
     model10: true,
     conditions: true,
+    modelOrder: true,
     validation: true,
     minCorrectionAtr: 1.0,
     strictImpulse: true,
@@ -268,6 +276,7 @@ export function makeSetup(): Setup {
     updated: 0,
     outcomeTime: 0,
     standby: false,
+    leftFor: 0,
     shiftedFrom: 0,
     handedTo: 0,
     mitigation: 0,

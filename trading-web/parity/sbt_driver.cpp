@@ -187,6 +187,7 @@ void setup(std::string &o, const Setup &s)
     integer(j.key("updated"), s.updated);
     integer(j.key("outcomeTime"), s.outcomeTime);
     boolean(j.key("standby"), s.standby);
+    integer(j.key("leftFor"), s.leftFor);
     integer(j.key("shiftedFrom"), s.shiftedFrom);
     integer(j.key("handedTo"), s.handedTo);
     num(j.key("mitigation"), s.mitigation);
@@ -230,6 +231,7 @@ void settings(std::string &o, const Settings &s)
     boolean(j.key("model9"), s.model9);
     boolean(j.key("model10"), s.model10);
     boolean(j.key("conditions"), s.conditions);
+    boolean(j.key("modelOrder"), s.modelOrder);
     boolean(j.key("validation"), s.validation);
     num(j.key("minCorrectionAtr"), s.minCorrectionAtr);
     boolean(j.key("strictImpulse"), s.strictImpulse);
@@ -265,6 +267,7 @@ bool setSetting(Settings &s, const std::string &key, const std::string &value)
     else if (key == "model9") s.model9 = b;
     else if (key == "model10") s.model10 = b;
     else if (key == "conditions") s.conditions = b;
+    else if (key == "modelOrder") s.modelOrder = b;
     else if (key == "validation") s.validation = b;
     else if (key == "minCorrectionAtr") s.minCorrectionAtr = d;
     else if (key == "strictImpulse") s.strictImpulse = b;

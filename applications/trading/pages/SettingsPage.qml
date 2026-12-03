@@ -86,7 +86,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). The AI models do not trade on their own view; they review the setups the strategy finds.")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). With the order of the models (below), Models 2, 3, 5, 8A, 8B and 9 come first, and Models 1, 4, 7A, 7B and 10 trade only when none of them forms. The AI models do not trade on their own view; they review the setups the strategy finds.")
             Switch {
                 checked: trading.sbtSettings.model1
                 onToggled: page.setSbt("model1", checked)
@@ -221,6 +221,16 @@ NxPage {
                 checked: trading.sbtSettings.conditions
                 onToggled: page.setSbt("conditions", checked)
                 Accessible.name: qsTr("When Models 1 to 5 do not apply")
+            }
+        }
+        NxRow {
+            icon: "layers"
+            title: qsTr("The order of the models")
+            subtitle: qsTr("On (the default): the market is read for Models 2, 3, 5, 8A, 8B and 9 first (the area of 1). Models 1, 4, 7A, 7B and 10 (the area of 2 and the MCOB) trade a structure only when none of the first ones forms on it: while one of the first models is armed, they are held back without trading; when every first model on the structure is invalidated, they carry on (as Model 1 does after Models 2–5); when a first model trades the structure, they close. Off: every model trades on its own.")
+            Switch {
+                checked: trading.sbtSettings.model_order
+                onToggled: page.setSbt("model_order", checked)
+                Accessible.name: qsTr("The order of the models")
             }
         }
         NxRow {

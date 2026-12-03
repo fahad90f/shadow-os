@@ -42,6 +42,7 @@ export interface SbtSettings {
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
+  model_order: boolean; // 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10 only when none of them forms
   validation: boolean;
   strict_impulse: boolean;
   sl_pips: number; // 0: the stop at the previous demand (supply)
@@ -86,7 +87,7 @@ export const SBT_DEFAULTS: SbtSettings = {
   min_correction_atr: 1.0, require_pd_array: false, touch_entry: true,
   model1: true, model2: true, model3: true, model4: true, model5: true,
   model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
-  conditions: true, validation: true, strict_impulse: true, sl_pips: 0, tp_pips: 0,
+  conditions: true, model_order: true, validation: true, strict_impulse: true, sl_pips: 0, tp_pips: 0,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -117,7 +118,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "validation", "strict_impulse"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

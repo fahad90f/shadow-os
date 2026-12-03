@@ -107,6 +107,7 @@ static Settings all()
     Settings s;
     s.validation = false;
     s.touchEntry = false; // these tests pin the close rule; testTouchEntry() the first touch
+    s.modelOrder = false; // each model's own rules, side by side; testModelOrder() pins the order
     return s;
 }
 
@@ -2333,6 +2334,153 @@ static std::vector<Candle> trended(const std::vector<Candle> &v)
     return out;
 }
 
+// The order of the models: 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10
+// only when none of them forms on the structure.
+static void testModelOrder()
+{
+    CHECK(firstModel(2) && firstModel(3) && firstModel(5) && firstModel(81) && firstModel(82) && firstModel(9));
+    CHECK(!firstModel(1) && !firstModel(4) && !firstModel(71) && !firstModel(72) && !firstModel(10));
+    CHECK(Settings().modelOrder); // on by default
+    Settings on = all();
+    on.modelOrder = true;
+    const std::string first = " has the structure first (Models 2, 3, 5, 8A, 8B and 9 come before 1, 4, 7A, 7B and 10)";
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        const auto modelSetup = [](const Run &r, int model) -> const Setup * {
+            for (const Setup &s : r.engine.setups()) {
+                if (s.model == model)
+                    return &s;
+            }
+            return nullptr;
+        };
+        // Model 2's chart: Model 2 (a first model) and Model 1 form on the same
+        // structure. Model 1 is held back, never armed, and Model 2 trades it.
+        {
+            const std::vector<Candle> v = M(model2Bullish());
+            Run r(on);
+            r.closeAll(v, 31);
+            CHECK(findModel(r, "armed", 2) != nullptr);
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            const Event *one = findModel(r, "invalidated", 1);
+            CHECK(one != nullptr);
+            if (one) {
+                CHECK(one->setup.standby && one->setup.leftFor == 2);
+                CHECK(one->setup.note == "SBT Model 2" + first);
+                CHECK(afterInvalidation(one->setup)
+                      == "Held back: when SBT Model 2 and every other first model on the structure are invalidated, "
+                         "it carries on as SBT Model 1.");
+            }
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "target", 2) != nullptr);
+            CHECK(findModel(r, "armed", 1) == nullptr && findModel(r, "entered", 1) == nullptr);
+            const Setup *held = modelSetup(r, 1);
+            CHECK(held != nullptr && !held->standby); // Model 2 traded it: Model 1's claim ended
+            if (held)
+                CHECK(held->note == "SBT Model 2 traded the structure first"); // not 3 (the same candle) or 5 (skipped)
+            // Without the order, Model 1 is armed beside it.
+            Run off(all());
+            off.closeAll(v, v.size());
+            CHECK(findModel(off, "armed", 1) != nullptr);
+        }
+        // The same chart, the area of 1 closed through at 36: every first model
+        // on it (2, 3 and 5) is invalidated, and the structure carries on as
+        // Model 1, armed then.
+        {
+            std::vector<Candle> v = model2Bullish();
+            v[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
+            v = M(v);
+            Run r(on);
+            r.closeAll(v, 36);
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            r.closeAll(v, 37);
+            const Event *one = findModel(r, "armed", 1);
+            CHECK(one != nullptr);
+            if (one) {
+                CHECK(one->setup.shiftedFrom == 2 && one->setup.leftFor == 0 && !one->setup.standby);
+                CHECK(one->setup.updated == v[36].openTime && one->setup.note.empty());
+            }
+            const Event *two = findModel(r, "invalidated", 2);
+            CHECK(two != nullptr && two->setup.handedTo == 1);
+            if (two)
+                CHECK(afterInvalidation(two->setup) == "The structure carries on as SBT Model 1 (the Level 2 zone).");
+        }
+        // Model 4's chart: 8A, 8B and 9 arm at the BOS (no PD array on the
+        // area of 1 yet), so Models 4 and 1 are held back. The BOS candle's gap
+        // on the area of 1 ends those three at 29, where Model 3 arms: it has
+        // the structure and trades it; Model 4 never does (without the order it
+        // reaches its target).
+        {
+            const std::vector<Candle> v = M(model4Bullish());
+            Run r(on);
+            r.closeAll(v, 29);
+            const Event *four = findModel(r, "invalidated", 4);
+            CHECK(four != nullptr && four->setup.standby && four->setup.leftFor == 81);
+            CHECK(findModel(r, "armed", 4) == nullptr);
+            r.closeAll(v, v.size());
+            CHECK(findModel(r, "armed", 3) != nullptr && findModel(r, "entered", 3) != nullptr);
+            CHECK(findModel(r, "armed", 4) == nullptr && findModel(r, "entered", 4) == nullptr);
+            const Setup *held = modelSetup(r, 4);
+            CHECK(held != nullptr && !held->standby);
+            if (held) {
+                CHECK(held->note == "SBT Model 3 traded the structure first"); // not 8A, which held it back
+                CHECK(afterInvalidation(*held) == "Closed: the bot waits for the market to make a new structure.");
+            }
+            Run off(all());
+            off.closeAll(v, v.size());
+            CHECK(findModel(off, "target", 4) != nullptr);
+        }
+        // No gap after the BOS: 8A and 8B (Model 9 off here) arm and hold Model
+        // 1 back; the price tests the area of 1 at 32 before any inducement,
+        // which ends both, and the structure carries on as Model 1: its zone's
+        // test at 34 is its entry.
+        {
+            std::vector<Candle> v = bullish();
+            v[28] = bar(28, 102.7, 104.6, 101.5, 104.4);
+            v[29] = bar(29, 104.4, 106.0, 102.8, 105.8);
+            v = M(v);
+            Settings eight = on;
+            eight.model9 = false;
+            Run r(eight);
+            r.closeAll(v, 32);
+            CHECK(findModel(r, "armed", 81) != nullptr && findModel(r, "armed", 82) != nullptr);
+            CHECK(findModel(r, "armed", 1) == nullptr);
+            r.closeAll(v, 33);
+            const Event *one = findModel(r, "armed", 1);
+            CHECK(one != nullptr && one->setup.shiftedFrom == 81);
+            const Event *a = findModel(r, "invalidated", 81);
+            CHECK(a != nullptr && a->setup.handedTo == 1);
+            r.closeAll(v, 35);
+            const Event *trig = findModel(r, "triggered", 1);
+            CHECK(trig != nullptr && trig->setup.retest.time == v[34].openTime);
+            // With Model 9 on, it is still waiting for its previous PD array
+            // when the Level 2 zone is tested at 34: Model 1's first test is
+            // gone with it, and no model trades the structure.
+            Run nine(on);
+            nine.closeAll(v, v.size());
+            CHECK(findModel(nine, "armed", 1) == nullptr && findModel(nine, "entered", 1) == nullptr);
+            const Setup *held = modelSetup(nine, 1);
+            CHECK(held != nullptr && !held->standby);
+            if (held)
+                CHECK(held->note == "its zone was tested while SBT Model 9 had the structure (only the first test counts)");
+        }
+        // Model 10's chart: Model 3 has the structure (the BOS candle's gap on
+        // the area of 1); 7A and 10, held back, never trade it.
+        {
+            const std::vector<Candle> v = M(model10Bullish());
+            Run r(on);
+            r.closeAll(v, v.size());
+            const Event *ten = findModel(r, "invalidated", 10);
+            CHECK(ten != nullptr && ten->setup.leftFor != 0);
+            CHECK(findModel(r, "armed", 10) == nullptr && findModel(r, "entered", 10) == nullptr);
+            CHECK(findModel(r, "entered", 3) != nullptr);
+            const Setup *held = modelSetup(r, 10);
+            CHECK(held != nullptr && !held->standby);
+            if (held)
+                CHECK(held->note == "SBT Model 3 traded the structure first");
+        }
+    }
+}
+
 // Only one model on, the shared validation on.
 static Settings only(int model)
 {
@@ -2520,6 +2668,7 @@ static void testSharedValidation()
         {
             Settings off;
             off.validation = false;
+            off.modelOrder = false; // (with it, 8A, 8B and 9 hold Model 4 back on this chart)
             Run r(off);
             r.closeAll(M(bullish()), 37);
             CHECK(waits(r) == 0);
@@ -2933,6 +3082,7 @@ int main()
     testModels7and8and9();
     testModel10();
     testConditions();
+    testModelOrder();
     testImpulseCorrectionPatterns();
     testMinCorrection();
     testSharedValidation();

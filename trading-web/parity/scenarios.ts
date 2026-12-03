@@ -141,6 +141,7 @@ function randomSettings(r: Rng, unit: number): Partial<Settings> {
   if (r.chance(0.6)) s.validation = false;
   if (r.chance(0.35)) s.strictImpulse = false;
   if (r.chance(0.25)) s.conditions = false;
+  if (r.chance(0.3)) s.modelOrder = false;
   if (r.chance(0.12)) s.requirePdArray = true;
   if (r.chance(0.2)) s.zoneBody = true;
   if (r.chance(0.3)) s.stopBufferAtr = r.pick([0, 0.1, 0.5, 1, 2, -0.1]);
@@ -411,6 +412,9 @@ export const CHART_SETTINGS: [string, Partial<Settings>][] = [
   ["default", {}],
   ["loose", { ...all(), strictImpulse: false, conditions: false }],
   ["no-conditions", { ...all(), conditions: false }],
+  ["order", { ...all(), modelOrder: true }],
+  ["order-touch", { ...all(), modelOrder: true, touchEntry: true }],
+  ["order-no-nine", { ...all(), modelOrder: true, model9: false }],
   ["fixed", { ...all(), fixedStop: 1, fixedTarget: 2 }],
   ["fixed-tight", { ...modelOne(), fixedStop: 0.05, fixedTarget: 2 }],
   ["pd", { ...all(), requirePdArray: true }],

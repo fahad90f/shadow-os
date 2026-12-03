@@ -167,6 +167,11 @@ std::string modelLabel(int model)
     }
 }
 
+bool firstModel(int model)
+{
+    return model == 2 || model == 3 || model == 5 || model == 81 || model == 82 || model == 9;
+}
+
 int modelOfLabel(const std::string &label)
 {
     for (int m : {1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10}) {
@@ -289,15 +294,28 @@ std::vector<Event> Engine::close(const Candle &input)
                         }
                     }
                 }
-            } else if (m.model == 5) {
-                armModel4(m, n, n, &events);
             } else {
-                armModel3(m, n, n, &events);
+                // The order of the models: a first model completed a candle
+                // after the BOS is not armed when one of the others already
+                // traded its structure (as Model 4 behind Model 1).
+                bool taken = false;
+                for (const Setup &s : m_setups) {
+                    taken = taken
+                        || (m_settings.modelOrder && !firstModel(s.model) && s.direction == m.direction
+                            && s.level1.time == m.level1.time && (s.status == Status::Triggered || wasEntered(s.status)));
+                }
+                if (taken)
+                    continue;
+                if (m.model == 5)
+                    armModel4(m, n, n, &events);
+                else
+                    armModel3(m, n, n, &events);
             }
         }
     }
     checkBos(c, &events);
     confirmSwing(&events);
+    order(c, &events);
     handOver(c, &events);
     for (Setup &s : m_setups) {
         if (s.status == Status::Armed)
@@ -307,12 +325,13 @@ std::vector<Event> Engine::close(const Candle &input)
     return events;
 }
 
-// A Model 1 setup held back while Model 4 has its structure follows the
-// market as if it were armed, without trading: a close through its Level 2
-// zone or the time limit ends its claim on the structure. A test of its zone
-// is kept for the hand-over: on the candle that invalidates Model 4 it is
-// Model 1's retest; while Model 4 still has the structure, Model 1's first
-// test is gone with it.
+// A setup held back (Model 1 while Model 4 has its structure; with the order
+// of the models, one of the others while a first model has it) follows the
+// market as if it were armed, without trading: a close through its zone or
+// the time limit ends its claim on the structure. A test of its zone is kept
+// for the hand-over: on the candle that invalidates the model ahead of it, it
+// is the held setup's retest; while that model still has the structure, the
+// first test is gone with it.
 void Engine::follow(Setup &s, const Candle &c)
 {
     Setup next = s;
@@ -334,13 +353,67 @@ void Engine::follow(Setup &s, const Candle &c)
     s = next;
 }
 
+// The order of the models (see the header), once every rule of this candle
+// has run and before the hand-over: one of the others (1, 4, 7A, 7B, 10) on a
+// structure where a first model (2, 3, 5, 8A, 8B, 9) is armed is held back;
+// where a first model traded it (or is trading it, or skipped it), it is
+// closed. Model 1 held back behind Model 4 waits for the first models too.
+void Engine::order(const Candle &c, std::vector<Event> *events)
+{
+    if (!m_settings.modelOrder)
+        return;
+    for (Setup &s : m_setups) {
+        if (firstModel(s.model) || (s.status != Status::Armed && !(s.standby && s.leftFor == 0)))
+            continue;
+        const Setup *first = nullptr;
+        bool took = false;
+        for (const Setup &f : m_setups) {
+            if (!firstModel(f.model) || f.direction != s.direction || f.level1.time != s.level1.time)
+                continue;
+            if (f.status == Status::Triggered || wasEntered(f.status) || f.status == Status::Skipped) {
+                first = &f;
+                took = true;
+                break;
+            }
+            if (f.status == Status::Armed && !first)
+                first = &f;
+        }
+        if (!first)
+            continue;
+        const bool wasArmed = s.status == Status::Armed;
+        if (wasArmed) {
+            s.status = Status::Invalidated;
+            s.outcomeTime = c.openTime;
+            s.updated = c.openTime;
+        }
+        s.leftFor = first->model;
+        s.standby = !took;
+        s.note = took ? "SBT Model " + modelLabel(first->model) + " traded the structure first"
+                      : "SBT Model " + modelLabel(first->model)
+                          + " has the structure first (Models 2, 3, 5, 8A, 8B and 9 come before 1, 4, 7A, 7B and 10)";
+        // Armed on this candle: it is shown as left, not as armed.
+        bool shown = false;
+        for (Event &e : *events) {
+            if (e.setup.id == s.id && (e.kind == "armed" || e.kind == "invalidated")) {
+                e.kind = "invalidated";
+                e.setup = s;
+                shown = true;
+            }
+        }
+        if (!shown && wasArmed)
+            emit("invalidated", s, events);
+    }
+}
+
 // The hand-over, once every rule of this candle has run. When a setup of
 // Models 2 to 5 is invalidated, its structure carries on as SBT Model 1 (the
 // Level 2 zone): the Model 1 setup armed on it goes on, and one held back
 // while Model 4 had the structure is armed now. When Model 1 cannot take it
 // (its own rules ended it, it is off, or it already traded), the structure
 // is closed and the models wait for the market to make a new one. Models 7A
-// to 10 are never handed on: invalidated, they are closed.
+// to 10 are never handed on: invalidated, they are closed. With the order of
+// the models, the ones held back behind the first models carry on when every
+// first model on the structure is invalidated.
 void Engine::handOver(const Candle &c, std::vector<Event> *events)
 {
     const auto modelOne = [this](const Setup &m) -> Setup * {
@@ -351,61 +424,104 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
         }
         return nullptr;
     };
-    // Model 1 held back: Model 4 still armed keeps it waiting (unless this
-    // candle tested Model 1's zone: its first test is gone); Model 4
-    // invalidated on this candle hands the structure over, armed, or
-    // triggered when this candle was the retest of the Level 2 zone; anything
-    // else (Model 4 traded it, skipped it or ran out of time) ends its claim.
-    for (Setup &one : m_setups) {
-        if (!one.standby)
+    // A setup held back waits while a model ahead of it on its structure
+    // (Model 4 for Model 1; the first models for the others) is armed or held
+    // back itself (unless this candle tested its zone: its first test is
+    // gone). When the last of them is invalidated on this candle, it carries
+    // on, armed, or triggered when this candle was the retest of its zone;
+    // anything else (one of them traded it, skipped it or ran out of time)
+    // ends its claim.
+    for (Setup &held : m_setups) {
+        if (!held.standby)
             continue;
-        const std::string fourId = m_prefix + "m4:" + directionName(one.direction) + ":" + std::to_string(one.level1.time);
-        const Setup *four = nullptr;
-        for (const Setup &s : m_setups) {
-            if (s.id == fourId)
-                four = &s;
-        }
         const Setup *tested = nullptr;
         for (const Setup &s : m_heldTests) {
-            if (s.id == one.id)
+            if (s.id == held.id)
                 tested = &s;
         }
-        if (four && four->status == Status::Armed && !tested)
+        bool pending = false, over = false;
+        Setup *from = nullptr;
+        // For its card: the first model still ahead of it, and the one that
+        // ended its claim (one that traded before one skipped as the same
+        // trade, before one that ran out of time).
+        const Setup *ahead = nullptr, *took = nullptr;
+        const auto rank = [](const Setup &x) {
+            return x.status == Status::Triggered || wasEntered(x.status) ? 3 : x.status == Status::Skipped ? 2 : 1;
+        };
+        for (Setup &b : m_setups) {
+            if (b.id == held.id || b.direction != held.direction || b.level1.time != held.level1.time)
+                continue;
+            if (!(held.model == 1 && b.model == 4) && !(m_settings.modelOrder && firstModel(b.model)))
+                continue;
+            if (b.standby || b.status == Status::Armed) {
+                pending = true;
+                if (!ahead)
+                    ahead = &b;
+            } else if (b.status != Status::Invalidated) {
+                over = true;
+                if (!took || rank(b) > rank(*took))
+                    took = &b;
+            } else if (b.outcomeTime == c.openTime && b.leftFor == 0 && !from) {
+                from = &b;
+            }
+        }
+        if (pending && !tested)
             continue;
-        one.standby = false;
-        if (!four || four->status != Status::Invalidated || four->outcomeTime != c.openTime)
+        held.standby = false;
+        // Held back by the order of the models and not carrying on: its card says why.
+        if (held.leftFor != 0 && (took || ahead)) {
+            if (took && took->status == Status::Expired)
+                held.note = "SBT Model " + modelLabel(took->model) + " had the structure until it ran out of time";
+            else if (took)
+                held.note = "SBT Model " + modelLabel(took->model) + " traded the structure first";
+            else
+                held.note = "its zone was tested while SBT Model " + modelLabel(ahead->model)
+                    + " had the structure (only the first test counts)";
+            held.updated = c.openTime;
+        }
+        if (pending || over || !from)
             continue;
         const Status final = tested ? tested->status : Status::Armed;
         if (tested)
-            one = *tested;
+            held = *tested;
         else
-            one.status = Status::Armed;
-        one.standby = false;
-        one.note.clear();
-        one.updated = c.openTime;
-        one.shiftedFrom = 4;
+            held.status = Status::Armed;
+        held.standby = false;
+        held.leftFor = 0;
+        held.note.clear();
+        held.updated = c.openTime;
+        held.shiftedFrom = from->model;
+        // The model it carries on from says so in its log.
+        if (from->handedTo == 0) {
+            from->handedTo = held.model;
+            for (Event &e : *events) {
+                if (e.kind == "invalidated" && e.setup.id == from->id)
+                    e.setup.handedTo = held.model;
+            }
+        }
         if (final == Status::Armed || final == Status::Triggered) {
-            one.outcomeTime = 0;
-            emit(final == Status::Armed ? "armed" : "triggered", one, events);
+            held.outcomeTime = 0;
+            emit(final == Status::Armed ? "armed" : "triggered", held, events);
             continue;
         }
         // The touch opened the trade (touchEntry), and this candle may have ended it.
-        Setup opened = one;
+        Setup opened = held;
         opened.status = Status::Entered;
         opened.outcomeTime = 0;
         emit("entered", opened, events);
         if (final == Status::Entered)
-            one = opened;
+            held = opened;
         else
-            emit(statusName(final), one, events);
+            emit(statusName(final), held, events);
     }
     m_heldTests.clear();
     // Every setup of Models 2 to 5 invalidated on this candle (also one the
-    // trader's conditions rule out at its BOS): does Model 1 carry its
-    // structure on? Its invalidation event says so too.
+    // trader's conditions rule out at its BOS; not one left for a first
+    // model): does Model 1 carry its structure on? Its invalidation event says
+    // so too.
     for (size_t i = 0; i < events->size(); ++i) {
         Event &e = (*events)[i];
-        if (e.kind != "invalidated" || e.setup.model < 2 || e.setup.model > 5)
+        if (e.kind != "invalidated" || e.setup.model < 2 || e.setup.model > 5 || e.setup.leftFor != 0)
             continue;
         Setup *one = modelOne(e.setup);
         if (!one || (one->status != Status::Armed && one->status != Status::Triggered))
@@ -423,12 +539,21 @@ std::string afterInvalidation(const Setup &s)
 {
     if (s.note.rfind("a newer break of structure", 0) == 0)
         return {};
+    if (s.standby && s.leftFor != 0)
+        return "Held back: when SBT Model " + modelLabel(s.leftFor)
+            + " and every other first model on the structure are invalidated, it carries on as SBT Model "
+            + modelLabel(s.model) + ".";
     if (s.model == 1 && s.standby)
         return "Held back: if SBT Model 4 is invalidated, the structure carries on as SBT Model 1.";
+    if (s.leftFor != 0)
+        return "Closed: the bot waits for the market to make a new structure.";
+    if (s.handedTo == 1)
+        return "The structure carries on as SBT Model 1 (the Level 2 zone).";
+    if (s.handedTo != 0)
+        return "The structure carries on as SBT Model " + modelLabel(s.handedTo) + ".";
     if (s.model >= 2 && s.model <= 5)
-        return s.handedTo ? "The structure carries on as SBT Model 1 (the Level 2 zone)."
-                          : "SBT Model 1 cannot take it over (it is off, already over, or its own rules ended it): "
-                            "closed, the bot waits for the market to make a new structure.";
+        return "SBT Model 1 cannot take it over (it is off, already over, or its own rules ended it): "
+               "closed, the bot waits for the market to make a new structure.";
     return "Closed: the bot waits for the market to make a new structure.";
 }
 

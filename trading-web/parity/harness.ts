@@ -134,6 +134,7 @@ export function setupJson(s: Setup): Json {
     updated: s.updated,
     outcomeTime: s.outcomeTime,
     standby: s.standby,
+    leftFor: s.leftFor,
     shiftedFrom: s.shiftedFrom,
     handedTo: s.handedTo,
     mitigation: num(s.mitigation),

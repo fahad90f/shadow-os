@@ -128,9 +128,9 @@ real ones.
    4. entry at the next candle's open, target the area of 3 (Level 3).
    The model's pictures show no stop: it is placed below the area of 1 and
    the demand candle (bearish: above the area and the supply candle) by the
-   same quarter ATR as Model 1's. Both models run side by side on the same
-   structure (Model 1's zone at Level 2, Model 2's at Level 1); the setup
-   card, the signal panel, the log and the AI review say which model a
+   same quarter ATR as Model 1's. Both models can be found on the same
+   structure (Model 1's zone at Level 2, Model 2's at Level 1); Model 2 is
+   read first (see *The order of the models* below); the setup card, the signal panel, the log and the AI review say which model a
    setup belongs to, and the chart marks Model 2's demand (supply) candle.
    Either model can be switched off (`sbt/model1`, `sbt/model2`).
 
@@ -174,21 +174,50 @@ real ones.
 
    **The hand-over to Model 1.** When a setup of **Models 2, 3, 4 or 5** is
    invalidated, its structure carries on as **SBT Model 1** (the Level 2
-   zone) automatically, if Model 1's own rules still allow it. Model 1 runs
-   beside Models 2, 3 and 5 on the same structure, so it simply goes on.
-   Behind Model 4 it is held back: it follows the market without trading
-   (Level 3, condition 3), and when Model 4 is invalidated it is armed; when
-   the candle that invalidates Model 4 closes inside the Level 2 zone, that
-   candle is Model 1's retest and the trade opens at the next open. There is
-   no hand-over when Model 1 is off, already ended by its own rules (a close
-   through the Level 2 zone, a second test, mitigated, the overlap, no zone
-   candle), its zone was tested while Model 4 still had the structure,
-   Model 4 traded it, or a newer break of structure replaced it. **Models
-   7A, 7B, 8A, 8B, 9 and 10 are never handed on**: invalidated, the model
-   is closed and waits for the market to make a new structure. The activity
-   log says which: "The structure carries on as SBT Model 1" or "Closed:
-   the bot waits for the market to make a new structure", and the SBT card
-   shows "taken over from SBT Model 4".
+   zone) automatically, if Model 1's own rules still allow it. Behind
+   Models 2, 3, 4 and 5 it is held back: it follows the market without
+   trading (Level 3, condition 3), and when the model ahead of it is
+   invalidated it is armed; when the candle that invalidates it closes
+   inside the Level 2 zone, that candle is Model 1's retest and the trade
+   opens at the next open. There is no hand-over when Model 1 is off,
+   already ended by its own rules (a close through the Level 2 zone, a
+   second test, mitigated, the overlap, no zone candle), its zone was tested
+   while the other model still had the structure, the other model traded
+   it, or a newer break of structure replaced it. **Models 7A, 7B and 10 are
+   never handed on**: invalidated, the model is closed and waits for the
+   market to make a new structure. The activity log says which: "The
+   structure carries on as SBT Model 1" or "Closed: the bot waits for the
+   market to make a new structure", and the SBT card shows "taken over from
+   SBT Model 4".
+
+   **The order of the models** (`sbt/model_order`, on by default; *Settings
+   → Strategy → The order of the models*). The market is read for the
+   models of the **area of 1 first: Models 2, 3, 5, 8A, 8B and 9**. Models
+   **1, 4, 7A, 7B and 10** (the area of 2 and the MCOB) trade a structure
+   only when none of those forms on it:
+   - while a first model is armed on the same structure, a second model
+     found there is **held back**: it follows the market without trading
+     and its card says "SBT Model X has the structure first (Models 2, 3, 5,
+     8A, 8B and 9 come before 1, 4, 7A, 7B and 10)";
+   - when **every** first model on the structure is invalidated, the held
+     model **carries on** as itself (the log: "The structure carries on as
+     SBT Model 4", the card: "taken over from SBT Model 8A"); the candle that
+     invalidates the last of them counts as its test when it closes in its
+     zone. A test made while it was held does not count later (the first
+     test only, condition 3), and it is closed instead;
+   - when a first model **triggers, enters or is skipped**, the held models
+     are **closed**: "SBT Model X traded the structure first" (the model
+     that traded it, which is not always the one that held them back), and
+     the bot waits for a new structure; a test of a held model's zone while
+     a first model still had the structure closes it too ("its zone was
+     tested while SBT Model X had the structure");
+   - a Model 3 or 5 whose gap completes one candle after the BOS is not
+     made when a second model on the structure has already triggered.
+   Models 8A, 8B and 9 arm at the BOS whenever the area of 1 holds no PD
+   array, so with them on, Models 1, 4, 7A, 7B and 10 often wait for them.
+   With the order off, every model follows its own rules side by side, as
+   before: Model 1 runs beside Models 2, 3 and 5 and is held back behind
+   Model 4 only.
 
    **SBT Model 5** (`sbt/model5`, on by default), bullish and bearish, on the
    same 1-2-3 and BOS:
@@ -410,7 +439,7 @@ green, supply red, dashed) are drawn only with the PD filter on. The strategy's 
 *Settings → Strategy: SBT Model 1* (`[sbt]` in the file:
 `require_pd_array`, `zone=wick|body`, `stop_buffer_atr`,
 `pd_distance_atr`, `max_wait_candles`, `min_correction_atr`, `sl_pips`, `tp_pips`, `model1`, `model2`, `model3`, `model4`, `model5`, `model7a`, `model7b`,
-`model8a`, `model8b`, `model9`, `model10`, `conditions`, `validation`, `strict_impulse`).
+`model8a`, `model8b`, `model9`, `model10`, `conditions`, `model_order`, `validation`, `strict_impulse`).
 
 ## The AI Desk
 
@@ -754,9 +783,9 @@ prints the conversation, the analysis, the status and a timed event log).
 |---|---|---|
 | `tests/test_skills.cpp` | indicators and patterns against hand-worked values (3276 checks) | build command in the file's header; plain `g++`, sanitizers |
 | `tests/test_core.cpp` | consensus, rule-based analyst, risk rules, paper account (with each trade's timeframe, setup and highest and lowest price), markets priced in another currency (356 checks) | as above |
-| `tests/test_sbt.cpp` | The shared validation: each impulse-correction pattern alone (1 with a one-candle and a three-candle impulse, a hammer at the turn, 2, three correction candles as none, the inside bar rule), the impulse no later than the BOS, none (bullish and bearish); the 1-ATR structure pullback (a 0.9-ATR dip ignored and the leg going on, a deeper one making the Level 1, 0 for any pullback), every model behind it on its own chart with an earlier structure (the same entry, zone and target as its own rules) and WAIT without one, one result for all models, an invalid formation, a Level 2 that is not a higher low, switched off; the conditions when Models 1–5 do not apply, bullish and bearish (a Level 2 zone and an MCOB tested before the BOS, a second test, the old area of 1 as the new area of 2, each switched off); SBT Model 10: the owner's picture drawn as candles, bullish and bearish (the area of 2 tested, the previous PD array under it, the 1st and 2nd conditions, a close below the PD array, an inducement ending it, no PD array tested at the area of 2, switched off); SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles, bullish and bearish (the area of 2 tested before the BOS, the support or IDM order block, the test, the entry, the target, the stop; a test with no inducement, the area of 2 not tested, no PD array on the area of 1, the BOS candle's gap on it, Model 9's 1st and 2nd conditions, an inducement ending Model 9, a close below its PD array, switched off; the labels 7A … 9); SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); the momentum shift (the first break against the trend not traded, the next BOS with a higher low traded, strict and flexible impulse, Models 7A/7B/10 needing the flexible one), one trade per structure, a newer break of structure ending older setups (Model 10 kept through an opposite break), the test candle closing inside the zone (a touch closing above it waited past), Model 1's stop past the retest wick, optional fixed exits (the stop and target from the entry, a stop hit inside the entry candle); the fixes from the full audit (a confirmed Level 3 that stays put, a 7A support made before the final Level 3, a Model 9 close beyond the far edge of the area of 1); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), no reward/risk minimum (a setup under 1.5 is entered) and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13356 checks) | `tests/run-unit.sh sbt` |
+| `tests/test_sbt.cpp` | The order of the models (Models 2, 3, 5, 8A, 8B and 9 first: Model 1 held behind Model 2 and carried on when it is invalidated, Model 4 held behind 8A and closed when Model 3 trades, Model 1 taking over from 8A when 8A, 8B and 9 are invalidated, Model 10 held and closed, the card naming the model that traded the structure, or the test made while held, switched off: side by side); the shared validation: each impulse-correction pattern alone (1 with a one-candle and a three-candle impulse, a hammer at the turn, 2, three correction candles as none, the inside bar rule), the impulse no later than the BOS, none (bullish and bearish); the 1-ATR structure pullback (a 0.9-ATR dip ignored and the leg going on, a deeper one making the Level 1, 0 for any pullback), every model behind it on its own chart with an earlier structure (the same entry, zone and target as its own rules) and WAIT without one, one result for all models, an invalid formation, a Level 2 that is not a higher low, switched off; the conditions when Models 1–5 do not apply, bullish and bearish (a Level 2 zone and an MCOB tested before the BOS, a second test, the old area of 1 as the new area of 2, each switched off); SBT Model 10: the owner's picture drawn as candles, bullish and bearish (the area of 2 tested, the previous PD array under it, the 1st and 2nd conditions, a close below the PD array, an inducement ending it, no PD array tested at the area of 2, switched off); SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles, bullish and bearish (the area of 2 tested before the BOS, the support or IDM order block, the test, the entry, the target, the stop; a test with no inducement, the area of 2 not tested, no PD array on the area of 1, the BOS candle's gap on it, Model 9's 1st and 2nd conditions, an inducement ending Model 9, a close below its PD array, switched off; the labels 7A … 9); SBT Model 5: the owner's picture drawn as candles, bullish and bearish (the SCOB on the area of 1, the gap after it completing after the BOS, the test, the entry, the target, not also taken as Model 4; a last candle under the area as Model 4's instead, no gap, a close through the SCOB, switched off and alone); SBT Model 4: the owner's picture drawn as candles, bullish and bearish (the MCOB, the gap after it, the test, the entry, the target; no gap after the last opposite candle, the last one and not the lowest as the MCOB with its gap completing after the BOS, a gap after an earlier candle not counting, a close through the MCOB, switched off and alone); SBT Model 3: the owner's picture drawn as candles, bullish and bearish (the BOS candle's own gap over the area of 1, armed when it completes, the test, the entry, the target; no gap, a close through the area, switched off); SBT Model 2: the owner's picture drawn as candles, bullish and bearish (the area of 1, the demand or supply candle, the test, the entry, the target; no demand candle touching the area, a close through it, each model switched off); the momentum shift (the first break against the trend not traded, the next BOS with a higher low traded, strict and flexible impulse, Models 7A/7B/10 needing the flexible one), one trade per structure, a newer break of structure ending older setups (Model 10 kept through an opposite break), the test candle closing inside the zone (a touch closing above it waited past), Model 1's stop past the retest wick, optional fixed exits (the stop and target from the entry, a stop hit inside the entry candle); the fixes from the full audit (a confirmed Level 3 that stays put, a 7A support made before the final Level 3, a Model 9 close beyond the far edge of the area of 1); SBT Model 1: a hand-drawn bullish chart and the same chart upside down for bearish; Level 1/2/3, the BOS, the zone, the retest, a close through the zone, a wick through it, no retest before Level 3, Level 3 following a new high, no BOS without a close, the strategy's own bullish and bearish charts with the default settings (and a testing candle that closes through the zone), external structure only (an internal lower high and a pause inside the leg are never Level 1 or 3), no reward/risk minimum (a setup under 1.5 is entered) and the optional PD filter, history not traded, expiry, no bearish candle at 2, FVG/order block/supply detection, old candles ignored, a 6000-candle random run (bounded memory, no entry twice) (13632 checks) | `tests/run-unit.sh sbt` |
 | `tests/test_desk.cpp` | the desk's reading of messages (markets, levels and the numbers that are not levels, observations, intent, Roman Urdu questions) and its analysis state (books per market, merging, plan and reward/risk, levels against the live price) (134 checks) | `tests/run-unit.sh desk` |
-| `tests/test_app.py` | the real binary against `tests/fake_services.py` (97 tests): the exits at the previous demand and Level 3 or in pips when set (EUR/USD, gold), only trades made on live prices on the chart and in the report, a setup never sent to the AI on its own, the watchlist and markets the data service does not list, adding and removing markets, the forex markets (the other service's requests and stream, what is offered, a dollar-base pair counted in dollars, switching kinds, recorded answers and messages of the real service), an open position staying on show after a hold, models that are slow or fail once (asked again, left out after two tries, only so many at a time), the live stream (prices, a stop hit between two polls, a stream that drops or is switched off, recorded messages of the real service), older candles back to the start of history, the panel and its skill briefs, the analysis team's seats and its review (a changed call, a failed review, review off, a team of one), signals, trade placement, stops and targets as the price moves, the candle-close loop, manual placing and closing, halts, key handling, failing models, bad files; and the AI Desk (11 tests): messages accepted at once and built on (the answer sees the earlier messages, the model reads each message once), messages taken while a slow answer is written (two answers under way, a double send is one message, the chart following the conversation), live facts and no key, level alerts from the live price, the team started for a trade question and its call forming, a model's reading adding what the quick reading missed, stopping an answer, the conversation surviving a restart, gold found where it is listed | `SHADOW_TRADING_BIN=… python3 -B tests/test_app.py` |
+| `tests/test_app.py` | the real binary against `tests/fake_services.py` (97 tests): the exits at the previous demand and Level 3 or in pips when set (EUR/USD, gold), only trades made on live prices on the chart and in the report, a setup never sent to the AI on its own, the watchlist and markets the data service does not list, adding and removing markets, the forex markets (the other service's requests and stream, what is offered, a dollar-base pair counted in dollars, switching kinds, recorded answers and messages of the real service), an open position staying on show after a hold, models that are slow or fail once (asked again, left out after two tries, only so many at a time), the live stream (prices, a stop hit between two polls, a stream that drops or is switched off, recorded messages of the real service), older candles back to the start of history, the order of the models (on by default: Model 3 has Model 4's chart and Models 1, 4 and 10 are closed), the panel and its skill briefs, the analysis team's seats (their instructions the website's text, character for character) and its review (a changed call, a failed review, review off, a team of one), signals, trade placement, stops and targets as the price moves, the candle-close loop, manual placing and closing, halts, key handling, failing models, bad files; and the AI Desk (11 tests): messages accepted at once and built on (the answer sees the earlier messages, the model reads each message once), messages taken while a slow answer is written (two answers under way, a double send is one message, the chart following the conversation), live facts and no key, level alerts from the live price, the team started for a trade question and its call forming, a model's reading adding what the quick reading missed, stopping an answer, the conversation surviving a restart, gold found where it is listed | `SHADOW_TRADING_BIN=… python3 -B tests/test_app.py` |
 
 `tests/fake_services.py` stands in for the exchange and for NVIDIA's model
 service on one local port, checks each request (the key, the model, the shape

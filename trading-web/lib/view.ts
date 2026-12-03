@@ -15,7 +15,7 @@ export interface SetupView {
   direction: "bullish" | "bearish";
   status: string; // armed | triggered | entered | target | stopped | invalidated | skipped | expired | wait
   note: string;
-  shiftedFrom: string; // Model 1: the model ("4") whose invalidation left the structure to it; "" otherwise
+  shiftedFrom: string; // the model ("4", "8A") whose invalidation left the structure to this one; "" otherwise
   level1: PointView | null;
   level2: PointView | null;
   bos: PointView | null;

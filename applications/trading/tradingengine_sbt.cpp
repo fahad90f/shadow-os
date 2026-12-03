@@ -223,7 +223,8 @@ bool TradingEngine::sbtSettingsDiffer() const
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
         || a.model5 != b.model5 || a.model7a != b.model7a || a.model7b != b.model7b || a.model8a != b.model8a
         || a.model8b != b.model8b || a.model9 != b.model9
-        || a.model10 != b.model10 || a.conditions != b.conditions || a.validation != b.validation
+        || a.model10 != b.model10 || a.conditions != b.conditions || a.modelOrder != b.modelOrder
+        || a.validation != b.validation
         || a.strictImpulse != b.strictImpulse || a.fixedStop != b.fixedStop || a.fixedTarget != b.fixedTarget;
 }
 
@@ -264,12 +265,14 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
         const QString dir = s.direction == Sbt::Direction::Bullish ? tr("bullish") : tr("bearish");
         const QString id = qs(s.id);
         if (e.kind == "armed" && s.shiftedFrom > 0) {
-            // Held back while Model 4 had the structure: Model 4 was invalidated.
+            // Held back while the model ahead of it had the structure (Model 4
+            // for Model 1; a first model for the others): it was invalidated.
             log(QStringLiteral("signal"),
-                tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model 1. "
+                tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model %9. "
                    "Waiting for the retest of the %5 %6 – %7; target Level 3 %8.")
                     .arg(modelName(s), name, dir, qs(Sbt::modelLabel(s.shiftedFrom))).arg(zoneOf(s))
-                    .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(s.level3.price, 0, 'g', 8));
+                    .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(s.level3.price, 0, 'g', 8)
+                    .arg(qs(Sbt::modelLabel(s.model))));
         } else if (e.kind == "armed") {
             log(QStringLiteral("signal"),
                 tr("%1, %2 %3: Level 1 %4, Level 2 %5, BOS at %6. Waiting for the retest of the %7 %8 – %9.")
@@ -408,7 +411,8 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     switch (s.status) {
     case Sbt::Status::Armed:
         sig.note = "Setup armed: waiting for the retest of the " + std::string(Sbt::zoneName(s)) + "."
-            + (s.shiftedFrom > 0 ? " SBT Model " + Sbt::modelLabel(s.shiftedFrom) + " was invalidated: the structure carries on as SBT Model 1."
+            + (s.shiftedFrom > 0 ? " SBT Model " + Sbt::modelLabel(s.shiftedFrom) + " was invalidated: the structure carries on as SBT Model "
+                                       + Sbt::modelLabel(s.model) + "."
                                  : std::string());
         break;
     case Sbt::Status::Triggered: sig.note = "Retest confirmed: entry at the next candle's open."; break;
@@ -671,6 +675,7 @@ QVariantMap TradingEngine::sbtSettings() const
             {QStringLiteral("model9"), s.model9},
             {QStringLiteral("model10"), s.model10},
             {QStringLiteral("conditions"), s.conditions},
+            {QStringLiteral("model_order"), s.modelOrder},
             {QStringLiteral("validation"), s.validation},
             {QStringLiteral("strict_impulse"), s.strictImpulse},
             {QStringLiteral("sl_pips"), m_config->sbtSlPips()},

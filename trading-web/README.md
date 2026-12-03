@@ -19,14 +19,28 @@ the project's own **Vercel Blob** storage.
   closes inside the zone and the trade opens at the next open). Models 9 and
   10 keep their own rule, a close back in the area.
 
+  **The order of the models** (*Settings → The order of the models*, on by
+  default): the market is read for the models of the area of 1 first,
+  **Models 2, 3, 5, 8A, 8B and 9**. **Models 1, 4, 7A, 7B and 10** trade a
+  structure only when none of those forms on it. While a first model is
+  armed on the structure, a second model found there is held back (it
+  follows the market without trading); when every first model on it is
+  invalidated, the held model carries on as itself; when a first model
+  triggers, enters or is skipped, the held models are closed and the bot
+  waits for a new structure. A test made while a model was held does not
+  count later (the first test only). Models 8A, 8B and 9 arm at the BOS
+  whenever the area of 1 holds no PD array, so with them on, the second
+  group often waits for them. Off: every model follows its own rules side by
+  side, as before.
+
   **The hand-over:** when a setup of Models 2, 3, 4 or 5 is invalidated, its
   structure carries on as SBT Model 1 (the Level 2 zone) automatically, if
-  Model 1's own rules still allow it. (Behind Model 4, Model 1 is held back
-  and follows the market; it is armed when Model 4 is invalidated, or takes
-  the retest at once when that candle closes in the Level 2 zone.) Models
-  7A, 7B, 8A, 8B, 9 and 10 are never handed on: invalidated, the model is
-  closed and waits for the market to make a new structure. The activity log
-  says which.
+  Model 1's own rules still allow it. (Held back behind them, Model 1
+  follows the market; it is armed when the model ahead of it is
+  invalidated, or takes the retest at once when that candle closes in the
+  Level 2 zone.) Models 7A, 7B and 10 are never handed on: invalidated, the
+  model is closed and waits for the market to make a new structure. The
+  activity log says which.
 
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the

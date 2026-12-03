@@ -777,6 +777,9 @@ def chat(body, attempt=0):
                 images.append(png_size(part.get("image_url", {}).get("url", "")))
     notes["images"] = images
     notes["system"] = bool(system)
+    # The instructions' fingerprint: the website pins its own text to the same values.
+    notes["system_sha"] = hashlib.sha256(system.encode()).hexdigest()
+    notes["system_length"] = len(system)
     # Which skill briefs the application put into the instructions.
     notes["skills"] = sorted(name for name, title in (("ta", "Skill: TA Indicators"), ("smc", "Skill: SMC Patterns"),
                                                       ("risk", "Skill: Risk Engine"), ("chart", "Skill: Chart Reading"))
