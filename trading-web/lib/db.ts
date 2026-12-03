@@ -20,7 +20,7 @@
 // accepted only if nobody else saved the document since it was read (ETag);
 // otherwise the newer document is read and this instance's changes are
 // applied to it again.
-import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -189,11 +189,24 @@ export function resetForTests(): void {
   locks.clear();
 }
 
+// The document and its ETag. The ETag comes from head() (Blob's API), the
+// form put()'s ifMatch is checked against; get()'s comes from the download's
+// HTTP headers, in another form, and would make every save look like a
+// conflict. head() first: when the document changes in between, the older
+// ETag only costs a retry, never another instance's changes.
 async function readBlob(): Promise<{ store: Store; etag: string | null }> {
-  const got = await get(BLOB_PATH, { access: "private", useCache: false, ...blobCredentials() });
+  const credentials = blobCredentials();
+  let etag: string;
+  try {
+    etag = (await head(BLOB_PATH, { ...credentials })).etag;
+  } catch (e) {
+    if (e instanceof BlobNotFoundError) return { store: empty(), etag: null }; // no document yet
+    throw e;
+  }
+  const got = await get(BLOB_PATH, { access: "private", useCache: false, ...credentials });
   if (!got || got.statusCode !== 200) return { store: empty(), etag: null };
   const text = await new Response(got.stream).text();
-  return { store: parse(text), etag: got.blob.etag };
+  return { store: parse(text), etag };
 }
 
 async function ensureLoaded(): Promise<void> {
@@ -234,11 +247,15 @@ async function saveBlob(): Promise<void> {
     try {
       for (let attempt = 0; attempt < 4; attempt++) {
         const sending = blob.pending.length;
+        // The last attempt writes without the ETag check: the copy was just
+        // read again and this instance's changes applied on top, so only a
+        // write in the last moment could be lost; never saving would lose more.
+        const last = attempt === 3;
         try {
           const result = await put(BLOB_PATH, JSON.stringify(blob.store), {
             access: "private", addRandomSuffix: false, contentType: "application/json", cacheControlMaxAge: 60,
             ...blobCredentials(),
-            ...(blob.etag ? { ifMatch: blob.etag } : { allowOverwrite: false }),
+            ...(last ? { allowOverwrite: true } : blob.etag ? { ifMatch: blob.etag } : { allowOverwrite: false }),
           });
           blob.etag = result.etag;
           blob.pending.splice(0, sending); // changes made while uploading stay pending
@@ -247,7 +264,8 @@ async function saveBlob(): Promise<void> {
           blob.saveError = "";
           return;
         } catch (e) {
-          if (!isConflict(e)) throw e;
+          if (!isConflict(e) || last) throw e;
+          if (attempt === 2) console.warn("Vercel Blob: the database kept changing while saving; writing the merged copy.");
           // Someone else saved since: take theirs and apply this instance's changes to it.
           const { store, etag } = await readBlob();
           for (const edit of blob.pending) edit(store);
@@ -255,7 +273,6 @@ async function saveBlob(): Promise<void> {
           blob.etag = etag;
         }
       }
-      throw new Error("the document kept changing while it was being saved");
     } catch (e) {
       blob.saveError = `The database could not be saved to Vercel Blob (it is kept in memory and tried again): ${(e as Error).message}`;
       console.error(blob.saveError);

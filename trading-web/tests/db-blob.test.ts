@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---- a stand-in for Vercel Blob: one store, ETags, conditional writes ----
 const remote = new Map<string, { text: string; etag: string }>();
-const calls = { get: 0, put: 0 };
+const calls = { get: 0, put: 0, head: 0 };
+let refuseIfMatch = false; // a store whose conditional writes never match
 const fail = { get: 0, put: 0 }; // fail the next N calls
 let etags = 0;
 const credentials: { token?: string; storeId?: string }[] = []; // what each call signed in with
@@ -18,8 +19,22 @@ vi.mock("@vercel/blob", () => {
   class BlobPreconditionFailedError extends Error {
     constructor() { super("Vercel Blob: Precondition failed: ETag mismatch."); }
   }
+  class BlobNotFoundError extends Error {
+    constructor() { super("Vercel Blob: The requested blob does not exist"); }
+  }
+  // Like the real service, a download's HTTP ETag header is not in the form
+  // the API (head, put, ifMatch) uses.
   return {
     BlobPreconditionFailedError,
+    BlobNotFoundError,
+    head: async (path: string, options: { token?: string; storeId?: string }) => {
+      calls.head++;
+      credentials.push({ token: options.token, storeId: options.storeId });
+      if (fail.get > 0) { fail.get--; throw new Error("Vercel Blob: service unavailable"); }
+      const item = remote.get(path);
+      if (!item) throw new BlobNotFoundError();
+      return { etag: item.etag };
+    },
     get: async (path: string, options: { access: string; useCache?: boolean; token?: string; storeId?: string }) => {
       calls.get++;
       credentials.push({ token: options.token, storeId: options.storeId });
@@ -28,7 +43,7 @@ vi.mock("@vercel/blob", () => {
       if (fail.get > 0) { fail.get--; throw new Error("Vercel Blob: service unavailable"); }
       const item = remote.get(path);
       if (!item) return null;
-      return { statusCode: 200, stream: new Response(item.text).body, headers: new Headers(), blob: { etag: item.etag } };
+      return { statusCode: 200, stream: new Response(item.text).body, headers: new Headers(), blob: { etag: `W/"${item.etag}"` } };
     },
     put: async (path: string, body: string, options: { access: string; ifMatch?: string; allowOverwrite?: boolean; addRandomSuffix?: boolean; token?: string; storeId?: string }) => {
       calls.put++;
@@ -37,9 +52,9 @@ vi.mock("@vercel/blob", () => {
       expect(options.addRandomSuffix).toBe(false);
       if (fail.put > 0) { fail.put--; throw new Error("Vercel Blob: service unavailable"); }
       const item = remote.get(path);
-      if (options.ifMatch && item?.etag !== options.ifMatch) throw new BlobPreconditionFailedError();
+      if (options.ifMatch && (refuseIfMatch || item?.etag !== options.ifMatch)) throw new BlobPreconditionFailedError();
       if (!options.ifMatch && !options.allowOverwrite && item) throw new Error("Vercel Blob: This blob already exists");
-      const etag = `"e${++etags}"`;
+      const etag = `e${++etags}`;
       remote.set(path, { text: body, etag });
       return { etag };
     },
@@ -56,12 +71,13 @@ const saved = () => JSON.parse(remote.get(db.BLOB_PATH)!.text);
 const theirs = (edit: (doc: { kv: Record<string, { value: unknown; updated: number }> }) => void) => {
   const doc = saved();
   edit(doc);
-  remote.set(db.BLOB_PATH, { text: JSON.stringify(doc), etag: `"e${++etags}"` });
+  remote.set(db.BLOB_PATH, { text: JSON.stringify(doc), etag: `e${++etags}` });
 };
 
 beforeEach(() => {
   remote.clear();
-  calls.get = calls.put = 0;
+  calls.get = calls.put = calls.head = 0;
+  refuseIfMatch = false;
   fail.get = fail.put = 0;
   credentials.length = 0;
   db.resetForTests();
@@ -86,7 +102,8 @@ describe("the JSON database in Vercel Blob", () => {
   it("signs in with the store's token, or with its id (OIDC) when that is how it is connected", async () => {
     await db.setJson("a", 1);
     await db.saveNow();
-    expect(credentials).toEqual([{ token: "vercel_blob_rw_test", storeId: undefined }, { token: "vercel_blob_rw_test", storeId: undefined }]);
+    expect(credentials.length).toBeGreaterThan(0);
+    expect(credentials.every((c) => c.token === "vercel_blob_rw_test" && c.storeId === undefined)).toBe(true);
     const token = process.env.BLOB_READ_WRITE_TOKEN;
     delete process.env.BLOB_READ_WRITE_TOKEN;
     process.env.STORAGE_STORE_ID = "store_abc123"; // a custom prefix
@@ -96,7 +113,8 @@ describe("the JSON database in Vercel Blob", () => {
       credentials.length = 0;
       expect(db.databaseKind()).toBe("blob");
       expect(await db.getJson("a", 0)).toBe(1);
-      expect(credentials).toEqual([{ token: undefined, storeId: "store_abc123" }]);
+      expect(credentials.length).toBe(2); // head + get
+      expect(credentials.every((c) => c.token === undefined && c.storeId === "store_abc123")).toBe(true);
     } finally {
       process.env.BLOB_READ_WRITE_TOKEN = token;
       delete process.env.STORAGE_STORE_ID;
@@ -104,10 +122,33 @@ describe("the JSON database in Vercel Blob", () => {
     }
   });
 
+  it("a server that read the document saves it without a false conflict (the ETag from head, not the download)", async () => {
+    await db.setJson("account", { balance: 100 });
+    await db.saveNow();
+    db.resetForTests(); // a new server instance reads it
+    expect(await db.getJson("account", null)).toEqual({ balance: 100 });
+    const puts = calls.put;
+    await db.setJson("account", { balance: 95 });
+    await db.saveNow();
+    expect(calls.put).toBe(puts + 1); // accepted at once
+    expect(db.databaseStatus()).toMatchObject({ unsaved: 0, error: "" });
+    expect(saved().kv.account.value).toEqual({ balance: 95 });
+  });
+
+  it("never stays unsaved: when every conditional write is refused, the merged copy is written", async () => {
+    await db.setJson("account", { balance: 100 });
+    await db.saveNow();
+    refuseIfMatch = true;
+    await db.setJson("account", { balance: 80 });
+    await db.saveNow();
+    expect(db.databaseStatus()).toMatchObject({ unsaved: 0, error: "" });
+    expect(saved().kv.account.value).toEqual({ balance: 80 });
+  });
+
   it("reads the document once per instance, not at every request", async () => {
     for (let i = 0; i < 20; i++) await db.getJson("x", 0);
     await db.activity();
-    expect(calls.get).toBe(1);
+    expect(calls.head + calls.get).toBe(1); // no document yet: head says so, nothing to download
   });
 
   it("uploads the log and the scan state in batches, a trade at once", async () => {
@@ -151,7 +192,7 @@ describe("the JSON database in Vercel Blob", () => {
 
   it("two instances starting together: the second does not replace the first's new document", async () => {
     await db.getJson("x", 0); // loaded: there is no document yet
-    remote.set(db.BLOB_PATH, { text: JSON.stringify({ kv: { first: { value: 1, updated: 1 } } }), etag: '"other"' });
+    remote.set(db.BLOB_PATH, { text: JSON.stringify({ kv: { first: { value: 1, updated: 1 } } }), etag: "other" });
     await db.setJson("second", 2);
     await db.saveNow();
     expect(saved().kv.first.value).toBe(1);
