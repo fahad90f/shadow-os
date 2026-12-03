@@ -1165,7 +1165,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
     if (nine) {
         if (s.induced) {
             end(Status::Invalidated, std::string(s.inducedByOb ? "an order block" : bull ? "a support" : "a resistance")
-                                         + " formed above the " + zoneName(s) + ": an inducement (Model "
+                                         + (bull ? " formed above the " : " formed below the ") + zoneName(s) + ": an inducement (Model "
                                          + (s.model == 10 ? "7" : "8") + ")");
             return;
         }

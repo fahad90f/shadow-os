@@ -1829,7 +1829,7 @@ static void testModels7and8and9()
             CHECK(invalidNote(r, 82) == (bull ? "the area of 1 was tested before an order block formed above it"
                                               : "the area of 1 was tested before an order block formed above it"));
             CHECK(invalidNote(r, 9) == (bull ? "a support formed above the area of 1: an inducement (Model 8)"
-                                             : "a resistance formed above the area of 1: an inducement (Model 8)"));
+                                             : "a resistance formed below the area of 1: an inducement (Model 8)"));
         }
         // 8A, 8B and 9: a PD array on the area of 1 (a bearish candle on it, Model 5's SCOB): none of them.
         {
@@ -1862,7 +1862,8 @@ static void testModels7and8and9()
                 NEAR(bull ? t->setup.inducementBottom : t->setup.inducementTop, P(104.6), 1e-9);
             }
             CHECK(findModel(r, "entered", 81) == nullptr);
-            CHECK(invalidNote(r, 9) == "an order block formed above the area of 1: an inducement (Model 8)");
+            CHECK(invalidNote(r, 9) == (bull ? "an order block formed above the area of 1: an inducement (Model 8)"
+                                             : "an order block formed below the area of 1: an inducement (Model 8)"));
         }
         // ---- 9 ------------------------------------------------------------
         {
@@ -2027,7 +2028,7 @@ static void testModel10()
             Run r{all()};
             r.closeAll(M(v), v.size());
             CHECK(invalidNote(r, 10) == (bull ? "a support formed above the area of 2: an inducement (Model 7)"
-                                              : "a resistance formed above the area of 2: an inducement (Model 7)"));
+                                              : "a resistance formed below the area of 2: an inducement (Model 7)"));
             CHECK(findModel(r, "entered", 10) == nullptr);
         }
         // No PD array tested at or overlapping the area of 2: no setup.

@@ -1399,7 +1399,7 @@ export class Engine {
     if (nine) {
       if (s.induced) {
         end(Status.Invalidated, (s.inducedByOb ? "an order block" : bull ? "a support" : "a resistance")
-                                + " formed above the " + zoneName(s) + ": an inducement (Model "
+                                + (bull ? " formed above the " : " formed below the ") + zoneName(s) + ": an inducement (Model "
                                 + (s.model === 10 ? "7" : "8") + ")");
         return;
       }

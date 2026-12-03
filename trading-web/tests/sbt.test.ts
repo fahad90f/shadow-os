@@ -878,7 +878,7 @@ describe("SBT Models 7 to 10", () => {
       expect(must(findModel(r, "triggered", 81)).setup.inducement.time).toBe(v[32].openTime);
       expect(invalidNote(r, 82)).toBe("the area of 1 was tested before an order block formed above it");
       expect(invalidNote(r, 9)).toBe(bull ? "a support formed above the area of 1: an inducement (Model 8)"
-                                          : "a resistance formed above the area of 1: an inducement (Model 8)");
+                                          : "a resistance formed below the area of 1: an inducement (Model 8)");
       // A PD array on the area of 1 (Model 5's SCOB): none of 8A, 8B, 9.
       const pd = new Run(all());
       pd.closeAll(M(bull)(model5Bullish()), 39);
@@ -901,7 +901,8 @@ describe("SBT Models 7 to 10", () => {
       expect(t.inducement.time).toBe(v[30].openTime);
       near(bull ? t.inducementBottom : t.inducementTop, p(104.6));
       expect(findModel(r, "entered", 81)).toBeNull();
-      expect(invalidNote(r, 9)).toBe("an order block formed above the area of 1: an inducement (Model 8)");
+      expect(invalidNote(r, 9)).toBe(bull ? "an order block formed above the area of 1: an inducement (Model 8)"
+                                          : "an order block formed below the area of 1: an inducement (Model 8)");
     });
 
     it(`9 (${dir(bull)}): the next PD array, both conditions`, () => {
@@ -953,7 +954,7 @@ describe("SBT Models 7 to 10", () => {
       const q = new Run(all());
       q.closeAll(M(bull)(induced), induced.length);
       expect(invalidNote(q, 10)).toBe(bull ? "a support formed above the area of 2: an inducement (Model 7)"
-                                           : "a resistance formed above the area of 2: an inducement (Model 7)");
+                                           : "a resistance formed below the area of 2: an inducement (Model 7)");
       const off = new Run({ ...all(), model10: false });
       off.closeAll(v, 42);
       expect(findModel(off, "armed", 10)).toBeNull();
