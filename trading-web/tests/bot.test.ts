@@ -22,7 +22,7 @@ const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD"],
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF"],
   candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
   ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
@@ -186,6 +186,32 @@ describe("the bot", () => {
     expect(lines[1]).toContain(",AUDUSD,AUD/USD,1m,1,buy,stop,");
   });
 
+  it("opens the trade the moment the price touches the zone, before the candle closes", async () => {
+    expect((await settings.loadSettings()).sbt.touch_entry).toBe(true); // the default
+    expect(await settings.changeSetting("market", "add", "USDCHF")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.USDCHF = chart(33, 34, base); // the first look: history; candle 34 has only opened (102.2)
+    await bot.tick(true);
+    expect(await positionsOn("USDCHF")).toEqual([]);
+    // Candle 34, still forming, comes down to the Level 2 zone (its top 101.4): the trade opens now.
+    const touching = chart(33, 34, base);
+    Object.assign(touching[touching.length - 1], { low: 101.35, close: 101.5 });
+    feeds.USDCHF = touching;
+    await bot.tick(true);
+    const positions = await positionsOn("USDCHF");
+    expect(positions.length).toBe(1);
+    expect(positions[0].isLong).toBe(true);
+    expect(positions[0].entry).toBeCloseTo(101.5 * 1.0002, 6); // the price now, filled 0.02 % worse
+    expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
+    expect(positions[0].takeProfit).toBeCloseTo(106.5, 6); // Level 3
+    expect(positions[0].stop).toBeLessThan(100.0); // beyond the zone and Level 2
+    // The candle then closes: no second trade.
+    feeds.USDCHF = chart(34, 35, base);
+    await bot.tick(true);
+    expect((await positionsOn("USDCHF")).length).toBe(1);
+  });
+
   it("does not trade late after a gap: missed candles are history", async () => {
     expect(await settings.changeSetting("market", "add", "EURUSD").catch(() => "")).toBeDefined();
     clear();
@@ -207,8 +233,10 @@ describe("the bot", () => {
   });
 
   it("hands an invalidated Model 4 structure to Model 1 and trades it", async () => {
-    // Model 4 on as well; NZDUSD is in the watchlist, its chart is not open.
+    // Model 4 on as well; NZDUSD is in the watchlist, its chart is not open. With the
+    // close rule: on the first touch Model 4 would take the trade before it could be invalidated.
     expect(await settings.changeSetting("sbt", "model4", true)).toBe("");
+    expect(await settings.changeSetting("sbt", "touch_entry", false)).toBe("");
     expect(await settings.changeSetting("market", "add", "NZDUSD")).toBe("");
     expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");
     clear();

@@ -12,6 +12,13 @@ the project's own **Vercel Blob** storage.
   3. the impulse-correction (1 + 1, 2 + 2 or the inside bar);
   4. HH/HL.
 
+  **The entry:** the trade opens the moment the price touches the zone's
+  near edge (a buy: the top of the demand zone; a sell: the bottom of the
+  supply zone), on live prices, without waiting for a candle to close in
+  the zone (*Settings → Enter on the first touch of the zone*; off: a candle
+  closes inside the zone and the trade opens at the next open). Models 9 and
+  10 keep their own rule, a close back in the area.
+
   **The hand-over:** when a setup of Models 2, 3, 4 or 5 is invalidated, its
   structure carries on as SBT Model 1 (the Level 2 zone) automatically, if
   Model 1's own rules still allow it. (Behind Model 4, Model 1 is held back

@@ -367,6 +367,7 @@ void TradingConfig::reload()
     m_sbt.zoneBody = ini.value(QStringLiteral("sbt/zone")).toString().trimmed().toLower() == QLatin1String("body");
     m_sbt.stopBufferAtr = clampOr(number("sbt/stop_buffer_atr", sd.stopBufferAtr), 0, 2, sd.stopBufferAtr);
     m_sbt.requirePdArray = ini.value(QStringLiteral("sbt/require_pd_array"), sd.requirePdArray).toBool();
+    m_sbt.touchEntry = ini.value(QStringLiteral("sbt/touch_entry"), sd.touchEntry).toBool();
     m_sbt.pdDistanceAtr = clampOr(number("sbt/pd_distance_atr", sd.pdDistanceAtr), 0.2, 5, sd.pdDistanceAtr);
     m_sbt.minCorrectionAtr = clampOr(number("sbt/min_correction_atr", sd.minCorrectionAtr), 0, 5, sd.minCorrectionAtr);
     m_sbt.maxArmedCandles = int(clampOr(number("sbt/max_wait_candles", sd.maxArmedCandles), 10, 1000, sd.maxArmedCandles));
@@ -811,7 +812,7 @@ Trading::Sbt::Settings TradingConfig::sbt() const
 
 bool TradingConfig::setSbt(const QString &name, const QVariant &value)
 {
-    if (name == QLatin1String("require_pd_array")
+    if (name == QLatin1String("require_pd_array") || name == QLatin1String("touch_entry")
         || name == QLatin1String("model1") || name == QLatin1String("model2") || name == QLatin1String("model3")
         || name == QLatin1String("model4") || name == QLatin1String("model5") || name == QLatin1String("model7a")
         || name == QLatin1String("model7b") || name == QLatin1String("model8a") || name == QLatin1String("model8b")

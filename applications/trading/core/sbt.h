@@ -336,6 +336,9 @@ struct Settings
     double minCorrectionAtr = 1.0; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
     bool strictImpulse = true;    // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
     bool requirePdArray = false;  // an extra filter; the original 7 rules have no PD arrays
+    bool touchEntry = true;       // the entry (Models 1-5, 7A, 7B, 8A, 8B): the first touch of the zone's near edge
+                                  // (bullish: its top), at that price; false: a candle that closes inside the zone,
+                                  // entry at the next candle's open. Models 9 and 10 keep their own close rule.
     double pdDistanceAtr = 1.5;   // how far beyond the zone a PD array may lie, in ATRs
     double displacementAtr = 1.2; // a candle body this large is a displacement
     double minGapAtr = 0.05;      // smaller gaps are ignored
@@ -447,6 +450,7 @@ private:
     void checkBos(const Candle &c, std::vector<Event> *events);
     void advance(Setup &s, const Candle &c, std::vector<Event> *events);
     void follow(Setup &s, const Candle &c);
+    bool touch(Setup &s, const Candle &c, int n, bool newExtreme, std::vector<Event> *events);
     void handOver(const Candle &c, std::vector<Event> *events);
     void fixedExits(Setup &s, double entry) const;
     void enter(Setup &s, const Candle &entryCandle, std::vector<Event> *events);

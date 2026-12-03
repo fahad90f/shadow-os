@@ -38,6 +38,7 @@ export interface SbtSettings {
   max_wait_candles: number;
   min_correction_atr: number;
   require_pd_array: boolean;
+  touch_entry: boolean; // enter on the first touch of the zone (off: a candle closes inside it, entry at the next open)
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
@@ -81,7 +82,7 @@ export interface Settings {
 
 export const SBT_DEFAULTS: SbtSettings = {
   swing_strength: 2, zone: "wick", stop_buffer_atr: 0.25, pd_distance_atr: 1.5, max_wait_candles: 200,
-  min_correction_atr: 1.0, require_pd_array: false,
+  min_correction_atr: 1.0, require_pd_array: false, touch_entry: true,
   model1: true, model2: true, model3: true, model4: true, model5: true,
   model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
   conditions: true, validation: true, strict_impulse: true, sl_pips: 0, tp_pips: 0,
@@ -109,7 +110,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
   starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false],
 };
 
-const SBT_SWITCHES = ["require_pd_array", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
+const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
   "model8a", "model8b", "model9", "model10", "conditions", "validation", "strict_impulse"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {

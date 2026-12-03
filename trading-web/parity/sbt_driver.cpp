@@ -231,6 +231,7 @@ void settings(std::string &o, const Settings &s)
     num(j.key("minCorrectionAtr"), s.minCorrectionAtr);
     boolean(j.key("strictImpulse"), s.strictImpulse);
     boolean(j.key("requirePdArray"), s.requirePdArray);
+    boolean(j.key("touchEntry"), s.touchEntry);
     num(j.key("pdDistanceAtr"), s.pdDistanceAtr);
     num(j.key("displacementAtr"), s.displacementAtr);
     num(j.key("minGapAtr"), s.minGapAtr);
@@ -265,6 +266,7 @@ bool setSetting(Settings &s, const std::string &key, const std::string &value)
     else if (key == "minCorrectionAtr") s.minCorrectionAtr = d;
     else if (key == "strictImpulse") s.strictImpulse = b;
     else if (key == "requirePdArray") s.requirePdArray = b;
+    else if (key == "touchEntry") s.touchEntry = b;
     else if (key == "pdDistanceAtr") s.pdDistanceAtr = d;
     else if (key == "displacementAtr") s.displacementAtr = d;
     else if (key == "minGapAtr") s.minGapAtr = d;

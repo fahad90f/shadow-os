@@ -86,7 +86,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), a retest that does not close through it, entry at the next candle's open, target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). The AI models do not trade on their own view; they review the setups the strategy finds.")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). The AI models do not trade on their own view; they review the setups the strategy finds.")
             Switch {
                 checked: trading.sbtSettings.model1
                 onToggled: page.setSbt("model1", checked)
@@ -96,7 +96,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 2")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. A retest of the area that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the area and the demand (supply) candle.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. Entry the moment the price touches the area (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the area and the demand (supply) candle.")
             Switch {
                 checked: trading.sbtSettings.model2
                 onToggled: page.setSbt("model2", checked)
@@ -106,7 +106,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 3")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, after Level 3 formed (a new extreme after the break's candle) and on the same external structure (a newer break of structure ends it), entry at the next candle's open, target Level 3. The stop sits beyond the area and the gap.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, after Level 3 formed (a new extreme after the break's candle) and on the same external structure (a newer break of structure ends it), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the area and the gap.")
             Switch {
                 checked: trading.sbtSettings.model3
                 onToggled: page.setSbt("model3", checked)
@@ -116,7 +116,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 4")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's. While Model 4 has it, Model 1 is held back, and it takes the structure over if Model 4 is invalidated.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's. While Model 4 has it, Model 1 is held back, and it takes the structure over if Model 4 is invalidated.")
             Switch {
                 checked: trading.sbtSettings.model4
                 onToggled: page.setSbt("model4", checked)
@@ -126,7 +126,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 5")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: a retest that does not close through it, entry at the next candle's open, target Level 3. The stop sits beyond the SCOB. When Model 4's candle is on the area of 1, the setup is Model 5's.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the SCOB. When Model 4's candle is on the area of 1, the setup is Model 5's.")
             Switch {
                 checked: trading.sbtSettings.model5
                 onToggled: page.setSbt("model5", checked)
@@ -221,6 +221,16 @@ NxPage {
                 checked: trading.sbtSettings.conditions
                 onToggled: page.setSbt("conditions", checked)
                 Accessible.name: qsTr("When Models 1 to 5 do not apply")
+            }
+        }
+        NxRow {
+            icon: "target"
+            title: qsTr("Enter on the first touch of the zone")
+            subtitle: qsTr("On (the default): the trade opens the moment the price touches the zone's near edge (a buy: the top of the demand zone; a sell: the bottom of the supply zone), at that price, without waiting for a candle to close in the zone; the stop sits beyond the zone and Level 2. Off: a candle has to close inside the zone, and the trade opens at the next candle's open. Models 9 and 10 keep their own rule (a close back in the area).")
+            Switch {
+                checked: trading.sbtSettings.touch_entry
+                onToggled: page.setSbt("touch_entry", checked)
+                Accessible.name: qsTr("Enter on the first touch of the zone")
             }
         }
         NxRow {

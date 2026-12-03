@@ -151,7 +151,7 @@ public:
     // take profit at Level 3.
     double sbtSlPips() const { return m_sbtSlPips; }
     double sbtTpPips() const { return m_sbtTpPips; }
-    // name: require_pd_array (bool), zone ("wick" | "body"), swing_strength,
+    // name: require_pd_array, touch_entry (bool), zone ("wick" | "body"), swing_strength,
     // stop_buffer_atr, pd_distance_atr, max_wait_candles, sl_pips, tp_pips.
     bool setSbt(const QString &name, const QVariant &value);
 

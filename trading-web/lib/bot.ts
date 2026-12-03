@@ -127,6 +127,7 @@ export function sbtRules(s: Settings) {
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, validation: s.sbt.validation,
     minCorrectionAtr: s.sbt.min_correction_atr, strictImpulse: s.sbt.strict_impulse, requirePdArray: s.sbt.require_pd_array,
+    touchEntry: s.sbt.touch_entry,
     pdDistanceAtr: s.sbt.pd_distance_atr, maxArmedCandles: s.sbt.max_wait_candles,
     // Fixed exits in pips are an option (off: the stop at the previous
     // demand or supply, the target at Level 3).

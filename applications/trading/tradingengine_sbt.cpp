@@ -217,7 +217,7 @@ bool TradingEngine::sbtSettingsDiffer() const
 {
     const Sbt::Settings a = m_sbt.settings(), b = sbtRules();
     return a.swingStrength != b.swingStrength || a.zoneBody != b.zoneBody || a.stopBufferAtr != b.stopBufferAtr
-        || a.requirePdArray != b.requirePdArray
+        || a.requirePdArray != b.requirePdArray || a.touchEntry != b.touchEntry
         || a.pdDistanceAtr != b.pdDistanceAtr || a.maxArmedCandles != b.maxArmedCandles
         || a.minCorrectionAtr != b.minCorrectionAtr
         || a.model1 != b.model1 || a.model2 != b.model2 || a.model3 != b.model3 || a.model4 != b.model4
@@ -643,6 +643,7 @@ QVariantMap TradingEngine::sbtSettings() const
 {
     const Sbt::Settings s = m_config->sbt();
     return {{QStringLiteral("require_pd_array"), s.requirePdArray},
+            {QStringLiteral("touch_entry"), s.touchEntry},
             {QStringLiteral("zone"), s.zoneBody ? QStringLiteral("body") : QStringLiteral("wick")},
             {QStringLiteral("swing_strength"), s.swingStrength},
             {QStringLiteral("stop_buffer_atr"), s.stopBufferAtr},

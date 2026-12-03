@@ -419,7 +419,7 @@ export function trended(v: readonly Candle[]): Candle[] {
 
 // The models' own rules, without the shared validation.
 export function all(): Settings {
-  return { ...defaultSettings(), validation: false };
+  return { ...defaultSettings(), validation: false, touchEntry: false }; // the close rule; the touch tests set it on
 }
 
 // Model 1 alone (the other models find setups of their own on the same charts).

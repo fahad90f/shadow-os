@@ -136,6 +136,9 @@ export interface Settings {
   minCorrectionAtr: number; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
   strictImpulse: boolean; // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
   requirePdArray: boolean; // an extra filter; the original 7 rules have no PD arrays
+  touchEntry: boolean; // the entry (Models 1-5, 7A, 7B, 8A, 8B): the first touch of the zone's near edge
+                       // (bullish: its top), at that price; false: a candle that closes inside the zone,
+                       // entry at the next candle's open. Models 9 and 10 keep their own close rule.
   pdDistanceAtr: number; // how far beyond the zone a PD array may lie, in ATRs
   displacementAtr: number; // a candle body this large is a displacement
   minGapAtr: number; // smaller gaps are ignored
@@ -171,6 +174,7 @@ export function defaultSettings(): Settings {
     minCorrectionAtr: 1.0,
     strictImpulse: true,
     requirePdArray: false,
+    touchEntry: true,
     pdDistanceAtr: 1.5,
     displacementAtr: 1.2,
     minGapAtr: 0.05,

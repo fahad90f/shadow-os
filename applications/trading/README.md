@@ -57,16 +57,23 @@ real ones.
       new high until then, also through pauses inside the leg; **once
       confirmed it stays there** (a later new high does not move Level 3 or
       the target);
-   5. the **retest**: wait for the candle to close; it must reach the zone
-      **and close inside it** (the latest order block; for Models 3 to 5
-      also inside its fair value gap), for every model. A candle that only
-      touches the zone and closes outside it is not the test (the setup
-      keeps waiting); if a candle closes **below** the zone, the setup is
-      invalid;
-   6. **entry at the next candle's open**, take profit at **Level 3**, the
-      stop loss at the **previous demand** (a sell: the previous supply):
-      past the setup's demand (supply) zone, Level 2 and (Model 1) the
-      testing candle's own wick by a quarter ATR (*Stop beyond the zone*);
+   5. the **retest**: by default (*Enter on the first touch of the zone*,
+      `sbt/touch_entry`, on) the trade opens **the moment the price touches
+      the zone's near edge** (a buy: the top of the demand zone; a sell: the
+      bottom of the supply zone), at that price, or at the candle's open
+      when it opened inside the zone already; nothing waits for the candle
+      to close. The touch counts only once Level 3 is confirmed and when it
+      is not a new extreme, as the first test of the zone (Models 1 to 5),
+      after the inducement (Models 7A to 8B). With the option off, the
+      candle must reach the zone **and close inside it** (for Models 3 to 5
+      also inside its fair value gap), and a candle closing **below** the
+      zone makes the setup invalid;
+   6. **the entry**: at the touch (with the option off: at the next
+      candle's open), take profit at **Level 3**, the stop loss at the
+      **previous demand** (a sell: the previous supply): past the setup's
+      demand (supply) zone and Level 2 by a quarter ATR (*Stop beyond the
+      zone*; with the option off, Model 1's also past the testing candle's
+      own wick);
       entered whatever its reward/risk (no minimum). Fixed distances in pips
       are an option (*Stop loss in pips*, *Take profit in pips*, `sl_pips`,
       `tp_pips`; 0, the default, is off): a pip is ten points, 0.10 on gold,
@@ -274,8 +281,10 @@ real ones.
    4. **HH and HL** (bearish LL and LH): Level 2 beyond the momentum shift's
       low and the trend's previous Level 2 ("WAIT: Level 2 is not a higher
       low").
-   Then each model applies its own rules; every one enters on a candle that
-   closes inside its zone, at the next open, and one structure gives one
+   Then each model applies its own rules; every one (but 9 and 10, whose
+   rule is a close back in the area) enters on the first touch of its zone
+   (with *Enter on the first touch* off: on a candle that closes inside it,
+   at the next open), and one structure gives one
    trade (a second model with the identical entry, stop and target is
    skipped: "the same trade as SBT Model …"). On two years of 1h gold
    (PAXG, Nov 2024 – Dec 2026) this took 44 trades, 21 to the target

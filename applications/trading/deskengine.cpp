@@ -749,7 +749,7 @@ QString DeskEngine::answerSystem() const
         "at the area of 2 when a PD array there was already tested. Models 1-5 do not apply when the PD array is already "
         "mitigated, when there is none, on a second test of the level, or when the old area of 1 became the new area "
         "of 2. Before any model, a shared validation must pass (a valid impulse-correction at Level 2 by any of three "
-        "patterns after a momentum shift and a BOS, Level 2 a higher low (lower high); a newer BOS ends older setups); otherwise every model waits. Then a retest that does not close through the zone, entry at the next candle's open, target "
+        "patterns after a momentum shift and a BOS, Level 2 a higher low (lower high); a newer BOS ends older setups); otherwise every model waits. Then the entry the moment the price touches the zone's near edge (a setting can instead wait for a candle closing inside it, entry at the next open), target "
         "Level 3. PD arrays are not part of these rules. Neither you nor the other models trade on "
         "your own view. Judge trade ideas in the strategy's terms, and say what it shows now (\"strategy\" in the "
         "context): a setup in play, its status, its levels, or that there is none.\n"

@@ -557,7 +557,7 @@ export class Engine {
     next.status = Status.Armed;
     const none: Event[] = [];
     this.advance(next, c, none);
-    if ((next.status as Status) === Status.Triggered) {
+    if ((next.status as Status) === Status.Triggered || wasEntered(next.status)) { // tested (touchEntry: entered, maybe ended)
       this.m_heldTests.push(next);
       return;
     }
@@ -612,16 +612,29 @@ export class Engine {
       one.standby = false;
       if (!four || four.status !== Status.Invalidated || four.outcomeTime !== c.openTime)
         continue;
+      const final = tested ? tested.status : Status.Armed;
       if (tested)
         Object.assign(one, copySetup(tested));
       else
         one.status = Status.Armed;
       one.standby = false;
       one.note = "";
-      one.outcomeTime = 0;
       one.updated = c.openTime;
       one.shiftedFrom = 4;
-      this.emit(tested ? "triggered" : "armed", one, events);
+      if (final === Status.Armed || final === Status.Triggered) {
+        one.outcomeTime = 0;
+        this.emit(final === Status.Armed ? "armed" : "triggered", one, events);
+        continue;
+      }
+      // The touch opened the trade (touchEntry), and this candle may have ended it.
+      const opened = copySetup(one);
+      opened.status = Status.Entered;
+      opened.outcomeTime = 0;
+      this.emit("entered", opened, events);
+      if (final === Status.Entered)
+        Object.assign(one, copySetup(opened));
+      else
+        this.emit(statusName(final) as EventKind, one, events);
     }
     this.m_heldTests = [];
     // Every setup of Models 2 to 5 invalidated on this candle (also one the
@@ -655,10 +668,17 @@ export class Engine {
       } else if (s.status === Status.Entered && c.openTime >= s.entryTime) {
         this.outcome(s, c, false, events);
       } else if (s.status === Status.Armed) {
-        // Shown only: a retest counts when the candle has closed.
         const bull = s.direction === Direction.Bullish;
         const inZone = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
         const newExtreme = bull ? c.high > s.level3.price : c.low < s.level3.price;
+        // The first touch of the zone opens the trade now, on live prices
+        // (touchEntry); Models 9 and 10 wait for their close.
+        if (this.m_settings.touchEntry && s.model !== 9 && s.model !== 10 && inZone && !newExtreme) {
+          s.level3Confirmed = true; // reached without a new extreme: Level 3 is plain (as advance())
+          if (this.touch(s, c, this.m_count, false, events))
+            continue;
+        }
+        // Shown only: with touchEntry off, a retest counts when the candle has closed.
         s.intrabar = inZone && !newExtreme;
       }
     }
@@ -1414,6 +1434,11 @@ export class Engine {
         end(Status.Expired, "no test of the next PD array within " + toString(this.m_settings.maxArmedCandles) + " candles");
       return;
     }
+    // Entry on the first touch of the zone (touchEntry): before the candle
+    // closed, so a close through the zone after the touch is the open trade's
+    // business (its stop), not an invalidation.
+    if (this.m_settings.touchEntry && this.touch(s, c, n, newExtreme, events))
+      return;
     // A close through the zone ends it, retest or not.
     if (bull ? c.close < s.zoneBottom : c.close > s.zoneTop) {
       s.status = Status.Invalidated;
@@ -1486,6 +1511,48 @@ export class Engine {
       s.outcomeTime = c.openTime;
       this.emit("expired", s, events);
     }
+  }
+
+  // The first touch of the zone's near edge (Settings.touchEntry): the trade
+  // opens at that price, as a resting order would, or at the candle's open when
+  // it opened inside the zone already. The model's own conditions are checked at
+  // the touch: Level 3 confirmed and no new extreme, Model 3's leg after the
+  // BOS, only the first test (condition 3), Models 7 and 8 the inducement
+  // first. The stop sits beyond the zone and Level 2 (the touching candle's own
+  // wick is not known yet). False when the candle does not touch the zone.
+  private touch(s: Setup, c: Candle, n: number, newExtreme: boolean, events: Event[]): boolean {
+    const bull = s.direction === Direction.Bullish;
+    const reached = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
+    if (!reached || newExtreme || !s.level3Confirmed)
+      return false;
+    const end = (status: Status, why: string): boolean => {
+      s.status = status;
+      s.note = why;
+      s.outcomeTime = c.openTime;
+      s.updated = c.openTime;
+      this.emit(statusName(status) as EventKind, s, events);
+      return true;
+    };
+    if (s.model === 3 && s.level3.index <= s.bos.index)
+      return end(Status.Invalidated, "the area of 1 was tested before Level 3 formed (no leg after the BOS)");
+    const upToFive = s.model >= 1 && s.model <= 5;
+    if (upToFive && this.m_settings.conditions && s.testedOnce)
+      return end(Status.Invalidated, "the market came back to the " + zoneName(s) + " a second time");
+    if ((s.model === 71 || s.model === 72 || s.model === 81 || s.model === 82) && !s.induced)
+      return end(Status.Invalidated, "the " + zoneName(s) + " was tested before "
+                                     + (s.model === 72 || s.model === 82 ? "an order block"
+                                        : bull ? "a support" : "a resistance")
+                                     + " formed above it");
+    const price = bull ? min(c.open, s.zoneTop) : max(c.open, s.zoneBottom);
+    s.retest = makePoint(c.openTime, price, n);
+    s.confirmations = this.confirmationsFor(s, c);
+    s.target = s.level3.price;
+    s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+    if (this.m_settings.requirePdArray && s.confirmations.length === 0)
+      return end(Status.Skipped, bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
+                                      : "no PD array (FVG, order block, supply) at or above Level 2 confirms the retest");
+    this.enter(s, { ...c, open: price }, events); // the entry
+    return true;
   }
 
   // The fixed exits (Settings.fixedStop, fixedTarget), measured from 'entry':

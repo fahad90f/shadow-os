@@ -403,6 +403,9 @@ export function goldScenarios(): Scenario[] {
 export const CHART_SETTINGS: [string, Partial<Settings>][] = [
   ["all", all()],
   ["one", modelOne()],
+  ["touch", { ...all(), touchEntry: true }],
+  ["one-touch", { ...modelOne(), touchEntry: true }],
+  ["four-touch", { ...modelOne(), model4: true, touchEntry: true }],
   ["one-four", { ...modelOne(), model4: true }],
   ["one-three", { ...modelOne(), model3: true }],
   ["default", {}],

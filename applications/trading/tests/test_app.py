@@ -58,6 +58,10 @@ class AppTest(unittest.TestCase):
         # The stand-in exchange of most tests speaks the crypto service's API;
         # None = what the application does by itself (forex, from OANDA).
         self.market_kind = "crypto"
+        # The entry rule: the stand-in's patterns close the retest candle before
+        # the application starts and make the entry candle the live one, so
+        # these tests pin the close rule; the touch tests set this True.
+        self.touch_entry = False
         self.oanda = None  # SHADOW_TRADING_OANDA_TOKEN; None = not set
         self.conf_dir = os.path.join(self.dir, "config", "shadow")
         self.data_dir = os.path.join(self.dir, "data", "shadow", "trading")
@@ -88,7 +92,16 @@ class AppTest(unittest.TestCase):
     def settings(self, text):
         os.makedirs(self.conf_dir, exist_ok=True)
         with open(os.path.join(self.conf_dir, "trading.conf"), "w", encoding="utf-8") as f:
-            f.write(text)
+            f.write(self.entry_rule(text))
+
+    def entry_rule(self, text):
+        """The configuration with this test's entry rule (sbt/touch_entry), unless it sets one."""
+        if "touch_entry" in text:
+            return text
+        line = f"touch_entry={'true' if self.touch_entry else 'false'}\n"
+        if "[sbt]\n" in text:
+            return text.replace("[sbt]\n", "[sbt]\n" + line, 1)
+        return text + ("\n" if text and not text.endswith("\n") else "") + "[sbt]\n" + line
 
     def env(self):
         base = f"http://127.0.0.1:{self.port}"
@@ -112,6 +125,8 @@ class AppTest(unittest.TestCase):
         return env
 
     def dump(self, topic, extra_env=None):
+        if not os.path.exists(os.path.join(self.conf_dir, "trading.conf")):
+            self.settings("")  # the entry rule of this test
         out = os.path.join(self.dir, "out.json")
         env = self.env()
         env.update(extra_env or {})
@@ -1598,6 +1613,38 @@ class AppTest(unittest.TestCase):
         self.assertTrue(all(e["sbt"] == "bullish" for e in reviews))
         self.assertTrue(all(e.get("system") for e in asked))
         self.assertEqual(sorted({e["seat"] for e in asked if e["seat"]}), sorted(SEATS))
+
+    def test_sbt_enters_on_the_first_touch_of_the_zone(self):
+        # The live candle (34) comes down into the Level 2 zone (its top 101.4) and has
+        # not closed: the trade opens now, at the zone's top.
+        self.touch_entry = True
+        touching = dict(self.BULL, stage="armed", move_pct=-0.9)  # 102.2 -> 101.28
+        self.serve({"*": BUY, "market": touching})
+        self.key = TEST_KEY
+        self.settings(AUTO + "[sbt]\nmodel4=false\n")
+        out = self.dump("signal")
+        sbt = out["signal"]["sbt"]
+        self.assertEqual((sbt["direction"], sbt["status"], sbt["historical"]), ("bullish", "entered", False))
+        self.assertAlmostEqual(sbt["entry"], 101.4 * self.SCALE, delta=0.01)  # the zone's top: the touch
+        self.assertTrue(sbt["traded"])
+        positions = out["account"]["positions"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["side"], "buy")
+        self.assertAlmostEqual(positions[0]["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertLess(positions[0]["stop"], 100.0 * self.SCALE)  # beyond the zone and Level 2
+        self.assertEqual(self.dump("config")["sbt"]["touch_entry"], True)
+
+    def test_sbt_with_the_close_rule_waits_for_the_candle_to_close(self):
+        # The same touch with the option off: the candle has not closed inside the zone yet.
+        touching = dict(self.BULL, stage="armed", move_pct=-0.9)
+        self.serve({"*": BUY, "market": touching})
+        self.key = TEST_KEY
+        self.settings(AUTO + "[sbt]\nmodel4=false\ntouch_entry=false\n")
+        out = self.dump("signal")
+        sbt = out["signal"]["sbt"]
+        self.assertEqual(sbt["status"], "armed")
+        self.assertTrue(sbt["intrabar"])  # in the zone now, counts when the candle closes
+        self.assertEqual(out["account"]["positions"], [])
 
     # SBT Model 2: the owner's picture drawn as candles (tests/test_sbt.cpp, model2Bullish()).
     BULL2 = {"pattern": "sbt2-bull"}

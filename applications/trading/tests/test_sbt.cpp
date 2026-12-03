@@ -106,6 +106,7 @@ static Settings all()
 {
     Settings s;
     s.validation = false;
+    s.touchEntry = false; // these tests pin the close rule; testTouchEntry() the first touch
     return s;
 }
 
@@ -2758,6 +2759,124 @@ static void testHandOverToModelOne()
     }
 }
 
+// The entry on the first touch of the zone (Settings::touchEntry, the
+// default): bullish(), the Level 2 zone 100.0..101.4, Level 3 at 30 (106.5),
+// confirmed at 31; 34 comes down to the zone's top.
+static void testTouchEntry()
+{
+    for (bool bull : {true, false}) {
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        const auto side = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        Settings touch = modelOne();
+        touch.touchEntry = true;
+        // On a closed candle: the trade opens at the zone's top (101.4), not at the next open.
+        {
+            std::vector<Candle> v = side(bullish());
+            Run r{touch};
+            r.closeAll(v, 35);
+            CHECK(r.find("triggered") == nullptr);
+            const Event *in = r.find("entered");
+            CHECK(in != nullptr);
+            if (in) {
+                NEAR(in->setup.entry, P(101.4), 1e-9);
+                CHECK(in->setup.entryTime == v[34].openTime);
+                CHECK(in->setup.retest.time == v[34].openTime);
+                NEAR(in->setup.target, P(106.5), 1e-9);
+                CHECK(bull ? in->setup.stop < 100.0 : in->setup.stop > 100.0); // beyond the zone and Level 2
+                CHECK(bull ? in->setup.stop > 99.0 : in->setup.stop < 101.0);
+                CHECK(in->live && !in->setup.historical);
+            }
+            r.closeAll(v, v.size());
+            CHECK(r.find("target") != nullptr);
+            CHECK(r.find("stopped") == nullptr);
+        }
+        // On live prices: the forming candle reaches the zone; the trade opens now.
+        {
+            std::vector<Candle> v = side(bullish());
+            Run r{touch};
+            r.closeAll(v, 34);
+            Candle f = v[34];
+            f.closed = false;
+            f.high = bull ? 102.3 : 200 - 101.35;
+            f.low = bull ? 101.35 : 200 - 102.3;
+            f.close = bull ? 101.5 : 200 - 101.5;
+            if (bull) f.open = 102.2; else f.open = 200 - 102.2;
+            r.form(f);
+            const Event *in = r.find("entered");
+            CHECK(in != nullptr);
+            if (in) {
+                NEAR(in->setup.entry, P(101.4), 1e-9);
+                CHECK(in->setup.entryTime == v[34].openTime);
+            }
+            r.closeAll(v, v.size()); // the candle closes; later ones reach Level 3
+            CHECK(r.count("entered") == 1);
+            CHECK(r.find("target") != nullptr);
+        }
+        // A candle that opens inside the zone already: the trade opens at its open.
+        {
+            std::vector<Candle> v = bullish();
+            v[33] = bar(33, 103.2, 103.4, 101.8, 101.9);
+            v[34] = bar(34, 101.0, 101.2, 100.5, 100.8);
+            v = side(v);
+            Run r{touch};
+            r.closeAll(v, 35);
+            const Event *in = r.find("entered");
+            CHECK(in != nullptr);
+            if (in)
+                NEAR(in->setup.entry, P(101.0), 1e-9);
+        }
+        // It touches, then the same candle runs through the zone to the stop: the trade
+        // was open, so it is stopped (not invalidated).
+        {
+            std::vector<Candle> v = bullish();
+            v[34] = bar(34, 102.2, 102.3, 99.0, 99.2);
+            v = side(v);
+            Run r{touch};
+            r.closeAll(v, 35);
+            CHECK(r.find("entered") != nullptr);
+            const Event *out = r.find("stopped");
+            CHECK(out != nullptr);
+            if (out)
+                CHECK(out->setup.outcomeTime == v[34].openTime);
+            CHECK(r.find("invalidated") == nullptr);
+        }
+        // Only the first test counts: 29 reached the zone while making a new high.
+        {
+            std::vector<Candle> v = bullish();
+            v[29] = bar(29, 104.4, 106.0, 101.3, 105.8);
+            v = side(v);
+            Run r{touch};
+            r.closeAll(v, v.size());
+            CHECK(r.find("entered") == nullptr);
+            const Event *e = r.find("invalidated");
+            CHECK(e != nullptr && e->setup.note == "the market came back to the Level 2 zone a second time");
+        }
+        // A candle that reaches the zone but also makes a new extreme is not the entry.
+        {
+            std::vector<Candle> v = bullish();
+            v.resize(30);
+            v.push_back(bar(30, 105.8, 106.8, 101.3, 106.5)); // a new high (106.8 > 106.0) and down into the zone
+            v = side(v);
+            Run r{touch};
+            r.closeAll(v, v.size());
+            CHECK(r.find("entered") == nullptr);
+        }
+        // Off: the close rule as before (a candle closes inside the zone, entry at the next open).
+        {
+            std::vector<Candle> v = side(bullish());
+            Run r{modelOne()};
+            r.closeAll(v, 36);
+            CHECK(r.find("triggered") != nullptr);
+            const Event *in = r.find("entered");
+            CHECK(in != nullptr);
+            if (in)
+                NEAR(in->setup.entry, P(101.3), 1e-9);
+        }
+    }
+    // Models 7A to 8B: the touch before the inducement ends the setup, as the close did.
+    CHECK(Settings().touchEntry); // the default
+}
+
 int main()
 {
     testExternalStructure();
@@ -2766,6 +2885,7 @@ int main()
     testModel4Rules();
     testModel5Rules();
     testHandOverToModelOne();
+    testTouchEntry();
     testModels7and8and9();
     testModel10();
     testConditions();
