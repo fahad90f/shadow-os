@@ -53,13 +53,14 @@ export default function LivePage() {
                   }>
                   {view === "strategy" ? (
                     <Chart symbol={state.settings.symbol} interval={state.settings.interval} setup={state.sbt}
+                           touchEntry={state.settings.sbt.touch_entry}
                            trades={state.trades} positions={state.positions} onPick={pick} />
                   ) : (
                     <TradingViewWidget symbol={state.settings.symbol} interval={state.settings.interval} />
                   )}
                   <p className="tiny muted" style={{ marginTop: 8 }}>
                     {view === "strategy"
-                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). Scroll left for older candles. Charting by TradingView."
+                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Scroll left for older candles. Charting by TradingView."
                       : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
                   </p>
                 </Card>

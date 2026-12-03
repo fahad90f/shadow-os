@@ -14,8 +14,9 @@ import { intervalMs } from "@/lib/market/types";
 import type { PositionView, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
+import { ZoneBoxes, type ZoneBox } from "./zones";
 
-const UP = "#22c38e", DOWN = "#f0506e", ACCENT = "#7c6cf2", MUTED = "#7d8699", TEXT = "#b3bac8";
+const UP = "#22c38e", DOWN = "#f0506e", ACCENT = "#7c6cf2", MUTED = "#7d8699", TEXT = "#b3bac8", BLUE = "#4aa8f0";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 
 interface Props {
@@ -24,15 +25,21 @@ interface Props {
   setup: SetupView | null;
   trades: TradeView[];
   positions: PositionView[];
+  touchEntry?: boolean; // Settings: enter on the first touch of the zone
   onPick?: (trade: { kind: "trade" | "position"; id: number }) => void;
 }
 
-export function Chart({ symbol, interval, setup, trades, positions, onPick }: Props) {
+const DONE: Record<string, string> = {
+  target: "Level 3 reached", stopped: "stopped", invalidated: "invalidated", skipped: "not taken", expired: "expired",
+};
+
+export function Chart({ symbol, interval, setup, trades, positions, touchEntry = true, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const overlay = useRef<ISeriesApi<"Line">[]>([]);
+  const zones = useRef<ZoneBoxes | null>(null);
   const data = useRef<Candle[]>([]);
   const loadingOlder = useRef(false);
   const noOlder = useRef(false);
@@ -58,6 +65,8 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
     chart.current = c;
     candles.current = s;
     markers.current = createSeriesMarkers(s, []);
+    zones.current = new ZoneBoxes();
+    s.attachPrimitive(zones.current);
     c.subscribeCrosshairMove((p) => {
       const bar = p.time !== undefined ? data.current.find((x) => sec(x.openTime) === p.time) : undefined;
       setHover(bar ?? null);
@@ -67,6 +76,7 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
       chart.current = null;
       candles.current = null;
       markers.current = null;
+      zones.current = null;
       overlay.current = [];
     };
   }, []);
@@ -186,17 +196,38 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
     };
     const marks: SeriesMarker<Time>[] = [];
     const onChart = (t: number) => data.current.length && t >= data.current[0].openTime && t <= lastTime;
+    // A time on one of the loaded candles (the boxes start at a candle).
+    const snap = (t: number) => data.current.find((x) => x.openTime >= t)?.openTime ?? lastTime;
+    const boxes: ZoneBox[] = [];
     if (setup) {
       const bull = setup.direction === "bullish";
       const tone = bull ? UP : DOWN;
       const end = Math.max(lastTime, setup.updated);
-      if (setup.zone.top > 0) {
-        const z0 = Math.max(setup.zone.time, data.current[0]?.openTime ?? setup.zone.time);
-        segment(z0, Math.max(end, z0 + step), setup.zone.top, tone, LineStyle.Solid, 1);
-        segment(z0, Math.max(end, z0 + step), setup.zone.bottom, tone, LineStyle.Solid, 1);
+      // The area the setup is waiting for, shaded, and what has to happen there.
+      if (setup.zone.top > 0 && data.current.length) {
+        const nine = setup.model === 9 || setup.model === 10;
+        const open = setup.status === "armed" || setup.status === "triggered";
+        const side = bull ? "BUY" : "SELL";
+        const title = setup.zoneName.charAt(0).toUpperCase() + setup.zoneName.slice(1);
+        const label = setup.status === "entered" ? `${title} · ${side} entered`
+          : !open ? `${title} · ${DONE[setup.status] ?? setup.status}`
+          : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
+          : nine ? `${title} · 2) a candle closes back inside → ${side}`
+          : touchEntry ? `${title} · ${side} at the first touch of the ${bull ? "top" : "bottom"} line`
+          : `${title} · ${side} after a candle closes inside`;
+        boxes.push({
+          from: snap(setup.zone.time), top: setup.zone.top, bottom: setup.zone.bottom, color: tone,
+          strength: open || setup.status === "entered" ? 0.16 : 0.06, label, labelAbove: bull,
+          edge: open && !nine && touchEntry ? (bull ? "top" : "bottom") : undefined,
+        });
+        if (setup.gap && setup.gap.top > setup.gap.bottom) {
+          boxes.push({
+            from: snap(setup.gap.time), top: setup.gap.top, bottom: setup.gap.bottom, color: BLUE, strength: 0.13, dashed: true,
+            label: nine ? (open && !setup.retest ? "1) price dips into the next PD array first" : "Next PD array") : "Fair value gap",
+            labelAbove: nine ? !bull : bull,
+          });
+        }
       }
-      if (setup.gap) segment(setup.gap.time, Math.max(end, setup.gap.time + step), setup.gap.top, "#4aa8f0", LineStyle.Dashed);
-      if (setup.gap) segment(setup.gap.time, Math.max(end, setup.gap.time + step), setup.gap.bottom, "#4aa8f0", LineStyle.Dashed);
       if (setup.level1) segment(setup.level1.time, Math.max(setup.bos?.time ?? end, setup.level1.time + step), setup.level1.price, MUTED, LineStyle.Dotted);
       if (setup.level3) segment(setup.level3.time, Math.max(end, setup.level3.time + step), setup.level3.price, MUTED, setup.level3Confirmed ? LineStyle.Dotted : LineStyle.Dashed);
       if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#f2b84b", LineStyle.Dashed);
@@ -236,10 +267,11 @@ export function Chart({ symbol, interval, setup, trades, positions, onPick }: Pr
     }
     marks.sort((a, b) => (a.time as number) - (b.time as number));
     markers.current?.setMarkers(marks);
+    zones.current?.set(boxes);
     return () => {
       for (const l of priceLines) s.removePriceLine(l);
     };
-  }, [setup, trades, positions, symbol, interval, count]);
+  }, [setup, trades, positions, symbol, interval, count, touchEntry]);
 
   // ---- a click on a trade's marker opens its story ----
   useEffect(() => {
