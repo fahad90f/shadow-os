@@ -66,7 +66,7 @@ export default function RiskPage() {
               <Setting title="Starting balance" sub="Used at the next reset (Portfolio page).">
                 <NumberField label="Starting balance" value={p.starting_balance} onSave={(v) => setSetting("paper", "starting_balance", v)} step={100} min={100} unit="USD" />
               </Setting>
-              <Setting title="Fee" sub="Per side, of the order value.">
+              <Setting title="Fee" sub="Per side, of the order value. 0 (the default): no trading costs, the P&L is the price move.">
                 <NumberField label="Fee" value={p.fee_pct} onSave={(v) => setSetting("paper", "fee_pct", v)} step={0.01} min={0} max={1} unit="%" />
               </Setting>
               <Setting title="Slippage" sub="Market and stop orders fill this much worse than the price.">

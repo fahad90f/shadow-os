@@ -118,7 +118,7 @@ describe("the bot", () => {
     expect(positions.length).toBe(1);
     const p = positions[0];
     expect(p.isLong).toBe(true);
-    expect(p.entry).toBeCloseTo(101.3 * 1.0002, 6); // the price now, filled 0.02 % worse
+    expect(p.entry).toBeCloseTo(101.3, 6); // the price now (no trading costs by default)
     expect(p.takeProfit).toBeCloseTo(106.5, 6); // Level 3
     expect(p.stop).toBeLessThan(100.0); // beyond the demand (the Level 2 zone)
     expect(p.reasoning.startsWith("[SBT Model 1] ")).toBe(true);
@@ -202,7 +202,7 @@ describe("the bot", () => {
     const positions = await positionsOn("USDCHF");
     expect(positions.length).toBe(1);
     expect(positions[0].isLong).toBe(true);
-    expect(positions[0].entry).toBeCloseTo(101.5 * 1.0002, 6); // the price now, filled 0.02 % worse
+    expect(positions[0].entry).toBeCloseTo(101.5, 6); // the price now
     expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
     expect(positions[0].takeProfit).toBeCloseTo(106.5, 6); // Level 3
     expect(positions[0].stop).toBeLessThan(100.0); // beyond the zone and Level 2
@@ -243,6 +243,21 @@ describe("the bot", () => {
     const trade = account.trades().find((t) => t.symbol === "USDCAD")!;
     expect(trade.reason).toBe("take_profit");
     expect(trade.exit).toBeCloseTo(106.5, 6);
+  });
+
+  it("has no trading costs by default, and drops the old crypto costs of saved settings once", async () => {
+    const fresh = await settings.loadSettings();
+    expect([fresh.paper.fee_pct, fresh.paper.slippage_pct]).toEqual([0, 0]);
+    // Settings saved before the change: 0.1 % fee, 0.02 % slippage, no costs version.
+    const saved = await db.getJson<Record<string, unknown>>("settings", {});
+    await db.setJson("settings", { ...saved, paper: { starting_balance: 10000, fee_pct: 0.1, slippage_pct: 0.02 }, costsVersion: undefined });
+    const migrated = await settings.loadSettings();
+    expect([migrated.paper.fee_pct, migrated.paper.slippage_pct]).toEqual([0, 0]);
+    expect((await db.getJson<{ costsVersion: number }>("settings", { costsVersion: 0 })).costsVersion).toBe(2); // kept
+    // A cost the user sets afterwards stays.
+    expect(await settings.changeSetting("paper", "fee_pct", 0.05)).toBe("");
+    expect((await settings.loadSettings()).paper.fee_pct).toBe(0.05);
+    expect(await settings.changeSetting("paper", "fee_pct", 0)).toBe("");
   });
 
   it("does not trade late after a gap: missed candles are history", async () => {
@@ -301,7 +316,7 @@ describe("the bot", () => {
     const positions = await positionsOn("NZDUSD");
     expect(positions.length).toBe(1);
     expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
-    expect(positions[0].entry).toBeCloseTo(101.3 * 1.0002, 6);
+    expect(positions[0].entry).toBeCloseTo(101.3, 6);
     expect(positions[0].takeProfit).toBeCloseTo(106.5, 6);
     // Asked again: the hand-over is logged once.
     await bot.tick(true);

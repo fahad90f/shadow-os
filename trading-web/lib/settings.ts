@@ -78,6 +78,7 @@ export interface Settings {
   sbt: SbtSettings;
   risk: RiskValues;
   paper: PaperValues;
+  costsVersion: number; // see COSTS_VERSION
 }
 
 export const SBT_DEFAULTS: SbtSettings = {
@@ -93,7 +94,12 @@ export const RISK_DEFAULTS: RiskValues = {
   min_confidence: 60, min_agreeing: 2, max_open_positions: 3, cooldown_minutes: 30,
 };
 
-export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0.1, slippage_pct: 0.02 };
+// No trading costs by default: the P&L is the price move (a crypto exchange's
+// 0.1 % per side was about 5 pips each way on forex, more than many targets).
+export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0, slippage_pct: 0 };
+// Version of the cost defaults: settings saved before 2 had the crypto costs,
+// and are set to none once.
+const COSTS_VERSION = 2;
 
 // [low, high, whole number]
 export const SBT_RANGES: Record<string, [number, number, boolean]> = {
@@ -133,6 +139,7 @@ export function defaults(): Settings {
     sbt: { ...SBT_DEFAULTS },
     risk: { ...RISK_DEFAULTS },
     paper: { ...PAPER_DEFAULTS },
+    costsVersion: COSTS_VERSION,
   };
 }
 
@@ -180,12 +187,21 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   const paper = { ...PAPER_DEFAULTS };
   for (const key of Object.keys(PAPER_RANGES) as (keyof PaperValues)[])
     paper[key] = clamp(raw?.paper?.[key], PAPER_RANGES[key], PAPER_DEFAULTS[key]);
+  if (raw && (Number(raw.costsVersion) || 0) < COSTS_VERSION) {
+    paper.fee_pct = 0; // the old crypto costs, once
+    paper.slippage_pct = 0;
+  }
   s.paper = paper;
+  s.costsVersion = COSTS_VERSION;
   return s;
 }
 
 export async function loadSettings(): Promise<Settings> {
-  return normalize(await getJson<Partial<Settings> | null>("settings", null));
+  const raw = await getJson<Partial<Settings> | null>("settings", null);
+  const s = normalize(raw);
+  // Settings from before the cost change: kept with no costs from now on.
+  if (raw && (Number(raw.costsVersion) || 0) < COSTS_VERSION) await saveSettings(s);
+  return s;
 }
 
 export async function saveSettings(s: Settings): Promise<void> {
