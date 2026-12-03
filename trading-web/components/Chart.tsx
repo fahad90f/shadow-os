@@ -212,7 +212,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         const label = setup.status === "entered" ? `${title} · ${side} entered`
           : !open ? `${title} · ${DONE[setup.status] ?? setup.status}`
           : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
-          : nine ? `${title} · 2) a candle closes back inside → ${side}`
+          : nine ? `${title} · step 2: ${side} when a candle closes inside this box`
           : touchEntry ? `${title} · ${side} at the first touch of the ${bull ? "top" : "bottom"} line`
           : `${title} · ${side} after a candle closes inside`;
         boxes.push({
@@ -223,7 +223,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         if (setup.gap && setup.gap.top > setup.gap.bottom) {
           boxes.push({
             from: snap(setup.gap.time), top: setup.gap.top, bottom: setup.gap.bottom, color: BLUE, strength: 0.13, dashed: true,
-            label: nine ? (open && !setup.retest ? "1) price dips into the next PD array first" : "Next PD array") : "Fair value gap",
+            label: nine ? (open && !setup.retest ? `Next PD array · step 1: price ${bull ? "comes down" : "goes up"} into this box first` : "Next PD array") : "Fair value gap",
             labelAbove: nine ? !bull : bull,
           });
         }
