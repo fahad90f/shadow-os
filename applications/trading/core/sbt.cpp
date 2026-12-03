@@ -65,7 +65,7 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    if (s.model == 9 || s.model == 10) // beyond the next PD array
+    if (s.model == 9 || s.model == 10) // beyond the previous PD array
         return bull ? s.gapBottom - buffer : s.gapTop + buffer;
     // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
@@ -552,7 +552,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         // its test on an older one ends with it. (Model 10's 2nd condition is
         // a close below the area of 2, which is below Level 2: an opposite
         // break is part of that rule, and its own end is a close beyond its
-        // next PD array.)
+        // previous PD array.)
         for (Setup &s : m_setups) {
             if (s.status == Status::Armed && s.bos.index < n && !(s.model == 10 && s.direction != d)) {
                 s.status = Status::Invalidated;
@@ -904,7 +904,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 }
             }
             // SBT Model 10: a PD array tested at the area of 2 (the test above)
-            // or one of the setup's side overlapping it, and the next PD array
+            // or one of the setup's side overlapping it, and the previous PD array
             // below it (bearish: above), the nearest unbroken one.
             if (m_settings.model10) {
                 bool pd = tested;
@@ -965,7 +965,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                     arm(m);
             }
             if (!pd && m_settings.model9) {
-                // The next PD array: the nearest unbroken one of the setup's
+                // The previous PD array: the nearest unbroken one of the setup's
                 // side below the area of 1 (bearish: above), not beyond Level 2.
                 const PdArray *next = nullptr;
                 for (const PdArray &a : m_arrays) {
@@ -1104,7 +1104,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.level3Confirmed = true;
     }
     s.updated = c.openTime;
-    // Models 9 and 10 wait for the next PD array.
+    // Models 9 and 10 wait for the previous PD array.
     const bool nine = s.model == 9 || s.model == 10;
     const auto end = [&](Status status, const std::string &why) {
         s.status = status;
@@ -1170,7 +1170,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
             return;
         }
         if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
-            end(Status::Invalidated, std::string(bull ? "a candle closed below" : "a candle closed above") + " the next PD array");
+            end(Status::Invalidated, std::string(bull ? "a candle closed below" : "a candle closed above") + " the previous PD array");
             return;
         }
         const bool touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
@@ -1197,7 +1197,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
             }
         }
         if (n - s.bos.index > m_settings.maxArmedCandles)
-            end(Status::Expired, "no test of the next PD array within " + std::to_string(m_settings.maxArmedCandles) + " candles");
+            end(Status::Expired, "no test of the previous PD array within " + std::to_string(m_settings.maxArmedCandles) + " candles");
         return;
     }
     // Entry on the first touch of the zone (touchEntry): before the candle

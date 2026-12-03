@@ -75,7 +75,7 @@ export interface Setup {
   inducement: Point; // its candle: the support's low (bearish: the resistance's high), or the IDM OB's
   inducementTop: number;
   inducementBottom: number;
-  pdTouched: boolean; // Model 9: the next PD array (gapTop..gapBottom) was reached
+  pdTouched: boolean; // Model 9: the previous PD array (gapTop..gapBottom) was reached
   closedOutside: boolean; // Model 9: a candle closed below the area of 1 (bearish: above)
   testedOnce: boolean; // Models 1 to 5: the zone was reached once without a retest (condition 3)
   gapTop: number; // Model 3: the fair value gap that overlaps the area of 1
@@ -129,8 +129,8 @@ export interface Settings {
   model7b: boolean; // SBT Model 7B: the area of 2 after an IDM order block
   model8a: boolean; // SBT Model 8A: the area of 1 (no PD array) after a support
   model8b: boolean; // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
-  model9: boolean; // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
-  model10: boolean; // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
+  model9: boolean; // SBT Model 9: the area of 1, no PD array, no inducement, the previous PD array
+  model10: boolean; // SBT Model 10: the area of 2, its PD array tested, no inducement, the previous PD array
   conditions: boolean; // the trader's conditions when Models 1 to 5 do not apply
   validation: boolean; // the shared structure and impulse-correction validation before every model
   minCorrectionAtr: number; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)

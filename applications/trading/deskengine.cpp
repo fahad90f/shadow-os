@@ -745,7 +745,7 @@ QString DeskEngine::answerSystem() const
         "of 1, with a fair value gap right after it. Models 7A/7B trade the area of 2 (its demand already tested before "
         "the BOS) after a support (7A) or an IDM order block (7B) above it induced early buyers and was broken; Models "
         "8A/8B the same at the area of 1 when no PD array is on it; Model 9 the area of 1 with no PD array and no "
-        "inducement: a wick into the next PD array that closes in the area of 1, or a close back in it; Model 10 the same "
+        "inducement: a wick into the previous PD array that closes in the area of 1, or a close back in it; Model 10 the same "
         "at the area of 2 when a PD array there was already tested. Models 1-5 do not apply when the PD array is already "
         "mitigated, when there is none, on a second test of the level, or when the old area of 1 became the new area "
         "of 2. Before any model, a shared validation must pass (a valid impulse-correction at Level 2 by any of three "

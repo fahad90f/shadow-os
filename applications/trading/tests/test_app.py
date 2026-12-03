@@ -1842,7 +1842,7 @@ class AppTest(unittest.TestCase):
                     else:
                         self.assertFalse(sbt["inducement"])
                         next_top = 102.3 if model == 10 else 102.8
-                        self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(next_top), delta=0.01)  # the next PD array
+                        self.assertAlmostEqual(sbt["gap"]["top" if bull else "bottom"], P(next_top), delta=0.01)  # the previous PD array
                     p = out["account"]["positions"][0]
                     self.assertEqual(p["side"], "buy" if bull else "sell")
                     self.assertAlmostEqual(p["takeProfit"], P(target), delta=0.01)   # the area of 3

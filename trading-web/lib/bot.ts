@@ -170,8 +170,8 @@ export function signalFor(engine: Engine, s: Setup): Signal {
       ? `, the demand at the area of 2 tested before the BOS, ${s.model === 71 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
     : s.model === 81 || s.model === 82
       ? `, no PD array on the area of 1, ${s.model === 81 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
-    : s.model === 9 ? ", no PD array on the area of 1 and no inducement, the next PD array tested and a close in the area of 1, "
-    : s.model === 10 ? ", a PD array tested at the area of 2 and no inducement, the next PD array tested and a close in the area of 2, "
+    : s.model === 9 ? ", no PD array on the area of 1 and no inducement, the previous PD array tested and a close in the area of 1, "
+    : s.model === 10 ? ", a PD array tested at the area of 2 and no inducement, the previous PD array tested and a close in the area of 2, "
     : ", ";
   sig.reasoning = `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
     + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)

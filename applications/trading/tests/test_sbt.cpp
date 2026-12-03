@@ -1680,7 +1680,7 @@ static std::vector<Candle> model8bBullish()
 }
 
 // SBT Model 9 (bullish): Level 3 at 30 (107.0), a straight pullback (no
-// support, no order block), 34 wicks into the next PD array (the gap
+// support, no order block), 34 wicks into the previous PD array (the gap
 // 101.4..102.8) and closes within the area of 1 (103.2): the 1st condition,
 // entry at 35's open, the target at 36.
 static std::vector<Candle> model9Bullish()
@@ -1874,7 +1874,7 @@ static void testModels7and8and9()
             CHECK(a != nullptr);
             if (a) {
                 CHECK(a->setup.id == "m9:" + side + std::to_string(v[22].openTime));
-                NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.4), 1e-9); // the next PD array
+                NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.4), 1e-9); // the previous PD array
                 NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.8), 1e-9);
             }
             // Beyond the PD array (101.4) by the buffer.
@@ -1918,7 +1918,7 @@ static void testModels7and8and9()
             v[34] = bar(34, 103.8, 103.9, 101.2, 101.3);
             Run r{all()};
             r.closeAll(M(v), v.size());
-            CHECK(invalidNote(r, 9) == (bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array"));
+            CHECK(invalidNote(r, 9) == (bull ? "a candle closed below the previous PD array" : "a candle closed above the previous PD array"));
             CHECK(findModel(r, "entered", 9) == nullptr);
         }
         // Each can be switched off.
@@ -1939,7 +1939,7 @@ static void testModels7and8and9()
 // SBT Model 10 (bullish): a rally with a fair value gap (20's high 101.6 to
 // 22's low 102.3), Level 1 at 24 (105.5), the area of 2 at 27 (102.6..103.4)
 // tested again at 30 before the BOS at 32, Level 3 at 34 (107.5), a straight
-// pullback (no inducement), 39 wicks into that gap (the next PD array below
+// pullback (no inducement), 39 wicks into that gap (the previous PD array below
 // the area of 2) and closes within the area of 2 (103.0): the 1st condition,
 // entry at 40's open, the target at 41.
 static std::vector<Candle> model10Bullish()
@@ -1990,7 +1990,7 @@ static void testModel10()
                 CHECK(a->setup.zoneTime == v[27].openTime);
                 NEAR(bull ? a->setup.zoneBottom : a->setup.zoneTop, P(102.6), 1e-9);
                 NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(103.4), 1e-9);
-                NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.6), 1e-9); // the next PD array
+                NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.6), 1e-9); // the previous PD array
                 NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.3), 1e-9);
             }
             // Beyond the PD array (101.6) by the buffer.
@@ -2017,7 +2017,7 @@ static void testModel10()
             v[39] = bar(39, 103.7, 103.8, 101.0, 101.4);
             Run r{all()};
             r.closeAll(M(v), v.size());
-            CHECK(invalidNote(r, 10) == (bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array"));
+            CHECK(invalidNote(r, 10) == (bull ? "a candle closed below the previous PD array" : "a candle closed above the previous PD array"));
             CHECK(findModel(r, "entered", 10) == nullptr);
         }
         // An inducement (a support above the area of 2) ends it: 7A's setup.

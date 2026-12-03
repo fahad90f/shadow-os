@@ -53,7 +53,7 @@
 //   BOS; the test before the inducement ends the setup.
 // Models 8A / 8B: the area of 1 with no PD array on it; 8A a support after
 //   Level 3, 8B an IDM order block in the leg to Level 3.
-// Model 9: the area of 1, no PD array, no inducement: the next PD array below
+// Model 9: the area of 1, no PD array, no inducement: the previous PD array below
 //   it is waited for (a wick into it closing within the area, or a close
 //   back in the area after closing below it). Model 10: the same at the area
 //   of 2 (its PD array tested or overlapping).
@@ -176,7 +176,7 @@ export function plannedStop(s: Setup, buffer: number): number {
     return bull ? min(s.zoneBottom, s.gapBottom) - buffer : max(s.zoneTop, s.gapTop) + buffer;
   if (s.model === 5 || s.model === 81 || s.model === 82)
     return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-  if (s.model === 9 || s.model === 10) // beyond the next PD array
+  if (s.model === 9 || s.model === 10) // beyond the previous PD array
     return bull ? s.gapBottom - buffer : s.gapTop + buffer;
   // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
   return bull ? min(s.zoneBottom, s.level2.price) - buffer : max(s.zoneTop, s.level2.price) + buffer;
@@ -772,7 +772,7 @@ export class Engine {
       // its test on an older one ends with it. (Model 10's 2nd condition is
       // a close below the area of 2, which is below Level 2: an opposite
       // break is part of that rule, and its own end is a close beyond its
-      // next PD array.)
+      // previous PD array.)
       for (const s of this.m_setups) {
         if (s.status === Status.Armed && s.bos.index < n && !(s.model === 10 && s.direction !== d)) {
           s.status = Status.Invalidated;
@@ -1139,7 +1139,7 @@ export class Engine {
           }
         }
         // SBT Model 10: a PD array tested at the area of 2 (the test above)
-        // or one of the setup's side overlapping it, and the next PD array
+        // or one of the setup's side overlapping it, and the previous PD array
         // below it (bearish: above), the nearest unbroken one.
         if (this.m_settings.model10) {
           let pd = tested;
@@ -1200,7 +1200,7 @@ export class Engine {
             arm(m);
         }
         if (!pd && this.m_settings.model9) {
-          // The next PD array: the nearest unbroken one of the setup's
+          // The previous PD array: the nearest unbroken one of the setup's
           // side below the area of 1 (bearish: above), not beyond Level 2.
           let next: PdArray | null = null;
           for (const a of this.m_arrays) {
@@ -1338,7 +1338,7 @@ export class Engine {
       s.level3Confirmed = true;
     }
     s.updated = c.openTime;
-    // Models 9 and 10 wait for the next PD array.
+    // Models 9 and 10 wait for the previous PD array.
     const nine = s.model === 9 || s.model === 10;
     const end = (status: Status, why: string): void => {
       s.status = status;
@@ -1404,7 +1404,7 @@ export class Engine {
         return;
       }
       if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
-        end(Status.Invalidated, (bull ? "a candle closed below" : "a candle closed above") + " the next PD array");
+        end(Status.Invalidated, (bull ? "a candle closed below" : "a candle closed above") + " the previous PD array");
         return;
       }
       const touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
@@ -1431,7 +1431,7 @@ export class Engine {
         }
       }
       if (n - s.bos.index > this.m_settings.maxArmedCandles)
-        end(Status.Expired, "no test of the next PD array within " + toString(this.m_settings.maxArmedCandles) + " candles");
+        end(Status.Expired, "no test of the previous PD array within " + toString(this.m_settings.maxArmedCandles) + " candles");
       return;
     }
     // Entry on the first touch of the zone (touchEntry): before the candle

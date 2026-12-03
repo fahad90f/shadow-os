@@ -223,7 +223,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         if (setup.gap && setup.gap.top > setup.gap.bottom) {
           boxes.push({
             from: snap(setup.gap.time), top: setup.gap.top, bottom: setup.gap.bottom, color: BLUE, strength: 0.13, dashed: true,
-            label: nine ? (open && !setup.retest ? `Next PD array · step 1: price ${bull ? "comes down" : "goes up"} into this box first` : "Next PD array") : "Fair value gap",
+            label: nine ? (open && !setup.retest ? `Previous PD array · step 1: price ${bull ? "comes down" : "goes up"} into this box first` : "Previous PD array") : "Fair value gap",
             labelAbove: nine ? !bull : bull,
           });
         }

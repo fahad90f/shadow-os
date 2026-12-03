@@ -69,7 +69,7 @@ GlowCard {
                            : s.model === 71 || s.model === 72 || s.model === 10 ? qsTr("Area of 2 (Model %1)").arg(root.modelLabel(s.model))
                            : s.model >= 2 ? qsTr("Area of 1 (Model %1)").arg(root.modelLabel(s.model)) : qsTr("Level 2 zone") })
         // Model 3: the fair value gap that overlaps the area of 1; Models 4 and 5: the one after the MCOB (SCOB);
-        // Model 9: the next PD array below the area of 1.
+        // Model 9: the previous PD array below the area of 1.
         if (s.gap && s.gap.time)
             shapes.push({ kind: "zone", top: s.gap.top, bottom: s.gap.bottom, from: s.gap.time, to: end,
                           color: Theme.alpha(Theme.accentBlue, 0.8), label: s.model === 9 || s.model === 10 ? qsTr("PD array") : qsTr("FVG"),

@@ -294,7 +294,7 @@ QVariantList eventsOf(const Story &s)
     add(s.bos.time, 5, QStringLiteral("bos"), QStringLiteral("Break of structure"), s.bos.price,
         bull ? QStringLiteral("A candle closed above Level 1") : QStringLiteral("A candle closed below Level 1"));
     add(s.gap.time, 6, QStringLiteral("gap"),
-        s.model == QLatin1String("9") || s.model == QLatin1String("10") ? QStringLiteral("Next PD array")
+        s.model == QLatin1String("9") || s.model == QLatin1String("10") ? QStringLiteral("Previous PD array")
                                                                           : QStringLiteral("Fair value gap"),
         s.gap.price, QStringLiteral("From %1 to %2").arg(number(s.gapBottom), number(s.gap.price)));
     add(s.level3.time, 7, QStringLiteral("level3"), QStringLiteral("Level 3"), s.level3.price,

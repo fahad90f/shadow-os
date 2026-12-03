@@ -176,7 +176,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 9")
-            subtitle: qsTr("The area of 1 with no PD array on it and no inducement: a candle that wicks into the next PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            subtitle: qsTr("The area of 1 with no PD array on it and no inducement: a candle that wicks into the previous PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
             Switch {
                 checked: trading.sbtSettings.model9
                 onToggled: page.setSbt("model9", checked)
@@ -186,7 +186,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 10")
-            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the next PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
             Switch {
                 checked: trading.sbtSettings.model10
                 onToggled: page.setSbt("model10", checked)

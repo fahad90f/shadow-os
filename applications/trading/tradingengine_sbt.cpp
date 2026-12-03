@@ -390,8 +390,8 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
                          + (s.model == 81 ? (s.direction == Sbt::Direction::Bullish ? "a support above it" : "a resistance below it")
                                           : "an IDM order block above it")
                          + " to induce early entries, broken, "
-               : s.model == 9 ? std::string(", no PD array on the area of 1 and no inducement, the next PD array tested and a close in the area of 1, ")
-               : s.model == 10 ? std::string(", a PD array tested at the area of 2 and no inducement, the next PD array tested and a close in the area of 2, ")
+               : s.model == 9 ? std::string(", no PD array on the area of 1 and no inducement, the previous PD array tested and a close in the area of 1, ")
+               : s.model == 10 ? std::string(", a PD array tested at the area of 2 and no inducement, the previous PD array tested and a close in the area of 2, ")
                               : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";

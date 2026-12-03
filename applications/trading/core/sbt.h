@@ -71,7 +71,7 @@
 //
 // SBT Model 9 (bullish; bearish mirrors it): the zone is the area of 1, no PD
 // array on it (as in Model 8) and no inducement (neither 8A's support nor
-// 8B's order block forms; when one does, the setup ends). The NEXT PD ARRAY
+// 8B's order block forms; when one does, the setup ends). The PREVIOUS PD ARRAY
 // below the area of 1 (the nearest unbroken one above Level 2) is waited for:
 //  1st condition: a candle wicks into it and closes within the area of 1
 //     (a close beyond the area's far edge is not within it): entry at the
@@ -85,7 +85,7 @@
 // (Model 1's zone): a PD array was already tested at the area of 2 (the
 // demand there tested before the BOS) or overlaps it, and there is no
 // inducement above it (7A's support or an IDM order block in the leg to
-// Level 3 ends it). The next PD array below the area of 2 (the nearest
+// Level 3 ends it). The previous PD array below the area of 2 (the nearest
 // unbroken one) is waited for: a wick into it that closes within the area
 // of 2 (1st condition), or, after a candle touched it and closed below the
 // area of 2, a candle that closes back in it (2nd condition); entry at the
@@ -273,7 +273,7 @@ struct Setup
     Point inducement;         // its candle: the support's low (bearish: the resistance's high), or the IDM OB's
     double inducementTop = 0;
     double inducementBottom = 0;
-    bool pdTouched = false;   // Model 9: the next PD array (gapTop..gapBottom) was reached
+    bool pdTouched = false;   // Model 9: the previous PD array (gapTop..gapBottom) was reached
     bool closedOutside = false; // Model 9: a candle closed below the area of 1 (bearish: above)
     bool testedOnce = false;  // Models 1 to 5: the zone was reached once without a retest (condition 3)
     double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
@@ -329,8 +329,8 @@ struct Settings
     bool model7b = true;          // SBT Model 7B: the area of 2 after an IDM order block
     bool model8a = true;          // SBT Model 8A: the area of 1 (no PD array) after a support
     bool model8b = true;          // SBT Model 8B: the area of 1 (no PD array) after an IDM order block
-    bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the next PD array
-    bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the next PD array
+    bool model9 = true;           // SBT Model 9: the area of 1, no PD array, no inducement, the previous PD array
+    bool model10 = true;          // SBT Model 10: the area of 2, its PD array tested, no inducement, the previous PD array
     bool conditions = true;       // the trader's conditions when Models 1 to 5 do not apply
     bool validation = true;       // the shared structure and impulse-correction validation before every model
     double minCorrectionAtr = 1.0; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)

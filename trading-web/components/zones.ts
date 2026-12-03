@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shaded, labelled boxes on the strategy chart: the area a setup is waiting
 // for and, in words, what has to happen there ("BUY at the first touch of the
-// top line", "1) price dips into the next PD array first" …). A Lightweight
+// top line", "1) price dips into the previous PD array first" …). A Lightweight
 // Charts series primitive: the boxes follow the chart when it is panned or
 // zoomed, start at the candle that made the area and reach the right edge.
 import type {

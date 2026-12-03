@@ -905,7 +905,7 @@ describe("SBT Models 7 to 10", () => {
                                           : "an order block formed below the area of 1: an inducement (Model 8)");
     });
 
-    it(`9 (${dir(bull)}): the next PD array, both conditions`, () => {
+    it(`9 (${dir(bull)}): the previous PD array, both conditions`, () => {
       const v = M(bull)(model9Bullish());
       const r = new Run(all());
       r.closeAll(v, 29);
@@ -933,10 +933,10 @@ describe("SBT Models 7 to 10", () => {
       // A close below the PD array ends it.
       const below = new Run(all());
       below.closeAll(M(bull)(edit(model9Bullish(), 34, 103.8, 103.9, 101.2, 101.3)), 37);
-      expect(invalidNote(below, 9)).toBe(bull ? "a candle closed below the next PD array" : "a candle closed above the next PD array");
+      expect(invalidNote(below, 9)).toBe(bull ? "a candle closed below the previous PD array" : "a candle closed above the previous PD array");
     });
 
-    it(`10 (${dir(bull)}): the area of 2's next PD array`, () => {
+    it(`10 (${dir(bull)}): the area of 2's previous PD array`, () => {
       const v = M(bull)(model10Bullish());
       const r = new Run(all());
       r.closeAll(v, 33);

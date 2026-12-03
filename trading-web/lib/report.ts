@@ -163,7 +163,7 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   add(Number(demand.time) || 0, 4, "demand", model === "4" ? "MCOB" : model === "5" ? "SCOB" : bull ? "Demand candle" : "Supply candle",
       Number(demand.high) || 0, `From ${num(Number(demand.low) || 0)} to ${num(Number(demand.high) || 0)}`);
   add(s.bos.time, 5, "bos", "Break of structure", s.bos.price, bull ? "A candle closed above Level 1" : "A candle closed below Level 1");
-  add(Number(gap.time) || 0, 6, "gap", model === "9" || model === "10" ? "Next PD array" : "Fair value gap", Number(gap.top) || 0,
+  add(Number(gap.time) || 0, 6, "gap", model === "9" || model === "10" ? "Previous PD array" : "Fair value gap", Number(gap.top) || 0,
       `From ${num(Number(gap.bottom) || 0)} to ${num(Number(gap.top) || 0)}`);
   add(s.level3.time, 7, "level3", "Level 3", s.level3.price, "The target");
   add(Number(inducement.time) || 0, 8, "inducement", "Inducement", Number(inducement.price) || 0, "The early entries it was meant to catch");
