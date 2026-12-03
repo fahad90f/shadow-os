@@ -161,7 +161,11 @@ void readMarkets(const std::vector<Token> &tokens, std::vector<Mention> *out)
 {
     static const std::vector<std::pair<const char *, const char *>> names = {
         {"bitcoin", "BTC"}, {"ether", "ETH"}, {"ethereum", "ETH"}, {"solana", "SOL"}, {"ripple", "XRP"},
-        {"dogecoin", "DOGE"}, {"cardano", "ADA"}, {"litecoin", "LTC"}, {"gold", "XAU"}, {"silver", "XAG"}};
+        {"dogecoin", "DOGE"}, {"cardano", "ADA"}, {"litecoin", "LTC"}, {"gold", "XAU"}, {"silver", "XAG"},
+        // The US indices and US oil: named as the markets list names them.
+        {"nas100", "NAS100"}, {"nasdaq", "NAS100"}, {"us100", "NAS100"}, {"ustec", "NAS100"},
+        {"us30", "US30"}, {"dow", "US30"}, {"dji", "US30"}, {"wallstreet", "US30"},
+        {"usoil", "USOIL"}, {"oil", "USOIL"}, {"wti", "USOIL"}, {"crude", "USOIL"}};
     static const std::vector<std::tuple<const char *, const char *, const char *>> nicknames = {
         {"cable", "GBP", "USD"}, {"fiber", "EUR", "USD"}, {"loonie", "USD", "CAD"}, {"swissy", "USD", "CHF"},
         {"aussie", "AUD", "USD"}, {"euro", "EUR", "USD"}, {"yen", "USD", "JPY"}};

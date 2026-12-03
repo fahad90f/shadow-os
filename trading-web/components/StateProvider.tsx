@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AppState } from "@/lib/view";
 import { BASE_PATH } from "@/lib/base";
+import { saveChartChoice } from "@/lib/chart";
 
 interface Toast { id: number; text: string; kind: "info" | "error" | "success" }
 
@@ -15,6 +16,9 @@ interface Ctx {
   // An action on the server; resolves to "" when done, else what went wrong.
   act: (action: string, body?: Record<string, unknown>) => Promise<string>;
   setSetting: (group: string, name: string, value: unknown) => Promise<string>;
+  // This browser's chart only (its market and timeframe): kept in its own
+  // cookie, so other laptops and browser profiles keep theirs.
+  setChart: (choice: { symbol?: string; interval?: string }) => Promise<void>;
   toast: (text: string, kind?: Toast["kind"]) => void;
 }
 
@@ -26,6 +30,8 @@ export function StateProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const busy = useRef(false);
+  const again = useRef(false); // asked again while a read was under way
+  const generation = useRef(0); // the chart choice the newest read was asked with
   const nextId = useRef(1);
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
@@ -35,18 +41,26 @@ export function StateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (busy.current) return;
+    if (busy.current) {
+      again.current = true;
+      return;
+    }
     busy.current = true;
     try {
-      const r = await fetch(`${BASE_PATH}/api/state`, { cache: "no-store" });
-      if (r.status === 401) {
-        window.location.href = `${BASE_PATH}/login`;
-        return;
-      }
-      const body = await r.json();
-      if (!r.ok) throw new Error(body.error || `error ${r.status}`);
-      setState(body as AppState);
-      setError("");
+      do {
+        again.current = false;
+        const asked = generation.current;
+        const r = await fetch(`${BASE_PATH}/api/state`, { cache: "no-store" });
+        if (r.status === 401) {
+          window.location.href = `${BASE_PATH}/login`;
+          return;
+        }
+        const body = await r.json();
+        if (!r.ok) throw new Error(body.error || `error ${r.status}`);
+        // An answer for a chart this browser has left since is not shown.
+        if (asked === generation.current) setState(body as AppState);
+        setError("");
+      } while (again.current);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -77,6 +91,19 @@ export function StateProvider({ children }: { children: ReactNode }) {
     return error;
   }, [post, toast]);
 
+  const setChart = useCallback(async (choice: { symbol?: string; interval?: string }) => {
+    const current = state?.chart;
+    if (!current) return;
+    const next = { symbol: choice.symbol ?? current.symbol, interval: choice.interval ?? current.interval };
+    saveChartChoice(next);
+    generation.current++;
+    // At once on this page; the market's own state follows from the server.
+    // (Another market's setup is not drawn on this one's candles meanwhile.)
+    setState((s) => (!s ? s : s.chart.symbol === next.symbol ? { ...s, chart: next }
+      : { ...s, chart: next, sbt: null, setups: [], pdArrays: [] }));
+    await refresh();
+  }, [state?.chart, refresh]);
+
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => {
@@ -85,7 +112,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const value = useMemo(() => ({ state, error, refresh, act, setSetting, toast }), [state, error, refresh, act, setSetting, toast]);
+  const value = useMemo(() => ({ state, error, refresh, act, setSetting, setChart, toast }), [state, error, refresh, act, setSetting, setChart, toast]);
   return (
     <StateContext.Provider value={value}>
       {children}

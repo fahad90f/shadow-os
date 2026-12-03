@@ -32,9 +32,25 @@ the project's own **Vercel Blob** storage.
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.
 - **Every market in the watchlist is scanned:** the bot runs the strategy on
-  every market of the watchlist (on the chart's interval), not only the one on
-  the chart. An entry on any of them is traded without its chart being open,
-  and the watchlist shows what the bot found on each market.
+  every market of the watchlist (on the strategy timeframe, *Settings →
+  Strategy timeframe*), not only the one on the chart. An entry on any of them
+  is traded without its chart being open, and the watchlist shows what the
+  bot found on each market.
+- **Each browser has its own chart:** the market and the timeframe picked on
+  one laptop or browser profile are kept in that browser's cookie
+  (`st_chart`), never in the database, so the other devices with the site
+  open keep theirs. What is shared is what the one bot and the one paper
+  account need: the watchlist, the strategy timeframe, the models, the risk
+  limits and *Auto trade* (the bot also runs with no browser open, so it
+  cannot follow each browser's choice). A chart on another timeframe than the
+  strategy's still shows the strategy's levels, with a note saying so.
+- **Markets:** gold, silver and the dollar pairs, the Nasdaq 100 (`NAS100`),
+  the Dow Jones 30 (`US30`) and US oil (`USOIL`, WTI crude). On OANDA the
+  indices and oil are CFDs (`NAS100_USD`, `US30_USD`, `WTICO_USD`); an account
+  that does not offer CFDs (some regions) answers with an error for them. Their
+  pip for the fixed exits is one index point (NAS100, US30) and one cent
+  (USOIL); TradingView shows OANDA's own charts of them. Kraken has none of
+  the three; the demo prices have all three.
 - **No AI before a trade:** a setup made on live prices is placed on the paper
   account at once, by the rules alone, when *Auto trade* is on. There is no AI
   confirmation and no confidence or reward/risk minimum. The AI team (NVIDIA's
@@ -79,8 +95,8 @@ prices: EUR/USD, GBP/USD and the gold token PAXG/USD. The database is
 `data/shadow-trading.json`, a plain JSON file (`DATABASE_FILE` puts it
 elsewhere).
 
-- **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD), silver
-  and the dollar pairs from OANDA.
+- **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD), silver,
+  the dollar pairs, NAS100, US30 and USOIL from OANDA.
 - **AI review and AI Desk:** set `NVIDIA_API_KEY`.
 - **Demo prices:** `MARKET_SOURCE=demo` uses made-up prices and needs no
   network.

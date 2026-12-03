@@ -171,7 +171,12 @@ export function signalFor(engine: Engine, s: Setup): Signal {
     : s.model === 81 || s.model === 82
       ? `, no PD array on the area of 1, ${s.model === 81 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
     : s.model === 9 ? ", no PD array on the area of 1 and no inducement, the previous PD array tested and a close in the area of 1, "
-    : s.model === 10 ? ", a PD array tested at the area of 2 and no inducement, the previous PD array tested and a close in the area of 2, "
+    : s.model === 10 ? ", a PD array tested at the area of 2 and no inducement, "
+      + (s.retest.index >= 0 ? (s.pdTouched ? "the previous PD array tested" : "the mitigation swept")
+        : s.mitigation <= 0 ? "the previous PD array tested"
+        : s.gapTop > s.gapBottom ? "the previous PD array tested or the mitigation swept"
+        : "the mitigation swept")
+      + " and a close in the area of 2, "
     : ", ";
   sig.reasoning = `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
     + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
@@ -225,7 +230,8 @@ export function setupView(s: Setup, state: MarketState): SetupView {
     status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "", level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
     level3: point(s.level3), level3Confirmed: s.level3Confirmed,
     zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
-    gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || s.model === 10 ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
+    gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || (s.model === 10 && s.gapTop > s.gapBottom) ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
+    mitigation: s.model === 10 && s.mitigation > 0 ? { price: s.mitigation, swept: s.swept, sweep: s.sweepExtreme } : null,
     demand: s.model === 2 || s.model === 4 || s.model === 5 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
     inducement: s.induced ? { time: s.inducement.time, price: s.inducement.price, top: s.inducementTop, bottom: s.inducementBottom, orderBlock: s.inducedByOb } : null,
     entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : s.level3.price, rewardRisk: s.rewardRisk,
@@ -288,8 +294,9 @@ async function candlesSince(src: MarketSource, symbol: string, since: number): P
   return src.candles(symbol, "1m", minutes);
 }
 
-// The markets the bot scans: every market in the watchlist, the one on the
-// chart first, all on the chart's interval. Each has its own history, state
+// The markets the bot scans: every market in the watchlist, the site's default
+// market first, all on the strategy's timeframe (settings.interval; each
+// browser's chart has its own market and timeframe). Each has its own history, state
 // and trades; a setup on any of them is traded without its chart being open.
 export function scanList(settings: Settings): string[] {
   const list = settings.watchlist[settings.source] ?? [];
@@ -298,6 +305,12 @@ export function scanList(settings: Settings): string[] {
 
 // The settings as seen from one market of the watchlist.
 export const onMarket = (settings: Settings, symbol: string): Settings => ({ ...settings, symbol });
+
+// The settings as seen from a browser's chart: its market when it is one of
+// the watchlist, else the site's default market.
+export function onChart(settings: Settings, symbol?: string): Settings {
+  return symbol && (settings.watchlist[settings.source] ?? []).includes(symbol) ? onMarket(settings, symbol) : settings;
+}
 
 // At most 'limit' at a time (the price services limit how fast they are asked).
 async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
@@ -636,9 +649,10 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
 
 // Place the current entry on the paper account by hand, once
 // (TradingEngine::placeSuggestedTrade).
-export async function placeByHand(): Promise<string> {
+// 'symbol': the market on the chart of the browser that asked.
+export async function placeByHand(symbol?: string): Promise<string> {
   const result = await withLock("tick", 55_000, async () => {
-    const settings = await loadSettings();
+    const settings = onChart(await loadSettings(), symbol);
     const state = await marketState(settings);
     const last = state?.lastDecision;
     if (!state || !last || last.signal.action === Action.Hold) return "There is no trade signal for this market.";
@@ -726,11 +740,11 @@ export async function resumeTrading(): Promise<string> {
 
 // The setup on the chart now, with its engine and candles, for the AI team's
 // review (asked for by the user only; never before a trade).
-export async function reviewContext(): Promise<
+export async function reviewContext(symbol?: string): Promise<
   | { ok: true; settings: Settings; engine: Engine; setup: Setup; candles: Candle[]; higher: Candle[] | null; state: MarketState; setupJson: Record<string, unknown> }
   | { ok: false; error: string }
 > {
-  const settings = await loadSettings();
+  const settings = onChart(await loadSettings(), symbol);
   const state = await marketState(settings);
   const view = await viewOf(settings);
   if (!state || !view?.sbt) return { ok: false, error: `No SBT setup on ${displayName(settings.symbol)} ${settings.interval} to review yet.` };

@@ -176,7 +176,7 @@ export function plannedStop(s: Setup, buffer: number): number {
     return bull ? min(s.zoneBottom, s.gapBottom) - buffer : max(s.zoneTop, s.gapTop) + buffer;
   if (s.model === 5 || s.model === 81 || s.model === 82)
     return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-  if (s.model === 9 || s.model === 10) // beyond the previous PD array
+  if ((s.model === 9 || s.model === 10) && s.gapTop > s.gapBottom) // beyond the previous PD array
     return bull ? s.gapBottom - buffer : s.gapTop + buffer;
   // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
   return bull ? min(s.zoneBottom, s.level2.price) - buffer : max(s.zoneTop, s.level2.price) + buffer;
@@ -1100,6 +1100,21 @@ export class Engine {
           else if (left)
             tested = true;
         }
+        // Model 10's mitigation: that test, its lowest low (bearish: its
+        // highest high) after the price had left the area.
+        let mitigation = 0;
+        {
+          let away = false;
+          for (let i = z + 1; i < n; ++i) {
+            const x = this.at(i);
+            const inZone = bull ? x.low <= zTop : x.high >= zBottom;
+            if (!inZone)
+              away = true;
+            else if (away)
+              mitigation = mitigation === 0 ? (bull ? x.low : x.high)
+                : bull ? Math.min(mitigation, x.low) : Math.max(mitigation, x.high);
+          }
+        }
         const m = copySetup(base);
         m.zoneTime = this.at(z).openTime;
         m.zoneTop = zTop;
@@ -1162,10 +1177,15 @@ export class Engine {
           t.zoneBottom = zBottom;
           t.model = 10;
           t.id = this.m_prefix + "m10:" + directionName(d) + ":" + toString(one.time);
-          if (pd && next && !known(t.id)) {
-            t.gapTop = next.top;
-            t.gapBottom = next.bottom;
-            t.gapTime = next.time;
+          // It waits for the previous PD array, or for a sweep of the
+          // mitigation (then it needs no previous PD array).
+          if (pd && (next || mitigation > 0) && !known(t.id)) {
+            if (next) {
+              t.gapTop = next.top;
+              t.gapBottom = next.bottom;
+              t.gapTime = next.time;
+            }
+            t.mitigation = mitigation;
             arm(t);
           }
         }
@@ -1403,25 +1423,40 @@ export class Engine {
                                 + (s.model === 10 ? "7" : "8") + ")");
         return;
       }
-      if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
+      const hasPd = s.gapTop > s.gapBottom;
+      if (hasPd && (bull ? c.close < s.gapBottom : c.close > s.gapTop)) {
         end(Status.Invalidated, (bull ? "a candle closed below" : "a candle closed above") + " the previous PD array");
         return;
       }
-      const touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
+      const touch = hasPd && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom);
       const outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
       // A close beyond the far edge of the area is not "within" it.
       const beyond = bull ? c.close > s.zoneTop : c.close < s.zoneBottom;
       if (s.level3Confirmed && !newExtreme) {
         s.pdTouched = s.pdTouched || touch;
+        // Model 10: the price sweeps beyond the mitigation (the test of the
+        // area of 2 before the BOS).
+        if (s.model === 10 && s.mitigation > 0 && (bull ? c.low < s.mitigation : c.high > s.mitigation)) {
+          s.swept = true;
+          s.sweepExtreme = s.sweepExtreme === 0 ? (bull ? c.low : c.high)
+            : bull ? Math.min(s.sweepExtreme, c.low) : Math.max(s.sweepExtreme, c.high);
+        }
+        const byPd = s.pdTouched && (touch || s.closedOutside);
         if (outside) {
           s.closedOutside = true;
-        } else if (!beyond && s.pdTouched && (touch || s.closedOutside)) {
+        } else if (!beyond && (byPd || s.swept)) {
           // 1st condition: the wick into the PD array closed within the
-          // area of 1; 2nd: a close back in the area after closing beyond it.
+          // area of 1; 2nd: a close back in the area after closing beyond it;
+          // Model 10 also: a close in the area of 2 after the mitigation was swept.
           s.retest = makePoint(c.openTime, c.close, n);
           s.confirmations = this.confirmationsFor(s, c);
           s.target = s.level3.price;
           s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+          if (!byPd) { // the sweep: beyond it, the area of 2 and Level 2
+            const buffer = this.m_settings.stopBufferAtr * this.m_atr;
+            s.stop = bull ? Math.min(s.zoneBottom, s.level2.price, s.sweepExtreme) - buffer
+              : Math.max(s.zoneTop, s.level2.price, s.sweepExtreme) + buffer;
+          }
           const risk = bull ? c.close - s.stop : s.stop - c.close;
           s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
           this.fixedExits(s, c.close);
@@ -1431,7 +1466,9 @@ export class Engine {
         }
       }
       if (n - s.bos.index > this.m_settings.maxArmedCandles)
-        end(Status.Expired, "no test of the previous PD array within " + toString(this.m_settings.maxArmedCandles) + " candles");
+        end(Status.Expired, (s.model === 10 && s.mitigation > 0
+          ? (hasPd ? "no test of the previous PD array or sweep of the mitigation" : "no sweep of the mitigation")
+          : "no test of the previous PD array") + " within " + toString(this.m_settings.maxArmedCandles) + " candles");
       return;
     }
     // Entry on the first touch of the zone (touchEntry): before the candle

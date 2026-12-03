@@ -1997,6 +1997,49 @@ static void testModel10()
             tradeOf(v, bull, 10, 39, 103.0, 107.5, 100.8, 101.6, r);
             CHECK(findModel(r, "entered", 71) == nullptr); // no support before the test: not 7A
         }
+        // The mitigation: the test of the area of 2 before the BOS (30, its low
+        // 103.0). After Level 3, 39 sweeps below it (102.9; not down to the PD
+        // array at 102.3) and closes in the area of 2 (103.2): Model 10 trades,
+        // the stop beyond the sweep, the area of 2 and Level 2 (102.6).
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[39] = bar(39, 103.7, 103.8, 102.9, 103.2);
+            v[40] = bar(40, 103.2, 104.6, 103.1, 104.5);
+            const std::vector<Candle> w = M(v);
+            Run r{all()};
+            r.closeAll(w, 33);
+            const Event *a = findModel(r, "armed", 10);
+            CHECK(a != nullptr);
+            if (a)
+                NEAR(a->setup.mitigation, P(103.0), 1e-9);
+            r.closeAll(w, 40);
+            const Event *trig = findModel(r, "triggered", 10);
+            CHECK(trig != nullptr);
+            if (trig) {
+                CHECK(trig->setup.swept && !trig->setup.pdTouched);
+                NEAR(trig->setup.sweepExtreme, P(102.9), 1e-9);
+                CHECK(trig->setup.retest.time == w[39].openTime);
+                NEAR(trig->setup.target, P(107.5), 1e-9);
+                CHECK(bull ? trig->setup.stop < 102.6 && trig->setup.stop > 101.9
+                           : trig->setup.stop > 200 - 102.6 && trig->setup.stop < 200 - 101.9);
+            }
+            r.closeAll(w, w.size());
+            const Event *in = findModel(r, "entered", 10);
+            CHECK(in != nullptr);
+            if (in)
+                NEAR(in->setup.entry, P(103.2), 1e-9);
+            CHECK(findModel(r, "target", 10) != nullptr);
+        }
+        // No sweep: 39 stays above the mitigation (103.1) and closes in the area:
+        // neither the PD array nor the mitigation, so it waits.
+        {
+            std::vector<Candle> v = model10Bullish();
+            v[39] = bar(39, 103.7, 103.8, 103.1, 103.2);
+            v[40] = bar(40, 103.2, 104.6, 103.1, 104.5);
+            Run r{all()};
+            r.closeAll(M(v), 41);
+            CHECK(findModel(r, "triggered", 10) == nullptr);
+        }
         // The 2nd condition: 39 closes below the area of 2, 40 closes back in it.
         {
             std::vector<Candle> v = model10Bullish();

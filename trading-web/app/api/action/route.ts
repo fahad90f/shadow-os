@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { closeByHand, placeByHand, resetAccount, resumeTrading } from "@/lib/bot";
 import { databaseStatus, saveNow } from "@/lib/db";
+import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
 
 export const runtime = "nodejs";
@@ -13,8 +14,9 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: number };
   let error = "";
+  const chart = chartOfRequest(req); // this browser's chart
   switch (body.action) {
-    case "place": error = await placeByHand(); break;
+    case "place": error = await placeByHand(chart.symbol); break;
     case "close": error = await closeByHand(Number(body.id)); break;
     case "reset": error = await resetAccount(); break;
     case "resume": error = await resumeTrading(); break;
@@ -24,5 +26,5 @@ export async function POST(req: Request) {
   // What the user did is kept at once.
   await saveNow();
   if (body.action === "save") error = databaseStatus().error; // never "Saved." when it was not
-  return NextResponse.json({ error, state: await buildState() }, { status: error ? 409 : 200 });
+  return NextResponse.json({ error, state: await buildState(chart) }, { status: error ? 409 : 200 });
 }

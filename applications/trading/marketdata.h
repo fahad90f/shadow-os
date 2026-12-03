@@ -93,6 +93,7 @@ public:
     // ---- OANDA ----
     // "XAUUSD" -> "XAU_USD"; empty when the name is not a pair of the list.
     static QString oandaInstrument(const QString &symbol);
+    static bool oandaCfd(const QString &symbol); // NAS100, US30, USOIL
     // "15m" -> "M15", "1h" -> "H1", "1d" -> "D"; empty when there is none.
     static QString oandaGranularity(const QString &interval);
     // A pair OANDA's list offers here: a currency, gold or silver against the

@@ -253,6 +253,12 @@ real ones.
    closes within the area of 2 (1st condition), or a close back in the
    area after a candle touched it and closed below (2nd condition); entry
    at the next open, the stop below that PD array, target the area of 3.
+   **Or the mitigation** (3rd condition): the test of the area of 2 before
+   the BOS (its lowest low). After Level 3, a candle sweeps below it and a
+   candle closes within the area of 2: entry at the next open, the stop
+   below the sweep, the area of 2 and Level 2. This way needs no previous
+   PD array, so Model 10 is also armed when there is none (then only the
+   sweep can trigger it). The chart draws the mitigation as a dashed line.
 
    **The shared validation, before every model** (`sbt/validation`, on by
    default): the trader's order of work, run once for each break of
@@ -491,8 +497,16 @@ two nor changed).
   confidence, entry, stop, target, reasoning), models and skills, live trades,
   portfolio, risk.
   **Forex only.** The markets are gold (XAUUSD), silver (XAGUSD) and EUR/USD
-  to start with, and the other pairs with the US dollar can be added; the
-  account is counted in dollars. Their candles come from **OANDA** (its v20
+  to start with, and the other pairs with the US dollar, the **Nasdaq 100
+  (NAS100)**, the **Dow Jones 30 (US30)** and **US oil (USOIL, WTI crude)**
+  can be added; the account is counted in dollars. The indices and oil are
+  OANDA's CFDs (`NAS100_USD`, `US30_USD`, `WTICO_USD`): an OANDA account
+  that does not offer CFDs (some regions) leaves them out of *Add a market*.
+  Their pip for the fixed exits is one index point (NAS100, US30) and one
+  cent (USOIL); TradingView shows OANDA's own charts of them
+  (`OANDA:NAS100USD`, `OANDA:US30USD`, `OANDA:WTICOUSD`). The Desk reads
+  them in a message by symbol or by name ("nasdaq", "us100", "dow", "oil",
+  "wti", "crude"). Their candles come from **OANDA** (its v20
   REST API, with the trader's own token: *Settings → Prices: OANDA*; a free
   practice account is enough). FOREX.com, whose charts TradingView shows,
   has no public price service; OANDA's prices of the same markets differ

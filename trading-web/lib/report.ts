@@ -127,6 +127,7 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   const gap = (setup.gap ?? {}) as { top?: number; bottom?: number; time?: number };
   const demand = (setup.demand ?? {}) as { high?: number; low?: number; time?: number };
   const inducement = (setup.inducement ?? {}) as { price?: number; time?: number };
+  const mitigation = (setup.mitigation ?? {}) as { price?: number; swept?: boolean; sweep?: number };
   let model = modelOfReasoning(t.reasoning);
   if (!model && typeof setup.label === "string") model = setup.label;
   const risk = Math.abs(t.entry - t.stop);
@@ -167,7 +168,10 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
       `From ${num(Number(gap.bottom) || 0)} to ${num(Number(gap.top) || 0)}`);
   add(s.level3.time, 7, "level3", "Level 3", s.level3.price, "The target");
   add(Number(inducement.time) || 0, 8, "inducement", "Inducement", Number(inducement.price) || 0, "The early entries it was meant to catch");
-  add(s.retest.time, 9, "retest", "Retest", s.retest.price, `The market came back to the ${s.zoneName || "zone"}`);
+  const sweptMitigation = mitigation.swept === true && (Number(mitigation.price) || 0) > 0;
+  add(s.retest.time, 9, "retest", "Retest", s.retest.price, sweptMitigation
+    ? `The market swept the mitigation (${num(Number(mitigation.price))}, ${bull ? "down to" : "up to"} ${num(Number(mitigation.sweep) || 0)}) and closed back in the ${s.zoneName || "zone"}`
+    : `The market came back to the ${s.zoneName || "zone"}`);
   add(t.openedAt, 10, "entry", bull ? "Entry: BUY" : "Entry: SELL", t.entry,
       `Stop ${t.stop > 0 ? num(t.stop) : "none"}, target ${t.takeProfit > 0 ? num(t.takeProfit) : "none"}`);
   if (t.high > 0 && t.low > 0) {

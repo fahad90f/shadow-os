@@ -117,6 +117,19 @@ static void testMarkets()
     CHECK(hasMarket(read("cable is weak"), "GBP", "USD"));
     CHECK(hasMarket(read("PAXG holds"), "XAU", "USD"));
     CHECK(hasMarket(read("NEAR pumped"), "NEAR"));
+    // The US indices and US oil, by symbol or by name.
+    CHECK(hasMarket(read("NAS100 is approaching 21,500"), "NAS100", ""));
+    CHECK(hasMarket(read("nasdaq looks heavy"), "NAS100", ""));
+    CHECK(hasMarket(read("US30 broke down"), "US30", ""));
+    CHECK(hasMarket(read("the dow is weak"), "US30", ""));
+    CHECK(hasMarket(read("USOIL at the highs"), "USOIL", ""));
+    CHECK(hasMarket(read("oil is flying"), "USOIL", ""));
+    CHECK(hasMarket(read("wti holds"), "USOIL", ""));
+    {
+        Reading nas = read("NAS100 is approaching 21,500");
+        CHECK(nas.markets.size() == 1);
+        CHECK(nas.levels.size() == 1 && nas.levels.front().price == 21500);
+    }
     // An English word is not a market unless written like one.
     CHECK(!hasMarket(read("price is near 95k"), "NEAR"));
     CHECK(!hasMarket(read("link me the chart"), "LINK"));

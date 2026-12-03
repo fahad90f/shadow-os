@@ -79,8 +79,11 @@ export function displayName(symbol: string): string {
 }
 
 // A pip: ten points (0.10 on gold, 0.01 on silver and the yen pairs, 0.0001
-// on the other currency pairs).
+// on the other currency pairs); one index point on the Nasdaq 100 and the Dow
+// Jones 30, one cent on US oil.
 export function pipSize(symbol: string): number {
+  if (symbol === "NAS100" || symbol === "US30") return 1;
+  if (symbol === "USOIL") return 0.01;
   if (symbol.startsWith("XAU") || symbol.startsWith("PAXG")) return 0.1;
   if (symbol.startsWith("XAG") || symbol.endsWith("JPY")) return 0.01;
   return 0.0001;

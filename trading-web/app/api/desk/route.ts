@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { chatCompletion } from "@/lib/ai";
 import { addDeskMessage, clearDesk, deskMessages, flush } from "@/lib/db";
 import { displayName } from "@/lib/market";
+import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
 import { buildState, hasNvidiaKey } from "@/lib/state";
 
@@ -41,12 +42,12 @@ export async function POST(req: Request) {
   const model = settings.deskModel || settings.panel.find((m) => m.enabled && m.role === "analysis")?.model || settings.panel[0]?.model || "";
   if (!model) return NextResponse.json({ error: "No model is switched on (Model Panel)." }, { status: 400 });
   const now = Date.now();
-  await addDeskMessage({ time: now, role: "user", text, market: settings.symbol, model: "", state: "done" });
-
-  const state = await buildState();
+  // The market on this browser's chart.
+  const state = await buildState(chartOfRequest(req));
+  await addDeskMessage({ time: now, role: "user", text, market: state.chart.symbol, model: "", state: "done" });
   const facts = {
     time: new Date(now).toISOString(),
-    market: { symbol: state.quote.name, interval: settings.interval, price: state.quote.price, change_today_pct: +state.quote.changePct.toFixed(3), source: state.source.label },
+    market: { symbol: state.quote.name, interval: settings.interval, chart_interval: state.chart.interval, price: state.quote.price, change_today_pct: +state.quote.changePct.toFixed(3), source: state.source.label },
     sbt_setup: state.sbt && {
       model: state.sbt.modelName, direction: state.sbt.direction, status: state.sbt.status, note: state.sbt.note,
       level1: state.sbt.level1, level2: state.sbt.level2, bos: state.sbt.bos, level3: state.sbt.level3, zone: state.sbt.zone,
@@ -69,7 +70,7 @@ export async function POST(req: Request) {
   const timeoutMs = Math.min(settings.modelTimeout * 1000, process.env.VERCEL ? 55_000 : 600_000);
   const answer = await chatCompletion({ apiKey: process.env.NVIDIA_API_KEY!.trim(), model, system: SYSTEM, user, timeoutMs, attempts: 1 });
   const reply = answer.ok ? answer.text.trim() : `The desk could not answer (${answer.code}): ${answer.message}`;
-  await addDeskMessage({ time: Date.now(), role: "desk", text: reply, market: settings.symbol, model, state: answer.ok ? "done" : "failed" });
+  await addDeskMessage({ time: Date.now(), role: "desk", text: reply, market: state.chart.symbol, model, state: answer.ok ? "done" : "failed" });
   await flush();
   return new Response(reply, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }

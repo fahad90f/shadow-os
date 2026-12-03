@@ -2,6 +2,7 @@
 #include "deskengine.h"
 
 #include "chatstream.h"
+#include "marketdata.h"
 #include "tradingconfig.h"
 #include "tradingengine.h"
 
@@ -289,6 +290,8 @@ DeskEngine::Resolved DeskEngine::resolve(const Reading &reading) const
         if (base == QLatin1String("XAU"))
             return symbol.startsWith(QLatin1String("PAXG")) || symbol.startsWith(QLatin1String("XAUT"))
                 || symbol.startsWith(QLatin1String("XAU"));
+        if (MarketData::oandaCfd(base)) // NAS100, US30, USOIL: the symbol itself
+            return symbol == base;
         if (!quote.isEmpty() && symbol == base + quote)
             return true;
         if (!symbol.startsWith(base))
@@ -311,6 +314,7 @@ DeskEngine::Resolved DeskEngine::resolve(const Reading &reading) const
     // Not on the list: named all the same, without live data.
     const bool forex = m_engine->marketKind() == QLatin1String("forex");
     r.symbol = base == QLatin1String("XAU") ? QStringLiteral("XAUUSD")
+             : MarketData::oandaCfd(base) ? base
              : base + (quote.isEmpty() ? (forex ? QStringLiteral("USD") : QStringLiteral("USDT")) : quote);
     r.name = TradingEngine::displayName(r.symbol);
     return r;

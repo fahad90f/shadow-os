@@ -241,7 +241,10 @@ const SYSTEM_TEMPLATE =
   "candle's open.\n" +
   "4) 2nd condition: a candle touches the PD array and closes below the area of 2: buy only after a candle " +
   "closes back in the area of 2, at the next open.\n" +
-  "5) Target: the area of 3.\n" +
+  "5) 3rd condition, the mitigation (the test of the area of 2 before the BOS, its lowest low: the setup's " +
+  "\"mitigation\"): a candle after Level 3 sweeps below it, then a candle closes within the area of 2: buy at " +
+  "the next candle's open, the stop below the sweep, the area of 2 and Level 2. It needs no previous PD array.\n" +
+  "6) Target: the area of 3.\n" +
   "Before any model, one shared validation runs on the structure, in order: the momentum shift (the first break " +
   "against the old trend switches it and is not traded), the next break of structure in the new trend, a valid " +
   "impulse-correction at Level 2 " +

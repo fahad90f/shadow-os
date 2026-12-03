@@ -136,6 +136,9 @@ export function setupJson(s: Setup): Json {
     standby: s.standby,
     shiftedFrom: s.shiftedFrom,
     handedTo: s.handedTo,
+    mitigation: num(s.mitigation),
+    swept: s.swept,
+    sweepExtreme: num(s.sweepExtreme),
   };
 }
 

@@ -8,6 +8,9 @@ const TV_INTERVAL: Record<string, string> = { "1m": "1", "5m": "5", "15m": "15",
 
 export function tradingViewSymbol(symbol: string): string {
   if (symbol === "PAXGUSD" || symbol === "XAUTUSD") return `KRAKEN:${symbol}`;
+  // The indices and oil: OANDA's own charts, as their prices are OANDA's.
+  if (symbol === "USOIL") return "OANDA:WTICOUSD";
+  if (symbol === "NAS100" || symbol === "US30") return `OANDA:${symbol}USD`;
   return `FOREXCOM:${symbol}`;
 }
 

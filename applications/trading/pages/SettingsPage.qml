@@ -26,7 +26,7 @@ NxPage {
     NxSection {
         visible: trading.priceSource.needsToken === true
         title: qsTr("Prices: OANDA")
-        description: qsTr("The strategy reads its candles of gold (XAUUSD), silver (XAGUSD) and the dollar pairs from OANDA's price service, with your own OANDA token. A free practice account is enough (oanda.com → open a demo account → My Services → Manage API Access → Generate). FOREX.com, whose charts TradingView shows, has no public price service; OANDA's prices of the same markets differ from FOREX.com's by a few cents (gold) or a fraction of a pip (pairs). The token is saved in a file only you can read, sent only to OANDA, and never shown again.")
+        description: qsTr("The strategy reads its candles of gold (XAUUSD), silver (XAGUSD), the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL) from OANDA's price service, with your own OANDA token. A free practice account is enough (oanda.com → open a demo account → My Services → Manage API Access → Generate). FOREX.com, whose charts TradingView shows, has no public price service; OANDA's prices of the same markets differ from FOREX.com's by a few cents (gold) or a fraction of a pip (pairs). The token is saved in a file only you can read, sent only to OANDA, and never shown again.")
         headerActions: NxBadge {
             text: trading.priceSource.hasToken ? qsTr("Connected") : qsTr("No token")
             kind: trading.priceSource.hasToken ? "success" : "warning"
@@ -186,7 +186,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 10")
-            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array. Or the mitigation (the test of the area of 2 before the BOS): after Level 3, a candle sweeps below its low and a candle closes within the area of 2: entry at the next open, the stop below the sweep, the area of 2 and Level 2; this way needs no previous PD array.")
             Switch {
                 checked: trading.sbtSettings.model10
                 onToggled: page.setSbt("model10", checked)

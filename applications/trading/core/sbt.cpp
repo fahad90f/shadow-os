@@ -65,7 +65,7 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    if (s.model == 9 || s.model == 10) // beyond the previous PD array
+    if ((s.model == 9 || s.model == 10) && s.gapTop > s.gapBottom) // beyond the previous PD array
         return bull ? s.gapBottom - buffer : s.gapTop + buffer;
     // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
@@ -865,6 +865,21 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 else if (left)
                     tested = true;
             }
+            // Model 10's mitigation: that test, its lowest low (bearish: its
+            // highest high) after the price had left the area.
+            double mitigation = 0;
+            {
+                bool away = false;
+                for (int i = z + 1; i < n; ++i) {
+                    const Candle &x = at(i);
+                    const bool in = bull ? x.low <= zTop : x.high >= zBottom;
+                    if (!in)
+                        away = true;
+                    else if (away)
+                        mitigation = mitigation == 0 ? (bull ? x.low : x.high)
+                                                     : bull ? std::min(mitigation, x.low) : std::max(mitigation, x.high);
+                }
+            }
             Setup m = base;
             m.zoneTime = at(z).openTime;
             m.zoneTop = zTop;
@@ -927,10 +942,15 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 t.zoneBottom = zBottom;
                 t.model = 10;
                 t.id = m_prefix + "m10:" + directionName(d) + ":" + std::to_string(one.time);
-                if (pd && next && !known(t.id)) {
-                    t.gapTop = next->top;
-                    t.gapBottom = next->bottom;
-                    t.gapTime = next->time;
+                // It waits for the previous PD array, or for a sweep of the
+                // mitigation (then it needs no previous PD array).
+                if (pd && (next || mitigation > 0) && !known(t.id)) {
+                    if (next) {
+                        t.gapTop = next->top;
+                        t.gapBottom = next->bottom;
+                        t.gapTime = next->time;
+                    }
+                    t.mitigation = mitigation;
                     arm(t);
                 }
             }
@@ -1169,25 +1189,40 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
                                          + (s.model == 10 ? "7" : "8") + ")");
             return;
         }
-        if (bull ? c.close < s.gapBottom : c.close > s.gapTop) {
+        const bool hasPd = s.gapTop > s.gapBottom;
+        if (hasPd && (bull ? c.close < s.gapBottom : c.close > s.gapTop)) {
             end(Status::Invalidated, std::string(bull ? "a candle closed below" : "a candle closed above") + " the previous PD array");
             return;
         }
-        const bool touch = bull ? c.low <= s.gapTop : c.high >= s.gapBottom;
+        const bool touch = hasPd && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom);
         const bool outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
         // A close beyond the far edge of the area is not "within" it.
         const bool beyond = bull ? c.close > s.zoneTop : c.close < s.zoneBottom;
         if (s.level3Confirmed && !newExtreme) {
             s.pdTouched = s.pdTouched || touch;
+            // Model 10: the price sweeps beyond the mitigation (the test of the
+            // area of 2 before the BOS).
+            if (s.model == 10 && s.mitigation > 0 && (bull ? c.low < s.mitigation : c.high > s.mitigation)) {
+                s.swept = true;
+                s.sweepExtreme = s.sweepExtreme == 0 ? (bull ? c.low : c.high)
+                                                     : bull ? std::min(s.sweepExtreme, c.low) : std::max(s.sweepExtreme, c.high);
+            }
+            const bool byPd = s.pdTouched && (touch || s.closedOutside);
             if (outside) {
                 s.closedOutside = true;
-            } else if (!beyond && s.pdTouched && (touch || s.closedOutside)) {
+            } else if (!beyond && (byPd || s.swept)) {
                 // 1st condition: the wick into the PD array closed within the
-                // area of 1; 2nd: a close back in the area after closing beyond it.
+                // area of 1; 2nd: a close back in the area after closing beyond it;
+                // Model 10 also: a close in the area of 2 after the mitigation was swept.
                 s.retest = {c.openTime, c.close, n};
                 s.confirmations = confirmationsFor(s, c);
                 s.target = s.level3.price;
                 s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
+                if (!byPd) { // the sweep: beyond it, the area of 2 and Level 2
+                    const double buffer = m_settings.stopBufferAtr * m_atr;
+                    s.stop = bull ? std::min({s.zoneBottom, s.level2.price, s.sweepExtreme}) - buffer
+                                  : std::max({s.zoneTop, s.level2.price, s.sweepExtreme}) + buffer;
+                }
                 const double risk = bull ? c.close - s.stop : s.stop - c.close;
                 s.rewardRisk = risk > 0 ? (bull ? s.target - c.close : c.close - s.target) / risk : 0;
                 fixedExits(s, c.close);
@@ -1197,7 +1232,11 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
             }
         }
         if (n - s.bos.index > m_settings.maxArmedCandles)
-            end(Status::Expired, "no test of the previous PD array within " + std::to_string(m_settings.maxArmedCandles) + " candles");
+            end(Status::Expired, std::string(s.model == 10 && s.mitigation > 0
+                                                 ? (hasPd ? "no test of the previous PD array or sweep of the mitigation"
+                                                          : "no sweep of the mitigation")
+                                                 : "no test of the previous PD array")
+                                     + " within " + std::to_string(m_settings.maxArmedCandles) + " candles");
         return;
     }
     // Entry on the first touch of the zone (touchEntry): before the candle

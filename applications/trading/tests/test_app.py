@@ -796,6 +796,25 @@ class AppTest(unittest.TestCase):
         self.assertFalse(widget["hide_side_toolbar"])     # the drawing tools
         self.assertEqual(widget["studies"], [])           # no RSI, EMA or other indicator lines
 
+    def test_the_us_indices_and_us_oil_come_from_oanda(self):
+        self.serve()
+        self.market_kind = None
+        self.oanda = OANDA_TOKEN
+        out = self.act("add:NAS100,add:US30,add:USOIL,select:NAS100,wait:1", {})
+        self.assertEqual([a["result"] for a in out["actions"]][:4], ["", "", "", ""])
+        config = self.dump("config")
+        self.assertEqual(config["symbol"], "NAS100")
+        self.assertEqual(config["watchlist"][-3:], ["NAS100", "US30", "USOIL"])
+        # OANDA's instruments: NAS100_USD, US30_USD, WTICO_USD.
+        paths = [r["path"] for r in self.oanda_requests()]
+        self.assertTrue(any(p.startswith("/v3/instruments/NAS100_USD/candles") for p in paths))
+        # TradingView: OANDA's own charts of them, as the prices are OANDA's.
+        widget = config["tradingView"]
+        self.assertEqual(widget["symbol"], "OANDA:NAS100USD")
+        self.assertEqual(widget["watchlist"][-3:], ["OANDA:NAS100USD", "OANDA:US30USD", "OANDA:WTICOUSD"])
+        quote = self.dump("market")["quote"]
+        self.assertAlmostEqual(quote["close"], 21480.0, delta=21480.0 * 0.1)
+
     def test_without_an_oanda_token_the_application_says_where_to_add_one(self):
         self.serve()
         self.market_kind = None
@@ -840,7 +859,7 @@ class AppTest(unittest.TestCase):
         out = self.act("find:,add:BTCUSDT,add:EURGBP,remove:XAGUSD,add:XAGUSD,add:GBPUSD,select:XAGUSD,older", {})
         results = [a["result"] for a in out["actions"]]
         self.assertEqual(results[0].split(), ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD",
-                                              "USDJPY", "USDCHF", "USDCAD"])
+                                              "USDJPY", "USDCHF", "USDCAD", "NAS100", "US30", "USOIL"])
         self.assertIn("cannot be added", results[1])
         self.assertIn("cannot be added", results[2])
         self.assertEqual(results[3:6], ["", "", ""])

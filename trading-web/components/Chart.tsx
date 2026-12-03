@@ -227,6 +227,21 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
             labelAbove: nine ? !bull : bull,
           });
         }
+        // Model 10's mitigation (the test of the area of 2 before the BOS): a
+        // sweep beyond it, then a close in the area, is the other way in.
+        const mit = setup.mitigation;
+        if (mit && mit.price > 0) {
+          const either = !!(setup.gap && setup.gap.top > setup.gap.bottom);
+          const beyond = bull ? "below" : "above";
+          const text = !open || setup.retest ? "Mitigation"
+            : mit.swept ? `Mitigation · swept ${beyond} (${mit.sweep.toFixed(precision(mit.sweep))}): ${side} when a candle closes in the area`
+            : either ? `Mitigation · or step 1: price sweeps ${beyond} this line`
+            : `Mitigation · step 1: price sweeps ${beyond} this line first`;
+          boxes.push({
+            from: snap(setup.zone.time), top: mit.price, bottom: mit.price, color: "#c78cf2", strength: 0.5, dashed: true,
+            label: text, labelAbove: !bull,
+          });
+        }
       }
       if (setup.level1) segment(setup.level1.time, Math.max(setup.bos?.time ?? end, setup.level1.time + step), setup.level1.price, MUTED, LineStyle.Dotted);
       if (setup.level3) segment(setup.level3.time, Math.max(end, setup.level3.time + step), setup.level3.price, MUTED, setup.level3Confirmed ? LineStyle.Dotted : LineStyle.Dashed);
@@ -271,7 +286,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     return () => {
       for (const l of priceLines) s.removePriceLine(l);
     };
-  }, [setup, trades, positions, symbol, interval, count, touchEntry]);
+  }, [setup, trades, positions, symbol, interval, count, touchEntry, precision]);
 
   // ---- a click on a trade's marker opens its story ----
   useEffect(() => {

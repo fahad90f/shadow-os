@@ -108,12 +108,15 @@ BASE_PRICE.update({"EURUSD": 1.0982, "GBPUSD": 1.3124, "USDCAD": 1.4201, "USDCHF
                    "PAXGUSD": 3541.4, "XAUTUSD": 3540.1, "USDJPY": 157.2, "EURGBP": 0.8367, "XBTUSD": 92000.0})
 KRAKEN_MINUTES = {1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d"}
 # The forex service the application uses by default (OANDA's v20 REST API):
-# instrument -> symbol. Gold and silver against the dollar, and the dollar pairs.
+# instrument -> symbol. Gold and silver against the dollar, the dollar pairs,
+# the US indices and US oil (CFDs).
 OANDA = {"XAU_USD": "XAUUSD", "XAG_USD": "XAGUSD", "EUR_USD": "EURUSD", "GBP_USD": "GBPUSD",
-         "AUD_USD": "AUDUSD", "NZD_USD": "NZDUSD", "USD_JPY": "USDJPY", "USD_CHF": "USDCHF", "USD_CAD": "USDCAD"}
+         "AUD_USD": "AUDUSD", "NZD_USD": "NZDUSD", "USD_JPY": "USDJPY", "USD_CHF": "USDCHF", "USD_CAD": "USDCAD",
+         "NAS100_USD": "NAS100", "US30_USD": "US30", "WTICO_USD": "USOIL"}
 OANDA_GRANULARITY = {"M1": 60_000, "M5": 300_000, "M15": 900_000, "M30": 1_800_000, "H1": 3_600_000,
                      "H4": 14_400_000, "D": 86_400_000}
-BASE_PRICE.update({"XAUUSD": 4050.0, "XAGUSD": 51.20, "NZDUSD": 0.5712})
+BASE_PRICE.update({"XAUUSD": 4050.0, "XAGUSD": 51.20, "NZDUSD": 0.5712, "NAS100": 21480.0, "US30": 44210.0,
+                   "USOIL": 68.42})
 # The order a list of tickers comes back in, whatever order was asked for.
 LISTING_ORDER = ["BTCUSDT", "ETHUSDT", "EURUSDT", "SOLUSDT", "PAXGUSDT", "ETHBTC", "BNBUSDT", "XRPUSDT", "DOGEUSDT"]
 # The first candle the service has of any market, in hours before it started:

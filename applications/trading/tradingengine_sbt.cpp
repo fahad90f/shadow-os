@@ -231,6 +231,10 @@ double TradingEngine::pipSize(const QString &symbol)
 {
     if (symbol.startsWith(QLatin1String("XAU")) || symbol.startsWith(QLatin1String("PAXG")))
         return 0.1;     // gold: 100 pips = 10.00
+    if (symbol == QLatin1String("NAS100") || symbol == QLatin1String("US30"))
+        return 1.0;     // the indices: a pip is one index point
+    if (symbol == QLatin1String("USOIL"))
+        return 0.01;    // oil: one cent a barrel
     if (symbol.startsWith(QLatin1String("XAG")) || symbol.endsWith(QLatin1String("JPY")))
         return 0.01;    // silver, the yen pairs
     return 0.0001;      // EUR/USD and the other pairs
@@ -391,7 +395,12 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
                                           : "an IDM order block above it")
                          + " to induce early entries, broken, "
                : s.model == 9 ? std::string(", no PD array on the area of 1 and no inducement, the previous PD array tested and a close in the area of 1, ")
-               : s.model == 10 ? std::string(", a PD array tested at the area of 2 and no inducement, the previous PD array tested and a close in the area of 2, ")
+               : s.model == 10 ? std::string(", a PD array tested at the area of 2 and no inducement, ")
+                                     + (s.retest.index >= 0 ? (s.pdTouched ? "the previous PD array tested" : "the mitigation swept")
+                                        : s.mitigation <= 0 ? "the previous PD array tested"
+                                        : s.gapTop > s.gapBottom ? "the previous PD array tested or the mitigation swept"
+                                                                 : "the mitigation swept")
+                                     + " and a close in the area of 2, "
                               : std::string(", "))
             + (s.retest.index >= 0 ? "the " + zone + " retested" : "waiting for the retest of the " + zone)
             + (pd.empty() ? std::string() : "; PD arrays: " + pd) + ".";

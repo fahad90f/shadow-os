@@ -12,7 +12,7 @@ import { BASE_PATH } from "@/lib/base";
 const COLOR: Record<string, string> = { entry: "var(--accent)", exit: "var(--info)", best: "var(--up)", worst: "var(--down)", bos: "var(--accent)" };
 
 export function TradeDetails({ id, onClose }: { id: number | null; onClose: () => void }) {
-  const { setSetting } = useApp();
+  const { state, setSetting, setChart } = useApp();
   const [story, setStory] = useState<TradeStory | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -84,8 +84,10 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
             <div className="row">
               <span className="spacer" />
               <button className="btn" onClick={async () => {
-                await setSetting("market", "symbol", story.symbol);
-                await setSetting("market", "interval", story.interval);
+                // This browser's chart only; a market that left the watchlist is added back to it.
+                const listed = state?.watchlist.some((w) => w.symbol === story.symbol);
+                if (!listed && (await setSetting("market", "add", story.symbol))) return;
+                await setChart({ symbol: story.symbol, interval: story.interval });
                 onClose();
               }}>Open its chart</button>
               <button className="btn" onClick={onClose}>Close</button>

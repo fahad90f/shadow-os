@@ -51,8 +51,16 @@ QStringList MarketData::oandaMarkets()
 {
     static const QStringList list{QStringLiteral("XAUUSD"), QStringLiteral("XAGUSD"), QStringLiteral("EURUSD"),
                                   QStringLiteral("GBPUSD"), QStringLiteral("AUDUSD"), QStringLiteral("NZDUSD"),
-                                  QStringLiteral("USDJPY"), QStringLiteral("USDCHF"), QStringLiteral("USDCAD")};
+                                  QStringLiteral("USDJPY"), QStringLiteral("USDCHF"), QStringLiteral("USDCAD"),
+                                  QStringLiteral("NAS100"), QStringLiteral("US30"), QStringLiteral("USOIL")};
     return list;
+}
+
+// The US indices and US oil (CFDs on OANDA): the Nasdaq 100, the Dow Jones 30
+// and West Texas crude, in US dollars.
+bool MarketData::oandaCfd(const QString &symbol)
+{
+    return symbol == QLatin1String("NAS100") || symbol == QLatin1String("US30") || symbol == QLatin1String("USOIL");
 }
 
 bool MarketData::oandaForex(const QString &symbol)
@@ -64,6 +72,10 @@ QString MarketData::oandaInstrument(const QString &symbol)
 {
     if (!oandaForex(symbol))
         return {};
+    if (symbol == QLatin1String("USOIL"))
+        return QStringLiteral("WTICO_USD");
+    if (oandaCfd(symbol))
+        return symbol + QStringLiteral("_USD"); // NAS100_USD, US30_USD
     return symbol.left(3) + QLatin1Char('_') + symbol.mid(3);
 }
 

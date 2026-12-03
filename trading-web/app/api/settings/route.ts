@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { tick } from "@/lib/bot";
 import { changeSetting } from "@/lib/settings";
+import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
 
 export const runtime = "nodejs";
@@ -14,5 +15,5 @@ export async function POST(req: Request) {
   if (error) return NextResponse.json({ error }, { status: 400 });
   // Another market, interval or rule: the strategy reads the market again now.
   if (body.group === "market" || body.group === "sbt") await tick(true).catch(() => undefined);
-  return NextResponse.json({ error: "", state: await buildState() });
+  return NextResponse.json({ error: "", state: await buildState(chartOfRequest(req)) });
 }

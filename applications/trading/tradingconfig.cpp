@@ -107,7 +107,8 @@ double clampOr(double value, double low, double high, double fallback)
 
 bool TradingConfig::validSymbol(const QString &symbol)
 {
-    static const QRegularExpression re(QStringLiteral("^[A-Z0-9]{5,20}$"));
+    // Four characters at least: US30 is OANDA's Dow Jones index.
+    static const QRegularExpression re(QStringLiteral("^[A-Z0-9]{4,20}$"));
     return re.match(symbol).hasMatch();
 }
 

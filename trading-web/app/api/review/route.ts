@@ -13,6 +13,7 @@ import {
   type PanelMember, type Question, type Verdict,
 } from "@/lib/ai";
 import { reviewContext } from "@/lib/bot";
+import { chartOfRequest } from "@/lib/chart";
 import { renderChartPng, CHART_LEGEND } from "@/lib/chartpng";
 import { consensus, makeConsensusInput } from "@/lib/core";
 import { deleteKey, deleteKeys, getJson, listJson, log, saveNow, saveReview, setJson } from "@/lib/db";
@@ -61,15 +62,15 @@ export async function POST(req: Request) {
   const settings = await loadSettings();
 
   if (body.op === "start") {
-    const ctx = await reviewContext();
+    const ctx = await reviewContext(chartOfRequest(req).symbol); // the setup on this browser's chart
     if (!ctx.ok) return bad(ctx.error);
     const { setup, candles, higher, engine } = ctx;
     const open = (await getJson<{ account?: { positions?: { symbol: string; is_long: boolean; entry: number; stop: number; take_profit: number }[] } } | null>("account", null))
-      ?.account?.positions?.find((p) => p.symbol === settings.symbol);
+      ?.account?.positions?.find((p) => p.symbol === ctx.settings.symbol);
     const prepared = prepareReview({
-      candles, higherCandles: higher, symbol: settings.symbol, interval: settings.interval, minRewardRisk: settings.risk.min_reward_risk,
+      candles, higherCandles: higher, symbol: ctx.settings.symbol, interval: settings.interval, minRewardRisk: settings.risk.min_reward_risk,
       openPosition: open ? { isLong: open.is_long, entry: open.entry, stop: open.stop, takeProfit: open.take_profit } : null,
-      setup: ctx.setupJson, symbolName: displayName(settings.symbol),
+      setup: ctx.setupJson, symbolName: displayName(ctx.settings.symbol),
     });
     if (!prepared.ok) return bad(prepared.error);
     const panel: PanelMember[] = settings.panel.map((m) => ({ model: m.model, role: m.role, enabled: m.enabled }));
@@ -79,13 +80,13 @@ export async function POST(req: Request) {
     await deleteKeys(`review-final:${setup.id}:`);
     const roleOf = (model: string) => panel.find((m) => m.model === model)?.role ?? "analysis";
     const job: Job = {
-      setupId: setup.id, direction: setup.direction, symbol: settings.symbol, interval: settings.interval, user: prepared.user,
+      setupId: setup.id, direction: setup.direction, symbol: ctx.settings.symbol, interval: settings.interval, user: prepared.user,
       png: round.questions.some((q) => q.vision) ? renderChartPng(candles).toString("base64") : "",
       questions: round.questions.map((q) => ({ ...q, role: roleOf(q.model) })),
       price: candles[candles.length - 1].close, atr: prepared.ta.atr14 ?? engine.atr(), startedAt: Date.now(),
     };
     await setJson(jobKey(setup.id), job);
-    await log("info", `AI team asked to review the ${setup.direction} SBT setup on ${displayName(settings.symbol)} ${settings.interval} (${job.questions.length} models; shown only, the rules decide).`);
+    await log("info", `AI team asked to review the ${setup.direction} SBT setup on ${displayName(ctx.settings.symbol)} ${settings.interval} (${job.questions.length} models; shown only, the rules decide).`);
     return NextResponse.json({ setupId: setup.id, members: job.questions.map((q) => ({ model: q.model, role: q.role })), parallel: 6, teamReview: settings.teamReview });
   }
 

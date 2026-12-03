@@ -189,6 +189,9 @@ void setup(std::string &o, const Setup &s)
     boolean(j.key("standby"), s.standby);
     integer(j.key("shiftedFrom"), s.shiftedFrom);
     integer(j.key("handedTo"), s.handedTo);
+    num(j.key("mitigation"), s.mitigation);
+    boolean(j.key("swept"), s.swept);
+    num(j.key("sweepExtreme"), s.sweepExtreme);
     j.close();
 }
 

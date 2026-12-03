@@ -959,6 +959,38 @@ describe("SBT Models 7 to 10", () => {
       off.closeAll(v, 42);
       expect(findModel(off, "armed", 10)).toBeNull();
     });
+
+    it(`10 (${dir(bull)}): a sweep of the mitigation, then a close in the area of 2`, () => {
+      // The mitigation: the test of the area of 2 before the BOS (30, its low
+      // 103.0). After Level 3, 39 sweeps below it (102.9; not down to the PD
+      // array at 102.3) and closes in the area of 2 (103.2): Model 10 trades,
+      // the stop beyond the sweep, the area of 2 and Level 2 (102.6).
+      const swept = model10Bullish();
+      edit(swept, 39, 103.7, 103.8, 102.9, 103.2);
+      edit(swept, 40, 103.2, 104.6, 103.1, 104.5);
+      const w = M(bull)(swept);
+      const r = new Run(all());
+      r.closeAll(w, 33);
+      near(must(findModel(r, "armed", 10)).setup.mitigation, p(103.0));
+      r.closeAll(w, 40);
+      const t = must(findModel(r, "triggered", 10)).setup;
+      expect(t.swept && !t.pdTouched).toBe(true);
+      near(t.sweepExtreme, p(102.9));
+      expect(t.retest.time).toBe(w[39].openTime);
+      near(t.target, p(107.5));
+      if (bull) expect(t.stop < 102.6 && t.stop > 101.9).toBe(true);
+      else expect(t.stop > 200 - 102.6 && t.stop < 200 - 101.9).toBe(true);
+      r.closeAll(w, w.length);
+      near(must(findModel(r, "entered", 10)).setup.entry, p(103.2));
+      expect(findModel(r, "target", 10)).not.toBeNull();
+      // No sweep: 39 stays above the mitigation (103.1): it waits.
+      const held = model10Bullish();
+      edit(held, 39, 103.7, 103.8, 103.1, 103.2);
+      edit(held, 40, 103.2, 104.6, 103.1, 104.5);
+      const q = new Run(all());
+      q.closeAll(M(bull)(held), 41);
+      expect(findModel(q, "triggered", 10)).toBeNull();
+    });
   }
 
   it("each of 7A to 10 can be switched off", () => {

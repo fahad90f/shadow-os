@@ -932,8 +932,9 @@ QString TradingEngine::addMarket(const QString &raw)
     }
     if (m_config->forex() && !forexMarket(symbol)) {
         return m_config->forexSource() == QLatin1String("oanda")
-            ? tr("%1 cannot be added: the forex markets are gold (XAUUSD), silver (XAGUSD) and the currency pairs "
-                 "with the US dollar.").arg(symbol.isEmpty() ? raw.trimmed() : symbol)
+            ? tr("%1 cannot be added: the markets are gold (XAUUSD), silver (XAGUSD), the currency pairs "
+                 "with the US dollar, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL).")
+                  .arg(symbol.isEmpty() ? raw.trimmed() : symbol)
             : tr("%1 cannot be added to the forex markets: only currency pairs with the US dollar, and gold "
                  "against the dollar, are offered.").arg(symbol.isEmpty() ? raw.trimmed() : symbol);
     }
@@ -1226,7 +1227,10 @@ QString TradingEngine::systemPrompt(const QString &role, double minRewardRisk, c
         "candle's open.\n"
         "4) 2nd condition: a candle touches the PD array and closes below the area of 2: buy only after a candle "
         "closes back in the area of 2, at the next open.\n"
-        "5) Target: the area of 3.\n"
+        "5) 3rd condition, the mitigation (the test of the area of 2 before the BOS, its lowest low: the setup's "
+        "\"mitigation\"): a candle after Level 3 sweeps below it, then a candle closes within the area of 2: buy at "
+        "the next candle's open, the stop below the sweep, the area of 2 and Level 2. It needs no previous PD array.\n"
+        "6) Target: the area of 3.\n"
         "Before any model, one shared validation runs on the structure, in order: the momentum shift (the first break "
         "against the old trend switches it and is not traded), the next break of structure in the new trend, a valid "
         "impulse-correction at Level 2 "
@@ -2415,6 +2419,10 @@ QString TradingEngine::tradingViewName(const QString &symbol) const
         return QStringLiteral("BINANCE:") + symbol;
     if (m_config->forexSource() == QLatin1String("kraken") && !MarketData::oandaForex(symbol))
         return QStringLiteral("KRAKEN:") + symbol; // a gold token: not on FOREX.com
+    if (symbol == QLatin1String("USOIL"))
+        return QStringLiteral("OANDA:WTICOUSD"); // the indices and oil: OANDA's own chart, as the prices are OANDA's
+    if (MarketData::oandaCfd(symbol))
+        return QStringLiteral("OANDA:") + symbol + QStringLiteral("USD");
     return QStringLiteral("FOREXCOM:") + symbol;
 }
 

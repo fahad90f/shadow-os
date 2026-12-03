@@ -336,20 +336,20 @@ describe("JSON as the desktop writes and reads it", () => {
 // (Updated when both texts changed alike: "next PD array" became "previous PD
 // array" in the same two sentences of tradingengine.cpp and lib/ai/prompts.ts.)
 const DESKTOP_PROMPTS: [string, string, string, number][] = [
-  ["analysis", "trend", "b52a7b65b30d960d89f25821c4416ce2176c2161a41a26211453a802cd6b603c", 11791],
-  ["analysis", "momentum", "4cee16a0f90dfac4583bb996bcbd91d14012a5a4a254d7ac06279f033c77d884", 11803],
-  ["analysis", "volatility", "d63d691ef69df96d628a2563e41bdac2d0937684a9ea75f1ac03d60c1c8eb1c0", 11817],
-  ["analysis", "structure", "550d25cd7087032b67bdc5fba5f9277a7d87852e0c09ad4e3bf21e8482b3b01d", 11889],
-  ["analysis", "volume", "5973b35a160baf95f84524543938e87fdbfd1974d36f5f443b389c97821d88ba", 11778],
-  ["analysis", "timeframes", "acfba800e77205d9bc695af8dbca280529fad59997c378923401f85fd31630a5", 11761],
-  ["analysis", "", "3f3b29735774c3fbfab41717ca97b233b6f100c655b99eb3c846da4778178137", 11405],
-  ["analysis", "nope", "3f3b29735774c3fbfab41717ca97b233b6f100c655b99eb3c846da4778178137", 11405],
-  ["reasoning", "", "60e1f921f8516af8ca2ab017dff9613263f91c690db4524fe91916c31296ca8c", 11441],
-  ["reasoning", "trend", "60e1f921f8516af8ca2ab017dff9613263f91c690db4524fe91916c31296ca8c", 11441],
-  ["vision", "", "c440837224f83434aecbcac8af2e2fdefa992c37deeecf8198a35a0406cb29f7", 11018],
-  ["vision", "volume", "c440837224f83434aecbcac8af2e2fdefa992c37deeecf8198a35a0406cb29f7", 11018],
-  ["compute", "", "23d4e7b2b9243ca54b0b28af68e0039652b4277cd40ea1f6fb69913260dfa675", 10306],
-  ["other", "", "23d4e7b2b9243ca54b0b28af68e0039652b4277cd40ea1f6fb69913260dfa675", 10306],
+  ["analysis", "trend", "e27bd36c25be61614518f000ffa4df144e0d9ab0b2c9d90efdc78792f491416f", 12108],
+  ["analysis", "momentum", "4feb58efdba3ab8863a98278c2cd7910c992402026e3567dec52357c4ca543a0", 12120],
+  ["analysis", "volatility", "212fbea7dde846f221613b65251bfb52615e026a397c39ca6757e861f5178d7b", 12134],
+  ["analysis", "structure", "6e2b60d445e7df3c49b394a619ac1100c7fb7cc3a31bbcdc3720ea8717d813fa", 12206],
+  ["analysis", "volume", "d531b1e4ac2984cece7cb227c7e503b2cf002d501eb1dd6b91f0555a5accbb81", 12095],
+  ["analysis", "timeframes", "17261221c60fbc9a386e234e7dc8ae03cef8b6e29a237666c0b457fe51cc2508", 12078],
+  ["analysis", "", "3f578892af8e941daae42174119bc2f70ab4b0e8d2ee39e691a949d3eb8b0105", 11722],
+  ["analysis", "nope", "3f578892af8e941daae42174119bc2f70ab4b0e8d2ee39e691a949d3eb8b0105", 11722],
+  ["reasoning", "", "035f7841fc636b3c59157eb9a7f71e925f398c55f7f663a77061df04b9ce1f0c", 11758],
+  ["reasoning", "trend", "035f7841fc636b3c59157eb9a7f71e925f398c55f7f663a77061df04b9ce1f0c", 11758],
+  ["vision", "", "04284dcf8369c81cbedccd1994570ada0e084a954566071d1471f184bc53ca46", 11335],
+  ["vision", "volume", "04284dcf8369c81cbedccd1994570ada0e084a954566071d1471f184bc53ca46", 11335],
+  ["compute", "", "31ad593c37b66500eed6b41ab7e0f512569b03a65314ba1a0d41f2fa9259376f", 10623],
+  ["other", "", "31ad593c37b66500eed6b41ab7e0f512569b03a65314ba1a0d41f2fa9259376f", 10623],
 ];
 
 // The skill briefs a request carries, as the fake NVIDIA service finds them.

@@ -74,6 +74,9 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
           </div>
         </div>
       )}
+      {state.chart.interval !== state.settings.interval && (
+        <p className="small muted" style={{ marginTop: 8 }}>Your chart shows {state.chart.interval}; the strategy runs on {state.settings.interval} (Settings → Strategy timeframe); its levels are drawn on your chart.</p>
+      )}
     </Card>
   );
 }

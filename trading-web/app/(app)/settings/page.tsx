@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, pipSize } from "@/lib/market/types";
+import { displayName, INTERVALS, pipSize } from "@/lib/market/types";
 import type { AppState } from "@/lib/view";
 
 const MODELS: { key: string; title: string; sub: string }[] = [
@@ -18,11 +18,11 @@ const MODELS: { key: string; title: string; sub: string }[] = [
   { key: "model8a", title: "SBT Model 8A", sub: "The area of 1 with no PD array on it or overlapping it; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1." },
   { key: "model8b", title: "SBT Model 8B", sub: "The area of 1 with no PD array on it; an IDM order block forms above it in the leg to Level 3, and the market breaks it and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1." },
   { key: "model9", title: "SBT Model 9", sub: "The area of 1 with no PD array on it and no inducement: a candle that wicks into the previous PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array." },
-  { key: "model10", title: "SBT Model 10", sub: "Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array." },
+  { key: "model10", title: "SBT Model 10", sub: "Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array. Or the mitigation (the test of the area of 2 before the BOS): after Level 3, a candle sweeps below its low and a candle closes within the area of 2: entry at the next open, the stop below the sweep, the area of 2 and Level 2; this way needs no previous PD array." },
 ];
 
 const SOURCES: Record<string, string> = {
-  oanda: "OANDA: gold, silver and the dollar pairs, with the server's OANDA token (OANDA_TOKEN).",
+  oanda: "OANDA: gold, silver, the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL), with the server's OANDA token (OANDA_TOKEN).",
   kraken: "Kraken: public prices of the dollar pairs and the gold tokens (PAXG, XAUT); no account needed.",
   demo: "Demo: made-up prices from the site itself, for trying it without any price service.",
 };
@@ -47,11 +47,11 @@ function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; 
 }
 
 export default function SettingsPage() {
-  const { state, setSetting, act, toast } = useApp();
+  const { state, setSetting, setChart, act, toast } = useApp();
   const [adding, setAdding] = useState("");
   if (!state) return (<><TopBar title="Settings" /><div className="page"><Notices /></div></>);
   const sbt = state.settings.sbt;
-  const sym = state.settings.symbol;
+  const sym = state.chart.symbol; // this browser's chart
   const pip = pipSize(sym);
   const watch = state.settings.watchlist[state.settings.source] ?? [];
   const sw = (key: keyof typeof sbt, label: string) => (
@@ -79,8 +79,8 @@ export default function SettingsPage() {
         <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
           <div id="markets" className="col" style={{ gap: 0 }}>
             {watch.map((m) => (
-              <Setting key={m} title={displayName(m)} sub={m === sym ? "On the chart" : undefined}>
-                <button className="btn small" onClick={() => setSetting("market", "symbol", m)} disabled={m === sym}>Chart</button>
+              <Setting key={m} title={displayName(m)} sub={m === sym ? "On your chart" : undefined}>
+                <button className="btn small" onClick={() => void setChart({ symbol: m })} disabled={m === sym}>Chart</button>
                 <button className="btn small ghost" onClick={() => setSetting("market", "remove", m)} disabled={watch.length <= 1}>Remove</button>
               </Setting>
             ))}
@@ -97,6 +97,12 @@ export default function SettingsPage() {
           </form>
         </Card>
         <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
+          <Setting title="Strategy timeframe"
+                   sub="The timeframe the bot reads every market of the watchlist on and trades. It is the site's own, the same on every device. The timeframe buttons above the chart change only your chart, in this browser: another laptop or browser profile keeps its own market and timeframe.">
+            <select className="select" aria-label="Strategy timeframe" value={state.settings.interval} onChange={(e) => setSetting("market", "interval", e.target.value)}>
+              {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
+            </select>
+          </Setting>
           {MODELS.map((m) => <Setting key={m.key} title={m.title} sub={m.sub}>{sw(m.key as keyof typeof sbt, m.title)}</Setting>)}
           <Setting title="Shared structure validation (every model)"
                    sub="Before any SBT model looks at a structure, in this order: 1) the MOMENTUM SHIFT: the first close beyond the old trend's last lower high (bearish: higher low) switches the trend and is not traded; 2) the BREAK OF STRUCTURE: the next close beyond Level 1 in the new trend; 3) a valid IMPULSE-CORRECTION at Level 2, any ONE of: 1 correction candle + 1 impulse candle closing beyond it, 2 + 2, or the same with inside bars merged into their mother candle; 4) HH and HL (bearish: LL and LH). Only then does a model apply its own rules. Otherwise WAIT, with the reason. A newer break of structure ends every setup of an older one.">
@@ -143,7 +149,7 @@ export default function SettingsPage() {
           </Setting>
         </Card>
         <Card title="Automation">
-          <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the chart's interval. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
+          <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the strategy timeframe. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
             <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
           </Setting>
         </Card>

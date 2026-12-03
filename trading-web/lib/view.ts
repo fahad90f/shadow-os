@@ -24,6 +24,9 @@ export interface SetupView {
   zone: { top: number; bottom: number; time: number };
   retest: PointView | null;
   gap: { top: number; bottom: number; time: number } | null;
+  // Model 10: the test of the area of 2 before the BOS; a sweep beyond it, then a
+  // close in the area of 2, is the other way in (besides the previous PD array).
+  mitigation: { price: number; swept: boolean; sweep: number } | null;
   demand: { high: number; low: number; time: number } | null;
   inducement: { time: number; price: number; top: number; bottom: number; orderBlock: boolean } | null;
   entry: number;
@@ -178,7 +181,8 @@ export interface AppState {
   databaseStatus: { kind: "file" | "blob" | "temporary"; savedAt: number; unsaved: number; saveEveryMinutes: number; error: string; variables: string[] };
   locked: boolean; // a password is set and this browser is not signed in
   source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
-  settings: Settings;
+  settings: Settings; // the site's (shared): the bot, the account, the strategy and its timeframe (settings.interval)
+  chart: { symbol: string; interval: string }; // this browser's own chart: its market and timeframe
   ai: { hasKey: boolean };
   markets: string[];
   watchlist: WatchView[];

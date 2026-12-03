@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OANDA's v20 REST API: gold, silver and the dollar pairs, with the user's
-// own token (a free practice account is enough). The token lives in the
+// OANDA's v20 REST API: gold, silver, the dollar pairs, the US indices and US
+// oil, with the user's own token (a free practice account is enough). The token lives in the
 // server's environment (OANDA_TOKEN) and is sent only to OANDA.
 import { cleanCandles, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
 
-export const OANDA_MARKETS = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD"];
+export const OANDA_MARKETS = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD",
+  "NAS100", "US30", "USOIL"];
+
+// The Nasdaq 100, the Dow Jones 30 and West Texas crude: OANDA's CFDs, in dollars.
+const CFD_INSTRUMENTS: Record<string, string> = { NAS100: "NAS100_USD", US30: "US30_USD", USOIL: "WTICO_USD" };
 
 const GRANULARITY: Record<string, string> = {
   "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1d": "D",
 };
 
-function instrument(symbol: string): string {
+export function instrument(symbol: string): string {
   if (!OANDA_MARKETS.includes(symbol)) throw new MarketError(`OANDA does not offer ${symbol} here.`, "unlisted");
-  return `${symbol.slice(0, 3)}_${symbol.slice(3)}`;
+  return CFD_INSTRUMENTS[symbol] ?? `${symbol.slice(0, 3)}_${symbol.slice(3)}`;
 }
 
 interface OandaRow {

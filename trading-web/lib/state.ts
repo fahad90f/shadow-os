@@ -6,15 +6,21 @@ import { loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, 
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
+import { resolveChart, type ChartChoice } from "./chart";
 import type { AppState, PositionView, SignalView, TradeView } from "./view";
 
 export function hasNvidiaKey(): boolean {
   return (process.env.NVIDIA_API_KEY ?? "").trim().length > 0;
 }
 
-export async function buildState(): Promise<AppState> {
+// 'wanted': this browser's chart (its own market and timeframe, from its
+// cookie); the strategy's setups are those of its own timeframe.
+export async function buildState(wanted: Partial<ChartChoice> = {}): Promise<AppState> {
   const now = Date.now();
-  const settings = await loadSettings();
+  const shared = await loadSettings();
+  const chart = resolveChart(shared.watchlist[shared.source] ?? [], { symbol: shared.symbol, interval: shared.interval }, wanted);
+  // The bot's view of the market on this browser's chart.
+  const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
   const [view, state, acc, prices, log, curve] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
@@ -41,7 +47,7 @@ export async function buildState(): Promise<AppState> {
   }));
   const openRisk = account.positions().reduce((sum, p) => sum + Math.abs(moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity)), 0);
   const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
-  const chart = prices[settings.symbol];
+  const ticker = prices[settings.symbol];
   const emptySignal: SignalView = {
     state: "none", symbol: settings.symbol, symbolName: displayName(settings.symbol), interval: settings.interval, strategy: "",
     action: "hold", leaning: "hold", entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0, reasoning: "",
@@ -58,7 +64,8 @@ export async function buildState(): Promise<AppState> {
     databaseStatus: databaseStatus(),
     locked: false,
     source: { name: src.name, label: src.label, available: availableSources(), hasOandaToken: !!oandaToken(), demo: src.name === "demo" },
-    settings,
+    settings: shared,
+    chart,
     ai: { hasKey: hasNvidiaKey() },
     markets: src.markets(),
     watchlist: watchSymbols.map((sym, i) => {
@@ -70,7 +77,7 @@ export async function buildState(): Promise<AppState> {
       };
     }),
     quote: {
-      symbol: settings.symbol, name: displayName(settings.symbol), price: view?.price || chart?.price || 0, changePct: chart?.changePct ?? 0,
+      symbol: settings.symbol, name: displayName(settings.symbol), price: view?.price || ticker?.price || 0, changePct: ticker?.changePct ?? 0,
       candles: view?.candles ?? 0, time: view?.time ?? 0,
     },
     dataError: viewError,

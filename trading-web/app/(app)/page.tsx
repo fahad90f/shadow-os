@@ -14,7 +14,7 @@ import { Card, Notices, Stat, Switch, TopBar } from "@/components/ui";
 import { money, pct, price, signedMoney, signedPct } from "@/lib/format";
 
 export default function LivePage() {
-  const { state, setSetting, refresh, toast } = useApp();
+  const { state, setSetting, setChart, refresh, toast } = useApp();
   const [view, setView] = useState<"strategy" | "tradingview">("strategy");
   const [picked, setPicked] = useState<number | null>(null);
   const pick = useCallback((p: { id: number }) => setPicked(p.id), []);
@@ -43,7 +43,7 @@ export default function LivePage() {
             <div className="live-grid">
               <div className="col" style={{ gap: 16, minWidth: 0 }}>
                 <Card
-                  title={<>{state.quote.name} · {state.settings.interval} <span className="mono dim">{price(state.quote.price)}</span>
+                  title={<>{state.quote.name} · {state.chart.interval} <span className="mono dim">{price(state.quote.price)}</span>
                     <span className={state.quote.changePct >= 0 ? "up small" : "down small"}>{signedPct(state.quote.changePct)}</span></>}
                   right={
                     <div className="tabs">
@@ -52,11 +52,11 @@ export default function LivePage() {
                     </div>
                   }>
                   {view === "strategy" ? (
-                    <Chart symbol={state.settings.symbol} interval={state.settings.interval} setup={state.sbt}
+                    <Chart symbol={state.chart.symbol} interval={state.chart.interval} setup={state.sbt}
                            touchEntry={state.settings.sbt.touch_entry}
                            trades={state.trades} positions={state.positions} onPick={pick} />
                   ) : (
-                    <TradingViewWidget symbol={state.settings.symbol} interval={state.settings.interval} />
+                    <TradingViewWidget symbol={state.chart.symbol} interval={state.chart.interval} />
                   )}
                   <p className="tiny muted" style={{ marginTop: 8 }}>
                     {view === "strategy"
@@ -83,9 +83,9 @@ export default function LivePage() {
                 <Card title="Watchlist" right={<Link className="btn small ghost" href="/settings#markets">Edit</Link>}>
                   <div className="watch">
                     {state.watchlist.map((w) => (
-                      <div key={w.symbol} className={`watch-item${w.symbol === state.settings.symbol ? " on" : ""}`}
-                           role="button" tabIndex={0} onClick={() => setSetting("market", "symbol", w.symbol)}
-                           onKeyDown={(e) => e.key === "Enter" && setSetting("market", "symbol", w.symbol)}>
+                      <div key={w.symbol} className={`watch-item${w.symbol === state.chart.symbol ? " on" : ""}`}
+                           role="button" tabIndex={0} onClick={() => void setChart({ symbol: w.symbol })}
+                           onKeyDown={(e) => e.key === "Enter" && void setChart({ symbol: w.symbol })}>
                         <strong>{w.name}</strong>
                         <span className="mono">{price(w.price)}</span>
                         <span className="tiny muted">{w.error || `H ${price(w.high)} · L ${price(w.low)}`}</span>

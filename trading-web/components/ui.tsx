@@ -80,20 +80,29 @@ export function SideBadge({ side, model }: { side: "buy" | "sell" | "hold"; mode
 
 // The page header: title, the market and interval on the chart, the source.
 export function TopBar({ title, children }: { title: string; children?: ReactNode }) {
-  const { state, setSetting } = useApp();
+  const { state, setSetting, setChart } = useApp();
+  // A market not in the watchlist is added to it (the markets the bot reads),
+  // then charted here; the market and timeframe on the chart are this
+  // browser's own.
+  const chartMarket = async (symbol: string) => {
+    const listed = state?.watchlist.some((w) => w.symbol === symbol);
+    if (!listed && (await setSetting("market", "add", symbol))) return;
+    await setChart({ symbol });
+  };
   return (
     <header className="topbar">
       <h1>{title}</h1>
       {children}
       {state && (
         <>
-          <select className="select" aria-label="Market" value={state.settings.symbol} onChange={(e) => setSetting("market", "symbol", e.target.value)}>
+          <select className="select" aria-label="Market" value={state.chart.symbol} onChange={(e) => void chartMarket(e.target.value)}>
             {state.markets.map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
           </select>
           <div className="tabs" role="tablist" aria-label="Interval">
             {INTERVALS.map((i) => (
-              <button key={i} role="tab" aria-selected={state.settings.interval === i} className={state.settings.interval === i ? "on" : ""}
-                      onClick={() => setSetting("market", "interval", i)}>{i}</button>
+              <button key={i} role="tab" aria-selected={state.chart.interval === i} className={state.chart.interval === i ? "on" : ""}
+                      title={i === state.settings.interval ? "The strategy's timeframe" : undefined}
+                      onClick={() => void setChart({ interval: i })}>{i}</button>
             ))}
           </div>
           <span className={`badge ${state.quote.changePct >= 0 ? "up" : "down"}`} title="The price now and its change today">

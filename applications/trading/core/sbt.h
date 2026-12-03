@@ -313,6 +313,12 @@ struct Setup
                               // structure"): it follows the market and is armed if Model 4 is invalidated
     int shiftedFrom = 0;      // Model 1: the model (2 to 5) whose invalidation left the structure to it
     int handedTo = 0;         // Models 2 to 5, invalidated: 1 when the structure carries on as Model 1
+    // Model 10's mitigation: the test of the area of 2 before the BOS. When the
+    // price sweeps beyond it after Level 3 and a candle closes in the area of 2,
+    // Model 10 trades too, without waiting for the previous PD array.
+    double mitigation = 0;    // its lowest low (bearish: highest high); 0: none
+    bool swept = false;       // the price went beyond it after Level 3
+    double sweepExtreme = 0;  // the sweep's lowest low (bearish: highest high) so far
 };
 
 struct Settings

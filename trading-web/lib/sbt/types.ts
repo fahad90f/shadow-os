@@ -114,6 +114,12 @@ export interface Setup {
                     // structure"): it follows the market and is armed if Model 4 is invalidated
   shiftedFrom: number; // Model 1: the model (2 to 5) whose invalidation left the structure to it
   handedTo: number; // Models 2 to 5, invalidated: 1 when the structure carries on as Model 1
+  // Model 10's mitigation: the test of the area of 2 before the BOS. When the
+  // price sweeps beyond it after Level 3 and a candle closes in the area of 2,
+  // Model 10 trades too, without waiting for the previous PD array.
+  mitigation: number; // its lowest low (bearish: highest high); 0: none
+  swept: boolean; // the price went beyond it after Level 3
+  sweepExtreme: number; // the sweep's lowest low (bearish: highest high) so far
 }
 
 export interface Settings {
@@ -264,6 +270,9 @@ export function makeSetup(): Setup {
     standby: false,
     shiftedFrom: 0,
     handedTo: 0,
+    mitigation: 0,
+    swept: false,
+    sweepExtreme: 0,
   };
 }
 
