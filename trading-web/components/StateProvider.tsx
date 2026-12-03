@@ -5,7 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AppState } from "@/lib/view";
 import { BASE_PATH } from "@/lib/base";
-import { saveChartChoice } from "@/lib/chart";
+import { ensureDevice, saveChartChoice, saveStrategyChoice } from "@/lib/chart";
 
 interface Toast { id: number; text: string; kind: "info" | "error" | "success" }
 
@@ -19,11 +19,15 @@ interface Ctx {
   // This browser's chart only (its market and timeframe): kept in its own
   // cookie, so other laptops and browser profiles keep theirs.
   setChart: (choice: { symbol?: string; interval?: string }) => Promise<void>;
+  // This browser's strategy timeframe (Settings → Strategy timeframe): its own
+  // cookie too; the bot trades each browser's timeframe.
+  setStrategy: (interval: string) => Promise<void>;
   toast: (text: string, kind?: Toast["kind"]) => void;
 }
 
 const StateContext = createContext<Ctx | null>(null);
 const POLL_MS = 5000;
+const HIDDEN_POLL_MS = 30_000;
 
 export function StateProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState | null>(null);
@@ -104,15 +108,41 @@ export function StateProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [state?.chart, refresh]);
 
-  useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, POLL_MS);
-    return () => clearInterval(timer);
+  const setStrategy = useCallback(async (interval: string) => {
+    saveStrategyChoice(interval);
+    generation.current++;
+    // The setups shown are those of the strategy's timeframe: read afresh.
+    setState((s) => (!s ? s : { ...s, settings: { ...s.settings, interval }, sbt: null, setups: [], pdArrays: [] }));
+    await refresh();
   }, [refresh]);
 
-  const value = useMemo(() => ({ state, error, refresh, act, setSetting, setChart, toast }), [state, error, refresh, act, setSetting, setChart, toast]);
+  // Every read also lets the bot take its look at the market. A page in a
+  // background tab keeps reading, more slowly (browsers may slow it to once a
+  // minute), so the bot does not stop while the tab is hidden.
+  useEffect(() => {
+    ensureDevice(); // this browser's own name for its strategy timeframe
+    void refresh();
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const visible = document.visibilityState === "visible";
+      if (!visible && Date.now() - last < HIDDEN_POLL_MS) return;
+      last = Date.now();
+      void refresh();
+    }, POLL_MS);
+    const shown = () => {
+      if (document.visibilityState !== "visible") return;
+      last = Date.now();
+      void refresh();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [refresh]);
+
+  const value = useMemo(() => ({ state, error, refresh, act, setSetting, setChart, setStrategy, toast }),
+    [state, error, refresh, act, setSetting, setChart, setStrategy, toast]);
   return (
     <StateContext.Provider value={value}>
       {children}

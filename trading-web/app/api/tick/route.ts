@@ -3,7 +3,7 @@
 // open. With CRON_SECRET set, the call needs "Authorization: Bearer <secret>"
 // (what Vercel Cron sends) or ?secret=<secret>.
 import { NextResponse } from "next/server";
-import { tick } from "@/lib/bot";
+import { tickScheduled } from "@/lib/bot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,8 +18,9 @@ async function handle(req: Request) {
   } else if (process.env.APP_PASSWORD) {
     return NextResponse.json({ error: "Set CRON_SECRET to call the bot from a scheduler." }, { status: 401 });
   }
-  const result = await tick(true);
-  return NextResponse.json({ ok: !result.error, ran: result.ran, error: result.error, time: Date.now() });
+  // Every strategy timeframe the browsers chose (each browser sets its own).
+  const result = await tickScheduled();
+  return NextResponse.json({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, time: Date.now() });
 }
 
 export const GET = handle;

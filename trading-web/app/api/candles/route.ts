@@ -2,6 +2,8 @@
 // The chart's candles, straight from the price service.
 import { NextResponse } from "next/server";
 import { INTERVALS, MarketError, sourceFor } from "@/lib/market";
+import { forDevice } from "@/lib/bot";
+import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
 
 export const runtime = "nodejs";
@@ -9,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const settings = await loadSettings();
+  const settings = forDevice(await loadSettings(), chartOfRequest(req).strategy);
   const symbol = url.searchParams.get("symbol") || settings.symbol;
   const interval = url.searchParams.get("interval") || settings.interval;
   const count = Math.max(1, Math.min(1000, Number(url.searchParams.get("count")) || 500));

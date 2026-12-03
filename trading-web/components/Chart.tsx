@@ -256,9 +256,12 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         marks.push({ time: sec(setup.bos.time), position: bull ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: "BOS" });
       if (setup.retest && onChart(setup.retest.time))
         marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "test" });
-      if (setup.entryTime > 0 && onChart(setup.entryTime)) {
-        marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: tone, shape: bull ? "arrowUp" : "arrowDown",
-                     text: `${bull ? "BUY" : "SELL"} ${setup.label}` });
+      // The strategy's own entry, only when no paper trade was made of it (the
+      // trade's marker shows a traded one): never read as a second trade.
+      if (setup.entryTime > 0 && onChart(setup.entryTime) && !setup.traded) {
+        const why = setup.outcome.startsWith("Missed") ? "missed" : "not traded";
+        marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
+                     text: `${bull ? "BUY" : "SELL"} ${setup.label} entry · ${why}` });
       }
     }
     // The paper trades on this market, made on live prices.

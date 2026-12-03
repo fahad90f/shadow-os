@@ -21,13 +21,17 @@ import {
 } from "./core";
 import { Engine, afterInvalidation, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { loadSettings, type Settings } from "./settings";
 import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
 const CANDLES = 1000; // read on every tick (Kraken keeps 720)
 const TICK_EVERY_MS = 8_000; // the browser asks every 5 s; the bot runs at most this often
+// An entry is bought while its candle is the one forming, or when the bot's
+// previous look was in that candle and at most this long ago (the touch came
+// between two looks). Later than that it is missed, never bought late.
+const LATE_ENTRY_MS = 60_000;
 const TICKERS_EVERY_MS = 30_000;
 
 // ---- what is kept between ticks -----------------------------------------------
@@ -296,8 +300,9 @@ async function candlesSince(src: MarketSource, symbol: string, since: number): P
 }
 
 // The markets the bot scans: every market in the watchlist, the site's default
-// market first, all on the strategy's timeframe (settings.interval; each
-// browser's chart has its own market and timeframe). Each has its own history, state
+// market first, all on one strategy timeframe (settings.interval: each
+// browser's own, see forDevice; each browser's chart has its own market and
+// timeframe too). Each has its own history, state
 // and trades; a setup on any of them is traded without its chart being open.
 export function scanList(settings: Settings): string[] {
   const list = settings.watchlist[settings.source] ?? [];
@@ -306,6 +311,50 @@ export function scanList(settings: Settings): string[] {
 
 // The settings as seen from one market of the watchlist.
 export const onMarket = (settings: Settings, symbol: string): Settings => ({ ...settings, symbol });
+
+// The settings as seen from one browser: its own strategy timeframe (Settings
+// → Strategy timeframe, kept in its cookie), else the site's default.
+export function forDevice(settings: Settings, strategy?: string): Settings {
+  return strategy && strategy !== settings.interval && (INTERVALS as readonly string[]).includes(strategy)
+    ? { ...settings, interval: strategy } : settings;
+}
+
+// Which timeframe each browser trades on, so that a scheduler runs them all.
+// A browser not seen for this long is left out.
+const DEVICE_DAYS = 30;
+interface DeviceSeen { interval: string; seen: number }
+
+export async function noteDevice(device: string | undefined, interval: string, now = Date.now()): Promise<void> {
+  if (!device) return;
+  const all = await getJson<Record<string, DeviceSeen>>("bot:devices", {});
+  const had = all[device];
+  if (had && had.interval === interval && now - had.seen < 3_600_000) return; // written at most once an hour
+  all[device] = { interval, seen: now };
+  for (const [id, d] of Object.entries(all)) if (now - d.seen > DEVICE_DAYS * 86_400_000) delete all[id];
+  await setJson("bot:devices", all);
+}
+
+// The timeframes a scheduler runs: those of the browsers seen in the last 30
+// days; the site's default when none was seen.
+export async function strategyIntervals(settings: Settings, now = Date.now()): Promise<string[]> {
+  const all = await getJson<Record<string, DeviceSeen>>("bot:devices", {});
+  const chosen = Object.values(all).filter((d) => now - d.seen <= DEVICE_DAYS * 86_400_000).map((d) => d.interval)
+    .filter((i) => (INTERVALS as readonly string[]).includes(i));
+  return chosen.length ? (INTERVALS as readonly string[]).filter((i) => chosen.includes(i)) : [settings.interval];
+}
+
+// For a scheduler (/api/tick): one run on every timeframe the browsers trade on.
+export async function tickScheduled(): Promise<TickResult & { intervals: string[] }> {
+  const intervals = await strategyIntervals(await loadSettings());
+  let ran = false;
+  let error = "";
+  for (const interval of intervals) {
+    const r = await tick(true, interval);
+    ran ||= r.ran;
+    error ||= r.error;
+  }
+  return { ran, error, intervals };
+}
 
 // The settings as seen from a browser's chart: its market when it is one of
 // the watchlist, else the site's default market.
@@ -321,9 +370,11 @@ async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<voi
   }));
 }
 
-export async function tick(force = false): Promise<TickResult> {
-  const settings = await loadSettings();
-  const lastRun = await getJson<number>("bot:lastRun", 0);
+// 'strategy': the timeframe of the browser that asked (its own); the site's
+// default without one. Each timeframe has its own markets' states and runs.
+export async function tick(force = false, strategy?: string): Promise<TickResult> {
+  const settings = forDevice(await loadSettings(), strategy);
+  const lastRun = await getJson<number>(`bot:lastRun:${settings.interval}`, 0);
   if (!force && Date.now() - lastRun < TICK_EVERY_MS) return { ran: false, error: "" };
   const result = await withLock("tick", 55_000, () => runTick(settings));
   // Vercel Blob: saved now after a trade, otherwise every DATABASE_SAVE_MINUTES.
@@ -411,8 +462,11 @@ async function runTick(settings: Settings): Promise<TickResult> {
     // History first, then live.
     const handled: SbtEvent[] = [];
     const engine = replay(m, got.candles, state, handled);
-    const price = got.candles[got.candles.length - 1].close;
-    await handleEvents(handled, engine, m, state, acc, price, now);
+    const newest = got.candles[got.candles.length - 1];
+    const price = newest.close;
+    // The candle forming now (when the newest one has closed, the next one).
+    const forming = newest.closed ? newest.openTime + step : newest.openTime;
+    await handleEvents(handled, engine, m, state, acc, price, now, forming);
     const view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
     state.lastTick = now;
     state.logged = keep(state.logged, 3000);
@@ -422,12 +476,13 @@ async function runTick(settings: Settings): Promise<TickResult> {
     await setJson(`view:${key}`, view);
   }
   if (closedAny || scanned) await afterAccountChange(acc, settings, closedAny, now);
-  await setJson("bot:lastRun", now);
+  await setJson(`bot:lastRun:${settings.interval}`, now);
   return { ran: true, error };
 }
 
 async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settings, state: MarketState,
-                            acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number) {
+                            acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number,
+                            forming: number) {
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (e: SbtEvent, kind: string, text: string) => {
@@ -453,7 +508,14 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "triggered") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target Level 3 ${+s.target.toPrecision(8)}.`);
     } else if (e.kind === "entered") {
-      if (!state.traded.includes(s.id) && !s.historical) await executeSbt(engine, s, settings, state, acc, price, now);
+      if (state.traded.includes(s.id) || s.historical) continue;
+      // Only the strategy's own entry is a trade: in its candle, or just after
+      // it (the bot's previous look was in that candle, under a minute ago).
+      // An entry whose candle closed before the bot looked again is missed: a
+      // buy now would be another trade at another price.
+      const inTime = s.entryTime >= forming || (state.lastTick >= s.entryTime && now - state.lastTick <= LATE_ENTRY_MS);
+      if (inTime) await executeSbt(engine, s, settings, state, acc, price, now);
+      else await missedEntry(s, settings, state, price);
     } else if (e.kind === "invalidated") {
       // Models 2 to 5 hand the structure to Model 1 when it can take it;
       // every other model is closed until the market makes a new one.
@@ -465,6 +527,18 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${e.kind === "target" ? "Level 3 reached" : "the stop was reached"}.`);
     }
   }
+}
+
+// An entry the bot did not see in time: recorded, never traded late.
+async function missedEntry(s: Setup, settings: Settings, state: MarketState, price: number) {
+  state.traded.push(s.id);
+  const side = s.direction === "bullish" ? "BUY" : "SELL";
+  const outcome = "Missed: its candle closed before the bot looked again, so it was not traded late.";
+  state.outcomes[s.id] = outcome;
+  await log("risk", `${modelName(s)} ${side} on ${displayName(settings.symbol)} ${settings.interval}: missed. The entry `
+    + `(${+s.entry.toPrecision(8)}) came in a candle that closed before the bot looked again. It is not traded late at `
+    + `${+price.toPrecision(8)}: that would be another trade at another price. The bot runs while a page of the site is `
+    + `open, or when a scheduler calls /trading/api/tick every minute.`);
 }
 
 // The setup the rules made is traded at once: no AI confirmation, no
@@ -651,10 +725,10 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
 
 // Place the current entry on the paper account by hand, once
 // (TradingEngine::placeSuggestedTrade).
-// 'symbol': the market on the chart of the browser that asked.
-export async function placeByHand(symbol?: string): Promise<string> {
+// 'symbol': the market on the chart of the browser that asked; 'strategy': its timeframe.
+export async function placeByHand(symbol?: string, strategy?: string): Promise<string> {
   const result = await withLock("tick", 55_000, async () => {
-    const settings = onChart(await loadSettings(), symbol);
+    const settings = onChart(forDevice(await loadSettings(), strategy), symbol);
     const state = await marketState(settings);
     const last = state?.lastDecision;
     if (!state || !last || last.signal.action === Action.Hold) return "There is no trade signal for this market.";
@@ -742,11 +816,11 @@ export async function resumeTrading(): Promise<string> {
 
 // The setup on the chart now, with its engine and candles, for the AI team's
 // review (asked for by the user only; never before a trade).
-export async function reviewContext(symbol?: string): Promise<
+export async function reviewContext(symbol?: string, strategy?: string): Promise<
   | { ok: true; settings: Settings; engine: Engine; setup: Setup; candles: Candle[]; higher: Candle[] | null; state: MarketState; setupJson: Record<string, unknown> }
   | { ok: false; error: string }
 > {
-  const settings = onChart(await loadSettings(), symbol);
+  const settings = onChart(forDevice(await loadSettings(), strategy), symbol);
   const state = await marketState(settings);
   const view = await viewOf(settings);
   if (!state || !view?.sbt) return { ok: false, error: `No SBT setup on ${displayName(settings.symbol)} ${settings.interval} to review yet.` };

@@ -47,7 +47,7 @@ function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; 
 }
 
 export default function SettingsPage() {
-  const { state, setSetting, setChart, act, toast } = useApp();
+  const { state, setSetting, setChart, setStrategy, act, toast } = useApp();
   const [adding, setAdding] = useState("");
   if (!state) return (<><TopBar title="Settings" /><div className="page"><Notices /></div></>);
   const sbt = state.settings.sbt;
@@ -98,8 +98,8 @@ export default function SettingsPage() {
         </Card>
         <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
           <Setting title="Strategy timeframe"
-                   sub="The timeframe the bot reads every market of the watchlist on and trades. It is the site's own, the same on every device. The timeframe buttons above the chart change only your chart, in this browser: another laptop or browser profile keeps its own market and timeframe.">
-            <select className="select" aria-label="Strategy timeframe" value={state.settings.interval} onChange={(e) => setSetting("market", "interval", e.target.value)}>
+                   sub="The timeframe the bot reads every market of the watchlist on and trades, for this browser only: every laptop, phone or browser profile sets its own, and changing it here changes no other device. The bot trades the timeframe of each device while its page is open, and every device's timeframe when a scheduler calls /trading/api/tick. The paper account and the other settings are shared; one position per market at a time. The timeframe buttons above the chart change only your chart.">
+            <select className="select" aria-label="Strategy timeframe" value={state.settings.interval} onChange={(e) => void setStrategy(e.target.value)}>
               {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
             </select>
           </Setting>

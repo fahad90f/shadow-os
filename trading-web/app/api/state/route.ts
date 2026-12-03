@@ -2,9 +2,10 @@
 // Everything the pages show. Runs the bot first when it is due: while a page
 // is open, the bot runs every few seconds.
 import { NextResponse } from "next/server";
-import { tick } from "@/lib/bot";
+import { forDevice, noteDevice, tick } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
+import { loadSettings } from "@/lib/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,8 +13,12 @@ export const maxDuration = 60;
 
 export async function GET(req?: Request) {
   try {
-    await tick(false);
-    return NextResponse.json(await buildState(req ? chartOfRequest(req) : {}));
+    const browser = req ? chartOfRequest(req) : {};
+    // The bot on this browser's own strategy timeframe; a scheduler runs every
+    // browser's (noteDevice).
+    await noteDevice(browser.device, forDevice(await loadSettings(), browser.strategy).interval);
+    await tick(false, browser.strategy);
+    return NextResponse.json(await buildState(browser));
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

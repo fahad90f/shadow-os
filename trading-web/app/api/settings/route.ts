@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   const error = await changeSetting(String(body.group ?? ""), String(body.name ?? ""), body.value);
   if (error) return NextResponse.json({ error }, { status: 400 });
   // Another market, interval or rule: the strategy reads the market again now.
-  if (body.group === "market" || body.group === "sbt") await tick(true).catch(() => undefined);
+  // (On this browser's own strategy timeframe.)
+  if (body.group === "market" || body.group === "sbt") await tick(true, chartOfRequest(req).strategy).catch(() => undefined);
   return NextResponse.json({ error: "", state: await buildState(chartOfRequest(req)) });
 }

@@ -350,6 +350,7 @@ private:
     void feedSbt();
     void handleSbt(const std::vector<Trading::Sbt::Event> &events);
     void onSbtEntry(const Trading::Sbt::Setup &setup);
+    void missedEntry(const Trading::Sbt::Setup &setup);
     void executeSbt(const QString &id);
     bool startReview(const QString &id);
     bool aiAvailable() const;
@@ -453,6 +454,8 @@ private:
     QString m_lastDecisionFor;        // the setup m_lastSignal / m_lastDecision are about
     qint64 m_lastSignalAt = 0;
     QString m_sbtShown;               // what the window last got of the current setup
+    qint64 m_sbtLookedAt = 0;         // when the strategy last read the market (the clock)
+    long long m_sbtForming = 0;       // the open time of the candle forming at this read
     QString m_sbtHistoryShown;
     mutable QVariantMap m_sbtHistoryCache;
     mutable bool m_sbtHistoryDirty = true;

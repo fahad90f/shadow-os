@@ -445,9 +445,12 @@
                     mark({ time: l3, position: bullish ? 'aboveBar' : 'belowBar', color: tone, shape: 'circle', text: '3' });
                     segment(Math.max(l3, first), last, s.target || s.level3.price, tone, !s.level3Confirmed);
                 }
-                if (s.entryTime > 0 && s.status !== 'skipped')
-                    mark({ time: bar(s.entryTime), position: bullish ? 'belowBar' : 'aboveBar', color: tone,
-                           shape: bullish ? 'arrowUp' : 'arrowDown', text: side(bullish, s.model) });
+                // The strategy's own entry, only when no paper trade was made of
+                // it (the trade's arrow shows a traded one): never read as a second trade.
+                if (s.entryTime > 0 && s.status !== 'skipped' && !s.traded)
+                    mark({ time: bar(s.entryTime), position: bullish ? 'belowBar' : 'aboveBar', color: muted,
+                           shape: 'circle', text: side(bullish, s.model) + ' entry · '
+                               + (String(s.outcome || '').indexOf('Missed') === 0 ? 'missed' : 'not traded') });
             }
 
             // ---- the open position: its entry (no take profit or stop loss) --

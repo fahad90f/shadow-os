@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   let error = "";
   const chart = chartOfRequest(req); // this browser's chart
   switch (body.action) {
-    case "place": error = await placeByHand(chart.symbol); break;
+    case "place": error = await placeByHand(chart.symbol, chart.strategy); break;
     case "close": error = await closeByHand(Number(body.id)); break;
     case "reset": error = await resetAccount(); break;
     case "resume": error = await resumeTrading(); break;

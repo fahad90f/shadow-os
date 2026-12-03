@@ -2,11 +2,11 @@
 // The one state object the browser reads (GET /api/state).
 import { activity, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
-import { loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
+import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
-import { resolveChart, type ChartChoice } from "./chart";
+import { resolveChart, type BrowserChoice } from "./chart";
 import type { AppState, PositionView, SignalView, TradeView } from "./view";
 
 export function hasNvidiaKey(): boolean {
@@ -14,10 +14,11 @@ export function hasNvidiaKey(): boolean {
 }
 
 // 'wanted': this browser's chart (its own market and timeframe, from its
-// cookie); the strategy's setups are those of its own timeframe.
-export async function buildState(wanted: Partial<ChartChoice> = {}): Promise<AppState> {
+// cookie) and its own strategy timeframe; the strategy's setups are those of
+// that timeframe, and 'settings' shows it (the other settings are shared).
+export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> {
   const now = Date.now();
-  const shared = await loadSettings();
+  const shared = forDevice(await loadSettings(), wanted.strategy);
   const chart = resolveChart(shared.watchlist[shared.source] ?? [], { symbol: shared.symbol, interval: shared.interval }, wanted);
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);

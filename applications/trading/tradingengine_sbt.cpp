@@ -22,6 +22,12 @@ using namespace Trading;
 
 namespace {
 
+// An entry is traded while its candle is the one forming, or when the
+// previous read of the market was in that candle and at most this long ago
+// (the touch came between two reads). Later than that it is missed, never
+// traded late (the website: LATE_ENTRY_MS in lib/bot.ts).
+constexpr qint64 kLateEntryMs = 60000;
+
 qint64 nowMs()
 {
     return QDateTime::currentMSecsSinceEpoch();
@@ -194,7 +200,10 @@ void TradingEngine::feedSbt()
         const std::vector<Sbt::Event> e = m_sbt.forming(last);
         events.insert(events.end(), e.begin(), e.end());
     }
+    // The candle forming now (when the newest one has closed, the next one).
+    m_sbtForming = last.closed ? last.openTime + step : last.openTime;
     handleSbt(events);
+    m_sbtLookedAt = nowMs();
     updateSbtHistory();
     // Level 3 moving, the intrabar note… change the setup without an event:
     // the window is told whenever what it shows of the setup changed.
@@ -318,10 +327,39 @@ void TradingEngine::onSbtEntry(const Sbt::Setup &s)
     const QString id = qs(s.id);
     if (m_traded.contains(id) || s.historical)
         return; // never twice for one setup
+    // Only the strategy's own entry is a trade: in its candle, or just after
+    // it (the previous read was in that candle, under a minute ago). An entry
+    // whose candle closed before the market was read again is missed: a buy
+    // now would be another trade at another price.
+    const qint64 now = nowMs();
+    const bool inTime = s.entryTime >= m_sbtForming
+                        || (m_sbtLookedAt >= s.entryTime && now - m_sbtLookedAt <= kLateEntryMs);
+    if (!inTime) {
+        missedEntry(s);
+        return;
+    }
     // The setup the rules made is traded at once: no AI confirmation, no
     // confidence or reward/risk minimum (the AI team's view, when it has
     // one, is shown only).
     executeSbt(id);
+}
+
+// An entry the bot did not see in time: recorded, never traded late.
+void TradingEngine::missedEntry(const Sbt::Setup &s)
+{
+    const QString id = qs(s.id);
+    m_traded.insert(id);
+    m_outcomes.insert(id, tr("Missed: its candle closed before the bot looked again, so it was not traded late."));
+    const double price = m_candles.empty() ? 0.0 : m_candles.back().close;
+    log(QStringLiteral("risk"),
+        tr("%1 %2 on %3 %4: missed. The entry (%5) came in a candle that closed before the bot looked again. "
+           "It is not traded late at %6: that would be another trade at another price. The bot reads the "
+           "market only while the application runs.")
+            .arg(modelName(s), s.direction == Sbt::Direction::Bullish ? tr("BUY") : tr("SELL"), symbolName(),
+                 m_config->interval())
+            .arg(s.entry, 0, 'g', 8).arg(price, 0, 'g', 8));
+    save(); // handled setups survive a restart
+    refreshSignal();
 }
 
 Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const

@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { chatCompletion } from "@/lib/ai";
 import { addDeskMessage, clearDesk, deskMessages, flush } from "@/lib/db";
 import { displayName } from "@/lib/market";
+import { forDevice } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
 import { buildState, hasNvidiaKey } from "@/lib/state";
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
   const text = String(body.text ?? "").trim().slice(0, 4000);
   if (!text) return NextResponse.json({ error: "An empty message." }, { status: 400 });
   if (!hasNvidiaKey()) return NextResponse.json({ error: "The desk needs NVIDIA_API_KEY on the server." }, { status: 400 });
-  const settings = await loadSettings();
+  const settings = forDevice(await loadSettings(), chartOfRequest(req).strategy); // this browser's strategy timeframe
   const model = settings.deskModel || settings.panel.find((m) => m.enabled && m.role === "analysis")?.model || settings.panel[0]?.model || "";
   if (!model) return NextResponse.json({ error: "No model is switched on (Model Panel)." }, { status: 400 });
   const now = Date.now();

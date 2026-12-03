@@ -22,7 +22,7 @@ const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF", "USDCAD"],
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF", "USDCAD", "USDJPY", "XAGUSD"],
   candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
   ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
@@ -322,5 +322,90 @@ describe("the bot", () => {
     await bot.tick(true);
     log = (await db.activity()).map((a) => a.text);
     expect(log.filter((t) => t.includes("so the structure carries on as SBT Model 1")).length).toBe(1);
+  });
+
+  it("never buys late: an entry whose candle closed before the bot looked again is missed", async () => {
+    // Model 1 alone, the close rule: the retest (34) closes, the entry is the open of 35 (101.3).
+    expect(await bot.resetAccount()).toBe(""); // the positions of the tests above
+    expect(await settings.changeSetting("sbt", "model4", false)).toBe("");
+    expect(await settings.changeSetting("sbt", "touch_entry", false)).toBe("");
+    expect(await settings.changeSetting("market", "add", "USDJPY")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.USDJPY = chart(33, 34, base); // the first look: history
+    await bot.tick(true);
+    // The bot looks again only when 35 has closed (the page was hidden): the price has run
+    // up to 102.6 meanwhile. The strategy's entry was 101.3; a buy now would be another
+    // trade at another price, not the strategy's.
+    feeds.USDJPY = chart(35, 36, base, { 35: { high: 102.8, close: 102.6 }, 36: { open: 102.6 } });
+    await bot.tick(true);
+    expect(await positionsOn("USDJPY")).toEqual([]);
+    const log = (await db.activity()).map((a) => a.text);
+    const missed = log.find((t) => t.startsWith("SBT Model 1 BUY on USD/JPY 1m: missed."));
+    expect(missed).toBeDefined();
+    expect(missed).toContain("The entry (101.3) came in a candle that closed before the bot looked again");
+    expect(missed).toContain("It is not traded late at 102.6");
+    const s = await settings.loadSettings();
+    const view = await bot.viewOf(bot.onMarket(s, "USDJPY"));
+    expect(view?.sbt?.status).toBe("entered"); // the strategy's own entry, shown on the chart
+    expect(view?.sbt?.traded).toBe(false);
+    expect(view?.sbt?.outcome).toMatch(/^Missed: /);
+    expect(view?.signal.placeable).toBe(false);
+    // Asked again: still nothing, and logged once.
+    await bot.tick(true);
+    expect(await positionsOn("USDJPY")).toEqual([]);
+    expect((await db.activity()).filter((a) => a.text.startsWith("SBT Model 1 BUY on USD/JPY 1m: missed.")).length).toBe(1);
+  });
+
+  it("buys an entry the bot just missed by one look, within the minute", async () => {
+    // The touch came after the bot's look in that candle, and the candle closed before the
+    // next look a few seconds later: still the strategy's entry, at the price now.
+    expect(await settings.changeSetting("sbt", "touch_entry", true)).toBe("");
+    expect(await settings.changeSetting("market", "add", "XAGUSD")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.XAGUSD = chart(33, 34, base);
+    await bot.tick(true);
+    // The bot's last look was during candle 34 (on the clock), seconds ago.
+    const s = await settings.loadSettings();
+    const xag = bot.onMarket(s, "XAGUSD");
+    const state = (await bot.marketState(xag))!;
+    state.lastTick = base + 34 * 60_000 + 50_000;
+    await bot.saveMarketState(xag, state);
+    feeds.XAGUSD = chart(34, 35, base, { 34: { low: 101.35, close: 101.6 }, 35: { open: 101.6 } });
+    const now = Date.now();
+    const realNow = Date.now;
+    Date.now = () => Math.max(now, base + 35 * 60_000 + 5_000);
+    try {
+      await bot.tick(true);
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await positionsOn("XAGUSD")).length).toBe(1);
+  });
+
+  it("runs each browser's own strategy timeframe, and a scheduler runs them all", async () => {
+    clear();
+    feeds.GBPUSD = chart(33, 34, Date.now() - 34 * 60_000);
+    const site = (await settings.loadSettings()).interval; // 1m
+    // A browser that chose 5m: the bot reads the markets on 5m for it, with their own history.
+    expect((await bot.tick(false, "5m")).ran).toBe(true);
+    expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 5m"))).toBe(true);
+    expect((await settings.loadSettings()).interval).toBe(site); // the site's default did not change
+    // Each timeframe is due on its own: 5m just ran, 15m has not.
+    expect((await bot.tick(false, "5m")).ran).toBe(false);
+    expect((await bot.tick(false, "15m")).ran).toBe(true);
+    const s = await settings.loadSettings();
+    expect(await bot.viewOf(bot.onMarket(bot.forDevice(s, "5m"), "GBPUSD"))).not.toBeNull();
+    // The browsers seen: a laptop on 5m, a phone on 15m that then chose 4h, one gone for a month.
+    await bot.noteDevice("laptop0001", "5m");
+    await bot.noteDevice("phone00001", "15m");
+    await bot.noteDevice("phone00001", "4h");
+    await bot.noteDevice("oldtablet1", "1h", Date.now() - 31 * 86_400_000);
+    expect(await bot.strategyIntervals(s)).toEqual(["5m", "4h"]);
+    const r = await bot.tickScheduled();
+    expect(r.intervals).toEqual(["5m", "4h"]);
+    expect(r.ran).toBe(true);
+    expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 4h"))).toBe(true);
   });
 });

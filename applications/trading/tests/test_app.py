@@ -1681,6 +1681,33 @@ class AppTest(unittest.TestCase):
         self.assertTrue(sbt["intrabar"])  # in the zone now, counts when the candle closes
         self.assertEqual(out["account"]["positions"], [])
 
+    def test_sbt_never_trades_an_entry_late(self):
+        # One-minute candles; the app reads the market while the retest candle
+        # (34) forms. Then no price comes (the service refuses; no stream) until
+        # the entry candle (35) has closed. Its entry is missed: it is not
+        # bought a candle late, at another price.
+        while time.time() % 60 > 10:
+            time.sleep(0.5)
+        start = time.time()
+        market = dict(self.BULL, stage="armed", pattern_interval="1m", at=int(start * 1000))
+        plan = {"*": BUY, "market": market, "stream": {"off": True}}
+        away = dict(plan, market=dict(market, status=503))
+        minute = int(start // 60)
+        back = (minute + 2) * 60 + 3 - start   # 3 s into the candle after the entry candle
+        out = self.act("", plan, AUTO + "[market]\ninterval=1m\n[sbt]\nmodel4=false\n",
+                       moves=[(20, away), (back, plan)], seconds=int(back) + 12)
+        sbt = out["signal"]["sbt"]
+        self.assertEqual((sbt["status"], sbt["historical"]), ("entered", False))
+        self.assertEqual(sbt["entryTime"], (minute + 1) * 60000)   # the entry candle, which closed unseen
+        self.assertFalse(sbt["traded"])
+        self.assertTrue(sbt["outcome"].startswith("Missed: "), sbt["outcome"])
+        self.assertEqual(out["account"]["positions"], [])
+        self.assertFalse(out["signal"]["placeable"])
+        missed = [a["text"] for a in out["account"]["activity"] if ": missed. The entry" in a["text"]]
+        self.assertEqual(len(missed), 1, [a["text"] for a in out["account"]["activity"]])
+        self.assertIn("came in a candle that closed before the bot looked again", missed[0])
+        self.assertIn("It is not traded late at", missed[0])
+
     # SBT Model 2: the owner's picture drawn as candles (tests/test_sbt.cpp, model2Bullish()).
     BULL2 = {"pattern": "sbt2-bull"}
     BEAR2 = {"pattern": "sbt2-bear"}

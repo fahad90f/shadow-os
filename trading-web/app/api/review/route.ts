@@ -12,7 +12,7 @@ import {
   applyReview, chatCompletion, failedVerdict, firstRound, parseVerdict, prepareReview, teamCounts, teamMessage, teamReview,
   type PanelMember, type Question, type Verdict,
 } from "@/lib/ai";
-import { reviewContext } from "@/lib/bot";
+import { forDevice, reviewContext } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { renderChartPng, CHART_LEGEND } from "@/lib/chartpng";
 import { consensus, makeConsensusInput } from "@/lib/core";
@@ -59,10 +59,11 @@ async function storedVerdicts(id: string, kind: "first" | "final"): Promise<Verd
 export async function POST(req: Request) {
   if (!hasNvidiaKey()) return bad("No AI model can review the setup: there is no NVIDIA_API_KEY on the server. SBT trades by its rules alone.");
   const body = (await req.json().catch(() => ({}))) as { op?: string; setupId?: string; model?: string; role?: string };
-  const settings = await loadSettings();
+  const browser = chartOfRequest(req);
+  const settings = forDevice(await loadSettings(), browser.strategy); // this browser's strategy timeframe
 
   if (body.op === "start") {
-    const ctx = await reviewContext(chartOfRequest(req).symbol); // the setup on this browser's chart
+    const ctx = await reviewContext(browser.symbol, browser.strategy); // the setup on this browser's chart
     if (!ctx.ok) return bad(ctx.error);
     const { setup, candles, higher, engine } = ctx;
     const open = (await getJson<{ account?: { positions?: { symbol: string; is_long: boolean; entry: number; stop: number; take_profit: number }[] } } | null>("account", null))

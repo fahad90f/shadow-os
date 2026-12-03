@@ -104,9 +104,12 @@ GlowCard {
         // The retest candle's close; the entry is the position's own line once it is open.
         if (s.retest && s.retest.time)
             shapes.push({ kind: "mark", price: s.retest.price, from: s.retest.time, color: tone, label: "" })
-        if (s.entryTime > 0 && s.status !== "skipped" && !root.holding)
-            shapes.push({ kind: "mark", price: s.entry, from: s.entryTime, color: Theme.textPrimary,
-                          label: root.sideLabel(s.direction === "bullish", s.model) })
+        // The strategy's own entry, only when no paper trade was made of it
+        // (the trade's mark shows a traded one): never read as a second trade.
+        if (s.entryTime > 0 && s.status !== "skipped" && !s.traded)
+            shapes.push({ kind: "mark", price: s.entry, from: s.entryTime, color: Theme.textSecondary,
+                          label: root.sideLabel(s.direction === "bullish", s.model) + " "
+                                 + ((s.outcome || "").indexOf("Missed") === 0 ? qsTr("entry · missed") : qsTr("entry · not traded")) })
         return shapes
     }
 

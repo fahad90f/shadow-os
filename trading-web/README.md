@@ -53,11 +53,19 @@ the project's own **Vercel Blob** storage.
 - **Each browser has its own chart:** the market and the timeframe picked on
   one laptop or browser profile are kept in that browser's cookie
   (`st_chart`), never in the database, so the other devices with the site
-  open keep theirs. What is shared is what the one bot and the one paper
-  account need: the watchlist, the strategy timeframe, the models, the risk
-  limits and *Auto trade* (the bot also runs with no browser open, so it
-  cannot follow each browser's choice). A chart on another timeframe than the
-  strategy's still shows the strategy's levels, with a note saying so.
+  open keep theirs.
+- **Each browser has its own strategy timeframe:** *Settings → Strategy
+  timeframe* is kept in that browser's cookie (`st_strategy`) and changes no
+  other device. The bot reads the markets on the timeframe of each browser
+  while its page is open (each timeframe with its own history and state), and
+  a scheduler calling `/trading/api/tick` runs the timeframe of every browser
+  seen in the last 30 days (the cookie holds a random device name for this,
+  nothing about the device). A browser that has not chosen one follows the
+  site's default. What is shared is what the one paper account needs: the
+  watchlist, the models, the risk limits and *Auto trade*; one position per
+  market at a time, whichever timeframe found it. A chart on another
+  timeframe than the strategy's still shows the strategy's levels, with a
+  note saying so.
 - **Markets:** gold, silver and the dollar pairs, the Nasdaq 100 (`NAS100`),
   the Dow Jones 30 (`US30`) and US oil (`USOIL`, WTI crude). On OANDA the
   indices and oil are CFDs (`NAS100_USD`, `US30_USD`, `WTICO_USD`); an account
@@ -199,7 +207,9 @@ there.
    written to the database or logged.
 4. **Deploy.** Open `https://<your-project>.vercel.app/trading`.
 5. **Keep the bot running without a page open (optional).** The bot runs
-   while a page of the app is open, about every 8 seconds. To keep it
+   while a page of the app is open, about every 8 seconds (in a background
+   tab about every 30 seconds, or once a minute when the browser slows it
+   down; not at all while the computer sleeps or the browser is closed). To keep it
    running with no page open, call `/trading/api/tick` from a scheduler about
    every minute, for example with cron-job.org:
 
@@ -227,6 +237,16 @@ not read the root `vercel.json`.
 candles of the chart's interval, it does not enter late. What happened
 meanwhile is read as history, as the desktop app does after the computer
 sleeps.
+
+**An entry is never bought late.** An entry is traded while its candle is
+the one forming, or when the bot's previous look was in that candle at most
+a minute ago (the touch came between two looks). An entry whose candle
+closed before the bot looked again is **missed**: the log says so, the card
+says "Missed", and the chart marks the strategy's entry "entry · missed".
+Buying it a candle later would be another trade at another price. The
+strategy's own entry mark is drawn only for a setup that was not traded:
+a traded one shows the paper trade's arrow alone, so one trade is never
+drawn as two. One position per market at a time, as before.
 
 ## How it is built
 
