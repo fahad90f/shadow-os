@@ -22,7 +22,7 @@ const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF"],
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF", "USDCAD"],
   candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
   ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
@@ -210,6 +210,39 @@ describe("the bot", () => {
     feeds.USDCHF = chart(34, 35, base);
     await bot.tick(true);
     expect((await positionsOn("USDCHF")).length).toBe(1);
+  });
+
+  it("never closes a trade by what its candle did before the entry", async () => {
+    // Candle 34 first rises to Level 3 (106.5, the target), then comes down to the zone
+    // (101.35): the buy opens on the touch. That candle's high is from before the entry.
+    expect(await settings.changeSetting("market", "add", "USDCAD")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.USDCAD = chart(33, 34, base); // history; 34 has only opened
+    await bot.tick(true);
+    const forming = (patch: Partial<Candle>) => {
+      const v = chart(33, 34, base);
+      Object.assign(v[v.length - 1], patch);
+      return v;
+    };
+    feeds.USDCAD = forming({ high: 106.5, low: 101.35, close: 101.5 });
+    await bot.tick(true);
+    expect((await positionsOn("USDCAD")).length).toBe(1);
+    expect((await positionsOn("USDCAD"))[0].takeProfit).toBeCloseTo(106.5, 6);
+    // The next look: the same candle, a little lower. Its high (106.5) was before the entry.
+    feeds.USDCAD = forming({ high: 106.5, low: 101.3, close: 101.6 });
+    await bot.tick(true);
+    expect((await positionsOn("USDCAD")).length).toBe(1); // still open
+    // Later the price really reaches Level 3: the target closes it.
+    const later = chart(34, 35, base, { 34: { high: 106.5, low: 101.3, close: 101.6 } });
+    Object.assign(later[later.length - 1], { high: 106.7, close: 106.6 });
+    feeds.USDCAD = later;
+    await bot.tick(true);
+    expect(await positionsOn("USDCAD")).toEqual([]);
+    const { account } = await bot.loadAccount(await settings.loadSettings());
+    const trade = account.trades().find((t) => t.symbol === "USDCAD")!;
+    expect(trade.reason).toBe("take_profit");
+    expect(trade.exit).toBeCloseTo(106.5, 6);
   });
 
   it("does not trade late after a gap: missed candles are history", async () => {
