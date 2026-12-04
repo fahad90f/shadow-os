@@ -86,7 +86,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). With the order of the models (below), the models are read in line from 1 to 10 and trade one at a time: when a trade's stop is hit, the next model in line carries the structure on at once. The AI models do not trade on their own view; they review the setups the strategy finds.")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits just below the top of the previous PD array (a sell: just above its bottom); without one, beyond the zone and Level 2. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). With the order of the models (below), the models are read in line from 1 to 10 and trade one at a time: when a trade's stop is hit, the next model in line carries the structure on at once. The AI models do not trade on their own view; they review the setups the strategy finds.")
             Switch {
                 checked: trading.sbtSettings.model1
                 onToggled: page.setSbt("model1", checked)
@@ -96,7 +96,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 2")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. Entry the moment the price touches the area (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the area and the demand (supply) candle.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body), and the last bearish candle before the break (the demand candle; bearish: the last bullish one, the supply candle) must have its body touching that area. Entry the moment the price touches the area (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits just below the top of the previous PD array (a sell: just above its bottom); without one, beyond the area and the demand (supply) candle.")
             Switch {
                 checked: trading.sbtSettings.model2
                 onToggled: page.setSbt("model2", checked)
@@ -106,7 +106,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 3")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, after Level 3 formed (a new extreme after the break's candle) and on the same external structure (a newer break of structure ends it), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the area and the gap.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the zone is the area of 1, and a fair value gap of the move through Level 1 (often the gap the break's own candle leaves) must overlap it. A retest of the area that does not close through it, after Level 3 formed (a new extreme after the break's candle) and on the same external structure (a newer break of structure ends it), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits just below the top of the previous PD array (a sell: just above its bottom); without one, beyond the area and the gap.")
             Switch {
                 checked: trading.sbtSettings.model3
                 onToggled: page.setSbt("model3", checked)
@@ -116,7 +116,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 4")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's. While Model 4 has it, Model 1 is held back, and it takes the structure over if Model 4 is invalidated.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle before the break (bearish: the last bullish one) is the MCOB, and a fair value gap must follow it (the first gap of the move after it, up to the break). The zone is the MCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits just below the top of the previous PD array (a sell: just above its bottom); without one, beyond the MCOB and Level 2. Model 1 and Model 4 never take the same structure: with a gap after the MCOB it is Model 4's, without one Model 1's. While Model 4 has it, Model 1 is held back, and it takes the structure over if Model 4 is invalidated.")
             Switch {
                 checked: trading.sbtSettings.model4
                 onToggled: page.setSbt("model4", checked)
@@ -126,7 +126,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 5")
-            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits beyond the SCOB. When Model 4's candle is on the area of 1, the setup is Model 5's.")
+            subtitle: qsTr("The same 1-2-3 and break of structure; the last bearish candle on the area of 1 before the break (bearish: the last bullish one) is the SCOB, and a fair value gap must follow it. The zone is the SCOB candle: entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. The stop sits just below the top of the previous PD array (a sell: just above its bottom); without one, beyond the SCOB. When Model 4's candle is on the area of 1, the setup is Model 5's.")
             Switch {
                 checked: trading.sbtSettings.model5
                 onToggled: page.setSbt("model5", checked)
@@ -136,7 +136,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 7A")
-            subtitle: qsTr("The area of 2 (Model 1's zone): its demand already tested before the break of structure; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 2. A test before the support forms does not count. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2.")
+            subtitle: qsTr("The area of 2 (Model 1's zone): its demand already tested before the break of structure; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 2. A test before the support forms does not count. Entry at the next candle's open, target Level 3; the stop just below the top of the previous PD array (a sell: just above its bottom), without one below the zone and Level 2.")
             Switch {
                 checked: trading.sbtSettings.model7a
                 onToggled: page.setSbt("model7a", checked)
@@ -146,7 +146,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 7B")
-            subtitle: qsTr("The area of 2, its demand already tested before the break of structure, with an IDM order block above it formed before the break; the market breaks that order block and tests the area of 2. Entry at the next candle's open, target Level 3; the stop below the zone and Level 2.")
+            subtitle: qsTr("The area of 2, its demand already tested before the break of structure, with an IDM order block above it formed before the break; the market breaks that order block and tests the area of 2. Entry at the next candle's open, target Level 3; the stop just below the top of the previous PD array (a sell: just above its bottom), without one below the zone and Level 2.")
             Switch {
                 checked: trading.sbtSettings.model7b
                 onToggled: page.setSbt("model7b", checked)
@@ -156,7 +156,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 8A")
-            subtitle: qsTr("The area of 1 with no PD array on it or overlapping it; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1.")
+            subtitle: qsTr("The area of 1 with no PD array on it or overlapping it; after Level 3 the market creates a support above it to induce early buyers, breaks that support and tests the area of 1. Entry at the next candle's open, target Level 3; the stop just below the top of the previous PD array (a sell: just above its bottom), without one below the area of 1.")
             Switch {
                 checked: trading.sbtSettings.model8a
                 onToggled: page.setSbt("model8a", checked)
@@ -166,7 +166,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 8B")
-            subtitle: qsTr("The area of 1 with no PD array on it; an IDM order block forms above it in the leg to Level 3, and the market breaks it and tests the area of 1. Entry at the next candle's open, target Level 3; the stop below the area of 1.")
+            subtitle: qsTr("The area of 1 with no PD array on it; an IDM order block forms above it in the leg to Level 3, and the market breaks it and tests the area of 1. Entry at the next candle's open, target Level 3; the stop just below the top of the previous PD array (a sell: just above its bottom), without one below the area of 1.")
             Switch {
                 checked: trading.sbtSettings.model8b
                 onToggled: page.setSbt("model8b", checked)
@@ -176,7 +176,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 9")
-            subtitle: qsTr("The area of 1 with no PD array on it and no inducement: a candle that wicks into the previous PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array.")
+            subtitle: qsTr("The area of 1 with no PD array on it and no inducement: a candle that wicks into the previous PD array below it and closes within the area of 1 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop just below the top of that PD array (a sell: just above its bottom).")
             Switch {
                 checked: trading.sbtSettings.model9
                 onToggled: page.setSbt("model9", checked)
@@ -236,7 +236,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("Enter on the first touch of the zone")
-            subtitle: qsTr("On (the default): the trade opens the moment the price touches the zone's near edge (a buy: the top of the demand zone; a sell: the bottom of the supply zone), at that price, without waiting for a candle to close in the zone; the stop sits beyond the zone and Level 2. Off: a candle has to close inside the zone, and the trade opens at the next candle's open. Models 9 and 10 keep their own rule (a close back in the area).")
+            subtitle: qsTr("On (the default): the trade opens the moment the price touches the zone's near edge (a buy: the top of the demand zone; a sell: the bottom of the supply zone), at that price, without waiting for a candle to close in the zone; the stop sits just below the top of the previous PD array (without one, beyond the zone and Level 2). Off: a candle has to close inside the zone, and the trade opens at the next candle's open. Models 9 and 10 keep their own rule (a close back in the area).")
             Switch {
                 checked: trading.sbtSettings.touch_entry
                 onToggled: page.setSbt("touch_entry", checked)
@@ -269,10 +269,10 @@ NxPage {
             icon: "shield"
             title: qsTr("Stop loss in pips")
             subtitle: (trading.sbtSettings.sl_pips > 0
-                       ? qsTr("Every SBT model's stop loss, in pips from the entry (a pip: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001 on EUR/USD). 0: at the previous demand (sell: supply).")
+                       ? qsTr("Every SBT model's stop loss, in pips from the entry (a pip: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001 on EUR/USD). 0: just below the top of the previous PD array (sell: just above its bottom).")
                          + (trading.sbtSettings.pips ? " " + qsTr("On %1: %2 pips = %3 from the entry.").arg(trading.symbolName)
                                                            .arg(trading.sbtSettings.sl_pips).arg(+(trading.sbtSettings.sl_pips * trading.sbtSettings.pip).toFixed(5)) : "")
-                       : qsTr("Off (0): a buy's stop loss is at its previous demand and a sell's at its previous supply, just beyond the setup's zone (by the buffer below). Set pips here only for a fixed distance from the entry instead."))
+                       : qsTr("Off (0): a buy's stop loss sits just below the top of the previous PD array and a sell's just above its bottom (by the buffer below); without one, just beyond the setup's zone. Set pips here only for a fixed distance from the entry instead."))
             value: trading.sbtSettings.sl_pips; from: 0; to: 100000; step: 10; decimals: 1; unit: qsTr("pips")
             onEdited: (v) => page.setSbt("sl_pips", v)
         }
@@ -290,7 +290,7 @@ NxPage {
         SettingNumber {
             icon: "shield"
             title: qsTr("Stop beyond the zone")
-            subtitle: qsTr("How far past the demand (sell: supply) zone the stop loss sits, in units of the average true range. 0: exactly at the zone's edge.")
+            subtitle: qsTr("How far below the previous PD array's top (sell: above its bottom) the stop loss sits, or past the zone when there is none, in units of the average true range. 0: exactly at that edge.")
             value: trading.sbtSettings.stop_buffer_atr; from: 0; to: 2; step: 0.05; decimals: 2; unit: qsTr("ATR")
             onEdited: (v) => page.setSbt("stop_buffer_atr", v)
         }

@@ -80,9 +80,13 @@ the project's own **Vercel Blob** storage.
   confirmation and no confidence or reward/risk minimum. The AI team (NVIDIA's
   hosted models) reviews a setup only when you press *Review setup now*. Its
   view is shown only.
-- **Exits:** a buy's stop loss sits at its **previous demand** and a sell's at
-  its **previous supply**, just beyond the setup's zone. The take profit is
-  **Level 3**. Fixed distances in pips are an option, off by default
+- **Exits:** for **every model**, a buy's stop loss sits **just below the top
+  of the previous PD array** and a sell's just above its bottom (by a quarter
+  ATR): the nearest unbroken PD array of the setup's side (a fair value gap
+  not yet filled, an order block, a demand or supply zone) beyond its zone;
+  for Models 9 and 10 the PD array they wait for. Without one, the stop stays
+  just beyond the setup's zone; Model 10's sweep entry keeps its stop below
+  the sweep. The take profit is **Level 3**. Fixed distances in pips are an option, off by default
   (*Settings → Stop loss / Take profit in pips*).
 - **No history:** older candles are read only to find the present structure.
   What the strategy would have entered in them is neither traded nor shown.

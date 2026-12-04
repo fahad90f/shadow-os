@@ -154,6 +154,9 @@ void setup(std::string &o, const Setup &s)
     num(j.key("gapTop"), s.gapTop);
     num(j.key("gapBottom"), s.gapBottom);
     integer(j.key("gapTime"), s.gapTime);
+    num(j.key("previousTop"), s.previousTop);
+    num(j.key("previousBottom"), s.previousBottom);
+    integer(j.key("previousTime"), s.previousTime);
     point(j.key("demand"), s.demand);
     num(j.key("demandLow"), s.demandLow);
     num(j.key("demandHigh"), s.demandHigh);

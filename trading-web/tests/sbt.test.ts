@@ -105,16 +105,22 @@ describe("SBT free functions", () => {
     expect([Status.Armed, Status.Triggered, Status.Entered].some(finished)).toBe(false);
   });
 
-  it("plans the stop beyond each model's zone", () => {
+  it("plans the stop at the previous PD array, else beyond each model's zone", () => {
     const s: Setup = { ...makeSetup(), zoneTop: 101.4, zoneBottom: 100.0, demandLow: 99.5, demandHigh: 102, gapTop: 99.8, gapBottom: 99.2 };
     s.level2 = { time: 0, price: 99.7, index: 3 };
+    // No previous PD array: beyond the zone.
     near(plannedStop({ ...s, model: 1 }, 0.25), 99.45);
     near(plannedStop({ ...s, model: 2 }, 0.25), 99.25);
     near(plannedStop({ ...s, model: 3 }, 0.25), 98.95);
     near(plannedStop({ ...s, model: 5 }, 0.25), 99.75);
-    near(plannedStop({ ...s, model: 9 }, 0.25), 98.95);
+    near(plannedStop({ ...s, model: 10 }, 0.25), 99.45);
     near(plannedStop({ ...s, model: 2, direction: "bearish" }, 0.25), 102.25);
     near(plannedStop({ ...s, model: 72, direction: "bearish" }, 0.25), 101.65);
+    // With one, every model: just below its top (bearish: just above its bottom).
+    for (const model of [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10]) {
+      near(plannedStop({ ...s, model, previousTop: 99.6, previousBottom: 98.8 }, 0.25), 99.35);
+      near(plannedStop({ ...s, model, direction: "bearish", previousTop: 103.2, previousBottom: 102.4 }, 0.25), 102.65);
+    }
   });
 
   it("has the C++ defaults", () => {
@@ -913,7 +919,8 @@ describe("SBT Models 7 to 10", () => {
       expect(a.id).toBe(`m9:${sideName(bull)}${v[22].openTime}`);
       near(bull ? a.gapBottom : a.gapTop, p(101.4));
       near(bull ? a.gapTop : a.gapBottom, p(102.8));
-      tradeOf(v, bull, 9, 34, 103.2, 107.0, 100.5, 101.4, r);
+      // Just below the PD array's top (102.8) by the buffer, inside it.
+      tradeOf(v, bull, 9, 34, 103.2, 107.0, 101.4, 102.8, r);
       expect(findModel(r, "entered", 81)).toBeNull();
       // The 2nd condition: closes below the area of 1, then back in it.
       const second = model9Bullish();
@@ -925,7 +932,7 @@ describe("SBT Models 7 to 10", () => {
       const wait = new Run(all());
       wait.closeAll(w, 35);
       expect(findModel(wait, "triggered", 9)).toBeNull();
-      tradeOf(w, bull, 9, 35, 103.2, 107.0, 100.5, 101.4, new Run(all()));
+      tradeOf(w, bull, 9, 35, 103.2, 107.0, 101.4, 102.8, new Run(all()));
       // Closing beyond the area's far edge is not within it.
       const beyond = new Run(all());
       beyond.closeAll(M(bull)(edit(model9Bullish(), 34, 103.8, 103.9, 102.6, 103.7)), 35);
@@ -1125,7 +1132,21 @@ describe("SBT conditions and shared validation", () => {
         const own = must(findModel(plain, "entered", model)).setup;
         near(e.entry, own.entry);
         near(e.target, own.target);
-        near(e.stop, own.stop, 0.05);
+        // The same stop (the ATR of the longer chart differs a little), unless
+        // the earlier structure in front left a previous PD array beyond the
+        // zone where the chart alone has none (the models of the area of 2
+        // without their own: 1, 4, 7A and 7B, its PD array 98.6..99.4): then
+        // just below that one's top (bearish: above its bottom).
+        const same = e.previousTop === own.previousTop && e.previousBottom === own.previousBottom;
+        const areaOf2 = model === 1 || model === 4 || model === 71 || model === 72;
+        expect(same).toBe(!areaOf2);
+        if (areaOf2)
+          near(bull ? e.previousTop : 200 - e.previousBottom, 99.4);
+        if (same)
+          near(e.stop, own.stop, 0.05);
+        else
+          expect(bull ? e.stop < e.previousTop && e.stop > e.previousTop - 1
+                      : e.stop > e.previousBottom && e.stop < e.previousBottom + 1).toBe(true);
         expect(e.zoneTop === own.zoneTop && e.zoneBottom === own.zoneBottom).toBe(true);
         if (slow) {
           const strict = new Run(only(model));
@@ -1201,6 +1222,51 @@ describe("SBT conditions and shared validation", () => {
 // read in line (1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9, 10): the first one whose
 // entry comes takes it; a stop hands it on to the next one at once, a target
 // closes it (the C++ testModelOrder()).
+// THE STOP OF EVERY MODEL: just below the previous PD array's top (bearish:
+// just above its bottom), the nearest unbroken one of the setup's side beyond
+// its zone; without one, beyond the zone as before.
+describe("SBT stop at the previous PD array", () => {
+  // Each model's own chart, alone: the previous PD array below its zone
+  // (bullish; 0 0: none) and the stop just below its top by the buffer (a
+  // quarter ATR, about 0.3 here). Models 1, 4, 7A and 7B find none below the
+  // area of 2 on their charts: their stop stays beyond the zone and Level 2.
+  const charts: [number, () => Candle[], number, number][] = [
+    [2, model2Bullish, 102.8, 102.9], [3, model3Bullish, 101.6, 102.6], [5, model5Bullish, 101.6, 102.6],
+    [81, model8aBullish, 101.4, 102.8], [82, model8bBullish, 101.4, 102.8], [9, model9Bullish, 101.4, 102.8],
+    [10, model10Bullish, 101.6, 102.3], [1, bullish, 0, 0], [4, model4Bullish, 0, 0], [71, model7aBullish, 0, 0],
+    [72, model7bBullish, 0, 0],
+  ];
+  for (const [model, chart, bottom, top] of charts) {
+    it(`Model ${modelLabel(model)}`, () => {
+      for (const bull of [true, false]) {
+        const p = P(bull);
+        const r = new Run({ ...only(model), validation: false }); // the chart alone
+        const v = M(bull)(chart());
+        r.closeAll(v, v.length);
+        const s = must(findModel(r, "entered", model)).setup;
+        if (top === 0) {
+          expect(s.previousTop === 0 && s.previousBottom === 0).toBe(true);
+          expect(bull ? s.stop < 100.0 && s.stop > 99.5 : s.stop > 100.0 && s.stop < 100.5).toBe(true);
+          continue;
+        }
+        near(bull ? s.previousBottom : s.previousTop, p(bottom));
+        near(bull ? s.previousTop : s.previousBottom, p(top));
+        expect(bull ? s.previousTop < s.zoneBottom : s.previousBottom > s.zoneTop).toBe(true); // beyond the zone
+        expect(bull ? s.stop < top && s.stop > top - 0.5 : s.stop > 200 - top && s.stop < 200 - top + 0.5).toBe(true);
+        if (model === 9 || model === 10) // the PD array they wait for
+          expect(s.previousTop === s.gapTop && s.previousBottom === s.gapBottom && s.previousTime === s.gapTime).toBe(true);
+      }
+    });
+  }
+  it("a fixed stop in pips still wins over it", () => {
+    const r = new Run({ ...only(2), validation: false, fixedStop: 1.0 });
+    const v = model2Bullish();
+    r.closeAll(v, v.length);
+    const s = must(findModel(r, "entered", 2)).setup;
+    near(s.stop, s.entry - 1.0);
+  });
+});
+
 describe("SBT order of the models", () => {
   const on: Settings = { ...all(), modelOrder: true };
   const trading = " is trading the structure (if its stop is hit, this model carries on)";
@@ -1245,10 +1311,14 @@ describe("SBT order of the models", () => {
       expect(must(modelSetup(r, 1)).standby).toBe(false);
       expect(must(modelSetup(r, 1)).note).toBe("SBT Model 2 traded the structure first");
       expect(afterInvalidation(must(modelSetup(r, 1)))).toBe("Closed: the bot waits for the market to make a new structure.");
-      // Without the order, Model 3 trades it too, beside Model 2.
+      // Without the order, Model 3 takes the retest too, beside Model 2: the
+      // same zone and the same stop (at the same previous PD array) make it
+      // the same trade, not taken twice.
       const off = new Run(all());
       off.closeAll(v, v.length);
-      expect(findModel(off, "entered", 2) && findModel(off, "entered", 3)).not.toBeNull();
+      expect(findModel(off, "entered", 2)).not.toBeNull();
+      expect(findModel(off, "triggered", 3)).not.toBeNull();
+      expect(must(findModel(off, "skipped", 3)).setup.note).toBe("the same trade as SBT Model 2 (one trade per structure)");
     });
 
     it(`${side}: Model 3 stopped out hands the structure to Model 4 at once, which reaches Level 3`, () => {

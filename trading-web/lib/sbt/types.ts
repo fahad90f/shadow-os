@@ -81,6 +81,14 @@ export interface Setup {
   gapTop: number; // Model 3: the fair value gap that overlaps the area of 1
   gapBottom: number;
   gapTime: number; // its middle candle
+  // The previous PD array, where the stop sits (just below its top; bearish:
+  // just above its bottom): Models 9 and 10 the one they wait for; every
+  // other model the nearest unbroken one of its side beyond its zone
+  // (bullish: below it). previousTop <= previousBottom: none (the stop then
+  // stays beyond the zone).
+  previousTop: number;
+  previousBottom: number;
+  previousTime: number;
   demand: Point; // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
   demandLow: number; // Model 2: that candle's range
   demandHigh: number;
@@ -252,6 +260,9 @@ export function makeSetup(): Setup {
     gapTop: 0,
     gapBottom: 0,
     gapTime: 0,
+    previousTop: 0,
+    previousBottom: 0,
+    previousTime: 0,
     demand: makePoint(),
     demandLow: 0,
     demandHigh: 0,

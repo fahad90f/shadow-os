@@ -59,17 +59,18 @@ const char *pdName(PdKind kind, bool bullish)
 double plannedStop(const Setup &s, double buffer)
 {
     const bool bull = s.direction == Direction::Bullish;
+    // Every model: just below the previous PD array's top (bearish: just above
+    // its bottom), when there is one.
+    if (s.previousTop > s.previousBottom)
+        return bull ? s.previousTop - buffer : s.previousBottom + buffer;
+    // None: beyond the zone.
     if (s.model == 2)
         return bull ? std::min(s.zoneBottom, s.demandLow) - buffer : std::max(s.zoneTop, s.demandHigh) + buffer;
     if (s.model == 3)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    if (s.model == 9 && s.gapTop > s.gapBottom) // beyond the previous PD array
-        return bull ? s.gapBottom - buffer : s.gapTop + buffer;
-    if (s.model == 10 && s.gapTop > s.gapBottom) // just below the previous PD array's top (bearish: above its bottom)
-        return bull ? s.gapTop - buffer : s.gapBottom + buffer;
-    // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
+    // Models 4, 7A, 7B, 10 (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
 }
 
@@ -1051,6 +1052,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         }
         const auto arm = [&](Setup m) {
             m.status = Status::Armed;
+            markPrevious(m);
             m_setups.push_back(m);
             emit("armed", m, events);
         };
@@ -1240,8 +1242,40 @@ void Engine::add(Setup m, std::vector<Event> *events)
 {
     if (m.status != Status::Invalidated)
         m.status = Status::Armed;
+    markPrevious(m);
     m_setups.push_back(m);
     emit(m.status == Status::Invalidated ? "invalidated" : "armed", m, events);
+}
+
+// The previous PD array of a setup, where its stop sits: Models 9 and 10 the
+// one they wait for; every other model the nearest unbroken one of its side
+// beyond its zone (bullish: below it; bearish: above it), a fair value gap
+// not yet filled. None: the stop stays beyond the zone (plannedStop).
+void Engine::markPrevious(Setup &s) const
+{
+    const bool bull = s.direction == Direction::Bullish;
+    if (s.model == 9 || s.model == 10) {
+        if (s.gapTop > s.gapBottom) {
+            s.previousTop = s.gapTop;
+            s.previousBottom = s.gapBottom;
+            s.previousTime = s.gapTime;
+        }
+        return;
+    }
+    const PdArray *next = nullptr;
+    for (const PdArray &a : m_arrays) {
+        if (a.bullish != bull || a.broken || (a.kind == PdKind::FairValueGap && a.filled))
+            continue;
+        if (bull ? a.top >= s.zoneBottom : a.bottom <= s.zoneTop)
+            continue;
+        if (!next || (bull ? a.top > next->top : a.bottom < next->bottom))
+            next = &a;
+    }
+    if (next) {
+        s.previousTop = next->top;
+        s.previousBottom = next->bottom;
+        s.previousTime = next->time;
+    }
 }
 
 // Arms a Model 3 setup when a fair value gap whose third candle is one of
@@ -1490,9 +1524,9 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         s.target = s.level3.price;
         // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
         s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
-        // Model 1: also past the testing candle's own wick (the trader's
-        // pictures put the stop beyond the whole retest).
-        if (s.model == 1)
+        // Model 1 without a previous PD array: also past the testing candle's
+        // own wick (the trader's pictures put the stop beyond the whole retest).
+        if (s.model == 1 && !(s.previousTop > s.previousBottom))
             s.stop = bull ? std::min(s.stop, c.low - m_settings.stopBufferAtr * m_atr)
                           : std::max(s.stop, c.high + m_settings.stopBufferAtr * m_atr);
         const double risk = bull ? c.close - s.stop : s.stop - c.close;

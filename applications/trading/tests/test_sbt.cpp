@@ -1878,8 +1878,8 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.gapBottom : a->setup.gapTop, P(101.4), 1e-9); // the previous PD array
                 NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.8), 1e-9);
             }
-            // Beyond the PD array (101.4) by the buffer.
-            tradeOf(v, bull, 9, 34, 103.2, 107.0, 100.5, 101.4, r);
+            // Just below the PD array's top (102.8) by the buffer, inside it.
+            tradeOf(v, bull, 9, 34, 103.2, 107.0, 101.4, 102.8, r);
             CHECK(findModel(r, "entered", 81) == nullptr);
             CHECK(findModel(r, "entered", 82) == nullptr);
         }
@@ -1902,7 +1902,7 @@ static void testModels7and8and9()
             r.closeAll(w, 35);
             CHECK(findModel(r, "triggered", 9) == nullptr); // closed below the area: wait
             Run q{all()};
-            tradeOf(w, bull, 9, 35, 103.2, 107.0, 100.5, 101.4, q);
+            tradeOf(w, bull, 9, 35, 103.2, 107.0, 101.4, 102.8, q);
         }
         // 9: a wick into the PD array that closes ABOVE the area of 1 (beyond
         // its far edge) is not a close within it: no entry on that candle.
@@ -2398,10 +2398,14 @@ static void testModelOrder()
             const Setup *three = modelSetup(r, 3);
             CHECK(three && !three->standby
                   && three->note == "its zone was tested while SBT Model 2 was trading the structure (only the first test counts)");
-            // Without the order, Model 3 trades it too, beside Model 2.
+            // Without the order, Model 3 takes the retest too, beside Model 2:
+            // the same zone and the same stop (at the same previous PD array)
+            // make it the same trade, not taken twice.
             Run off(all());
             off.closeAll(v, v.size());
-            CHECK(findModel(off, "entered", 2) && findModel(off, "entered", 3));
+            CHECK(findModel(off, "entered", 2) && findModel(off, "triggered", 3));
+            const Event *twin = findModel(off, "skipped", 3);
+            CHECK(twin && twin->setup.note == "the same trade as SBT Model 2 (one trade per structure)");
         }
         // Model 4's chart: Model 3 trades it first (its test at 32) and is
         // stopped out at 33. Model 4, held back behind it, carries on at once,
@@ -2497,6 +2501,63 @@ static int waits(const Run &r)
     return n;
 }
 
+// THE STOP OF EVERY MODEL: just below the previous PD array's top (bearish:
+// just above its bottom), the nearest unbroken one of the setup's side beyond
+// its zone; without one, beyond the zone as before.
+static void testStopAtPreviousPdArray()
+{
+    // Each model's own chart, alone: the previous PD array below its zone
+    // (bullish; 0 0: none) and the stop just below its top by the buffer
+    // (a quarter ATR, about 0.3 here). Models 1, 4, 7A and 7B find none below
+    // the area of 2 on their charts: their stop stays beyond the zone and
+    // Level 2 (100.0).
+    const struct { int model; std::vector<Candle> chart; double bottom, top; } charts[] = {
+        {2, model2Bullish(), 102.8, 102.9}, {3, model3Bullish(), 101.6, 102.6}, {5, model5Bullish(), 101.6, 102.6},
+        {81, model8aBullish(), 101.4, 102.8}, {82, model8bBullish(), 101.4, 102.8}, {9, model9Bullish(), 101.4, 102.8},
+        {10, model10Bullish(), 101.6, 102.3}, {1, bullish(), 0, 0}, {4, model4Bullish(), 0, 0},
+        {71, model7aBullish(), 0, 0}, {72, model7bBullish(), 0, 0}};
+    for (bool bull : {true, false}) {
+        const auto M = [bull](std::vector<Candle> v) { return bull ? v : mirror(v); };
+        const auto P = [bull](double p) { return bull ? p : 200 - p; };
+        for (const auto &c : charts) {
+            Settings x = only(c.model);
+            x.validation = false; // the chart alone (no earlier structure in front)
+            Run r(x);
+            const std::vector<Candle> v = M(c.chart);
+            r.closeAll(v, v.size());
+            const Event *in = findModel(r, "entered", c.model);
+            CHECK(in != nullptr);
+            if (!in)
+                continue;
+            const Setup &s = in->setup;
+            if (c.top == 0) {
+                CHECK(s.previousTop == 0 && s.previousBottom == 0);
+                CHECK(bull ? s.stop < 100.0 && s.stop > 99.5 : s.stop > 100.0 && s.stop < 100.5);
+                continue;
+            }
+            NEAR(bull ? s.previousBottom : s.previousTop, P(c.bottom), 1e-9);
+            NEAR(bull ? s.previousTop : s.previousBottom, P(c.top), 1e-9);
+            CHECK(bull ? s.previousTop < s.zoneBottom : s.previousBottom > s.zoneTop); // beyond the zone
+            CHECK(bull ? s.stop < c.top && s.stop > c.top - 0.5 : s.stop > 200 - c.top && s.stop < 200 - c.top + 0.5);
+            if (c.model == 9 || c.model == 10) // the PD array they wait for
+                CHECK(s.previousTop == s.gapTop && s.previousBottom == s.gapBottom && s.previousTime == s.gapTime);
+        }
+    }
+    // A fixed stop in pips still wins over it.
+    {
+        Settings x = only(2);
+        x.validation = false;
+        x.fixedStop = 1.0;
+        Run r(x);
+        const std::vector<Candle> v = model2Bullish();
+        r.closeAll(v, v.size());
+        const Event *in = findModel(r, "entered", 2);
+        CHECK(in != nullptr);
+        if (in)
+            NEAR(in->setup.stop, in->setup.entry - 1.0, 1e-9);
+    }
+}
+
 static void testSharedValidation()
 {
     const std::vector<std::pair<int, std::vector<Candle>>> charts = {
@@ -2542,7 +2603,23 @@ static void testSharedValidation()
                 if (in && own) {
                     NEAR(in->setup.entry, own->setup.entry, 1e-9);
                     NEAR(in->setup.target, own->setup.target, 1e-9);
-                    NEAR(in->setup.stop, own->setup.stop, 0.05); // (the ATR of the longer chart differs a little)
+                    // The same stop (the ATR of the longer chart differs a little),
+                    // unless the earlier structure in front left a previous PD
+                    // array beyond the zone where the chart alone has none (the
+                    // models of the area of 2 without their own: 1, 4, 7A and 7B,
+                    // its PD array 98.6..99.4): then just below that one's top
+                    // (bearish: above its bottom).
+                    const bool same = in->setup.previousTop == own->setup.previousTop
+                        && in->setup.previousBottom == own->setup.previousBottom;
+                    const bool areaOf2 = model == 1 || model == 4 || model == 71 || model == 72;
+                    CHECK(same != areaOf2);
+                    if (areaOf2)
+                        NEAR(bull ? in->setup.previousTop : 200 - in->setup.previousBottom, 99.4, 1e-9);
+                    if (same)
+                        NEAR(in->setup.stop, own->setup.stop, 0.05);
+                    else
+                        CHECK(bull ? in->setup.stop < in->setup.previousTop && in->setup.stop > in->setup.previousTop - 1
+                                   : in->setup.stop > in->setup.previousBottom && in->setup.stop < in->setup.previousBottom + 1);
                     CHECK(in->setup.zoneTop == own->setup.zoneTop && in->setup.zoneBottom == own->setup.zoneBottom);
                 }
                 if (slow) {
@@ -3073,6 +3150,7 @@ int main()
     testModel10();
     testConditions();
     testModelOrder();
+    testStopAtPreviousPdArray();
     testImpulseCorrectionPatterns();
     testMinCorrection();
     testSharedValidation();

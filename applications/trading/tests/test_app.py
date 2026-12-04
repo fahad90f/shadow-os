@@ -1123,12 +1123,12 @@ class AppTest(unittest.TestCase):
         # Their instructions, character for character: the website's systemPrompt("analysis", seat)
         # is pinned to the same SHA-256 and length (trading-web/tests/ai-review.test.ts).
         self.assertEqual([(first[model]["system_sha"], first[model]["system_length"]) for model in team], [
-            ("3ee6d2600cdc51528832c814bf31ab27c58107c0b7c2999c4fdda5102e88d889", 12496),
-            ("174ce7d7a8c52a9c929e9235cdcb4abaff7a6da9d582c706e19160f177115ce1", 12508),
-            ("21c9b524a2a49f61ebdd421f2f01a1d45efd9e548f830b6d55947799dbb2b3f9", 12522),
-            ("047dcdac771b5b57cefa5874479d14f65fb294cd4d4c52edc1bf3b137cfb75c5", 12594),
-            ("e4a93b89bb499c9a8b25115395834272e74ab8c0d7b70dd716439fd147938d6a", 12483),
-            ("adb300144da598d3e868ec386e0c1c003c9b2738aadc6030b2498137b20f06c6", 12466),
+            ("03aa3ab2683933373bc6e19c5037589a1bcf69dd3993e394ca55cf8b238400ed", 12746),
+            ("62db5c2cdc0181b68454b5c1e924691224bbd2d05a958880485aecafe7e2e541", 12758),
+            ("884d987fcaf443ef4b3cc98ac07f608d298d4a37db9fff0306ce157cb1c99c05", 12794),
+            ("408338876636556d5e4bf8c72ae60e46203cea44de23d197dae049f6adb78fd2", 12844),
+            ("f440aa2cf5db40a90b0b7f0b0eb470ddbeefff5a0ffe287523d36818be0d6aff", 12733),
+            ("52803b1bd1be3362e396de9758ad725a085ace316fe982a69953a622eb4176a5", 12716),
         ])
         for model in PANEL_MODELS:
             if model not in team:

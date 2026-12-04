@@ -95,7 +95,7 @@ export const TEAM_SEATS: readonly Seat[] = [
     key: "volatility",
     title: "Volatility",
     focus:
-      "the stop and the target: the stop beyond the Level 2 zone and Level 3 as the target against " +
+      "the stop and the target: the stop at the previous PD array (or beyond the zone) and Level 3 as the target against " +
       "the ATR and the Bollinger bands, and whether the reward/risk is realistic.",
   },
   {
@@ -262,6 +262,9 @@ const SYSTEM_TEMPLATE =
   "7B, 8A, 8B, 9 and 10, and the first whose entry comes trades it (on the same candle, the one earlier in line). " +
   "The others are held back while it trades: when its stop is hit, the next valid one carries on at once; at " +
   "its target, they close. The setups you get already follow it.\n" +
+  "The stop of every model: just below the top of the previous PD array (the nearest unbroken one of the " +
+  "setup's side beyond its zone; bearish: just above its bottom); without one, beyond the zone. Model 10's " +
+  "sweep entry keeps its stop below the sweep.\n" +
   "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) " +
   "are not part of it: when the setup lists some they are extra context, and a setup without any is not " +
   "weaker for it.\n\n" +

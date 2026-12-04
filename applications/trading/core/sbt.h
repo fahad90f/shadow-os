@@ -39,6 +39,14 @@
 //     the zone, Level 2 and the testing candle's own wick by a fraction of
 //     the ATR. Entered whatever its reward/risk (there is no minimum).
 //
+// THE STOP OF EVERY MODEL: just below the TOP of the PREVIOUS PD ARRAY
+// (bearish: just above its bottom), by the same fraction of the ATR: the
+// nearest unbroken PD array of the setup's side beyond its zone (bullish:
+// below it), a fair value gap not yet filled; for Models 9 and 10 the PD
+// array they wait for. Only without one does a model keep its own stop
+// (beyond its zone, as described with each model). Model 10's sweep entry
+// (the 3rd condition) keeps its stop below the sweep.
+//
 // SBT Models 7A and 7B (bullish; bearish mirrors them): the zone is the AREA
 // OF 2 (Model 1's zone: the lowest bearish candle at Level 2), and
 //  2. that demand was already tested before the BOS (price left it and came
@@ -78,8 +86,8 @@
 //     next candle's open;
 //  2nd condition: a candle touches it and closes below the area of 1: entry
 //     only after a candle closes back in the area of 1, at the next open.
-// A close below the PD array ends the setup; the stop sits below it; target
-// the area of 3.
+// A close below the PD array ends the setup; the stop sits just below its top
+// (bearish: just above its bottom); target the area of 3.
 //
 // SBT Model 10 (bullish; bearish mirrors it): Model 9 at the AREA OF 2
 // (Model 1's zone): a PD array was already tested at the area of 2 (the
@@ -295,6 +303,14 @@ struct Setup
     double gapTop = 0;        // Model 3: the fair value gap that overlaps the area of 1
     double gapBottom = 0;
     long long gapTime = 0;    // its middle candle
+    // The previous PD array, where the stop sits (just below its top; bearish:
+    // just above its bottom): Models 9 and 10 the one they wait for; every
+    // other model the nearest unbroken one of its side beyond its zone
+    // (bullish: below it). previousTop <= previousBottom: none (the stop then
+    // stays beyond the zone).
+    double previousTop = 0;
+    double previousBottom = 0;
+    long long previousTime = 0;
     Point demand;             // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
                               // (its time and its low, bearish high)
     double demandLow = 0;     // Model 2: that candle's range
@@ -396,8 +412,10 @@ struct Swing
     bool high = false;
 };
 
-// The stop of a setup before its entry: beyond its zone and, for Model 1,
-// Level 2, for Model 2 the demand (supply) candle, by 'buffer'.
+// The stop of a setup before its entry: just below the top of its previous
+// PD array (bearish: just above its bottom) by 'buffer'; without one, beyond
+// its zone and, for Models 1, 4, 7A, 7B and 10, Level 2, for Model 2 the
+// demand (supply) candle, by 'buffer'.
 double plannedStop(const Setup &s, double buffer);
 // "Level 2 zone", "area of 1", "area of 2", "MCOB zone" or "SCOB zone".
 const char *zoneName(const Setup &s);
@@ -534,6 +552,7 @@ private:
     bool armModel3(Setup m, int from, int to, std::vector<Event> *events);
     bool armModel4(Setup m, int from, int to, std::vector<Event> *events);
     void add(Setup m, std::vector<Event> *events);
+    void markPrevious(Setup &s) const;
     // The area of 1 of the last structure on each side (condition 4).
     struct Area
     {
