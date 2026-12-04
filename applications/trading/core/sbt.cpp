@@ -65,8 +65,10 @@ double plannedStop(const Setup &s, double buffer)
         return bull ? std::min(s.zoneBottom, s.gapBottom) - buffer : std::max(s.zoneTop, s.gapTop) + buffer;
     if (s.model == 5 || s.model == 81 || s.model == 82)
         return bull ? s.zoneBottom - buffer : s.zoneTop + buffer;
-    if ((s.model == 9 || s.model == 10) && s.gapTop > s.gapBottom) // beyond the previous PD array
+    if (s.model == 9 && s.gapTop > s.gapBottom) // beyond the previous PD array
         return bull ? s.gapBottom - buffer : s.gapTop + buffer;
+    if (s.model == 10 && s.gapTop > s.gapBottom) // just below the previous PD array's top (bearish: above its bottom)
+        return bull ? s.gapTop - buffer : s.gapBottom + buffer;
     // Models 4, 7A, 7B (and 1): beyond the zone and Level 2.
     return bull ? std::min(s.zoneBottom, s.level2.price) - buffer : std::max(s.zoneTop, s.level2.price) + buffer;
 }
@@ -167,9 +169,14 @@ std::string modelLabel(int model)
     }
 }
 
-bool firstModel(int model)
+int modelPlace(int model)
 {
-    return model == 2 || model == 3 || model == 5 || model == 81 || model == 82 || model == 9;
+    static const int line[] = {1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10};
+    for (int i = 0; i < int(sizeof line / sizeof line[0]); ++i) {
+        if (line[i] == model)
+            return i;
+    }
+    return int(sizeof line / sizeof line[0]);
 }
 
 int modelOfLabel(const std::string &label)
@@ -236,15 +243,25 @@ std::vector<Event> Engine::close(const Candle &input)
     ++m_count;
     updateAtr(c);
 
-    for (Setup &s : m_setups) {
-        if (s.status == Status::Triggered)
+    // With the order of the models, read in line: on one candle the first in
+    // line takes the structure, and the others wait behind its trade.
+    for (size_t i : inLine()) {
+        Setup &s = m_setups[i];
+        if (s.status == Status::Triggered) {
             enter(s, c, &events);        // no forming candle was seen: this one opened the trade
-        else if (s.status == Status::Entered && c.openTime >= s.entryTime)
+        } else if (s.status == Status::Entered && c.openTime >= s.entryTime) {
             outcome(s, c, true, &events); // never from a candle before the entry
-        else if (s.status == Status::Armed && s.bos.index < n)
-            advance(s, c, &events);
-        else if (s.standby && s.bos.index < n)
+        } else if (s.status == Status::Armed && s.bos.index < n) {
+            const Setup *trade = m_settings.modelOrder ? tradeOn(s) : nullptr;
+            if (trade) {
+                holdBack(s, *trade, false, c, &events);
+                follow(s, c);
+            } else {
+                advance(s, c, &events);
+            }
+        } else if (s.standby && s.bos.index < n) {
             follow(s, c);
+        }
     }
     updateArrays(c);
     detectArrays();
@@ -295,14 +312,16 @@ std::vector<Event> Engine::close(const Candle &input)
                     }
                 }
             } else {
-                // The order of the models: a first model completed a candle
-                // after the BOS is not armed when one of the others already
-                // traded its structure (as Model 4 behind Model 1).
+                // The order of the models: a model completed a candle after
+                // the BOS is not armed when another model already traded its
+                // structure to the target (or skipped it); behind a trade
+                // still open it is held back (order()), and after a stop it is
+                // armed.
                 bool taken = false;
                 for (const Setup &s : m_setups) {
                     taken = taken
-                        || (m_settings.modelOrder && !firstModel(s.model) && s.direction == m.direction
-                            && s.level1.time == m.level1.time && (s.status == Status::Triggered || wasEntered(s.status)));
+                        || (m_settings.modelOrder && s.direction == m.direction && s.level1.time == m.level1.time
+                            && (s.status == Status::Target || s.status == Status::Skipped));
                 }
                 if (taken)
                     continue;
@@ -326,12 +345,13 @@ std::vector<Event> Engine::close(const Candle &input)
 }
 
 // A setup held back (Model 1 while Model 4 has its structure; with the order
-// of the models, one of the others while a first model has it) follows the
-// market as if it were armed, without trading: a close through its zone or
-// the time limit ends its claim on the structure. A test of its zone is kept
-// for the hand-over: on the candle that invalidates the model ahead of it, it
-// is the held setup's retest; while that model still has the structure, the
-// first test is gone with it.
+// of the models, one while a model before it in line has the structure or
+// another model trades it) follows the market as if it were armed, without
+// trading: a close through its zone or the time limit ends its claim on the
+// structure. A test of its zone is kept for the hand-over: on the candle that
+// invalidates the model ahead of it (or stops its trade out), it is the held
+// setup's retest; while that model still has the structure, the first test is
+// gone with it.
 void Engine::follow(Setup &s, const Candle &c)
 {
     Setup next = s;
@@ -344,6 +364,10 @@ void Engine::follow(Setup &s, const Candle &c)
     }
     if (next.status != Status::Armed) {
         s.standby = false;
+        if (s.leftFor != 0 && !next.note.empty()) { // held back by the order of the models: its own rules ended it
+            s.note = next.note;
+            s.updated = c.openTime;
+        }
         return;
     }
     next.status = s.status;
@@ -354,55 +378,82 @@ void Engine::follow(Setup &s, const Candle &c)
 }
 
 // The order of the models (see the header), once every rule of this candle
-// has run and before the hand-over: one of the others (1, 4, 7A, 7B, 10) on a
-// structure where a first model (2, 3, 5, 8A, 8B, 9) is armed is held back;
-// where a first model traded it (or is trading it, or skipped it), it is
-// closed. Model 1 held back behind Model 4 waits for the first models too.
+// has run and before the hand-over: an armed setup is held back while another
+// model trades its structure (triggered or entered), and closed when another
+// model traded it to its target (or skipped it). A trade stopped out holds
+// nothing: the ones held back carry on (handOver). Model 1 held back behind
+// Model 4 (its structure) waits for a trade on it too.
 void Engine::order(const Candle &c, std::vector<Event> *events)
 {
     if (!m_settings.modelOrder)
         return;
     for (Setup &s : m_setups) {
-        if (firstModel(s.model) || (s.status != Status::Armed && !(s.standby && s.leftFor == 0)))
+        if (s.status != Status::Armed && !(s.standby && s.leftFor == 0))
             continue;
-        const Setup *first = nullptr;
-        bool took = false;
+        const Setup *by = nullptr;
+        bool closed = false;
         for (const Setup &f : m_setups) {
-            if (!firstModel(f.model) || f.direction != s.direction || f.level1.time != s.level1.time)
+            if (&f == &s || f.direction != s.direction || f.level1.time != s.level1.time)
                 continue;
-            if (f.status == Status::Triggered || wasEntered(f.status) || f.status == Status::Skipped) {
-                first = &f;
-                took = true;
+            if (f.status == Status::Target || f.status == Status::Skipped) {
+                by = &f;
+                closed = true;
                 break;
             }
-            if (f.status == Status::Armed && !first)
-                first = &f;
+            if ((f.status == Status::Triggered || f.status == Status::Entered) && !by)
+                by = &f;
         }
-        if (!first)
-            continue;
-        const bool wasArmed = s.status == Status::Armed;
-        if (wasArmed) {
-            s.status = Status::Invalidated;
-            s.outcomeTime = c.openTime;
-            s.updated = c.openTime;
-        }
-        s.leftFor = first->model;
-        s.standby = !took;
-        s.note = took ? "SBT Model " + modelLabel(first->model) + " traded the structure first"
-                      : "SBT Model " + modelLabel(first->model)
-                          + " has the structure first (Models 2, 3, 5, 8A, 8B and 9 come before 1, 4, 7A, 7B and 10)";
-        // Armed on this candle: it is shown as left, not as armed.
-        bool shown = false;
-        for (Event &e : *events) {
-            if (e.setup.id == s.id && (e.kind == "armed" || e.kind == "invalidated")) {
-                e.kind = "invalidated";
-                e.setup = s;
-                shown = true;
-            }
-        }
-        if (!shown && wasArmed)
-            emit("invalidated", s, events);
+        if (by)
+            holdBack(s, *by, closed, c, events);
     }
+}
+
+std::vector<size_t> Engine::inLine() const
+{
+    std::vector<size_t> line(m_setups.size());
+    for (size_t i = 0; i < line.size(); ++i)
+        line[i] = i;
+    if (m_settings.modelOrder) {
+        std::stable_sort(line.begin(), line.end(), [this](size_t a, size_t b) {
+            return modelPlace(m_setups[a].model) < modelPlace(m_setups[b].model);
+        });
+    }
+    return line;
+}
+
+const Setup *Engine::tradeOn(const Setup &s) const
+{
+    for (const Setup &f : m_setups) {
+        if (&f != &s && f.direction == s.direction && f.level1.time == s.level1.time
+            && (f.status == Status::Triggered || f.status == Status::Entered))
+            return &f;
+    }
+    return nullptr;
+}
+
+void Engine::holdBack(Setup &s, const Setup &by, bool closed, const Candle &c, std::vector<Event> *events)
+{
+    const bool wasArmed = s.status == Status::Armed;
+    if (wasArmed) {
+        s.status = Status::Invalidated;
+        s.outcomeTime = c.openTime;
+        s.updated = c.openTime;
+    }
+    s.leftFor = by.model;
+    s.standby = !closed;
+    s.note = "SBT Model " + modelLabel(by.model)
+        + (closed ? " traded the structure first" : " is trading the structure (if its stop is hit, this model carries on)");
+    // Armed on this candle: it is shown as left, not as armed.
+    bool shown = false;
+    for (Event &e : *events) {
+        if (e.setup.id == s.id && (e.kind == "armed" || e.kind == "invalidated")) {
+            e.kind = "invalidated";
+            e.setup = s;
+            shown = true;
+        }
+    }
+    if (!shown && wasArmed)
+        emit("invalidated", s, events);
 }
 
 // The hand-over, once every rule of this candle has run. When a setup of
@@ -412,8 +463,9 @@ void Engine::order(const Candle &c, std::vector<Event> *events)
 // (its own rules ended it, it is off, or it already traded), the structure
 // is closed and the models wait for the market to make a new one. Models 7A
 // to 10 are never handed on: invalidated, they are closed. With the order of
-// the models, the ones held back behind the first models carry on when every
-// first model on the structure is invalidated.
+// the models, the ones held back behind a trade on the structure carry on at
+// once when it is stopped out, read in line (the first one in line tested on
+// that candle takes the structure).
 void Engine::handOver(const Candle &c, std::vector<Event> *events)
 {
     const auto modelOne = [this](const Setup &m) -> Setup * {
@@ -424,14 +476,19 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
         }
         return nullptr;
     };
-    // A setup held back waits while a model ahead of it on its structure
-    // (Model 4 for Model 1; the first models for the others) is armed or held
-    // back itself (unless this candle tested its zone: its first test is
-    // gone). When the last of them is invalidated on this candle, it carries
-    // on, armed, or triggered when this candle was the retest of its zone;
-    // anything else (one of them traded it, skipped it or ran out of time)
-    // ends its claim.
-    for (Setup &held : m_setups) {
+    // A setup held back waits while a model ahead of it on its structure is
+    // armed, held back itself or trading it (unless this candle tested its
+    // zone: its first test is gone). Ahead of it: Model 4 for Model 1 (its
+    // structure); with the order of the models, any other model trading the
+    // structure. When the last of them is invalidated or stopped out on this
+    // candle, it carries on, armed, or triggered when this candle was the
+    // retest of its zone; anything else (one of them reached its target,
+    // skipped it or ran out of time) ends its claim. Without the order, Model
+    // 4 trading the structure ends Model 1's. Read in line: one carrying on
+    // with a trade (its test on this candle) holds the next ones back.
+    const bool line = m_settings.modelOrder;
+    for (size_t i : inLine()) {
+        Setup &held = m_setups[i];
         if (!held.standby)
             continue;
         const Setup *tested = nullptr;
@@ -441,28 +498,36 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
         }
         bool pending = false, over = false;
         Setup *from = nullptr;
-        // For its card: the first model still ahead of it, and the one that
-        // ended its claim (one that traded before one skipped as the same
-        // trade, before one that ran out of time).
+        // For its card: the model still ahead of it (one trading before one
+        // armed, before one held back), and the one that ended its claim (one
+        // that traded before one skipped as the same trade, before one that
+        // ran out of time).
         const Setup *ahead = nullptr, *took = nullptr;
         const auto rank = [](const Setup &x) {
             return x.status == Status::Triggered || wasEntered(x.status) ? 3 : x.status == Status::Skipped ? 2 : 1;
         };
+        const auto rankAhead = [](const Setup &x) {
+            return x.status == Status::Triggered || x.status == Status::Entered ? 3 : x.status == Status::Armed ? 2 : 1;
+        };
         for (Setup &b : m_setups) {
             if (b.id == held.id || b.direction != held.direction || b.level1.time != held.level1.time)
                 continue;
-            if (!(held.model == 1 && b.model == 4) && !(m_settings.modelOrder && firstModel(b.model)))
+            const bool structure = held.model == 1 && b.model == 4;
+            const bool trade = line && (b.status == Status::Triggered || wasEntered(b.status) || b.status == Status::Skipped);
+            if (!structure && !trade)
                 continue;
-            if (b.standby || b.status == Status::Armed) {
+            if (b.standby || b.status == Status::Armed
+                || (line && (b.status == Status::Triggered || b.status == Status::Entered))) {
                 pending = true;
-                if (!ahead)
+                if (!ahead || rankAhead(b) > rankAhead(*ahead))
                     ahead = &b;
-            } else if (b.status != Status::Invalidated) {
+            } else if (b.status == Status::Invalidated || (line && b.status == Status::Stopped)) {
+                if (b.outcomeTime == c.openTime && b.leftFor == 0 && !from)
+                    from = &b;
+            } else {
                 over = true;
                 if (!took || rank(b) > rank(*took))
                     took = &b;
-            } else if (b.outcomeTime == c.openTime && b.leftFor == 0 && !from) {
-                from = &b;
             }
         }
         if (pending && !tested)
@@ -476,7 +541,8 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
                 held.note = "SBT Model " + modelLabel(took->model) + " traded the structure first";
             else
                 held.note = "its zone was tested while SBT Model " + modelLabel(ahead->model)
-                    + " had the structure (only the first test counts)";
+                    + (rankAhead(*ahead) == 3 ? " was trading the structure" : " had the structure")
+                    + " (only the first test counts)";
             held.updated = c.openTime;
         }
         if (pending || over || !from)
@@ -491,11 +557,12 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
         held.note.clear();
         held.updated = c.openTime;
         held.shiftedFrom = from->model;
+        held.shiftedOnStop = from->status == Status::Stopped;
         // The model it carries on from says so in its log.
         if (from->handedTo == 0) {
             from->handedTo = held.model;
             for (Event &e : *events) {
-                if (e.kind == "invalidated" && e.setup.id == from->id)
+                if ((e.kind == "invalidated" || e.kind == "stopped") && e.setup.id == from->id)
                     e.setup.handedTo = held.model;
             }
         }
@@ -516,9 +583,9 @@ void Engine::handOver(const Candle &c, std::vector<Event> *events)
     }
     m_heldTests.clear();
     // Every setup of Models 2 to 5 invalidated on this candle (also one the
-    // trader's conditions rule out at its BOS; not one left for a first
-    // model): does Model 1 carry its structure on? Its invalidation event says
-    // so too.
+    // trader's conditions rule out at its BOS; not one held back or closed by
+    // the order of the models): does Model 1 carry its structure on? Its
+    // invalidation event says so too.
     for (size_t i = 0; i < events->size(); ++i) {
         Event &e = (*events)[i];
         if (e.kind != "invalidated" || e.setup.model < 2 || e.setup.model > 5 || e.setup.leftFor != 0)
@@ -540,9 +607,8 @@ std::string afterInvalidation(const Setup &s)
     if (s.note.rfind("a newer break of structure", 0) == 0)
         return {};
     if (s.standby && s.leftFor != 0)
-        return "Held back: when SBT Model " + modelLabel(s.leftFor)
-            + " and every other first model on the structure are invalidated, it carries on as SBT Model "
-            + modelLabel(s.model) + ".";
+        return "Held back while SBT Model " + modelLabel(s.leftFor) + " trades the structure: if its stop is hit, "
+            "it carries on as SBT Model " + modelLabel(s.model) + "; at its target, it is closed.";
     if (s.model == 1 && s.standby)
         return "Held back: if SBT Model 4 is invalidated, the structure carries on as SBT Model 1.";
     if (s.leftFor != 0)
@@ -563,7 +629,8 @@ std::vector<Event> Engine::forming(const Candle &c)
     if (m_window.empty() || c.openTime <= m_window.back().openTime)
         return events;
     m_formingTime = c.openTime;
-    for (Setup &s : m_setups) {
+    for (size_t i : inLine()) {
+        Setup &s = m_setups[i];
         if (s.status == Status::Triggered) {
             enter(s, c, &events);
         } else if (s.status == Status::Entered && c.openTime >= s.entryTime) {
@@ -572,15 +639,18 @@ std::vector<Event> Engine::forming(const Candle &c)
             const bool bull = s.direction == Direction::Bullish;
             const bool in = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
             const bool newExtreme = bull ? c.high > s.level3.price : c.low < s.level3.price;
+            // With the order of the models, another model's trade on the
+            // structure holds it back: no touch, until that trade is stopped out.
+            const bool free = !m_settings.modelOrder || !tradeOn(s);
             // The first touch of the zone opens the trade now, on live prices
             // (touchEntry); Models 9 and 10 wait for their close.
-            if (m_settings.touchEntry && s.model != 9 && s.model != 10 && in && !newExtreme) {
+            if (m_settings.touchEntry && s.model != 9 && s.model != 10 && in && !newExtreme && free) {
                 s.level3Confirmed = true; // reached without a new extreme: Level 3 is plain (as advance())
                 if (touch(s, c, m_count, false, &events))
                     continue;
             }
             // Shown only: with touchEntry off, a retest counts when the candle has closed.
-            s.intrabar = in && !newExtreme;
+            s.intrabar = in && !newExtreme && free;
         }
     }
     return events;
@@ -686,8 +756,13 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
                 s.updated = c.openTime;
                 emit("invalidated", s, events);
             }
-            if (s.standby && s.bos.index < n)
+            if (s.standby && s.bos.index < n) {
                 s.standby = false; // its structure is gone: never handed on
+                if (s.leftFor != 0) { // held back by the order of the models: its card says why it ended
+                    s.note = "a newer break of structure replaced its structure";
+                    s.updated = c.openTime;
+                }
+            }
         }
         // Level 2: the extreme between Level 1 and the BOS. It is the new
         // external point on the other side; the leg after the break is

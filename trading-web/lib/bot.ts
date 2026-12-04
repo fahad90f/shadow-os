@@ -189,7 +189,9 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   switch (s.status) {
     case "armed":
       sig.note = `Setup armed: waiting for the retest of the ${zone}.`
-        + (s.shiftedFrom > 0 ? ` SBT Model ${modelLabel(s.shiftedFrom)} was invalidated: the structure carries on as SBT Model ${modelLabel(s.model)}.` : "");
+        + (s.shiftedFrom > 0
+          ? ` SBT Model ${modelLabel(s.shiftedFrom)} ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}: the structure carries on as SBT Model ${modelLabel(s.model)}.`
+          : "");
       break;
     case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case "entered": break;
@@ -232,7 +234,8 @@ const point = (p: { index: number; time: number; price: number }) => (p.index < 
 export function setupView(s: Setup, state: MarketState): SetupView {
   return {
     id: s.id, model: s.model, label: modelLabel(s.model), modelName: modelName(s), zoneName: zoneName(s), direction: s.direction,
-    status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "", level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
+    status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "",
+    shiftedOnStop: s.shiftedFrom > 0 && s.shiftedOnStop, level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
     level3: point(s.level3), level3Confirmed: s.level3Confirmed,
     zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
     gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || (s.model === 10 && s.gapTop > s.gapBottom) ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
@@ -498,9 +501,11 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     const s = e.setup;
     const dir = s.direction;
     if (e.kind === "armed" && s.shiftedFrom > 0) {
-      // Held back while the model ahead of it had the structure (Model 4 for
-      // Model 1; a first model for the others): it was invalidated.
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} was invalidated, so the structure carries on as SBT Model ${modelLabel(s.model)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
+      // Held back while another model had the structure (Model 4 for Model 1;
+      // the model that traded it first for the others): that model was
+      // stopped out, or invalidated, so this one carries on.
+      const how = s.shiftedOnStop ? "was stopped out" : "was invalidated";
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} ${how}, so the structure carries on as SBT Model ${modelLabel(s.model)}${s.shiftedOnStop ? " at once" : ""}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {
@@ -524,7 +529,10 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "skipped" || e.kind === "expired") {
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
     } else if ((e.kind === "target" || e.kind === "stopped") && !s.historical) {
-      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${e.kind === "target" ? "Level 3 reached" : "the stop was reached"}.`);
+      const what = e.kind === "target" ? "Level 3 reached"
+        : s.handedTo > 0 ? `the stop was reached; the structure carries on as SBT Model ${modelLabel(s.handedTo)}`
+        : "the stop was reached";
+      await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);
     }
   }
 }

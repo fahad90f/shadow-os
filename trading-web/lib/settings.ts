@@ -42,7 +42,7 @@ export interface SbtSettings {
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
-  model_order: boolean; // 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10 only when none of them forms
+  model_order: boolean; // in line, 1 to 10, one trade at a time; a stop hands the structure on
   validation: boolean;
   strict_impulse: boolean;
   sl_pips: number; // 0: the stop at the previous demand (supply)

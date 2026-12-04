@@ -8,7 +8,7 @@ export {
   Engine,
   directionName,
   finished,
-  firstModel,
+  modelPlace,
   impulseCorrection,
   modelLabel,
   modelOfLabel,

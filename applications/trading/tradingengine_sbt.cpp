@@ -274,11 +274,15 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
         const QString dir = s.direction == Sbt::Direction::Bullish ? tr("bullish") : tr("bearish");
         const QString id = qs(s.id);
         if (e.kind == "armed" && s.shiftedFrom > 0) {
-            // Held back while the model ahead of it had the structure (Model 4
-            // for Model 1; a first model for the others): it was invalidated.
+            // Held back while another model had the structure (Model 4 for
+            // Model 1; the model that traded it first for the others): that
+            // model was stopped out, or invalidated, so this one carries on.
             log(QStringLiteral("signal"),
-                tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model %9. "
-                   "Waiting for the retest of the %5 %6 – %7; target Level 3 %8.")
+                (s.shiftedOnStop
+                     ? tr("%1, %2 %3: SBT Model %4 was stopped out, so the structure carries on as SBT Model %9 at once. "
+                          "Waiting for the retest of the %5 %6 – %7; target Level 3 %8.")
+                     : tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model %9. "
+                          "Waiting for the retest of the %5 %6 – %7; target Level 3 %8."))
                     .arg(modelName(s), name, dir, qs(Sbt::modelLabel(s.shiftedFrom))).arg(zoneOf(s))
                     .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(s.level3.price, 0, 'g', 8)
                     .arg(qs(Sbt::modelLabel(s.model))));
@@ -315,9 +319,13 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
                                             .arg(modelName(s), name, dir, e.kind == "skipped" ? tr("not taken") : tr("expired"),
                                                  qs(s.note)));
         } else if ((e.kind == "target" || e.kind == "stopped") && !s.historical) {
-            log(QStringLiteral("info"), tr("%1, %2 %3 setup: %4.")
-                                            .arg(modelName(s), name, dir, e.kind == "target" ? tr("Level 3 reached")
-                                                                               : tr("the stop was reached")));
+            log(QStringLiteral("info"),
+                tr("%1, %2 %3 setup: %4.")
+                    .arg(modelName(s), name, dir,
+                         e.kind == "target" ? tr("Level 3 reached")
+                         : s.handedTo > 0   ? tr("the stop was reached; the structure carries on as SBT Model %1")
+                                                .arg(qs(Sbt::modelLabel(s.handedTo)))
+                                            : tr("the stop was reached")));
         }
     }
 }
@@ -449,7 +457,9 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     switch (s.status) {
     case Sbt::Status::Armed:
         sig.note = "Setup armed: waiting for the retest of the " + std::string(Sbt::zoneName(s)) + "."
-            + (s.shiftedFrom > 0 ? " SBT Model " + Sbt::modelLabel(s.shiftedFrom) + " was invalidated: the structure carries on as SBT Model "
+            + (s.shiftedFrom > 0 ? " SBT Model " + Sbt::modelLabel(s.shiftedFrom)
+                                       + (s.shiftedOnStop ? " was stopped out: the structure carries on as SBT Model "
+                                                          : " was invalidated: the structure carries on as SBT Model ")
                                        + Sbt::modelLabel(s.model) + "."
                                  : std::string());
         break;
@@ -599,6 +609,7 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("status"), QLatin1String(Sbt::statusName(s.status))},
         {QStringLiteral("note"), qs(s.note)},
         {QStringLiteral("shiftedFrom"), s.shiftedFrom > 0 ? qs(Sbt::modelLabel(s.shiftedFrom)) : QString()},
+        {QStringLiteral("shiftedOnStop"), s.shiftedFrom > 0 && s.shiftedOnStop},
         {QStringLiteral("level1"), point(s.level1)},
         {QStringLiteral("level2"), point(s.level2)},
         {QStringLiteral("bos"), point(s.bos)},

@@ -1123,12 +1123,12 @@ class AppTest(unittest.TestCase):
         # Their instructions, character for character: the website's systemPrompt("analysis", seat)
         # is pinned to the same SHA-256 and length (trading-web/tests/ai-review.test.ts).
         self.assertEqual([(first[model]["system_sha"], first[model]["system_length"]) for model in team], [
-            ("6a66c2a31c35752f1558879d4dcbe0cf816fc361a098eff64d985c27df2f750d", 12409),
-            ("0a361d752c84500f50db0e621f6b0742081d5ca97e8304a6403eb06b1a37b7dd", 12421),
-            ("caf4eff6426e3c2c322d4d56366d0e00ec04556b41cff25a8e37e761fb5ead35", 12435),
-            ("709d03deffa7832e0fa0bfe9f64a437d3e56e4ff35b6b9270fd85e015e8065e4", 12507),
-            ("bfd498641f95d794d48ab81d213128cb1c2caea33b7406081150429de61f9b15", 12396),
-            ("d63a1d50cb27bc157cc9f7fe4912e86df605715ad8f5401fff03203dec162aa7", 12379),
+            ("3ee6d2600cdc51528832c814bf31ab27c58107c0b7c2999c4fdda5102e88d889", 12496),
+            ("174ce7d7a8c52a9c929e9235cdcb4abaff7a6da9d582c706e19160f177115ce1", 12508),
+            ("21c9b524a2a49f61ebdd421f2f01a1d45efd9e548f830b6d55947799dbb2b3f9", 12522),
+            ("047dcdac771b5b57cefa5874479d14f65fb294cd4d4c52edc1bf3b137cfb75c5", 12594),
+            ("e4a93b89bb499c9a8b25115395834272e74ab8c0d7b70dd716439fd147938d6a", 12483),
+            ("adb300144da598d3e868ec386e0c1c003c9b2738aadc6030b2498137b20f06c6", 12466),
         ])
         for model in PANEL_MODELS:
             if model not in team:
@@ -2060,13 +2060,13 @@ class AppTest(unittest.TestCase):
                          [("invalidated", "Model 4's structure: a fair value gap followed the MCOB")])
         self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [4])
 
-    def test_the_area_of_1_models_come_first(self):
-        # The order of the models, on by default: Models 2, 3, 5, 8A, 8B and 9 are read
-        # first. On Model 4's chart (the others' tests switch the order off), 8A, 8B and 9
-        # arm at the BOS and hold Models 1, 4 and 10 back; the BOS candle's gap on the area
-        # of 1 ends those three, and Model 3 has the structure then: it trades the area of 1
-        # before the live candles (not traded: history) and is stopped. Models 1, 4 and 10
-        # never trade it.
+    def test_the_models_trade_in_line_and_a_stop_hands_on(self):
+        # The order of the models, on by default: one trade at a time on a structure, the
+        # models read in line (1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9, 10). On Model 4's chart (the
+        # others' tests switch the order off), 8A, 8B and 9 arm at the BOS and the BOS candle's
+        # gap on the area of 1 ends them; Model 3's entry comes first: it trades the area of 1
+        # before the live candles (history: not traded) and is stopped. The structure carries
+        # on as Model 4 at once, which takes its own entry, live, on the paper account.
         self.serve({"*": BUY, "market": self.BULL})
         os.makedirs(self.conf_dir, exist_ok=True)
         with open(os.path.join(self.conf_dir, "trading.conf"), "w", encoding="utf-8") as f:
@@ -2075,17 +2075,22 @@ class AppTest(unittest.TestCase):
         out = self.dump("signal")
         chart = {s["model"]: s for s in out["market"]["sbt"]["setups"]
                  if s["direction"] == "bullish" and abs(s["level1"]["price"] - 103.5 * self.SCALE) < 0.01}
-        self.assertEqual(chart[3]["status"], "stopped")
+        summary = {m: (s["status"], s["note"], s["shiftedFrom"], s["shiftedOnStop"]) for m, s in chart.items()}
+        self.assertEqual(chart[3]["status"], "stopped", summary)
         for model in (81, 82, 9):
             self.assertEqual((chart[model]["status"], chart[model]["note"]),
                              ("invalidated", "a fair value gap is on the area of 1"), model)
-        for model in (1, 4, 10):
-            self.assertEqual((chart[model]["status"], chart[model]["note"]),
-                             ("invalidated", "SBT Model 3 traded the structure first"), model)
-        self.assertEqual(out["account"]["positions"], [])
-        self.assertEqual([t for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [])
-        # Off: each model by its own rules, side by side (Model 4 then trades this chart:
-        # test_model_4_takes_the_structure_and_model_1_leaves_it).
+        self.assertEqual((chart[4]["status"], chart[4]["shiftedFrom"], chart[4]["shiftedOnStop"]),
+                         ("entered", "3", True), summary)
+        self.assertEqual(out["signal"]["strategy"], "SBT Model 4")
+        self.assertEqual([t["model"] for t in out["market"]["sbtHistory"]["trades"] if t["open"]], [4])
+        self.assertEqual(len(out["account"]["positions"]), 1)
+        # Every other model on the structure is closed, never traded: Model 3 had it first.
+        for model, s in chart.items():
+            if model not in (3, 4):
+                self.assertEqual(s["status"], "invalidated", (model, summary))
+        # Off: each model by its own rules, side by side (Model 4 then trades this chart
+        # alone: test_model_4_takes_the_structure_and_model_1_leaves_it).
         self.settings(AUTO + "[sbt]\nmodel_order=false\n")
         self.assertFalse(self.dump("config")["sbt"]["model_order"])
 

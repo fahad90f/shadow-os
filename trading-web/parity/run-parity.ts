@@ -116,6 +116,10 @@ let waits = 0;
 // invalidated) and "carried" (a Model 2-5 invalidation whose structure
 // carried on as Model 1), by the invalidated model.
 const handOvers = new Map<string, number>();
+// The order of the models: one trade at a time on a structure (never two open
+// at once), and the structure handed on after a stop (the next model's
+// events after a trade on it was stopped out).
+const line = { scenarios: 0, trades: 0, twoOpen: 0, afterStop: 0, enteredAfterStop: 0, first: "" };
 
 function tally(t: Tally, s: Scenario, cpp: ScenarioOutput, ts: ScenarioOutput): void {
   ++t.scenarios;
@@ -132,6 +136,29 @@ function tally(t: Tally, s: Scenario, cpp: ScenarioOutput, ts: ScenarioOutput): 
     const diff = t.cmp.first[shown] ?? t.cmp.first[t.cmp.first.length - 1];
     t.failing.push(`${s.name}: ${t.cmp.mismatches - before} differences, first at ${diff?.path}: C++ ${JSON.stringify(diff?.expected)} vs TS ${JSON.stringify(diff?.actual)}`);
     t.cmp.first.length = 0;
+  }
+  if (s.settings.modelOrder !== false) {
+    ++line.scenarios;
+    const open = new Map<string, number>(); // structure -> trades open
+    for (const e of cpp.events) {
+      const level1 = e.setup.level1 as { time: number };
+      const key = `${String(e.setup.direction)}:${level1.time}`;
+      if (e.kind === "entered") {
+        ++line.trades;
+        const n = (open.get(key) ?? 0) + 1;
+        open.set(key, n);
+        if (n > 1) {
+          ++line.twoOpen;
+          line.first ||= `${s.name}: a second trade opened on ${key} (SBT Model ${modelLabel(Number(e.setup.model))})`;
+        }
+      } else if (e.kind === "target" || e.kind === "stopped") {
+        open.set(key, Math.max(0, (open.get(key) ?? 0) - 1));
+      }
+      if (e.setup.shiftedOnStop === true) {
+        if (e.kind === "armed" || e.kind === "triggered") ++line.afterStop;
+        if (e.kind === "entered") ++line.enteredAfterStop;
+      }
+    }
   }
   for (const e of cpp.events) {
     if (e.kind === "wait") {
@@ -215,6 +242,12 @@ console.log(`wait (the shared validation): ${waits}`);
 console.log(`hand-over to Model 1: armed (not yet tested) when Model 4 was invalidated ${handOvers.get("taken|4") ?? 0}; `
             + `invalidations carried on as Model 1: ${[2, 3, 4, 5].map((m) => `Model ${m} ${handOvers.get(`carried|${m}`) ?? 0}`).join(", ")}; `
             + `Model 1 entries after a hand-over ${handOvers.get("entered") ?? 0}`);
+console.log(`the order of the models (${line.scenarios} scenarios with it): ${line.trades} trades, ${line.twoOpen} times two open at once `
+            + `on one structure; carried on after a stop: ${line.afterStop} (armed or triggered), ${line.enteredAfterStop} entered`);
+if (line.twoOpen > 0) {
+  console.log(`  ${line.first}`);
+  failed = true;
+}
 console.log(missing.length === 0 ? "every model armed, triggered, entered, hit its target and stop, was invalidated, skipped and expired"
                                  : `never seen: ${missing.join(", ")}`);
 console.log("");

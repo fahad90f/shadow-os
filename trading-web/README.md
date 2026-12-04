@@ -20,18 +20,20 @@ the project's own **Vercel Blob** storage.
   10 keep their own rule, a close back in the area.
 
   **The order of the models** (*Settings → The order of the models*, on by
-  default): the market is read for the models of the area of 1 first,
-  **Models 2, 3, 5, 8A, 8B and 9**. **Models 1, 4, 7A, 7B and 10** trade a
-  structure only when none of those forms on it. While a first model is
-  armed on the structure, a second model found there is held back (it
-  follows the market without trading); when every first model on it is
-  invalidated, the held model carries on as itself; when a first model
-  triggers, enters or is skipped, the held models are closed and the bot
-  waits for a new structure. A test made while a model was held does not
-  count later (the first test only). Models 8A, 8B and 9 arm at the BOS
-  whenever the area of 1 holds no PD array, so with them on, the second
-  group often waits for them. Off: every model follows its own rules side by
-  side, as before.
+  default): one trade at a time on each structure, the models read **in
+  line: 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9 and 10**. The first whose entry
+  comes trades the structure (two on the same candle: the one earlier in
+  line). While it trades, the others are held back (they follow the market
+  without trading). When its **stop is hit**, they carry on **at once**: the
+  next one in line whose setup is still valid is armed again and can take
+  its own entry ("SBT Model 3 was stopped out, so the structure carries on
+  as SBT Model 4 at once"), so a structure can go 3 → 4 → 10 until one of
+  them reaches its target. When it **reaches its target** (or is not taken),
+  the held models are closed and the bot waits for a new structure. A held
+  model whose zone is tested while another trades is closed (the first test
+  only). The bot closes a stopped position before it reads the new entries,
+  so the next model's entry is taken at once. Off: every model follows its
+  own rules side by side.
 
   **The hand-over:** when a setup of Models 2, 3, 4 or 5 is invalidated, its
   structure carries on as SBT Model 1 (the Level 2 zone) automatically, if

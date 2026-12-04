@@ -13,7 +13,7 @@ import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import {
-  Engine, PdKind, Status, afterInvalidation, defaultSettings, finished, firstModel, impulseCorrection, makeSetup, modelLabel, modelOfLabel, pdName,
+  Engine, PdKind, Status, afterInvalidation, defaultSettings, finished, impulseCorrection, makeSetup, modelLabel, modelOfLabel, modelPlace, pdName,
   plannedStop, statusName, wasEntered, zoneName, type Candle, type Direction, type Event, type PdArray, type Settings,
   type Setup,
 } from "@/lib/sbt";
@@ -946,7 +946,8 @@ describe("SBT Models 7 to 10", () => {
       expect(a.zoneTime).toBe(v[27].openTime);
       near(bull ? a.gapBottom : a.gapTop, p(101.6));
       near(bull ? a.gapTop : a.gapBottom, p(102.3));
-      tradeOf(v, bull, 10, 39, 103.0, 107.5, 100.8, 101.6, r);
+      // Just below the PD array's top (102.3) by the buffer, inside it.
+      tradeOf(v, bull, 10, 39, 103.0, 107.5, 101.6, 102.3, r);
       expect(findModel(r, "entered", 71)).toBeNull();
       const induced = model10Bullish();
       edit(induced, 37, 105.2, 106.8, 105.1, 106.6);
@@ -1186,7 +1187,7 @@ describe("SBT conditions and shared validation", () => {
       expect(c3.time).toBe(w[w.length - 1].openTime);
       expect(!c3.momentumShift && !c3.passed && c3.pattern !== 0 && !c3.trend).toBe(true);
       expect(c3.reason).toBe(bull ? "Level 2 is not a higher low" : "Level 2 is not a lower high");
-      const off = new Run({ ...defaultSettings(), validation: false, modelOrder: false }); // (with the order, 8A, 8B and 9 hold Model 4 back on this chart)
+      const off = new Run({ ...defaultSettings(), validation: false, modelOrder: false }); // each model's own rules
       off.closeAll(M(bull)(bullish()), 37);
       expect(off.count("wait")).toBe(0);
       expect(findModel(off, "armed", 4)).not.toBeNull();
@@ -1196,113 +1197,111 @@ describe("SBT conditions and shared validation", () => {
 
 // ---- the parity fixture: the C++ engine's own output ----
 
-// The order of the models: 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10
-// only when none of them forms on the structure (the C++ testModelOrder()).
+// The order of the models: one trade at a time on a structure, the models
+// read in line (1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9, 10): the first one whose
+// entry comes takes it; a stop hands it on to the next one at once, a target
+// closes it (the C++ testModelOrder()).
 describe("SBT order of the models", () => {
   const on: Settings = { ...all(), modelOrder: true };
-  const first = " has the structure first (Models 2, 3, 5, 8A, 8B and 9 come before 1, 4, 7A, 7B and 10)";
+  const trading = " is trading the structure (if its stop is hit, this model carries on)";
+  const tested = "its zone was tested while SBT Model 2 was trading the structure (only the first test counts)";
   const modelSetup = (r: Run, model: number): Setup | null => r.engine.setups().find((s) => s.model === model) ?? null;
+  // The model's event carried on from another model (its last one of that kind).
+  const carried = (r: Run, kind: string, model: number) =>
+    [...r.events].reverse().find((e) => e.kind === kind && e.setup.model === model && e.setup.shiftedFrom !== 0) ?? null;
   const M = (bull: boolean) => (v: Candle[]) => (bull ? v : mirror(v));
 
-  it("knows the first models and is on by default", () => {
-    for (const m of [2, 3, 5, 81, 82, 9]) expect(firstModel(m)).toBe(true);
-    for (const m of [1, 4, 71, 72, 10]) expect(firstModel(m)).toBe(false);
+  it("reads the models in line, 1 to 10, and is on by default", () => {
+    expect([1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10].map(modelPlace)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(modelPlace(6)).toBe(11);
     expect(defaultSettings().modelOrder).toBe(true);
   });
 
   for (const bull of [true, false]) {
     const side = bull ? "bullish" : "bearish";
 
-    it(`${side}: Model 2 has the structure; Model 1 is held back and never trades it`, () => {
+    it(`${side}: Model 2, first in line on the test, takes the structure; its target closes the others`, () => {
       const v = M(bull)(model2Bullish());
       const r = new Run(on);
-      r.closeAll(v, 31);
-      expect(findModel(r, "armed", 2)).not.toBeNull();
-      expect(findModel(r, "armed", 1)).toBeNull();
-      const one = must(findModel(r, "invalidated", 1)).setup;
+      r.closeAll(v, 36);
+      for (const m of [1, 2, 3, 5]) expect(findModel(r, "armed", m)).not.toBeNull(); // side by side while only armed
+      r.closeAll(v, 37);
+      expect(findModel(r, "triggered", 2)).not.toBeNull();
+      expect(findModel(r, "triggered", 3) ?? findModel(r, "triggered", 5)).toBeNull();
+      const one = must(modelSetup(r, 1));
       expect(one.standby && one.leftFor === 2).toBe(true);
-      expect(one.note).toBe("SBT Model 2" + first);
+      expect(one.note).toBe("SBT Model 2" + trading);
       expect(afterInvalidation(one)).toBe(
-        "Held back: when SBT Model 2 and every other first model on the structure are invalidated, it carries on as SBT Model 1.");
+        "Held back while SBT Model 2 trades the structure: if its stop is hit, it carries on as SBT Model 1; at its target, it is closed.");
+      // 3 and 5 were tested on that candle too: their first test is gone with Model 2's trade.
+      for (const m of [3, 5]) {
+        const held = must(modelSetup(r, m));
+        expect(!held.standby && held.leftFor === 2).toBe(true);
+        expect(held.note).toBe(tested);
+      }
       r.closeAll(v, v.length);
       expect(findModel(r, "target", 2)).not.toBeNull();
-      expect(findModel(r, "armed", 1) ?? findModel(r, "entered", 1)).toBeNull();
+      expect(r.count("entered")).toBe(1);
       expect(must(modelSetup(r, 1)).standby).toBe(false);
-      // Not 3 (on the same candle) or 5 (skipped as the same trade).
       expect(must(modelSetup(r, 1)).note).toBe("SBT Model 2 traded the structure first");
+      expect(afterInvalidation(must(modelSetup(r, 1)))).toBe("Closed: the bot waits for the market to make a new structure.");
+      // Without the order, Model 3 trades it too, beside Model 2.
       const off = new Run(all());
       off.closeAll(v, v.length);
-      expect(findModel(off, "armed", 1)).not.toBeNull();
+      expect(findModel(off, "entered", 2) && findModel(off, "entered", 3)).not.toBeNull();
     });
 
-    it(`${side}: every first model invalidated, the structure carries on as Model 1`, () => {
-      const w = model2Bullish();
-      w[36] = bar(36, 104.0, 104.1, 102.7, 102.8);
-      const v = M(bull)(w);
-      const r = new Run(on);
-      r.closeAll(v, 36);
-      expect(findModel(r, "armed", 1)).toBeNull();
-      r.closeAll(v, 37);
-      const one = must(findModel(r, "armed", 1)).setup;
-      expect(one.shiftedFrom === 2 && one.leftFor === 0 && !one.standby).toBe(true);
-      expect(one.updated).toBe(v[36].openTime);
-      expect(one.note).toBe("");
-      const two = must(findModel(r, "invalidated", 2)).setup;
-      expect(two.handedTo).toBe(1);
-      expect(afterInvalidation(two)).toBe("The structure carries on as SBT Model 1 (the Level 2 zone).");
-    });
-
-    it(`${side}: 8A, 8B and 9 hold Model 4 back; Model 3 has the structure then`, () => {
+    it(`${side}: Model 3 stopped out hands the structure to Model 4 at once, which reaches Level 3`, () => {
       const v = M(bull)(model4Bullish());
       const r = new Run(on);
-      r.closeAll(v, 29);
-      const four = must(findModel(r, "invalidated", 4)).setup;
-      expect(four.standby && four.leftFor === 81).toBe(true);
-      expect(findModel(r, "armed", 4)).toBeNull();
-      r.closeAll(v, v.length);
-      expect(findModel(r, "armed", 3) && findModel(r, "entered", 3)).not.toBeNull();
-      expect(findModel(r, "armed", 4) ?? findModel(r, "entered", 4)).toBeNull();
-      const held = must(modelSetup(r, 4));
-      expect(held.standby).toBe(false);
-      expect(held.note).toBe("SBT Model 3 traded the structure first"); // not 8A, which held it back
-      expect(afterInvalidation(held)).toBe("Closed: the bot waits for the market to make a new structure.");
-      const off = new Run(all());
-      off.closeAll(v, v.length);
-      expect(findModel(off, "target", 4)).not.toBeNull();
-    });
-
-    it(`${side}: 8A and 8B tested before their inducement hand the structure to Model 1`, () => {
-      const w = bullish();
-      w[28] = bar(28, 102.7, 104.6, 101.5, 104.4);
-      w[29] = bar(29, 104.4, 106.0, 102.8, 105.8);
-      const v = M(bull)(w);
-      const r = new Run({ ...on, model9: false });
-      r.closeAll(v, 32);
-      expect(findModel(r, "armed", 81) && findModel(r, "armed", 82)).not.toBeNull();
-      expect(findModel(r, "armed", 1)).toBeNull();
       r.closeAll(v, 33);
-      expect(must(findModel(r, "armed", 1)).setup.shiftedFrom).toBe(81);
-      expect(must(findModel(r, "invalidated", 81)).setup.handedTo).toBe(1);
-      r.closeAll(v, 35);
-      expect(must(findModel(r, "triggered", 1)).setup.retest.time).toBe(v[34].openTime);
-      // Model 9 still waits for its previous PD array at 34: Model 1's first test is gone.
-      const nine = new Run(on);
-      nine.closeAll(v, v.length);
-      expect(findModel(nine, "armed", 1) ?? findModel(nine, "entered", 1)).toBeNull();
-      expect(must(modelSetup(nine, 1)).standby).toBe(false);
-      expect(must(modelSetup(nine, 1)).note).toBe("its zone was tested while SBT Model 9 had the structure (only the first test counts)");
+      const four = must(modelSetup(r, 4));
+      expect(four.standby && four.leftFor === 3).toBe(true);
+      expect(four.note).toBe("SBT Model 3" + trading);
+      r.closeAll(v, 34);
+      expect(must(findModel(r, "stopped", 3)).setup.handedTo).toBe(4);
+      const armed = must(carried(r, "armed", 4)).setup;
+      expect(armed.shiftedFrom === 3 && armed.shiftedOnStop).toBe(true);
+      expect(armed.leftFor === 0 && !armed.standby && armed.note === "").toBe(true);
+      expect(armed.updated).toBe(v[33].openTime);
+      r.closeAll(v, v.length);
+      const trig = must(findModel(r, "triggered", 4)).setup;
+      expect(trig.retest.time).toBe(v[34].openTime);
+      expect(trig.shiftedOnStop).toBe(true);
+      expect(findModel(r, "target", 4)).not.toBeNull();
+      expect(r.count("entered")).toBe(2);
     });
 
-    it(`${side}: Model 3 has Model 10's chart; 7A and 10 never trade it`, () => {
+    it(`${side}: Model 10's chart: 3 stopped out, then 4 stopped out, then Model 10 reaches Level 3`, () => {
       const v = M(bull)(model10Bullish());
       const r = new Run(on);
       r.closeAll(v, v.length);
-      expect(must(findModel(r, "invalidated", 10)).setup.leftFor).not.toBe(0);
-      expect(findModel(r, "armed", 10) ?? findModel(r, "entered", 10)).toBeNull();
-      expect(findModel(r, "entered", 3)).not.toBeNull();
-      const held = must(modelSetup(r, 10));
-      expect(held.standby).toBe(false);
-      expect(held.note).toBe("SBT Model 3 traded the structure first");
+      const four = must(carried(r, "triggered", 4)).setup;
+      expect(four.shiftedFrom === 3 && four.shiftedOnStop).toBe(true);
+      expect(four.retest.time).toBe(v[37].openTime);
+      const ten = must(carried(r, "triggered", 10)).setup;
+      expect(ten.shiftedFrom === 4 && ten.shiftedOnStop).toBe(true);
+      expect(ten.retest.time).toBe(v[39].openTime);
+      expect(must(findModel(r, "stopped", 3)).setup.handedTo).toBe(4);
+      expect(must(findModel(r, "stopped", 4)).setup.handedTo).toBe(10);
+      expect(findModel(r, "target", 10)).not.toBeNull();
+      expect(r.count("entered")).toBe(3);
+      // 7A, held back too, was ended by its own rules meanwhile: its card says so.
+      const sevenA = must(modelSetup(r, 71));
+      expect(sevenA.standby).toBe(false);
+      expect(sevenA.note).toBe(`the area of 2 was tested before ${bull ? "a support" : "a resistance"} formed above it`);
+    });
+
+    it(`${side}: live, the first touch: Model 2 opens the trade, 3 and 5 (the same touch) do not`, () => {
+      const v = M(bull)(model2Bullish());
+      const r = new Run({ ...on, touchEntry: true });
+      r.closeAll(v, 36);
+      r.form({ ...v[36], closed: false });
+      expect(findModel(r, "entered", 2)).not.toBeNull();
+      expect(findModel(r, "entered", 3) ?? findModel(r, "entered", 5)).toBeNull();
+      r.closeAll(v, v.length);
+      expect(r.count("entered")).toBe(1);
+      expect(findModel(r, "target", 2)).not.toBeNull();
     });
   }
 });

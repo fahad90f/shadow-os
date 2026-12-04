@@ -86,7 +86,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 1")
-            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). With the order of the models (below), Models 2, 3, 5, 8A, 8B and 9 come first, and Models 1, 4, 7A, 7B and 10 trade only when none of them forms. The AI models do not trade on their own view; they review the setups the strategy finds.")
+            subtitle: qsTr("Bullish and bearish, on the external structure only (swings inside a leg are ignored): a proper 1-2-3, a break of structure (a close beyond Level 1), the Level 2 zone (the lowest bearish candle, or the highest bullish one), entry the moment the price touches it (with the close rule: a candle closing in it, entry at the next open), target Level 3. When a setup of Models 2, 3, 4 or 5 is invalidated, its structure carries on as Model 1 automatically, if Model 1's own rules still allow it; Models 7A to 10 are never handed on (invalidated, they close and wait for a new structure). With the order of the models (below), the models are read in line from 1 to 10 and trade one at a time: when a trade's stop is hit, the next model in line carries the structure on at once. The AI models do not trade on their own view; they review the setups the strategy finds.")
             Switch {
                 checked: trading.sbtSettings.model1
                 onToggled: page.setSbt("model1", checked)
@@ -186,7 +186,7 @@ NxPage {
         NxRow {
             icon: "target"
             title: qsTr("SBT Model 10")
-            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop below that PD array. Or the mitigation (the test of the area of 2 before the BOS): after Level 3, a candle sweeps below its low and a candle closes within the area of 2: entry at the next open, the stop below the sweep, the area of 2 and Level 2; this way needs no previous PD array.")
+            subtitle: qsTr("Model 9 at the area of 2: a PD array there already tested (or overlapping it) and no inducement above it. A candle that wicks into the previous PD array below and closes within the area of 2 (1st condition), or, after a close below the area, a candle that closes back in it (2nd condition). Entry at the next candle's open, target Level 3; the stop just below the top of that PD array (a sell: just above its bottom). Or the mitigation (the test of the area of 2 before the BOS): after Level 3, a candle sweeps below its low and a candle closes within the area of 2: entry at the next open, the stop below the sweep, the area of 2 and Level 2; this way needs no previous PD array.")
             Switch {
                 checked: trading.sbtSettings.model10
                 onToggled: page.setSbt("model10", checked)
@@ -226,7 +226,7 @@ NxPage {
         NxRow {
             icon: "layers"
             title: qsTr("The order of the models")
-            subtitle: qsTr("On (the default): the market is read for Models 2, 3, 5, 8A, 8B and 9 first (the area of 1). Models 1, 4, 7A, 7B and 10 (the area of 2 and the MCOB) trade a structure only when none of the first ones forms on it: while one of the first models is armed, they are held back without trading; when every first model on the structure is invalidated, they carry on (as Model 1 does after Models 2–5); when a first model trades the structure, they close. Off: every model trades on its own.")
+            subtitle: qsTr("On (the default): one trade at a time on each structure. The models are read in line, 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9 and 10: the first whose entry comes trades the structure (on the same candle, the one earlier in line). While it trades, the others are held back and keep following the market; if its stop is hit, the next one whose setup is still valid carries on at once and can still take its own entry; at its target, the others close. Off: every model trades on its own.")
             Switch {
                 checked: trading.sbtSettings.model_order
                 onToggled: page.setSbt("model_order", checked)

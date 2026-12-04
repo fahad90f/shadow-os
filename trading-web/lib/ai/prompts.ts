@@ -258,9 +258,10 @@ const SYSTEM_TEMPLATE =
   "test counts); 4) the old area of 1 became the new area of 2 (the area of 2 overlaps the previous structure's " +
   "area of 1). The setups you get already passed these checks; reject one only when the snapshot clearly shows " +
   "one of them.\n" +
-  "The order of the models: the market is read for Models 2, 3, 5, 8A, 8B and 9 (the area of 1) first; Models " +
-  "1, 4, 7A, 7B and 10 trade a structure only when none of them forms on it (held back while one is armed, " +
-  "carrying on when every one of them is invalidated). The setups you get already follow it.\n" +
+  "The order of the models: one trade at a time on a structure; the models are read in line, 1, 2, 3, 4, 5, 7A, " +
+  "7B, 8A, 8B, 9 and 10, and the first whose entry comes trades it (on the same candle, the one earlier in line). " +
+  "The others are held back while it trades: when its stop is hit, the next valid one carries on at once; at " +
+  "its target, they close. The setups you get already follow it.\n" +
   "These rules are the whole strategy. PD arrays (fair value gaps, order blocks, demand or supply zones) " +
   "are not part of it: when the setup lists some they are extra context, and a setup without any is not " +
   "weaker for it.\n\n" +

@@ -109,16 +109,19 @@ export interface Setup {
   // The hand-over. When a setup of Models 2 to 5 is invalidated, its
   // structure carries on as Model 1 (the Level 2 zone) if Model 1's own rules
   // still allow it; otherwise the structure is closed. With the order of the
-  // models, the others (1, 4, 7A, 7B, 10) held back behind a first model
-  // carry on when every first model on the structure is invalidated.
-  standby: boolean; // held back (invalidated): Model 1 while Model 4 has its structure, or one of
-                    // Models 1, 4, 7A, 7B and 10 while a first model has it; it follows the market
-                    // and is armed again when they are invalidated
-  leftFor: number; // Models 1, 4, 7A, 7B and 10: the first model (2, 3, 5, 8A, 8B, 9) that has
-                   // (or traded) its structure; 0 otherwise
-  shiftedFrom: number; // armed again after a hand-over: the model whose invalidation left the structure
-                       // to it (Model 1: 2 to 5; the others: a first model)
-  handedTo: number; // invalidated: the model the structure carries on as (Models 2 to 5: 1)
+  // models, one held back behind the models ahead of it in line (or behind a
+  // trade on the structure) carries on when they are invalidated or the
+  // trade is stopped out.
+  standby: boolean; // held back (invalidated): Model 1 while Model 4 has its structure, or one
+                    // while a model before it in line has it or another model trades it; it
+                    // follows the market and is armed again when they end (invalidated, stopped)
+  leftFor: number; // held back or closed by the order of the models: the model that has (is
+                   // trading, or traded) its structure; 0 otherwise
+  shiftedFrom: number; // armed again after a hand-over: the model whose invalidation (or stop) left
+                       // the structure to it
+  shiftedOnStop: boolean; // that model's trade was stopped out (not invalidated)
+  handedTo: number; // invalidated (or, with the order of the models, stopped out): the model the
+                    // structure carries on as (Models 2 to 5 invalidated: 1)
   // Model 10's mitigation: the test of the area of 2 before the BOS. When the
   // price sweeps beyond it after Level 3 and a candle closes in the area of 2,
   // Model 10 trades too, without waiting for the previous PD array.
@@ -143,8 +146,7 @@ export interface Settings {
   model9: boolean; // SBT Model 9: the area of 1, no PD array, no inducement, the previous PD array
   model10: boolean; // SBT Model 10: the area of 2, its PD array tested, no inducement, the previous PD array
   conditions: boolean; // the trader's conditions when Models 1 to 5 do not apply
-  modelOrder: boolean; // the order of the models: 2, 3, 5, 8A, 8B and 9 first; 1, 4, 7A, 7B and 10
-                       // only when none of them forms on the structure
+  modelOrder: boolean; // the order of the models: in line, 1 to 10; a stop hands the structure on
   validation: boolean; // the shared structure and impulse-correction validation before every model
   minCorrectionAtr: number; // a pullback must reach this many ATR from the leg's extreme to make it a Level 1 (0 = any pullback)
   strictImpulse: boolean; // the impulse-correction: 1 + 1 and 2 + 2 candles; false: the impulse may take more candles (until the BOS)
@@ -278,6 +280,7 @@ export function makeSetup(): Setup {
     standby: false,
     leftFor: 0,
     shiftedFrom: 0,
+    shiftedOnStop: false,
     handedTo: 0,
     mitigation: 0,
     swept: false,
