@@ -61,6 +61,8 @@ export function krakenSource(): MarketSource {
     name: "kraken",
     label: "Kraken (public)",
     markets: () => KRAKEN_MARKETS,
+    page: 720, // all Kraken keeps of an interval
+    older: false,
     async candles(symbol, interval, count, beforeMs) {
       const minutes = MINUTES[interval];
       if (!minutes) throw new MarketError(`No ${interval} candles on Kraken.`, "unlisted");

@@ -92,6 +92,44 @@ the project's own **Vercel Blob** storage.
   What the strategy would have entered in them is neither traded nor shown.
   Only trades made on live prices appear on the chart, in the trade list and
   in the CSV report.
+- **A long history, always from the same candle:** the SBT models trade the
+  external structure, and what counts as external depends on where the
+  reading starts. So the bot reads at least 5,000 candles of every market
+  (OANDA and the demo prices; Kraken keeps only 720 of an interval) and
+  always from the same first candle, whose time is kept in the database: every
+  run and every server instance finds the same structure. See *Why the bot
+  reads 5,000 candles* below.
+- **A lot size for each market:** *Settings → Markets* has a lot size next to
+  every market of the watchlist. With one set, every trade on that market
+  opens with exactly that size; at 0 the size comes from the risk per trade,
+  as before. One lot is the standard lot: 100,000 of a pair's first currency
+  (EUR/USD: 100,000 EUR; USD/JPY: 100,000 USD), 100 oz of gold (and 100 of a
+  gold token), 5,000 oz of silver, 1,000 barrels of US oil, and 1 index (1 USD
+  a point) on NAS100 and US30. The smallest is 0.01, the largest 100. The
+  paper account reserves the position's value divided by its **leverage**
+  (*Risk Manager → Paper account*, 1:100 by default): 0.10 lot of gold at
+  4,200 is 10 oz, worth 42,000, and reserves 420. A trade whose margin is not
+  free is refused, with the numbers. The other limits stay: one position per
+  market, the number of open positions, the daily loss limit, the drawdown
+  halt. With a lot size, what is lost at the stop depends on how far the stop
+  is, not on the risk per trade; the risk check shows the amount and says
+  when it is above the risk per trade.
+- **No trades around news:** from an hour before a medium or high impact
+  release of the economic calendar to an hour after it, no SBT model opens a
+  trade on a market the release concerns (*Settings → News*: on by default;
+  the minutes before and after, and "high impact only", can be changed). A
+  currency pair is concerned by its two currencies; gold, silver, the gold
+  tokens, the indexes and oil by the dollar; a release for all currencies
+  (an OPEC meeting) concerns every market. An entry that comes in that time
+  is shown and logged as *Not traded*, with the release, and is never bought
+  later. Positions already open keep their stop and target. The *Live
+  Trading* page shows whether the chart's market is held back, until when,
+  and the next releases for the watchlist. The calendar is the public weekly
+  one published by Forex Factory (`nfs.faireconomy.media`, this week's
+  releases); the server reads it at most once an hour and keeps the last copy
+  in the database. If it cannot be read, the copy is used; with no copy at
+  all nothing can be held back, and every page says so until it is read.
+  `NEWS_CALENDAR_URL` names another address with the same format.
 - **Pages:** the same as the desktop app:
   - *Live Trading*: chart, watchlist, SBT signal, risk rules, positions.
   - *AI Analysis*: the team's review, the shared validation, the activity log.
@@ -208,6 +246,7 @@ there.
    | `CRON_SECRET` | For a scheduler, see step 5 |
    | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |
    | `DATABASE_SAVE_MINUTES` | How often the log and the scan state are saved to Blob (30) |
+   | `NEWS_CALENDAR_URL` | Another address for the economic calendar (the same JSON format); by default Forex Factory's weekly file |
 
    Keys and tokens stay on the server: they are never sent to the browser,
    written to the database or logged.
@@ -246,7 +285,8 @@ sleeps.
 
 **An entry is never bought late.** An entry is traded while its candle is
 the one forming, or when the bot's previous look was in that candle at most
-a minute ago (the touch came between two looks). An entry whose candle
+a minute and a half ago (the touch came between two looks; a scheduler or a
+page in a background tab looks once a minute, give or take some seconds). An entry whose candle
 closed before the bot looked again is **missed**: the log says so, the card
 says "Missed", and the chart marks the strategy's entry "entry · missed".
 Buying it a candle later would be another trade at another price. The
@@ -263,6 +303,9 @@ drawn as two. One position per market at a time, as before.
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
+| `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
+| `lib/lots.ts` | A market's own lot size: the trade's size, its margin, the risk check's text |
+| `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |
 | `lib/db.ts` | The JSON database (a file on your computer, Vercel Blob on Vercel): settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation; a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
@@ -272,9 +315,41 @@ drawn as two. One position per market at a time, as before.
 | `parity/` | The differential test against the C++ engine |
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |
 
-**Each request replays the candles.** A serverless function keeps nothing
-between requests, so every bot run replays the last 1,000 candles of each
-watchlist market (Kraken keeps 720; at most three markets are read at a
-time). Candles that closed before the bot first looked at the market,
-or during a gap, count as history. What was already handled stays in the
-JSON database: traded setups, the log, the account.
+**Why the bot reads 5,000 candles, always from the same one.** The models
+trade the external structure, and a reading that starts inside a larger
+structure takes the first highs and lows it meets for the structure itself.
+Measured on real candles (EUR/USD and gold, 1m to 15m, 40,000 candles each),
+a reading of only the newest 1,000 candles had another structure in force
+than a reading of the whole history at 12 to 30 % of the moments (720
+candles: 17 to 35 %; 3,000: 1 to 3 %; 5,000: none). Each difference is a
+setup the market made that the bot did not see, or one it saw that was not
+there; and because the 1,000 candles moved on with every run, the structure
+could change from one run to the next. So `lib/history.ts` reads at least
+5,000 candles and keeps the time of the first one in the database: every run
+and every server instance reads from that candle. The start moves forward
+only when more than 7,000 candles follow it. Kraken keeps only the newest
+720 candles of an interval and has no older ones to give: there a server
+instance keeps what it has seen, and a new instance starts from the 720 it
+gets, so OANDA is the service to use for the same reading everywhere.
+
+**A serverless function may keep nothing between requests.** A new server
+instance reads the whole history once and replays it; one that has read a
+market before keeps the closed candles and the strategy's reading of them,
+asks the price service only for the candles since, and reads the forming
+candle on a copy (at most three markets are read at a time). The same
+candles from the same start give the same result either way; a test compares
+the two candle by candle. Candles that closed before the bot first looked at
+the market, or during a gap, count as history. What was already handled
+stays in the JSON database: traded setups, the log, the account.
+
+**When the market makes a model and the bot does not trade it**, the
+activity log says why. The reasons, most common first: the bot was not
+running (no page open and no scheduler: what happens meanwhile is history;
+or the entry's candle closed before the next look: *missed*); the shared
+validation said WAIT (a momentum shift, or no valid impulse-correction at
+Level 2); a newer break of structure replaced the structure before its
+retest; the account's limits (one position per market, the number of open
+positions, the daily loss limit, the drawdown halt); news (*Not traded*); the
+strategy timeframe is not the chart's (*Settings → Strategy timeframe*: each
+browser trades its own); or the prices are another feed's than the chart you
+compare with (Kraken's gold token is not spot gold).

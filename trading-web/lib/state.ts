@@ -4,6 +4,7 @@ import { activity, databaseKind, databaseStatus, equityPoints, getJson } from ".
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
 import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
+import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
 import { resolveChart, type BrowserChoice } from "./chart";
@@ -23,9 +24,9 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
-  const [view, state, acc, prices, log, curve] = await Promise.all([
+  const [view, state, acc, prices, log, curve, calendar] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
-    equityPoints(600),
+    equityPoints(600), keptCalendar(),
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;
@@ -59,6 +60,12 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   const watchSymbols = settings.watchlist[settings.source] ?? [];
   const marketViews = await Promise.all(watchSymbols.map((sym) => viewOf(onMarket(settings, sym))));
   void riskSettings;
+  // The news filter, as of now.
+  const rules = settings.news;
+  const releases = rules.enabled ? calendar.events : [];
+  const named = (e: { time: number; currency: string; impact: "high" | "medium"; title: string }, markets: string[]) =>
+    ({ time: e.time, currency: e.currency, impact: e.impact, title: e.title, markets: markets.map(displayName) });
+  const near = newsNear(releases, settings.symbol, rules, now);
   return {
     now,
     database: databaseKind(),
@@ -74,7 +81,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       const v = marketViews[i];
       return {
         symbol: sym, name: displayName(sym), price: v?.price || t?.price || 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0,
-        error: t?.error ?? "", setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status, shiftedFrom: v.sbt.shiftedFrom ?? "" } : null, scanned: v?.time ?? 0,
+        error: t?.error ?? "", newsUntil: heldUntil(releases, sym, rules, now), setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status, shiftedFrom: v.sbt.shiftedFrom ?? "" } : null, scanned: v?.time ?? 0,
       };
     }),
     quote: {
@@ -89,6 +96,11 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     pdArrays: view?.pdArrays ?? [],
     signal: view?.signal ?? emptySignal,
     review,
+    news: {
+      read: calendar.read, error: rules.enabled ? calendar.error : "",
+      held: near ? { until: heldUntil(releases, settings.symbol, rules, now), event: named(near, [settings.symbol]) } : null,
+      coming: comingNews(releases, watchSymbols, rules, now).map((e) => named(e, e.markets)),
+    },
     account: {
       currency: "USD", startingBalance: account.settings().startingBalance, balance: account.balance(), equity: account.equity(),
       available: account.available(), peakEquity: account.peakEquity(), dayStartEquity: account.dayStartEquity(),

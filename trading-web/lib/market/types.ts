@@ -30,6 +30,11 @@ export interface MarketSource {
   // 'beforeMs', the candles that started before that time.
   candles(symbol: string, interval: string, count: number, beforeMs?: number): Promise<Candle[]>;
   ticker(symbol: string): Promise<Ticker>;
+  // The most candles one request gives (none: as many as asked for), and
+  // whether candles older than those can be asked for with 'beforeMs' (see
+  // lib/history.ts: the strategy reads a long history).
+  page?: number;
+  older?: boolean;
 }
 
 export class MarketError extends Error {
@@ -87,6 +92,28 @@ export function pipSize(symbol: string): number {
   if (symbol.startsWith("XAU") || symbol.startsWith("PAXG")) return 0.1;
   if (symbol.startsWith("XAG") || symbol.endsWith("JPY")) return 0.01;
   return 0.0001;
+}
+
+// One standard lot of a market, in the units its quantity is counted in:
+// 100,000 of a currency pair's first currency, 100 ounces of gold (and 100 of
+// a gold token, one ounce each), 5,000 ounces of silver, 1,000 barrels of US
+// oil, and one index (one dollar a point) on the Nasdaq 100 and the Dow Jones 30.
+export function lotUnits(symbol: string): number {
+  if (symbol === "NAS100" || symbol === "US30") return 1;
+  if (symbol === "USOIL") return 1000;
+  if (symbol.startsWith("XAU") || symbol.startsWith("PAXG")) return 100;
+  if (symbol.startsWith("XAG")) return 5000;
+  return 100000;
+}
+
+// What those units are: "oz", "barrels", "index", or the pair's first currency.
+export function lotUnitName(symbol: string): string {
+  if (symbol === "NAS100" || symbol === "US30") return "index";
+  if (symbol === "USOIL") return "barrels";
+  if (symbol.startsWith("XAUT")) return "XAUT";
+  if (symbol.startsWith("PAXG")) return "PAXG";
+  if (symbol.startsWith("XAU") || symbol.startsWith("XAG")) return "oz";
+  return symbol.slice(0, 3);
 }
 
 // A pair quoted against another currency with the dollar first (USD/JPY,

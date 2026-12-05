@@ -4,7 +4,9 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, INTERVALS, pipSize } from "@/lib/market/types";
+import { displayName, INTERVALS, inverseOf, pipSize } from "@/lib/market/types";
+import { lotText, lotValue } from "@/lib/lots";
+import { ago, money } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
 const MODELS: { key: string; title: string; sub: string }[] = [
@@ -54,6 +56,9 @@ export default function SettingsPage() {
   const sym = state.chart.symbol; // this browser's chart
   const pip = pipSize(sym);
   const watch = state.settings.watchlist[state.settings.source] ?? [];
+  const lots = state.settings.lots ?? {};
+  const news = state.settings.news;
+  const leverage = state.settings.paper.leverage;
   const sw = (key: keyof typeof sbt, label: string) => (
     <Switch label={label} checked={sbt[key] as boolean} onChange={(on) => setSetting("sbt", key, on)} />
   );
@@ -63,7 +68,9 @@ export default function SettingsPage() {
       <div className="page">
         <Notices />
         <Card title="Prices">
-          <Setting title="Price service" sub={SOURCES[state.settings.source]}>
+          <Setting title="Price service" sub={`${SOURCES[state.settings.source]} ${state.settings.source === "kraken"
+            ? "Kraken keeps only the newest 720 candles of a timeframe, so the strategy's reading of the structure starts there; OANDA gives the 5,000 and more it reads for the same structure on every run."
+            : "The strategy reads at least 5,000 candles of every market, always from the same first candle, so that every run finds the same structure."}`}>
             <select className="select" aria-label="Price service" value={state.settings.source} onChange={(e) => setSetting("market", "source", e.target.value)}>
               {state.source.available.map((s) => <option key={s} value={s}>{s === "oanda" ? "OANDA" : s === "kraken" ? "Kraken" : "Demo"}</option>)}
             </select>
@@ -77,13 +84,35 @@ export default function SettingsPage() {
           )}
         </Card>
         <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
+          <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 4 }}>
+            Lot size: the size of every trade the bot opens on that market. 0: sized by the risk per trade (Risk Manager). One lot is
+            100,000 of a pair&apos;s first currency, 100 oz of gold, 5,000 oz of silver, 1,000 barrels of oil, and 1 index (1 USD a point) on
+            NAS100 and US30. The paper account reserves the position&apos;s value divided by its leverage (1:{leverage}, Risk Manager → Paper
+            account). With a lot size, what is lost at the stop depends on how far the stop is, not on the risk per trade.
+          </p>
           <div id="markets" className="col" style={{ gap: 0 }}>
-            {watch.map((m) => (
-              <Setting key={m} title={displayName(m)} sub={m === sym ? "On your chart" : undefined}>
-                <button className="btn small" onClick={() => void setChart({ symbol: m })} disabled={m === sym}>Chart</button>
-                <button className="btn small ghost" onClick={() => setSetting("market", "remove", m)} disabled={watch.length <= 1}>Remove</button>
-              </Setting>
-            ))}
+            {watch.map((m) => {
+              const lot = lots[m] ?? 0;
+              const at = state.watchlist.find((w) => w.symbol === m)?.price ?? 0;
+              const worth = lot > 0 && at > 0 ? lotValue(m, lot, at, inverseOf(m), leverage) : null;
+              return (
+                <div key={m} className="setting market">
+                  <div className="setting-text">
+                    <div className="setting-title">{displayName(m)}{m === sym && <span className="badge" style={{ marginLeft: 8 }}>on your chart</span>}</div>
+                    <div className="setting-sub">
+                      {lot > 0
+                        ? <>Every trade: {lotText(m, lot)}{worth ? `, about ${money(worth.value)} USD at the price now; margin ${money(worth.margin)}` : ""}.</>
+                        : <>Sized by the risk per trade.</>}
+                    </div>
+                  </div>
+                  <div className="row wrap market-controls">
+                    <NumberField label={`Lot size of ${displayName(m)}`} value={lot} onSave={(v) => setSetting("lots", m, v)} step={0.01} min={0} max={100} unit="lot" />
+                    <button className="btn small" onClick={() => void setChart({ symbol: m })} disabled={m === sym}>Chart</button>
+                    <button className="btn small ghost" onClick={() => setSetting("market", "remove", m)} disabled={watch.length <= 1}>Remove</button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
           <form className="row" style={{ marginTop: 10 }} onSubmit={async (e) => {
             e.preventDefault();
@@ -155,6 +184,33 @@ export default function SettingsPage() {
           <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the strategy timeframe. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
             <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
           </Setting>
+        </Card>
+        <Card title="News">
+          <div id="news" />
+          <Setting title="No trades around news"
+                   sub="On (the default): no SBT model opens a trade on a market from the time set before a release of the economic calendar to the time set after it, when the release concerns that market: a currency pair by its two currencies; gold, silver, the indexes and oil by the dollar; a release for all currencies, every market. An entry that comes in that time is shown and logged as not traded, and is never bought later. Positions already open keep their stop and target.">
+            <Switch label="No trades around news" checked={news.enabled} onChange={(on) => setSetting("news", "enabled", on)} />
+          </Setting>
+          <Setting title="Which news" sub="Medium and high impact releases (the default), or only the high impact ones (central bank decisions, the US jobs report, inflation).">
+            <div className="tabs">
+              <button className={news.impact === "medium" ? "on" : ""} onClick={() => setSetting("news", "impact", "medium")}>Medium and high</button>
+              <button className={news.impact === "high" ? "on" : ""} onClick={() => setSetting("news", "impact", "high")}>High only</button>
+            </div>
+          </Setting>
+          <Setting title="Before a release" sub="No new trade from this long before it.">
+            <NumberField label="Minutes before a release" value={news.before_minutes} onSave={(v) => setSetting("news", "before_minutes", v)} step={5} min={0} max={720} unit="min" />
+          </Setting>
+          <Setting title="After a release" sub="Until this long after it.">
+            <NumberField label="Minutes after a release" value={news.after_minutes} onSave={(v) => setSetting("news", "after_minutes", v)} step={5} min={0} max={720} unit="min" />
+          </Setting>
+          <p className={`small ${news.enabled && state.news.error ? "down" : "muted"}`} style={{ lineHeight: 1.5, marginTop: 8 }}>
+            {!news.enabled ? "Off: the calendar is not read."
+              : state.news.error
+                ? `The calendar could not be read (${state.news.error}). ${state.news.read > 0 ? `The copy read ${ago(state.news.read, state.now)} is used meanwhile.` : "No copy is kept yet, so no trade is held back around news until it can be read; the server tries again every ten minutes."}`
+                : state.news.read > 0
+                  ? `The calendar (this week's releases, published by Forex Factory) was read ${ago(state.news.read, state.now)}; the server reads it once an hour. ${state.news.coming.length} release${state.news.coming.length === 1 ? "" : "s"} ahead for your markets are on the Live Trading page.`
+                  : "The calendar is read at the bot's next run."}
+          </p>
         </Card>
         <Card title="Database">
           <DatabaseInfo status={state.databaseStatus} onSave={async () => {

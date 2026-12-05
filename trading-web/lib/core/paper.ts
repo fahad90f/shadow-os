@@ -8,6 +8,10 @@
 // short) reserves its value from the available balance; profit and loss are
 // settled into the balance when the position closes.
 //
+// The website's one addition: PaperSettings.leverage (1: the above; N: a
+// position reserves its value / N). The desktop application has none, and at
+// 1 every number here is the desktop's.
+//
 // A faithful port of applications/trading/core/paper.{h,cpp}: same names,
 // same defaults, same texts, same arithmetic in the same order. Times are
 // epoch milliseconds. Plain data in and out (every object handed out is a
@@ -20,11 +24,12 @@ export interface PaperSettings {
   startingBalance: number; // 10000.0: quote currency (USDT)
   feePct: number; // 0.10: per side, of the order value
   slippagePct: number; // 0.02: market and stop orders fill this much worse than the price
+  leverage: number; // 1.0: a position reserves its value / leverage (not in the C++ core, see above)
 }
 
 /** PaperSettings with the C++ default member values, overridden by `init`. */
 export function makePaperSettings(init: Partial<PaperSettings> = {}): PaperSettings {
-  return { startingBalance: 10000.0, feePct: 0.1, slippagePct: 0.02, ...init };
+  return { startingBalance: 10000.0, feePct: 0.1, slippagePct: 0.02, leverage: 1.0, ...init };
 }
 
 // What a quantity of the base currency is worth, and what a price move earns,
@@ -245,10 +250,16 @@ export class PaperAccount {
     if (Number.isFinite(slippagePct) && slippagePct >= 0) this.mSettings.slippagePct = slippagePct;
   }
 
+  /** The margin of every position, open ones too: its value / leverage. Below 1 or non-finite values are ignored. */
+  setLeverage(leverage: number): void {
+    if (Number.isFinite(leverage) && leverage >= 1) this.mSettings.leverage = leverage;
+  }
+
   /** Start over with a fresh balance; positions and history are discarded. */
   reset(settings: PaperSettings): void {
     this.mSettings = { ...settings };
     if (!usable(this.mSettings.startingBalance)) this.mSettings.startingBalance = makePaperSettings().startingBalance;
+    if (!(Number.isFinite(this.mSettings.leverage) && this.mSettings.leverage >= 1)) this.mSettings.leverage = 1.0;
     this.mBalance = this.mSettings.startingBalance;
     this.mPeakEquity = this.mBalance;
     this.mDayStartEquity = this.mBalance;
@@ -266,7 +277,7 @@ export class PaperAccount {
   marginInUse(): number {
     let margin = 0;
     for (const p of this.mPositions) margin += notionalOf(p.inverse, p.entry, p.quantity);
-    return margin;
+    return margin / this.mSettings.leverage; // at 1 (the desktop's): the positions' value
   }
 
   /** balance - margin, never below 0 */
@@ -383,7 +394,7 @@ export class PaperAccount {
    * A market order at 'marketPrice'. Refused when the quantity or price is
    * not positive, the levels are on the wrong side of the fill price, a
    * position on the symbol exists, or the balance does not cover the order
-   * value plus its fee.
+   * value (its margin, with leverage) plus its fee.
    */
   open(
     symbol: string,
@@ -418,7 +429,7 @@ export class PaperAccount {
     }
     const notional = notionalOf(inverse, fill, quantity);
     const fee = (notional * this.mSettings.feePct) / 100.0;
-    if (notional + fee > this.available() + 1e-9) {
+    if (notional / this.mSettings.leverage + fee > this.available() + 1e-9) {
       result.error = "The balance does not cover this order.";
       return result;
     }
@@ -619,6 +630,7 @@ export class PaperAccount {
       highestId = stdMax(highestId, t.id);
     }
     this.mSettings = { ...s.settings };
+    if (!(Number.isFinite(this.mSettings.leverage) && this.mSettings.leverage >= 1)) this.mSettings.leverage = 1.0;
     this.mBalance = s.balance;
     this.mPositions = s.positions.map((p) => ({ ...p }));
     this.mTrades = s.trades.map((t) => ({ ...t }));
@@ -948,6 +960,7 @@ export function paperStateFromJson(
       startingBalance: jsonDouble(settings, "starting_balance"),
       feePct: costs?.feePct ?? jsonDouble(settings, "fee_pct", defaults.feePct),
       slippagePct: costs?.slippagePct ?? jsonDouble(settings, "slippage_pct", defaults.slippagePct),
+      leverage: defaults.leverage, // not in the file: the caller's (setLeverage)
     },
     balance: jsonDouble(root, "balance", -1),
     peakEquity: jsonDouble(root, "peak_equity"),

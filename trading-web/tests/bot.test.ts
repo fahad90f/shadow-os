@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
 import type { Candle as SbtCandle } from "@/lib/sbt";
-import { bar, bullish, handOverBullish } from "./fixtures/sbt-charts";
+import { bar, bullish, handOverBullish, longRun } from "./fixtures/sbt-charts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-bot-"));
 process.env.DATABASE_FILE = path.join(dir, "test.json");
@@ -22,7 +22,8 @@ const feeds: Record<string, Candle[]> = {};
 const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
-  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF", "USDCAD", "USDJPY", "XAGUSD"],
+  markets: () => ["XAUUSD", "EURUSD", "PAXGUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCHF", "USDCAD", "USDJPY", "XAGUSD",
+                  "XAUTUSD", "NAS100", "US30", "USOIL"],
   candles: async (symbol, _i, count) => (feeds[symbol] ?? []).slice(-count),
   ticker: async (symbol) => ({ symbol, price: feeds[symbol]?.at(-1)?.close ?? 0, high: 0, low: 0, changePct: 0 }),
 };
@@ -39,9 +40,9 @@ function chart(upTo: number, formingIndex: number | null, base: number, patch: R
   return out;
 }
 
-// Any chart on one-minute candles from 'base', the same way.
-function feedOf(v: readonly SbtCandle[], upTo: number, formingIndex: number | null, base: number): Candle[] {
-  const w = v.map((c, i) => ({ ...c, volume: c.volume ?? 100, openTime: base + i * 60_000 }));
+// Any chart on one-minute candles (or 'step' apart) from 'base', the same way.
+function feedOf(v: readonly SbtCandle[], upTo: number, formingIndex: number | null, base: number, step = 60_000): Candle[] {
+  const w = v.map((c, i) => ({ ...c, volume: c.volume ?? 100, openTime: base + i * step }));
   const out = w.slice(0, upTo + 1).map((c) => ({ ...c, closed: true }));
   if (formingIndex !== null) {
     const f = w[formingIndex];
@@ -54,6 +55,7 @@ const clear = () => { for (const k of Object.keys(feeds)) delete feeds[k]; };
 let audBase = 0; // the AUDUSD chart's times, kept for the later tests
 
 let bot: typeof import("@/lib/bot");
+let history: typeof import("@/lib/history");
 let settings: typeof import("@/lib/settings");
 let db: typeof import("@/lib/db");
 let report: typeof import("@/lib/report");
@@ -65,6 +67,7 @@ beforeAll(async () => {
   const market = await import("@/lib/market");
   market.setTestSource(source);
   bot = await import("@/lib/bot");
+  history = await import("@/lib/history");
   settings = await import("@/lib/settings");
   db = await import("@/lib/db");
   report = await import("@/lib/report");
@@ -407,5 +410,281 @@ describe("the bot", () => {
     expect(r.intervals).toEqual(["5m", "4h"]);
     expect(r.ran).toBe(true);
     expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 4h"))).toBe(true);
+  });
+
+  it("weighs and logs an entry once with auto trade off, and places it by hand once", async () => {
+    expect(await bot.resetAccount()).toBe("");
+    expect(await settings.changeSetting("engine", "autoTrade", false)).toBe("");
+    for (const m of ["USDCHF", "USDCAD", "USDJPY", "XAGUSD"]) expect(await settings.changeSetting("market", "remove", m)).toBe("");
+    expect(await settings.changeSetting("market", "add", "XAUTUSD")).toBe("");
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.XAUTUSD = chart(33, 34, base); // the first look: history
+    await bot.tick(true);
+    feeds.XAUTUSD = chart(33, 34, base);
+    Object.assign(feeds.XAUTUSD[feeds.XAUTUSD.length - 1], { low: 101.35, close: 101.5 }); // the touch
+    for (let i = 0; i < 4; i++) await bot.tick(true); // the bot looks four times
+    expect(await positionsOn("XAUTUSD")).toEqual([]);
+    const entries = (await db.activity(500)).filter((a) => a.text.startsWith("SBT Model 1 BUY on XAUT/USD 1m: entry"));
+    expect(entries.length).toBe(1);
+    const s = await settings.loadSettings();
+    let view = await bot.viewOf(bot.onMarket(s, "XAUTUSD"));
+    expect(view?.sbt?.outcome).toBe("Passes the risk rules. Auto trade is off, so nothing was placed.");
+    expect(view?.signal.placeable).toBe(true);
+    // By hand: once.
+    expect(await bot.placeByHand("XAUTUSD")).toBe("");
+    expect((await positionsOn("XAUTUSD")).length).toBe(1);
+    expect(await bot.placeByHand("XAUTUSD")).toBe("This setup was placed already.");
+    await bot.tick(true);
+    expect((await positionsOn("XAUTUSD")).length).toBe(1);
+    view = await bot.viewOf(bot.onMarket(s, "XAUTUSD"));
+    expect(view?.sbt?.outcome).toBe("Placed on the paper account by hand.");
+    expect(view?.signal.placeable).toBe(false);
+    expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
+  });
+
+  it("still buys an entry seen 70 seconds after the last look, and misses one seen later", async () => {
+    // Five-minute candles, a scheduler that looks about once a minute. The touch of the
+    // zone comes in candle 34 after a look; the next look is in candle 35.
+    expect(await bot.resetAccount()).toBe("");
+    expect(await settings.changeSetting("market", "add", "NAS100")).toBe("");
+    expect(await settings.changeSetting("market", "add", "USOIL")).toBe("");
+    clear();
+    const step = 300_000;
+    const base = Math.floor(Date.now() / step) * step - 34 * step; // candle 34 is forming now
+    const five = (upTo: number, forming: number, patch: Record<number, Partial<Candle>> = {}) =>
+      feedOf(bullish().map((c, i) => ({ ...c, ...patch[i] })), upTo, forming, base, step);
+    feeds.NAS100 = five(33, 34);
+    feeds.USOIL = five(33, 34);
+    await bot.tick(true, "5m"); // the first look: history
+    const s = bot.forDevice(await settings.loadSettings(), "5m");
+    const lookedAt = async (symbol: string, time: number) => {
+      const state = (await bot.marketState(bot.onMarket(s, symbol)))!;
+      state.lastTick = time;
+      await bot.saveMarketState(bot.onMarket(s, symbol), state);
+    };
+    const close35 = base + 35 * step;
+    await lookedAt("NAS100", close35 - 55_000); // 70 seconds before the look below
+    await lookedAt("USOIL", close35 - 85_000); // 100 seconds before it
+    const touched = { 34: { low: 101.35, close: 101.6 }, 35: { open: 101.6 } };
+    feeds.NAS100 = five(34, 35, touched);
+    feeds.USOIL = five(34, 35, touched);
+    const realNow = Date.now;
+    Date.now = () => close35 + 15_000;
+    try {
+      await bot.tick(true, "5m");
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await positionsOn("NAS100")).length).toBe(1);
+    expect((await positionsOn("NAS100"))[0].entry).toBeCloseTo(101.6, 6); // the price now
+    expect(await positionsOn("USOIL")).toEqual([]);
+    const log = (await db.activity(500)).map((a) => a.text);
+    expect(log.some((t) => t.startsWith("SBT Model 1 BUY on USOIL 5m: missed."))).toBe(true);
+    expect(log.some((t) => t.startsWith("SBT Model 1 BUY on NAS100 5m: missed."))).toBe(false);
+  });
+
+  it("finds on a kept reading of a market what a new server instance finds", async () => {
+    // Every model; nothing is placed (the two markets share the account).
+    expect(await bot.resetAccount()).toBe("");
+    expect(await settings.changeSetting("engine", "autoTrade", false)).toBe("");
+    const models = ["model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10"];
+    for (const m of models) expect(await settings.changeSetting("sbt", m, true)).toBe("");
+    for (const m of ["XAUTUSD", "USOIL", "AUDUSD"]) expect(await settings.changeSetting("market", "remove", m)).toBe("");
+    expect(await settings.changeSetting("market", "add", "US30")).toBe("");
+    clear();
+    const run = longRun(1600).slice(1000); // 600 candles of a random walk
+    const FIRST = 490; // read as history up to here; the rest comes candle by candle
+    const base = Date.now() - run.length * 60_000;
+    const s = await settings.loadSettings();
+    const kept = bot.onMarket(s, "NAS100"); // read on, candle by candle
+    const fresh = bot.onMarket(s, "US30"); // read from the start at every look
+    const look = async (upTo: number) => {
+      // The candle forming has moved already: its high and low so far, the price in between.
+      const f = run[upTo + 1];
+      const feed = feedOf(run, upTo, upTo + 1, base);
+      Object.assign(feed[feed.length - 1], { high: f.high, low: f.low, close: (f.high + f.low) / 2 });
+      feeds.NAS100 = feed;
+      feeds.US30 = feed.map((c) => ({ ...c }));
+      bot.forgetReads(bot.marketKey(fresh));
+      await bot.tick(true);
+    };
+    await look(FIRST);
+    // Both went live at the same moment: the candles after it are live.
+    for (const m of [kept, fresh]) {
+      const state = (await bot.marketState(m))!;
+      state.liveSince = base + FIRST * 60_000;
+      await bot.saveMarketState(m, state);
+    }
+    const seen = new Set<string>();
+    for (let upTo = FIRST + 1; upTo < run.length - 1; upTo++) {
+      if (upTo % 40 === 0) history.forgetHistory(); // the candles read again, too
+      await look(upTo);
+      const a = await bot.viewOf(kept);
+      const b = await bot.viewOf(fresh);
+      expect(a?.candles).toBe(upTo + 2);
+      expect(JSON.parse(JSON.stringify(b).replaceAll("US30", "NAS100"))).toEqual(a);
+      for (const x of a?.setups ?? []) seen.add(`${x.id}|${x.status}`);
+    }
+    expect(seen.size).toBeGreaterThan(20); // setups came and went on the way
+    for (const m of models) expect(await settings.changeSetting("sbt", m, false)).toBe("");
+    expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
+  }, 30_000);
+
+  it("opens a trade with the lot size set for its market", async () => {
+    expect(await bot.resetAccount()).toBe("");
+    for (const m of ["XAGUSD", "USDJPY", "AUDUSD"]) expect(await settings.changeSetting("market", "add", m)).toBe("");
+    expect(await settings.changeSetting("lots", "XAGUSD", 0.02)).toBe(""); // 100 ounces
+    expect(await settings.changeSetting("lots", "USDJPY", 0.05)).toBe(""); // 5,000 dollars
+    expect((await settings.loadSettings()).paper.leverage).toBe(100); // the default
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    const traded = ["XAGUSD", "USDJPY", "AUDUSD"];
+    for (const m of traded) feeds[m] = chart(33, 34, base); // the first look: history
+    await bot.tick(true);
+    for (const m of traded) feeds[m] = chart(34, 35, base); // the entry, at 101.3
+    await bot.tick(true);
+    const [xag] = await positionsOn("XAGUSD");
+    const [jpy] = await positionsOn("USDJPY");
+    const [aud] = await positionsOn("AUDUSD");
+    expect([xag.quantity, xag.entry]).toEqual([100, 101.3]); // 0.02 lot
+    expect([jpy.quantity, jpy.inverse]).toEqual([5000, true]); // 0.05 lot, counted in dollars
+    // No lot size: the risk per trade, cut to a third of the account, as before.
+    expect(aud.quantity).toBeCloseTo(10000 / 3 / 101.3, 6);
+    const s = await settings.loadSettings();
+    const { account } = await bot.loadAccount(s);
+    expect(account.marginInUse()).toBeCloseTo((100 * 101.3 + 5000 + 10000 / 3) / 100, 6);
+    const log = (await db.activity(500)).map((a) => a.text);
+    expect(log.some((t) => t.startsWith("Opened long XAG/USD: 0.02 lot (100 oz), your lot size, at 101.3, stop "))).toBe(true);
+    expect(log.some((t) => t.startsWith("Opened long USD/JPY: 0.05 lot (5,000 USD), your lot size, at 101.3, stop "))).toBe(true);
+    expect(log.some((t) => t.startsWith("Opened long AUD/USD: 32.9056 at 101.3, stop "))).toBe(true);
+    const size = (await bot.viewOf(bot.onMarket(s, "XAGUSD")))!.signal.checks.find((c) => c.name === "Position size")!;
+    expect(size.passed).toBe(true);
+    expect(size.detail).toMatch(/^0\.02 lot \(100 oz\), your lot size: \d+\.\d\d at risk \(\d+\.\d\d % of equity.*\), margin 101\.30 at 1:100$/);
+    // The stop closes it: the loss is 100 ounces times the move.
+    feeds.XAGUSD = chart(35, 36, base, { 35: { low: 98.0, close: 98.5 } });
+    feeds.USDJPY = [];
+    feeds.AUDUSD = [];
+    await bot.tick(true);
+    const closed = (await bot.loadAccount(s)).account.trades().find((t) => t.symbol === "XAGUSD")!;
+    expect(closed.reason).toBe("stop_loss");
+    expect(closed.pnl).toBeCloseTo(-100 * (101.3 - xag.stop), 6);
+  });
+
+  it("does not open a trade whose lot size the account cannot carry, and says why", async () => {
+    expect(await bot.resetAccount()).toBe("");
+    expect(await settings.changeSetting("lots", "NZDUSD", 100)).toBe(""); // 10 million NZD
+    clear();
+    const base = Date.now() - 34 * 60_000;
+    feeds.NZDUSD = chart(33, 34, base);
+    await bot.tick(true);
+    feeds.NZDUSD = chart(34, 35, base);
+    await bot.tick(true);
+    expect(await positionsOn("NZDUSD")).toEqual([]);
+    const s = await settings.loadSettings();
+    const view = await bot.viewOf(bot.onMarket(s, "NZDUSD"));
+    expect(view?.sbt?.outcome).toBe("Not traded. Position size: 100.00 lot (10,000,000 NZD) needs 10130000.00 of margin at 1:100; "
+      + "10000.00 is free. Lower the lot size (Settings → Markets) or raise the leverage (Risk Manager)");
+    // Without the lot size the market is sized by the risk per trade again.
+    expect(await settings.changeSetting("lots", "NZDUSD", 0)).toBe("");
+    expect((await settings.loadSettings()).lots.NZDUSD).toBeUndefined();
+  });
+
+  it("opens no trade around news that concerns the market, and trades the others", async () => {
+    const news = await import("@/lib/news");
+    expect(await bot.resetAccount()).toBe("");
+    expect((await settings.loadSettings()).news).toEqual({ enabled: true, before_minutes: 60, after_minutes: 60, impact: "medium" });
+    expect(await settings.changeSetting("market", "add", "USDCHF")).toBe("");
+    // Swiss news in 40 minutes (medium impact) and Japanese news 2 hours away.
+    const soon = new Date(Date.now() + 40 * 60_000).toISOString();
+    const later = new Date(Date.now() + 120 * 60_000).toISOString();
+    let asked = 0;
+    news.setTestNews(async () => {
+      asked++;
+      return [
+        { title: "SNB Chairman Speaks", country: "CHF", date: soon, impact: "Medium", forecast: "", previous: "" },
+        { title: "BOJ Policy Rate", country: "JPY", date: later, impact: "High", forecast: "", previous: "" },
+      ];
+    });
+    await db.deleteKey("news:calendar"); // the copy the earlier runs kept
+    try {
+      clear();
+      const base = Date.now() - 34 * 60_000;
+      const markets = ["USDCHF", "USDJPY", "AUDUSD"];
+      for (const m of markets) feeds[m] = chart(33, 34, base); // the first look: history
+      await bot.tick(true);
+      for (const m of markets) feeds[m] = chart(34, 35, base); // the entry on all three
+      await bot.tick(true);
+      expect(asked).toBe(1); // the calendar is read once, then its copy is used
+      expect(await positionsOn("USDCHF")).toEqual([]); // held back
+      expect((await positionsOn("USDJPY")).length).toBe(1); // its news is two hours away
+      expect((await positionsOn("AUDUSD")).length).toBe(1); // no news of its currencies
+      const s = await settings.loadSettings();
+      const view = await bot.viewOf(bot.onMarket(s, "USDCHF"));
+      expect(view?.sbt?.status).toBe("entered"); // the strategy's own entry, shown
+      expect(view?.sbt?.traded).toBe(false);
+      expect(view?.sbt?.outcome).toMatch(/^Not traded: medium impact news \(CHF SNB Chairman Speaks, \d\d:\d\d UTC\)\. No trade on USD\/CHF from 60 min before a release to 60 min after it\.$/);
+      expect(view?.signal.placeable).toBe(false);
+      const log = (await db.activity(500)).map((a) => a.text);
+      expect(log.filter((t) => t.startsWith("SBT Model 1 BUY on USD/CHF 1m: entry 101.4. Not traded: medium impact news")).length).toBe(1);
+      // Looked at again, during the window and after it: never bought late.
+      await bot.tick(true);
+      news.setTestNews(async () => []);
+      await db.deleteKey("news:calendar");
+      await bot.tick(true);
+      expect(await positionsOn("USDCHF")).toEqual([]);
+      // The pages: what holds the chart's market back, and what is coming for the watchlist.
+      news.setTestNews(null);
+      await db.setJson("news:calendar", { read: Date.now(), tried: Date.now(), error: "", events: news.parseCalendar([
+        { title: "SNB Chairman Speaks", country: "CHF", date: soon, impact: "Medium" },
+        { title: "BOJ Policy Rate", country: "JPY", date: later, impact: "High" },
+      ]) });
+      const { buildState } = await import("@/lib/state");
+      const app = await buildState({ symbol: "USDCHF" });
+      expect(app.chart.symbol).toBe("USDCHF");
+      expect(app.news.held?.event).toMatchObject({ currency: "CHF", impact: "medium", title: "SNB Chairman Speaks", markets: ["USD/CHF"] });
+      expect(app.news.held?.until).toBe(Date.parse(soon) + 3_600_000);
+      expect(app.news.coming.map((e) => [e.title, e.markets])).toEqual([["SNB Chairman Speaks", ["USD/CHF"]], ["BOJ Policy Rate", ["USD/JPY"]]]);
+      expect(app.watchlist.find((w) => w.symbol === "USDCHF")?.newsUntil).toBe(Date.parse(soon) + 3_600_000);
+      expect(app.watchlist.find((w) => w.symbol === "AUDUSD")?.newsUntil).toBe(0);
+      // Switched off: nothing is held back.
+      expect(await settings.changeSetting("news", "enabled", false)).toBe("");
+      const off = await buildState({ symbol: "USDCHF" });
+      expect([off.news.held, off.news.coming]).toEqual([null, []]);
+      expect(await settings.changeSetting("news", "enabled", true)).toBe("");
+    } finally {
+      news.setTestNews(null);
+      await db.deleteKey("news:calendar");
+    }
+  });
+
+  it("says once when the news calendar cannot be read, and trades meanwhile", async () => {
+    const news = await import("@/lib/news");
+    expect(await bot.resetAccount()).toBe("");
+    news.setTestNews(async () => { throw new Error("the calendar answered with error 503"); });
+    await db.deleteKey("news:calendar");
+    try {
+      clear();
+      const base = Date.now() - 34 * 60_000;
+      feeds.GBPUSD = chart(33, 34, base);
+      await bot.tick(true);
+      feeds.GBPUSD = chart(34, 35, base);
+      await bot.tick(true);
+      await bot.tick(true);
+      expect((await positionsOn("GBPUSD")).length).toBe(1);
+      const said = (await db.activity(500)).filter((a) => a.text.startsWith("The news calendar could not be read (the calendar answered with error 503)."));
+      expect(said.length).toBe(1);
+      expect(said[0].text).toContain("no trade is held back around news until it can be read");
+      const { buildState } = await import("@/lib/state");
+      expect((await buildState()).news).toMatchObject({ read: 0, error: "the calendar answered with error 503", held: null, coming: [] });
+      // It answers again.
+      news.setTestNews(async () => []);
+      await db.deleteKey("news:calendar");
+      await bot.tick(true);
+      expect((await db.activity(500)).some((a) => a.text === "The news calendar is read again.")).toBe(true);
+    } finally {
+      news.setTestNews(null);
+      await db.deleteKey("news:calendar");
+    }
   });
 });

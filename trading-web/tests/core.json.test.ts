@@ -88,14 +88,15 @@ describe("paper account JSON", () => {
     const account = PaperAccount.fromJSON(desktop, { feePct: 0.05, slippagePct: 0 });
     expect(account).not.toBeNull();
     const state = account!.state();
-    expect(state.settings).toEqual({ startingBalance: 5000, feePct: 0.05, slippagePct: 0 });
+    // No leverage in the desktop's file: 1, the desktop's own margin (the website sets its own after reading).
+    expect(state.settings).toEqual({ startingBalance: 5000, feePct: 0.05, slippagePct: 0, leverage: 1 });
     expect(state.positions[0].isLong).toBe(true); // toBool(true)
     expect(state.positions[0].inverse).toBe(false);
     expect(state.trades[0].isLong).toBe(false);
     expect(state.nextId).toBe(4);
     expect(account!.lastLossOn("ETHUSDT")).toBe(t0);
     // Without costs the file's own are used, else the defaults.
-    expect(PaperAccount.fromJSON(desktop)!.settings()).toEqual({ startingBalance: 5000, feePct: 0.1, slippagePct: 0.02 });
+    expect(PaperAccount.fromJSON(desktop)!.settings()).toEqual({ startingBalance: 5000, feePct: 0.1, slippagePct: 0.02, leverage: 1 });
     // next_id missing: 1, then raised past the ids in use by restore()
     const { next_id: _drop, ...noNextId } = desktop;
     void _drop;

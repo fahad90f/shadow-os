@@ -64,6 +64,15 @@ export interface PaperValues {
   starting_balance: number;
   fee_pct: number;
   slippage_pct: number;
+  leverage: number; // 1:N. A position reserves its value / N of the balance (the lot sizes need it)
+}
+
+// No trades around economic news (lib/news.ts).
+export interface NewsSettings {
+  enabled: boolean;
+  before_minutes: number; // no new trade from this long before a release
+  after_minutes: number; // until this long after it
+  impact: "medium" | "high"; // "medium": medium and high impact news; "high": high impact only
 }
 
 export interface Settings {
@@ -71,6 +80,10 @@ export interface Settings {
   symbol: string;
   interval: string;
   watchlist: Partial<Record<SourceName, string[]>>;
+  // The lot size of a market's trades, by its symbol (1 lot: lotUnits() in
+  // lib/market). A market without one is sized by the risk per trade.
+  lots: Record<string, number>;
+  news: NewsSettings;
   autoTrade: boolean;
   teamReview: boolean;
   modelTimeout: number; // seconds a model gets to answer
@@ -97,7 +110,18 @@ export const RISK_DEFAULTS: RiskValues = {
 
 // No trading costs by default: the P&L is the price move (a crypto exchange's
 // 0.1 % per side was about 5 pips each way on forex, more than many targets).
-export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0, slippage_pct: 0 };
+// Leverage 1:100, as a retail forex account has: 0.10 lot of gold (10 ounces)
+// reserves a hundredth of its value, not all of it.
+export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0, slippage_pct: 0, leverage: 100 };
+export const NEWS_DEFAULTS: NewsSettings = { enabled: true, before_minutes: 60, after_minutes: 60, impact: "medium" };
+export const NEWS_RANGES: Record<"before_minutes" | "after_minutes", [number, number, boolean]> = {
+  before_minutes: [0, 720, true], after_minutes: [0, 720, true],
+};
+export const LOT_MAX = 100; // lots; two decimals (0.01 is the smallest)
+const lotOf = (v: unknown): number => {
+  const n = Math.round(Number(v) * 100) / 100;
+  return Number.isFinite(n) && n > 0 && n <= LOT_MAX ? n : 0;
+};
 // Version of the cost defaults: settings saved before 2 had the crypto costs,
 // and are set to none once.
 const COSTS_VERSION = 2;
@@ -114,7 +138,7 @@ export const RISK_RANGES: Record<keyof RiskValues, [number, number, boolean]> = 
   max_open_positions: [1, 10, true], cooldown_minutes: [0, 1440, true],
 };
 export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> = {
-  starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false],
+  starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false], leverage: [1, 500, true],
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
@@ -132,6 +156,8 @@ export function defaults(): Settings {
     symbol: defaultWatchlist(source)[0],
     interval: "15m",
     watchlist: {},
+    lots: {},
+    news: { ...NEWS_DEFAULTS },
     autoTrade: false, // off until the user turns it on
     teamReview: true,
     modelTimeout: 180,
@@ -166,6 +192,17 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   s.watchlist = watch;
   if (!offered.includes(s.symbol)) s.symbol = watch[s.source]![0];
   if (!(INTERVALS as readonly string[]).includes(s.interval)) s.interval = "15m";
+  const lots: Record<string, number> = {};
+  for (const [symbol, value] of Object.entries(raw?.lots && typeof raw.lots === "object" ? raw.lots : {}))
+    if (/^[A-Z0-9]{3,12}$/.test(symbol) && lotOf(value) > 0) lots[symbol] = lotOf(value);
+  s.lots = lots;
+  const rn = (raw?.news ?? {}) as Partial<NewsSettings>;
+  s.news = {
+    enabled: rn.enabled !== false,
+    before_minutes: clamp(rn.before_minutes, NEWS_RANGES.before_minutes, NEWS_DEFAULTS.before_minutes),
+    after_minutes: clamp(rn.after_minutes, NEWS_RANGES.after_minutes, NEWS_DEFAULTS.after_minutes),
+    impact: rn.impact === "high" ? "high" : "medium",
+  };
   s.autoTrade = raw?.autoTrade === true;
   s.teamReview = raw?.teamReview !== false;
   s.modelTimeout = clamp(raw?.modelTimeout, [2, 600, true], 180);
@@ -233,6 +270,28 @@ export async function changeSetting(group: string, name: string, value: unknown)
     const n = Number(value);
     if (!Number.isFinite(n) || n < range[0] || n > range[1]) return `That value is outside the allowed range (${range[0]} to ${range[1]}).`;
     (s[group] as unknown as Record<string, number>)[name] = range[2] ? Math.floor(n) : n;
+  } else if (group === "lots") {
+    // The lot size of one market's trades; 0: sized by the risk per trade again.
+    const symbol = name.toUpperCase().replace("/", "");
+    if (!availableSources().some((src) => sourceFor(src).markets().includes(symbol))) return `${symbol} is not a market here.`;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > LOT_MAX) return `A lot size is between 0.01 and ${LOT_MAX} (0: sized by the risk per trade).`;
+    if (n > 0 && lotOf(n) <= 0) return "The smallest lot size is 0.01.";
+    if (lotOf(n) > 0) s.lots[symbol] = lotOf(n);
+    else delete s.lots[symbol];
+  } else if (group === "news") {
+    if (name === "enabled") {
+      if (typeof value !== "boolean") return "Expected on or off.";
+      s.news.enabled = value;
+    } else if (name === "impact") {
+      if (value !== "medium" && value !== "high") return "Medium and high impact news, or high impact only.";
+      s.news.impact = value;
+    } else if (name === "before_minutes" || name === "after_minutes") {
+      const [low, high] = NEWS_RANGES[name];
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < low || n > high) return `That value is outside the allowed range (${low} to ${high}).`;
+      s.news[name] = Math.floor(n);
+    } else return "Unknown setting.";
   } else if (group === "engine") {
     if (name === "autoTrade" || name === "teamReview") {
       if (typeof value !== "boolean") return "Expected on or off.";

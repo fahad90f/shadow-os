@@ -67,6 +67,8 @@ export function oandaSource(token: string, account: "practice" | "live"): Market
     name: "oanda",
     label: `OANDA (${account})`,
     markets: () => OANDA_MARKETS,
+    page: 5000,
+    older: true,
     async candles(symbol, interval, count, beforeMs) {
       const granularity = GRANULARITY[interval];
       if (!granularity) throw new MarketError(`No ${interval} candles on OANDA.`, "unlisted");

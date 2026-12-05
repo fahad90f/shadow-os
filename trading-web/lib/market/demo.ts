@@ -65,6 +65,8 @@ export function demoSource(): MarketSource {
     name: "demo",
     label: "Demo prices (made up)",
     markets: () => DEMO_MARKETS,
+    page: 5000,
+    older: true,
     async candles(symbol, interval, count, beforeMs) {
       const step = intervalMs(interval);
       const now = Date.now();

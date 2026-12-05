@@ -169,8 +169,18 @@ export interface AccountView {
   halted: boolean;
 }
 
+// A release of the economic calendar that holds trades back (lib/news.ts).
+export interface NewsView {
+  time: number;
+  currency: string; // "USD" … or "All"
+  impact: "high" | "medium";
+  title: string;
+  markets: string[]; // the watchlist's markets it concerns (their names)
+}
+
 export interface WatchView {
   symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string;
+  newsUntil: number; // no new trade on it until then, around news (0: none now)
   // What the bot found on this market (every watchlist market is scanned).
   setup: { label: string; direction: "bullish" | "bearish"; status: string; shiftedFrom: string } | null;
   scanned: number; // when the bot last read it
@@ -196,6 +206,9 @@ export interface AppState {
   pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];
   signal: SignalView;
   review: ReviewView | null;
+  // The news filter (settings.news): the calendar as last read, what holds
+  // the chart's market back now, and the next releases for the watchlist.
+  news: { read: number; error: string; held: { until: number; event: NewsView } | null; coming: NewsView[] };
   account: AccountView;
   positions: PositionView[];
   trades: TradeView[];

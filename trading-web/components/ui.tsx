@@ -45,14 +45,15 @@ export function Setting({ title, sub, children }: { title: ReactNode; sub?: Reac
 
 // A number that is saved when the field loses focus or Enter is pressed.
 export function NumberField({ value, onSave, step = 1, min, max, unit, label }: {
-  value: number; onSave: (v: number) => void; step?: number; min?: number; max?: number; unit?: string; label: string;
+  value: number; onSave: (v: number) => unknown; step?: number; min?: number; max?: number; unit?: string; label: string;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   const save = () => {
     const n = Number(text);
-    if (Number.isFinite(n) && n !== value) onSave(n);
-    else setText(String(value));
+    if (!Number.isFinite(n) || n === value) return setText(String(value));
+    // A value the server refuses (its reason is shown) does not stay in the field.
+    void Promise.resolve(onSave(n)).then((error) => { if (error) setText(String(value)); });
   };
   return (
     <div className="row" style={{ gap: 6 }}>
@@ -137,6 +138,12 @@ export function Notices() {
       )}
       {state.databaseStatus.error && <div className="notice error">{state.databaseStatus.error}</div>}
       {state.account.halted && <div className="notice error">Trading is halted: the account fell past its drawdown limit. Resume on the Risk Manager page.</div>}
+      {state.settings.news.enabled && state.news.error && state.news.read === 0 && (
+        <div className="notice">
+          The news calendar could not be read ({state.news.error}), and no copy of it is kept yet: until it can be read, no trade is held back
+          around news. The server tries again every ten minutes.
+        </div>
+      )}
     </>
   );
 }

@@ -31,6 +31,12 @@ export function clock(ms: unknown): string {
   return new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+// "13:30".
+export function hourMinute(ms: unknown): string {
+  if (!usable(ms) || ms <= 0) return "—";
+  return new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
 export function stamp(ms: unknown): string {
   if (!usable(ms) || ms <= 0) return "—";
   return new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

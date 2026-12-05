@@ -4,7 +4,11 @@
 import { useApp } from "./StateProvider";
 import { SideBadge } from "./ui";
 import { price, quantity, signedMoney, signedPct, stamp, duration } from "@/lib/format";
+import { lotUnits } from "@/lib/market/types";
 import type { PositionView, TradeView } from "@/lib/view";
+
+// "0.10 lot": a quantity in the market's standard lots.
+const inLots = (symbol: string, q: number) => `${(q / lotUnits(symbol)).toFixed(2)} lot`;
 
 export function PositionsTable({ positions, onPick }: { positions: PositionView[]; onPick: (id: number) => void }) {
   const { act, toast } = useApp();
@@ -21,7 +25,7 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
             <tr key={p.id} className="click" onClick={() => onPick(p.id)}>
               <td>{p.name} <span className="muted small">{p.interval}</span></td>
               <td><SideBadge side={p.side} model={p.model} /></td>
-              <td className="num">{quantity(p.quantity)}</td>
+              <td className="num">{quantity(p.quantity)} <span className="small muted">{inLots(p.symbol, p.quantity)}</span></td>
               <td className="num">{price(p.entry)}</td>
               <td className="num">{price(p.price)}</td>
               <td className="num">{price(p.stop)}</td>

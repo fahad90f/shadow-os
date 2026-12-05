@@ -5,13 +5,14 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Chart } from "@/components/Chart";
 import { runReview } from "@/components/review";
+import { NewsPanel } from "@/components/NewsPanel";
 import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { TradingViewWidget } from "@/components/TradingViewWidget";
 import { Card, Notices, Stat, Switch, TopBar } from "@/components/ui";
-import { money, pct, price, signedMoney, signedPct } from "@/lib/format";
+import { hourMinute, money, pct, price, signedMoney, signedPct } from "@/lib/format";
 
 export default function LivePage() {
   const { state, setSetting, setChart, refresh, toast } = useApp();
@@ -91,6 +92,7 @@ export default function LivePage() {
                         <span className="tiny muted">{w.error || `H ${price(w.high)} · L ${price(w.low)}`}</span>
                         <span className={`tiny ${w.changePct >= 0 ? "up" : "down"}`} style={{ textAlign: "right" }}>{signedPct(w.changePct)}</span>
                         <span className="tiny" style={{ gridColumn: "1 / -1" }}>
+                          {w.newsUntil > 0 && <span className="badge warn" style={{ marginRight: 6 }} title="Economic news that concerns this market: no new trade until then.">news: no trade until {hourMinute(w.newsUntil)}</span>}
                           {w.setup && ["armed", "triggered", "entered"].includes(w.setup.status) ? (
                             <span className={`badge ${w.setup.status === "entered" ? (w.setup.direction === "bullish" ? "up" : "down") : "accent"}`}>
                               {w.setup.direction === "bullish" ? "BUY" : "SELL"} {w.setup.label}{w.setup.shiftedFrom ? ` (from ${w.setup.shiftedFrom})` : ""} · {w.setup.status === "armed" ? "waiting for the retest" : w.setup.status === "triggered" ? "entry at the next open" : "entered"}
@@ -105,6 +107,7 @@ export default function LivePage() {
                 </Card>
                 <SignalPanel state={state} onReview={review} />
                 <RiskChecks state={state} />
+                <NewsPanel state={state} />
               </div>
             </div>
           </>
