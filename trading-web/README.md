@@ -220,13 +220,18 @@ there.
    memory. It is uploaded **at once** after a trade opens or closes, a
    setting changes, the account is reset or resumed, and an AI review
    finishes. The log, the equity curve and the bot's scan state are uploaded
-   together **every 30 minutes** when something changed
-   (`DATABASE_SAVE_MINUTES`). *Settings → Database* shows when it was last
+   together when something changed: **every 30 minutes** while a page is
+   open, **every 60** while only the timer runs the bot
+   (`DATABASE_SAVE_MINUTES` sets one time for both). *Settings → Database* shows when it was last
    saved and has a *Save now* button. If a server instance stops between two
    saves, the log lines and curve points of those minutes are lost; trades
-   and settings never are. With the bot running all day the saves stay near
-   1,500 a month; set `DATABASE_SAVE_MINUTES` higher if you also chat on the
-   AI Desk a lot, or lower on a paid plan.
+   and settings never are. A server instance that starts after such a stop
+   knows the last look saved, not the last one made: it reads the candles
+   since as history and says so in the log. With the timer running the bot
+   all day and no page open the saves are about 720 a month plus two for
+   every trade (1,440 with a page open all day); set
+   `DATABASE_SAVE_MINUTES` higher if you trade a lot or also chat on the AI
+   Desk a lot, or lower on a paid plan.
 
    Two server instances never overwrite each other: a save is accepted only
    if nobody saved since the document was read; otherwise the newer document
@@ -243,7 +248,7 @@ there.
    | `OANDA_TOKEN`, `OANDA_ACCOUNT` (`practice` or `live`) | Prices from OANDA |
    | `NVIDIA_API_KEY` | The AI review and the AI Desk |
    | `APP_PASSWORD` | **Advised.** Protects every page and API of `/trading`; without it, anyone with the address can use the app |
-   | `CRON_SECRET` | For a scheduler, see step 5 |
+   | `CRON_SECRET` | For a scheduler that sends a secret of your own, see step 5 (a timer with a key needs none) |
    | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |
    | `DATABASE_SAVE_MINUTES` | How often the log and the scan state are saved to Blob (30) |
    | `NEWS_CALENDAR_URL` | Another address for the economic calendar (the same JSON format); by default Forex Factory's weekly file |
@@ -251,25 +256,53 @@ there.
    Keys and tokens stay on the server: they are never sent to the browser,
    written to the database or logged.
 4. **Deploy.** Open `https://<your-project>.vercel.app/trading`.
-5. **Keep the bot running without a page open (optional).** The bot runs
-   while a page of the app is open, about every 8 seconds (in a background
-   tab about every 30 seconds, or once a minute when the browser slows it
-   down; not at all while the computer sleeps or the browser is closed). To keep it
-   running with no page open, call `/trading/api/tick` from a scheduler about
-   every minute, for example with cron-job.org:
+5. **Keep the bot running with no page open.** The bot runs while a page of
+   the app is open, about every 8 seconds (in a background tab about every
+   30 seconds, or once a minute when the browser slows it down; not at all
+   while the computer sleeps or the browser is closed). A site on Vercel
+   cannot wake itself: a function runs only when a request comes in. So with
+   every page closed, a timer service has to open the timer's address once a
+   minute. The sidebar and *Settings → Automation* show whether a timer is
+   calling, how often, and say so on every page when it has stopped.
+
+   **The timer's address** is `/trading/api/tick?key=<key>`. Make a key with
 
    ```
-   GET https://<your-project>.vercel.app/trading/api/tick?secret=<CRON_SECRET>
+   node scripts/timer-key.mjs --site https://<your-project>.vercel.app/trading
    ```
 
-   Vercel's own cron jobs run only once a day on the Hobby plan; on Pro you
-   can add this to the root `vercel.json`:
+   It shows the address once and writes the key's SHA-256 into
+   `lib/timer-keys.ts`: commit that file and deploy. The repository holds
+   only the SHA-256, from which the key cannot be worked out, so nothing has
+   to be set in Vercel for it. Whoever has the address can make the bot look
+   at the market now, and nothing else; running the script again replaces
+   the key (the old address stops working).
+
+   **cron-job.org** (free, every minute): create an account, choose *Create
+   cronjob*, give it a title, paste the address as the URL, set the schedule
+   to every minute and save. Within a minute the sidebar reads *Timer: on*.
+   cron-job.org switches a job off after repeated errors and writes to you;
+   the site then says that the timer stopped.
+
+   A scheduler that sends a secret of your own works too: set `CRON_SECRET`
+   and call `/trading/api/tick` with `Authorization: Bearer <CRON_SECRET>`
+   or `?secret=<CRON_SECRET>`. That is what Vercel's own scheduler sends. On
+   the Hobby plan it does not call every minute (its cron jobs run once a
+   day); on Pro you can add this to the root `vercel.json` instead of an
+   outside timer:
 
    ```json
    { "crons": [{ "path": "/trading/api/tick", "schedule": "* * * * *" }] }
    ```
 
-   Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` by itself.
+   **Why every minute.** An entry is traded while its candle is forming, or
+   when the last look was in that candle at most a minute and a half ago; a
+   timer that calls less often misses entries (they are logged, never bought
+   late), and on the 1m timeframe everything between two calls more than a
+   minute and a half apart is read as history. The timer runs the timeframe
+   of every browser seen in the last 30 days. With **Auto trade** off,
+   entries wait to be placed by hand, so with no page open none is placed;
+   stops and targets of open positions are always handled.
 
 **The update site in this project has no packages.** The `website` service
 here is the Shadow OS update page only. The packages it lists, and the
@@ -303,6 +336,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
+| `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A market's own lot size: the trade's size, its margin, the risk check's text |
 | `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |

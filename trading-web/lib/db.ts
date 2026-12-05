@@ -104,9 +104,21 @@ export function databaseKind(): "file" | "blob" | "temporary" {
   return process.env.VERCEL ? "temporary" : "file";
 }
 
-export function saveEveryMs(): number {
+// How often what can wait is uploaded: every 30 minutes while somebody has a
+// page open, every 60 while only a timer runs the bot (all day, that is 720
+// uploads a month instead of 1,440, of the 2,000 the Hobby plan allows).
+// DATABASE_SAVE_MINUTES sets one time for both.
+const LOOKING_MS = 10 * 60_000;
+let lookedAt = 0; // when a page last asked this instance for the state
+
+export function noteLooking(now = Date.now()): void {
+  lookedAt = now;
+}
+
+export function saveEveryMs(now = Date.now()): number {
   const minutes = Number(process.env.DATABASE_SAVE_MINUTES);
-  return (Number.isFinite(minutes) && minutes >= 1 ? minutes : 30) * 60_000;
+  if (Number.isFinite(minutes) && minutes >= 1) return minutes * 60_000;
+  return (now - lookedAt <= LOOKING_MS ? 30 : 60) * 60_000;
 }
 
 // ---- the file -------------------------------------------------------------------------------
@@ -187,6 +199,7 @@ export function resetForTests(): void {
   blob = freshBlob();
   fileCache = null;
   locks.clear();
+  lookedAt = 0;
 }
 
 // The document and its ETag. The ETag comes from head() (Blob's API), the

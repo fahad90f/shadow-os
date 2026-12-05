@@ -7,6 +7,7 @@ import { availableSources, displayName, oandaToken, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
+import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
 import type { AppState, PositionView, SignalView, TradeView } from "./view";
 
@@ -24,9 +25,9 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
-  const [view, state, acc, prices, log, curve, calendar] = await Promise.all([
+  const [view, state, acc, prices, log, curve, calendar, timer] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
-    equityPoints(600), keptCalendar(),
+    equityPoints(600), keptCalendar(), timerSeen(),
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;
@@ -89,7 +90,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       candles: view?.candles ?? 0, time: view?.time ?? 0,
     },
     dataError: viewError,
-    bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError },
+    bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError, timer: timerView(timer, now) },
     sbt: view?.sbt ?? null,
     setups: view?.setups ?? [],
     validation: view?.validation ?? null,

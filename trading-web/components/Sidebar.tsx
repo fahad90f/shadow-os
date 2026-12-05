@@ -44,6 +44,13 @@ export function Sidebar() {
               <span className="dim">{state.source.label}</span>
             </div>
             <div className="muted tiny">Bot checked {ago(state.bot.lastTick, state.now)}</div>
+            <div className={`tiny ${state.bot.timer.state === "stopped" ? "down" : "muted"}`}
+                 title="What runs the bot with no page open: Settings → Automation">
+              {state.bot.timer.state === "never" ? "Timer: none (runs with a page open)"
+                : state.bot.timer.state === "stopped" ? `Timer: stopped, last call ${ago(state.bot.timer.last, state.now)}`
+                  : state.bot.timer.state === "running" ? `Timer: on, called ${ago(state.bot.timer.last, state.now)}`
+                    : `Timer: last call ${ago(state.bot.timer.last, state.now)}`}
+            </div>
             <div className="muted tiny">
               {state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob (permanent)" : "Database: JSON file"}
             </div>

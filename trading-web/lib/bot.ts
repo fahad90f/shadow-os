@@ -21,7 +21,7 @@
 // before reads only the candles that closed since (see replay()). What was
 // already handled (traded setups, the log) is kept in the JSON database
 // (lib/db.ts).
-import { addEquity, clearEquity, flush, getJson, loadReview, log, markUrgent, setJson, withLock } from "./db";
+import { addEquity, clearEquity, databaseKind, flush, getJson, loadReview, log, markUrgent, saveEveryMs, setJson, withLock } from "./db";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
@@ -488,7 +488,15 @@ async function runTick(settings: Settings): Promise<TickResult> {
     // The gap rule: candles missed while nobody ran the bot are history.
     if (state.lastTick > 0 && now - state.lastTick > Math.max(1.5 * step, 90_000)) {
       state.liveSince = now;
-      await log("info", `SBT: candles were missed on ${displayName(symbol)} ${settings.interval} (the bot did not run for ${Math.round((now - state.lastTick) / 60000)} min); what happened meanwhile is read as history and not traded.`);
+      const minutes = Math.round((now - state.lastTick) / 60000);
+      // In Vercel Blob a look is uploaded only now and then (a trade at once):
+      // a server instance that has just started knows the last look saved,
+      // not the last one made by the instance before it.
+      const every = saveEveryMs(now);
+      const newInstance = databaseKind() === "blob" && !reads.has(key) && now - state.lastTick <= every + 5 * 60_000;
+      await log("info", newInstance
+        ? `SBT: a new server instance started; the last look it has on record for ${displayName(symbol)} ${settings.interval} is ${minutes} min old (looks are saved every ${Math.round(every / 60000)} minutes, trades at once). It cannot tell what was looked at since, so those candles are read as history and not traded again.`
+        : `SBT: candles were missed on ${displayName(symbol)} ${settings.interval} (the bot did not run for ${minutes} min); what happened meanwhile is read as history and not traded.`);
     }
     if (!saved) {
       await log("info", `SBT read the price history of ${displayName(symbol)} ${settings.interval} to find the present structure. Nothing in the history is traded or listed: only setups made on live prices are.`);

@@ -6,6 +6,7 @@ import { forDevice, noteDevice, tick } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
 import { loadSettings } from "@/lib/settings";
+import { noteLooking } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ export const maxDuration = 60;
 export async function GET(req?: Request) {
   try {
     const browser = req ? chartOfRequest(req) : {};
+    noteLooking(); // a page is open: the database is saved as often as with one
     // The bot on this browser's own strategy timeframe; a scheduler runs every
     // browser's (noteDevice).
     await noteDevice(browser.device, forDevice(await loadSettings(), browser.strategy).interval);

@@ -3,6 +3,7 @@
 // every page reads. Plain JSON; no keys or tokens are ever part of it.
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
+import type { TimerView } from "./timer";
 
 export interface PointView { price: number; time: number }
 
@@ -199,7 +200,8 @@ export interface AppState {
   watchlist: WatchView[];
   quote: { symbol: string; name: string; price: number; changePct: number; candles: number; time: number };
   dataError: string;
-  bot: { lastTick: number; liveSince: number; error: string };
+  // 'timer': the service that runs the bot with no page open (lib/timer.ts).
+  bot: { lastTick: number; liveSince: number; error: string; timer: TimerView };
   sbt: SetupView | null;
   setups: SetupView[]; // the newest few, newest first
   validation: ValidationView | null;

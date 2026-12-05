@@ -6,7 +6,7 @@ import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
 import { displayName, INTERVALS, inverseOf, pipSize } from "@/lib/market/types";
 import { lotText, lotValue } from "@/lib/lots";
-import { ago, money } from "@/lib/format";
+import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
 const MODELS: { key: string; title: string; sub: string }[] = [
@@ -58,6 +58,7 @@ export default function SettingsPage() {
   const watch = state.settings.watchlist[state.settings.source] ?? [];
   const lots = state.settings.lots ?? {};
   const news = state.settings.news;
+  const timer = state.bot.timer;
   const leverage = state.settings.paper.leverage;
   const sw = (key: keyof typeof sbt, label: string) => (
     <Switch label={label} checked={sbt[key] as boolean} onChange={(on) => setSetting("sbt", key, on)} />
@@ -181,6 +182,17 @@ export default function SettingsPage() {
           </Setting>
         </Card>
         <Card title="Automation">
+          <Setting title="Running with no page open" sub={timer.state === "never"
+            ? "Not set up: the bot runs only while one of these pages is open in a browser, and stops when the last one is closed or the computer sleeps. A site on Vercel cannot wake itself, so a timer service has to open the timer's address once a minute. At cron-job.org (free): create a cronjob, paste the timer's address (it ends in /api/tick?key=…; the README says how to make one), choose every minute and save. Within a minute this line shows the calls."
+            : timer.state === "running"
+              ? `On: a timer calls the bot${timer.everySeconds ? ` about every ${timer.everySeconds} s` : ""} (last call ${ago(timer.last, state.now)}, without a pause since ${stamp(timer.since)}). The bot keeps reading every market of the watchlist with every page closed. ${state.settings.autoTrade ? "Entries are placed by the rules alone (Auto trade is on)." : "Auto trade is off: entries are shown and wait to be placed by hand, so with no page open none is placed."}`
+              : timer.state === "late"
+                ? `The timer last called ${ago(timer.last, state.now)}. If this does not go back to under a minute soon, look at the job at the timer service.`
+                : `Stopped: the timer has not called since ${stamp(timer.last)}, so with no page open the bot is not running. Look at the job at the timer service (cron-job.org switches a job off after repeated errors) and enable it again.`}>
+            <span className={`badge ${timer.state === "running" ? "up" : timer.state === "stopped" ? "down" : timer.state === "late" ? "warn" : ""}`}>
+              {timer.state === "running" ? "on" : timer.state === "stopped" ? "stopped" : timer.state === "late" ? "late" : "not set up"}
+            </span>
+          </Setting>
           <Setting title="Auto trade" sub="Every market in the watchlist is scanned on the strategy timeframe. On: an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, without its chart being open (no AI looks at it first). The account's limits on the Risk Manager page still apply: one position per market, the number of open positions, the daily loss limit, the drawdown halt.">
             <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
           </Setting>

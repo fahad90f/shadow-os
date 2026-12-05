@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "./StateProvider";
 import { INTERVALS } from "@/lib/market/types";
 import { displayName } from "@/lib/market/types";
-import { price, signedPct } from "@/lib/format";
+import { price, signedPct, stamp } from "@/lib/format";
 
 export function Card({ title, right, children, className = "" }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -137,6 +137,13 @@ export function Notices() {
         </div>
       )}
       {state.databaseStatus.error && <div className="notice error">{state.databaseStatus.error}</div>}
+      {state.bot.timer.state === "stopped" && (
+        <div className="notice error">
+          The timer that runs the bot with no page open has not called since {stamp(state.bot.timer.last)}: the bot runs only while a page like
+          this one is open. Check the job at the timer service (cron-job.org switches a job off after repeated errors) and enable it again;
+          Settings → Automation shows when it calls.
+        </div>
+      )}
       {state.account.halted && <div className="notice error">Trading is halted: the account fell past its drawdown limit. Resume on the Risk Manager page.</div>}
       {state.settings.news.enabled && state.news.error && state.news.read === 0 && (
         <div className="notice">

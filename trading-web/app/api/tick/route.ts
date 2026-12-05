@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// For a scheduler (Vercel Cron, cron-job.org …): runs the bot without a page
-// open. With CRON_SECRET set, the call needs "Authorization: Bearer <secret>"
-// (what Vercel Cron sends) or ?secret=<secret>.
+// For a timer (cron-job.org, Vercel's scheduler …): runs the bot with no page
+// open, on every timeframe the browsers chose. Who may call it, and with
+// what: lib/timer.ts.
 import { NextResponse } from "next/server";
 import { tickScheduled } from "@/lib/bot";
+import { noteTimerCall, timerCaller } from "@/lib/timer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
 async function handle(req: Request) {
-  const secret = (process.env.CRON_SECRET ?? "").trim();
-  if (secret) {
-    const url = new URL(req.url);
-    const given = req.headers.get("authorization") === `Bearer ${secret}` || url.searchParams.get("secret") === secret;
-    if (!given) return NextResponse.json({ error: "Not allowed." }, { status: 401 });
-  } else if (process.env.APP_PASSWORD) {
-    return NextResponse.json({ error: "Set CRON_SECRET to call the bot from a scheduler." }, { status: 401 });
-  }
+  const caller = timerCaller(req);
+  if (!caller.allowed) return answer({ error: caller.why }, 401);
+  const now = Date.now();
+  await noteTimerCall(now);
   // Every strategy timeframe the browsers chose (each browser sets its own).
   const result = await tickScheduled();
-  return NextResponse.json({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, time: Date.now() });
+  return answer({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, time: now });
 }
 
 export const GET = handle;
