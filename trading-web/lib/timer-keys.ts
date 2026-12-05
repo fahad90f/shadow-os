@@ -5,5 +5,5 @@
 // Written by scripts/timer-key.mjs (node scripts/timer-key.mjs --help); with
 // an empty list no key is accepted.
 export const TIMER_KEY_HASHES: readonly string[] = [
-  "0dc5f306b6dbfbb487d5df641fece13f6a791ce762e8556cb4fd41e3797ff7d1",
+  "9f28ecf6fb2eab5291ecbb2f29ac22b409765d336f220c6642afefac2dbdeecc",
 ];
