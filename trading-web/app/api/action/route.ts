@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the user does: place the current entry by hand, close a position,
-// take a closed trade off the history, reset the paper account, resume after a halt.
+// reset the paper account, resume after a halt. (Taking a closed trade off
+// the history is on the admin dashboard, behind ADMIN_PASSWORD.)
 import { NextResponse } from "next/server";
-import { closeByHand, placeByHand, removeTrade, resetAccount, resumeTrading } from "@/lib/bot";
+import { closeByHand, placeByHand, resetAccount, resumeTrading } from "@/lib/bot";
 import { databaseStatus, saveNow } from "@/lib/db";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
@@ -18,7 +19,6 @@ export async function POST(req: Request) {
   switch (body.action) {
     case "place": error = await placeByHand(chart.symbol, chart.strategy); break;
     case "close": error = await closeByHand(Number(body.id)); break;
-    case "remove": error = await removeTrade(Number(body.id)); break;
     case "reset": error = await resetAccount(); break;
     case "resume": error = await resumeTrading(); break;
     case "save": break; // just save (below)

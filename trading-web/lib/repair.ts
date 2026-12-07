@@ -163,6 +163,7 @@ export function undoClose(account: PaperAccount, t: Trade, o: Outcome): boolean 
 type Verdict = "right" | "corrected" | "later";
 
 async function checkClose(src: MarketSource, account: PaperAccount, t: Trade, now: number): Promise<Verdict> {
+  if (!(t.stop > 0) || !(t.takeProfit > 0)) return "right"; // no levels to replay: left as it is
   const around = await minutesBetween(src, t.symbol, t.openedAt - 2 * MINUTE, t.closedAt + MINUTE);
   const reached = closeWasReached(t, around);
   if (reached === null) return "later";

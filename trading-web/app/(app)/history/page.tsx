@@ -36,7 +36,7 @@ export default function HistoryPage() {
               <PositionsTable positions={state.positions} onPick={setPicked} />
             </Card>
             <Card title={`Closed trades (${trades.length})`}>
-              <TradesTable trades={trades} onPick={setPicked} removable />
+              <TradesTable trades={trades} onPick={setPicked} />
             </Card>
             <p className="small muted">
               Only trades made on live prices are listed: the strategy reads older candles to find the present structure, but what it would

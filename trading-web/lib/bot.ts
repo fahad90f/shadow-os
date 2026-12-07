@@ -921,21 +921,29 @@ export async function closeByHand(id: number): Promise<string> {
   return result ?? "The bot is busy; try again in a moment.";
 }
 
-// A closed trade taken off the history by you, as if it had not been made:
-// the balance gives back what it made, or gets back what it lost.
-export async function removeTrade(id: number): Promise<string> {
+// Closed trades taken off the history by you (on the admin dashboard), as if
+// they had not been made: the balance gives back what each made, or gets
+// back what each lost. All of them go, or none.
+export async function removeTrades(ids: readonly number[]): Promise<string> {
+  const wanted = [...new Set(ids.filter((id) => Number.isInteger(id)))];
+  if (!wanted.length) return "No trade was chosen.";
   const result = await withLock("tick", 55_000, async () => {
     const settings = await loadSettings();
     const acc = await loadAccount(settings);
-    if (!acc.account.trades().some((t) => t.id === id)) return "No such closed trade.";
-    const gone = dropTrades(acc.account, [id]);
-    if (!gone.length) return "It cannot be removed: the balance would go below zero without its profit.";
-    await log("trade", `Removed from the history by you: ${removedText(gone[0])}. The balance is as if it had not been made.`);
+    const known = new Set(acc.account.trades().map((t) => t.id));
+    const missing = wanted.filter((id) => !known.has(id));
+    if (missing.length) return missing.length === wanted.length && wanted.length === 1 ? "No such closed trade." : "Some of these trades are no longer in the history; reload and try again.";
+    const gone = dropTrades(acc.account, wanted);
+    if (!gone.length) return wanted.length === 1 ? "It cannot be removed: the balance would go below zero without its profit."
+      : "They cannot be removed together: the balance would go below zero without their profit.";
+    for (const t of gone) await log("trade", `Removed from the history by you: ${removedText(t)}. The balance is as if it had not been made.`);
     await afterAccountChange(acc, settings, true);
     return "";
   });
   return result ?? "The bot is busy; try again in a moment.";
 }
+
+export const removeTrade = (id: number) => removeTrades([id]);
 
 export async function resetAccount(): Promise<string> {
   const result = await withLock("tick", 55_000, async () => {

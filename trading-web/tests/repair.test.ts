@@ -240,7 +240,7 @@ describe("taking trades off the history", () => {
     expect((await db.getJson<{ done: boolean } | null>("bot:removed", null))?.done).toBe(true);
   });
 
-  it("removes a closed trade by hand from Trade History", async () => {
+  it("removes a closed trade by hand (the admin dashboard)", async () => {
     const before = (await account()).account;
     const t = before.trades().find((x) => x.id === 903)!;
     expect(await bot.removeTrade(903)).toBe("");

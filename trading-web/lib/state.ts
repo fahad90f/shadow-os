@@ -9,7 +9,17 @@ import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
+import type { Trade } from "./core/paper";
 import type { AppState, PositionView, SignalView, TradeView } from "./view";
+
+/** A closed trade as the browser lists it. */
+export function tradeViewOf(t: Trade): TradeView {
+  return {
+    id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity, entry: t.entry,
+    exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
+    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval,
+  };
+}
 
 export function hasNvidiaKey(): boolean {
   return (process.env.NVIDIA_API_KEY ?? "").trim().length > 0;
@@ -43,11 +53,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
     };
   });
-  const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map((t) => ({
-    id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity, entry: t.entry,
-    exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
-    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval,
-  }));
+  const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map(tradeViewOf);
   const openRisk = account.positions().reduce((sum, p) => sum + Math.abs(moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity)), 0);
   const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
   const ticker = prices[settings.symbol];

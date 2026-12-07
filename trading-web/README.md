@@ -256,6 +256,7 @@ there.
    | `OANDA_TOKEN`, `OANDA_ACCOUNT` (`practice` or `live`) | Prices from OANDA |
    | `NVIDIA_API_KEY` | The AI review and the AI Desk |
    | `APP_PASSWORD` | **Advised.** Protects every page and API of `/trading`; without it, anyone with the address can use the app |
+   | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where closed trades are taken off the history; without it the dashboard stays shut |
    | `CRON_SECRET` | For a scheduler that sends a secret of your own, see step 5 (a timer with a key needs none) |
    | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |
    | `DATABASE_SAVE_MINUTES` | How often the log and the scan state are saved to Blob (30) |
@@ -317,6 +318,16 @@ there.
    way before this was fixed are checked once and undone (`lib/repair.ts`):
    the trade opens again, or closes where the price really reached its stop
    or target first; the activity log says so ("Corrected: …").
+6. **Edit the trade history (admin).** Set `ADMIN_PASSWORD` in *Settings →
+   Environment Variables* (all environments), redeploy, then open
+   `https://<your-project>.vercel.app/trading/admin/dashboard` and sign in
+   with it. It lists every closed trade; *Remove* (one trade, or the ticked
+   ones together) takes trades off the history as if they had not been made:
+   the balance gives back what each made, or gets back what it lost, and the
+   activity log names each one. Trade History itself is read-only. The page
+   is not in the menu. The browser keeps only a hash of the password, in an
+   httpOnly cookie for 12 hours; changing the password signs everyone out.
+   With `APP_PASSWORD` set, the site's password is asked first.
 
 **The update site in this project has no packages.** The `website` service
 here is the Shadow OS update page only. The packages it lists, and the
@@ -351,6 +362,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
+| `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in and edits the trade history |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A market's own lot size: the trade's size, its margin, the risk check's text |
