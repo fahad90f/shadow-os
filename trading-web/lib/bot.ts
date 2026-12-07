@@ -29,7 +29,7 @@ import {
 import { lotText, withLots } from "./lots";
 import { Engine, afterInvalidation, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
@@ -963,7 +963,7 @@ export async function reviewContext(symbol?: string, strategy?: string): Promise
   const engine = replay(settings, candles, state);
   const setup = engine.setups().find((x) => x.id === view.sbt!.id);
   if (!setup) return { ok: false, error: "The setup is not on the chart any more." };
-  const up = { "1m": "15m", "5m": "1h", "15m": "1h", "1h": "4h", "4h": "1d" }[settings.interval];
+  const up = higherInterval(settings.interval);
   let higher: Candle[] | null = null;
   if (up) higher = await src.candles(settings.symbol, up, 300).catch(() => null);
   return { ok: true, settings, engine, setup, candles, higher, state, setupJson: setupJson(engine, setup, state) };

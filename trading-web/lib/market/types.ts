@@ -46,7 +46,7 @@ export class MarketError extends Error {
   }
 }
 
-export const INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
+export const INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type Interval = (typeof INTERVALS)[number];
 
 export function intervalMs(interval: string): number {
@@ -68,6 +68,7 @@ export function higherInterval(interval: string): string | null {
     case "1m": return "15m";
     case "5m": return "1h";
     case "15m": return "1h";
+    case "30m": return "4h";
     case "1h": return "4h";
     case "4h": return "1d";
     default: return null;

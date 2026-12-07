@@ -4,7 +4,7 @@
 // tradingview.com). The strategy's marks are on the strategy chart.
 import { useEffect, useRef } from "react";
 
-const TV_INTERVAL: Record<string, string> = { "1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D" };
+export const TV_INTERVAL: Record<string, string> = { "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240", "1d": "D" };
 
 export function tradingViewSymbol(symbol: string): string {
   if (symbol === "PAXGUSD" || symbol === "XAUTUSD") return `KRAKEN:${symbol}`;
