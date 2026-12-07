@@ -310,7 +310,13 @@ there.
    minute and a half apart is read as history. The timer runs the timeframe
    of every browser seen in the last 30 days. With **Auto trade** off,
    entries wait to be placed by hand, so with no page open none is placed;
-   stops and targets of open positions are always handled.
+   stops and targets of open positions are always handled. Those are checked
+   on one-minute prices from each trade's own entry on, whatever timeframe a
+   run is for: a longer timeframe's candle that began before a trade opened
+   never closes it with a high or low from before the entry. Closes made that
+   way before this was fixed are checked once and undone (`lib/repair.ts`):
+   the trade opens again, or closes where the price really reached its stop
+   or target first; the activity log says so ("Corrected: …").
 
 **The update site in this project has no packages.** The `website` service
 here is the Shadow OS update page only. The packages it lists, and the
@@ -344,6 +350,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
+| `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A market's own lot size: the trade's size, its margin, the risk check's text |

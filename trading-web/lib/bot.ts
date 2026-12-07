@@ -32,6 +32,7 @@ import {
   displayName, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
+import { repairCloses } from "./repair";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { loadSettings, type Settings } from "./settings";
 import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
@@ -299,13 +300,14 @@ function checksOf(decision: RiskDecision) {
 
 export interface TickResult { ran: boolean; error: string }
 
-// A market's newest candle as the bot last saw it.
+// The minute a position was last looked at, as it was then.
 export interface Seen { time: number; high: number; low: number }
 
 // The price now and the extremes it reached since the last look: candles
 // newer than the one seen count whole; the one seen only beyond its high and
-// low then. Without a last look, the candle the position was opened in
-// counts only by its close (its range may be from before the entry).
+// low then. Any other candle that began at or before the entry (the minute
+// the position was opened in) counts only by its close: its range may be
+// from before the entry.
 export function movedSince(recent: Candle[], seen: Seen | undefined, openedAt: number): { last: number; high: number; low: number } {
   const last = recent[recent.length - 1].close;
   let high = last, low = last;
@@ -314,8 +316,8 @@ export function movedSince(recent: Candle[], seen: Seen | undefined, openedAt: n
     if (seen && c.openTime === seen.time) {
       if (c.high > seen.high) high = Math.max(high, c.high);
       if (c.low < seen.low) low = Math.min(low, c.low);
-    } else if (!seen && c.openTime <= openedAt) {
-      continue; // the entry's own candle: only its close (above) counts
+    } else if (c.openTime <= openedAt) {
+      continue; // began before the entry: only its close (above) counts
     } else {
       high = Math.max(high, c.high);
       low = Math.min(low, c.low);
@@ -433,26 +435,28 @@ async function runTick(settings: Settings): Promise<TickResult> {
   const acc = await loadAccount(settings);
   let closedAny = false;
 
+  // ---- wrong closes from before the fix (lib/repair.ts), a few per run ----
+  if (await repairCloses(src, acc.account, now)) await afterAccountChange(acc, settings, true, now);
+
   // ---- open positions (on any market) against their stops and targets ----
-  // Only what the price did after the last look counts: of a candle already
-  // seen, only a new high or low beyond what was seen then (as the desktop
-  // app does). A trade opened inside a forming candle is never closed by
-  // that candle's earlier high or low, from before the entry.
-  const lastCheck = await getJson<number>("bot:lastCheck", 0);
-  const seen = await getJson<Record<string, Seen>>("bot:seen", {});
-  for (const sym of [...new Set(acc.account.positions().map((p) => p.symbol))]) {
+  // On one-minute candles, whatever timeframe this run is for: every browser
+  // runs its own (3m, 5m, 1h, ...), all on one account, and a longer
+  // timeframe's candle that began before a trade opened carries a high and a
+  // low from before it. Each position is followed from its own entry on
+  // (bot:checked, by position): of the minute last looked at only a new high
+  // or low beyond what was seen then counts, every later minute whole, and the
+  // minute of the entry only by its close (see movedSince()).
+  const checked = await getJson<Record<string, Seen>>("bot:checked", {});
+  for (const p of acc.account.positions()) {
     try {
-      const opened = Math.max(...acc.account.positions().filter((p) => p.symbol === sym).map((p) => p.openedAt));
-      const since = Math.max(lastCheck, opened);
-      const own = fetched.get(sym)?.candles ?? [];
-      const width = own.length ? step : 60_000;
-      const key = own.length ? `${sym}@${settings.interval}` : `${sym}@1m`;
-      const candles = own.length ? own : await candlesSince(src, sym, since);
-      const recent = candles.filter((c) => c.openTime + width > since);
+      const seen = checked[p.id];
+      const since = seen ? seen.time : p.openedAt;
+      const recent = (await candlesSince(src, p.symbol, since)).filter((c) => c.openTime + 60_000 > since);
       if (!recent.length) continue;
-      const { last, high, low } = movedSince(recent, seen[key], opened);
-      seen[key] = { time: candles[candles.length - 1].openTime, high: candles[candles.length - 1].high, low: candles[candles.length - 1].low };
-      const closed = acc.account.onPrice(sym, last, high, low, now);
+      const { last, high, low } = movedSince(recent, seen, p.openedAt);
+      const newest = recent[recent.length - 1];
+      checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low };
+      const closed = acc.account.onPrice(p.symbol, last, high, low, now);
       if (closed.length) {
         closedAny = true;
         await recordClosed(closed);
@@ -461,14 +465,9 @@ async function runTick(settings: Settings): Promise<TickResult> {
       /* a market this service does not offer keeps its last price */
     }
   }
-  await setJson("bot:lastCheck", now);
-  // What each market's newest candle looked like now, for the next look (also
-  // on markets with no position yet: a trade opened below starts from here).
-  for (const [sym, got] of fetched) {
-    const c = got.candles[got.candles.length - 1];
-    if (c) seen[`${sym}@${settings.interval}`] = { time: c.openTime, high: c.high, low: c.low };
-  }
-  await setJson("bot:seen", seen);
+  const open = new Set(acc.account.positions().map((p) => String(p.id)));
+  for (const id of Object.keys(checked)) if (!open.has(id)) delete checked[id];
+  await setJson("bot:checked", checked);
 
   // ---- the strategy on every market: entries placed whatever chart is open ----
   let error = "";
