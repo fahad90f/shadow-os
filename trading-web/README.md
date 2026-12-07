@@ -99,6 +99,14 @@ the project's own **Vercel Blob** storage.
   always from the same first candle, whose time is kept in the database: every
   run and every server instance finds the same structure. See *Why the bot
   reads 5,000 candles* below.
+- **Timeframes:** 1m, 3m, 5m, 15m, 30m, 1h, 4h and 1d, on the chart and as the
+  strategy's timeframe. Neither OANDA nor Kraken has 3-minute candles, so the
+  site makes each one from three 1-minute candles, starting on the hour and
+  every 3 minutes after it, as TradingView draws them (`combineCandles` in
+  `lib/market/types.ts`). Checked on real Kraken prices: five of them add up
+  exactly to Kraken's own 15-minute candle. On OANDA the 5,000 candles of 3m
+  are 15,000 one-minute candles, read in three requests; Kraken's 720
+  one-minute candles make 240 of 3m (12 hours).
 - **A lot size for each market:** *Settings → Markets* has a lot size next to
   every market of the watchlist. With one set, every trade on that market
   opens with exactly that size; at 0 the size comes from the risk per trade,

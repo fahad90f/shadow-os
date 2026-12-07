@@ -18,6 +18,7 @@ const RECENT_CANDLES = 20; // how far back a liquidity sweep is still worth ment
 export function higherInterval(interval: string): string {
   switch (interval) {
     case "1m": return "15m";
+    case "3m": return "15m";
     case "5m": return "1h";
     case "15m": return "1h";
     case "30m": return "4h";

@@ -63,7 +63,7 @@ describe("the 30-minute timeframe", () => {
   it("is offered between 15m and 1h, with 4h above it", async () => {
     const { INTERVALS, intervalMs, higherInterval } = await import("@/lib/market/types");
     const ai = await import("@/lib/ai/snapshot");
-    expect([...INTERVALS]).toEqual(["1m", "5m", "15m", "30m", "1h", "4h", "1d"]);
+    expect([...INTERVALS]).toEqual(["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"]);
     expect(intervalMs("30m")).toBe(1_800_000);
     expect(higherInterval("30m")).toBe("4h");
     expect(ai.higherInterval("30m")).toBe("4h");
@@ -97,5 +97,99 @@ describe("the 30-minute timeframe", () => {
     for (let i = 1; i < candles.length; i++) expect(candles[i].openTime - candles[i - 1].openTime).toBe(1_800_000);
     const widget = await import("@/components/TradingViewWidget");
     expect(widget.TV_INTERVAL["30m"]).toBe("30");
+  });
+});
+
+describe("the 3-minute timeframe", () => {
+  const MIN = 60_000;
+  const one = (openTime: number, o: number, h: number, l: number, c: number, closed = true) =>
+    ({ openTime, open: o, high: h, low: l, close: c, volume: 1, closed });
+
+  it("is offered after 1m, with 15m above it, and a 3-minute TradingView chart", async () => {
+    const { intervalMs, higherInterval } = await import("@/lib/market/types");
+    const ai = await import("@/lib/ai/snapshot");
+    const widget = await import("@/components/TradingViewWidget");
+    expect(intervalMs("3m")).toBe(180_000);
+    expect(higherInterval("3m")).toBe("15m");
+    expect(ai.higherInterval("3m")).toBe("15m");
+    expect(widget.TV_INTERVAL["3m"]).toBe("3");
+    const { normalize } = await import("@/lib/settings");
+    expect(normalize({ interval: "3m" }).interval).toBe("3m");
+  });
+
+  it("makes one candle of three 1-minute ones, from the hour on", async () => {
+    const { combineCandles } = await import("@/lib/market/types");
+    const t0 = Date.UTC(2026, 11, 7, 10, 0); // 10:00
+    const parts = [
+      one(t0, 10, 12, 9, 11), one(t0 + MIN, 11, 15, 10, 14), one(t0 + 2 * MIN, 14, 14, 8, 9), // 10:00-10:02
+      one(t0 + 3 * MIN, 9, 10, 9, 10), one(t0 + 5 * MIN, 10, 11, 10, 11, false), // 10:03, (no 10:04), 10:05 forming
+    ];
+    const out = combineCandles(parts, 3 * MIN, t0 + 5 * MIN + 30_000);
+    expect(out).toEqual([
+      { openTime: t0, open: 10, high: 15, low: 8, close: 9, volume: 3, closed: true },
+      { openTime: t0 + 3 * MIN, open: 9, high: 11, low: 9, close: 11, volume: 2, closed: false },
+    ]);
+    // Its time over and every part closed: closed.
+    parts[4].closed = true;
+    expect(combineCandles(parts, 3 * MIN, t0 + 6 * MIN)[1].closed).toBe(true);
+    expect(combineCandles(parts, 3 * MIN, t0 + 6 * MIN - 1)[1].closed).toBe(false);
+  });
+
+  it("is read from OANDA's 1-minute candles, more than 5,000 of them in pages", async () => {
+    const now = Date.UTC(2026, 11, 7, 12, 0, 30);
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    const asked: URL[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL) => {
+      const u = new URL(String(url));
+      asked.push(u);
+      const count = Number(u.searchParams.get("count"));
+      const to = u.searchParams.get("to");
+      const last = to ? Number(to) * 1000 : Math.floor(now / MIN) * MIN; // 'to' included, as OANDA may
+      const candles = [];
+      for (let k = count - 1; k >= 0; k--) {
+        const t = last - k * MIN;
+        candles.push({ time: String(t / 1000), complete: t + MIN <= now, volume: 1, mid: { o: "2", h: "3", l: "1", c: "2.5" } });
+      }
+      return new Response(JSON.stringify({ candles }), { status: 200 });
+    });
+    try {
+      const candles = await oandaSource("token", "practice").candles("XAUUSD", "3m", 2000);
+      expect(asked.every((u) => u.searchParams.get("granularity") === "M1")).toBe(true);
+      expect(asked.length).toBeGreaterThanOrEqual(2); // 6,002 one-minute candles: more than one page
+      expect(candles).toHaveLength(2000);
+      for (let i = 1; i < candles.length; i++) expect(candles[i].openTime - candles[i - 1].openTime).toBe(3 * MIN);
+      expect(candles.every((c) => c.openTime % (3 * MIN) === 0)).toBe(true);
+      expect(candles[candles.length - 1]).toMatchObject({ openTime: Date.UTC(2026, 11, 7, 12, 0), closed: false });
+      expect(candles[candles.length - 2]).toMatchObject({ openTime: Date.UTC(2026, 11, 7, 11, 57), closed: true, volume: 3 });
+      // Older ones, as the strategy's long history asks for them.
+      const older = await oandaSource("token", "practice").candles("XAUUSD", "3m", 100, candles[0].openTime);
+      expect(older).toHaveLength(100);
+      expect(older[older.length - 1].openTime).toBe(candles[0].openTime - 3 * MIN);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is read from Kraken's 1-minute candles (240 of them: Kraken keeps 720 minutes)", async () => {
+    const now = Date.UTC(2026, 11, 7, 12, 1, 10);
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL) => {
+      asked.push(String(url));
+      const rows = [];
+      const last = Math.floor(now / MIN) * MIN;
+      for (let k = 719; k >= 0; k--) rows.push([(last - k * MIN) / 1000, "2", "3", "1", "2.5", "2", "1", 1]);
+      return new Response(JSON.stringify({ error: [], result: { PAXGUSD: rows, last: 0 } }), { status: 200 });
+    });
+    try {
+      const { krakenSource } = await import("@/lib/market/kraken");
+      const candles = await krakenSource().candles("PAXGUSD", "3m", 720);
+      expect(new URL(asked[0]).searchParams.get("interval")).toBe("1");
+      expect(candles.length).toBe(240);
+      expect(candles.every((c) => c.openTime % (3 * MIN) === 0)).toBe(true);
+      expect(candles[candles.length - 1]).toMatchObject({ openTime: Date.UTC(2026, 11, 7, 12, 0), closed: false });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

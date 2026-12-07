@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Kraken's public market data: the dollar pairs and the gold tokens (PAXG,
 // XAUT), no account or key needed. Used when there is no OANDA token.
-import { cleanCandles, intervalMs, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
+import { BUILT_INTERVALS, builtCandles, cleanCandles, intervalMs, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
 
 export const KRAKEN_MARKETS = ["PAXGUSD", "XAUTUSD", "EURUSD", "GBPUSD", "AUDUSD", "USDCAD", "USDCHF", "USDJPY"];
 
@@ -57,20 +57,25 @@ export function krakenSource(): MarketSource {
     if (reply.status !== 200) throw new MarketError(`Kraken answered with error ${reply.status}`);
     return reply.json();
   }
+  async function read(symbol: string, interval: string, count: number, beforeMs?: number): Promise<Candle[]> {
+    const minutes = MINUTES[interval];
+    if (!minutes) throw new MarketError(`No ${interval} candles on Kraken.`, "unlisted");
+    const step = intervalMs(interval);
+    // Kraken keeps the newest 720 candles of each interval.
+    let series = parseKrakenOhlc(await get("/0/public/OHLC", { pair: symbol, interval: String(minutes) }), step, Date.now());
+    if (beforeMs) series = series.filter((c) => c.openTime < beforeMs);
+    return series.slice(-count);
+  }
   return {
     name: "kraken",
     label: "Kraken (public)",
     markets: () => KRAKEN_MARKETS,
-    page: 720, // all Kraken keeps of an interval
+    page: 720, // all Kraken keeps of an interval (3m: 240, built from its 720 1-minute candles)
     older: false,
     async candles(symbol, interval, count, beforeMs) {
-      const minutes = MINUTES[interval];
-      if (!minutes) throw new MarketError(`No ${interval} candles on Kraken.`, "unlisted");
-      const step = intervalMs(interval);
-      // Kraken keeps the newest 720 candles of each interval.
-      let series = parseKrakenOhlc(await get("/0/public/OHLC", { pair: symbol, interval: String(minutes) }), step, Date.now());
-      if (beforeMs) series = series.filter((c) => c.openTime < beforeMs);
-      return series.slice(-count);
+      if (BUILT_INTERVALS[interval])
+        return builtCandles(interval, count, beforeMs, (from, n, before) => read(symbol, from, n, before));
+      return read(symbol, interval, count, beforeMs);
     },
     async ticker(symbol): Promise<Ticker> {
       const body = (await get("/0/public/Ticker", { pair: symbol })) as { error?: unknown; result?: Record<string, Record<string, unknown>> };

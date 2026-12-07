@@ -2,7 +2,7 @@
 // OANDA's v20 REST API: gold, silver, the dollar pairs, the US indices and US
 // oil, with the user's own token (a free practice account is enough). The token lives in the
 // server's environment (OANDA_TOKEN) and is sent only to OANDA.
-import { cleanCandles, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
+import { BUILT_INTERVALS, builtCandles, cleanCandles, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
 
 export const OANDA_MARKETS = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD",
   "NAS100", "US30", "USOIL"];
@@ -63,6 +63,29 @@ export function oandaSource(token: string, account: "practice" | "live"): Market
     }
     return body;
   }
+  // One request: the newest 'count' candles (at most 5,000), before 'beforeMs'.
+  async function read(symbol: string, granularity: string, count: number, beforeMs?: number): Promise<Candle[]> {
+    const query: Record<string, string> = { granularity, price: "M", count: String(Math.max(1, Math.min(5000, count))) };
+    if (beforeMs && beforeMs > 0) query.to = String(Math.floor(beforeMs / 1000));
+    return parseOandaCandles(await get(`/v3/instruments/${instrument(symbol)}/candles`, query));
+  }
+  // More than one request where more than 5,000 are needed (a built
+  // timeframe: 5,000 3-minute candles are 15,000 1-minute ones).
+  async function readMany(symbol: string, interval: string, count: number, beforeMs?: number): Promise<Candle[]> {
+    const granularity = GRANULARITY[interval];
+    if (!granularity) throw new MarketError(`No ${interval} candles on OANDA.`, "unlisted");
+    let all: Candle[] = [];
+    let before = beforeMs && beforeMs > 0 ? beforeMs : 0;
+    while (all.length < count) {
+      const ask = Math.min(5000, count - all.length);
+      const page = await read(symbol, granularity, ask, before);
+      const older = before ? page.filter((c) => c.openTime < before) : page;
+      all = [...older, ...all];
+      if (page.length < ask || !older.length) break; // no older candles
+      before = older[0].openTime;
+    }
+    return all;
+  }
   return {
     name: "oanda",
     label: `OANDA (${account})`,
@@ -70,11 +93,11 @@ export function oandaSource(token: string, account: "practice" | "live"): Market
     page: 5000,
     older: true,
     async candles(symbol, interval, count, beforeMs) {
+      if (BUILT_INTERVALS[interval])
+        return builtCandles(interval, count, beforeMs, (from, n, before) => readMany(symbol, from, n, before));
       const granularity = GRANULARITY[interval];
       if (!granularity) throw new MarketError(`No ${interval} candles on OANDA.`, "unlisted");
-      const query: Record<string, string> = { granularity, price: "M", count: String(Math.max(1, Math.min(5000, count))) };
-      if (beforeMs && beforeMs > 0) query.to = String(Math.floor(beforeMs / 1000));
-      return parseOandaCandles(await get(`/v3/instruments/${instrument(symbol)}/candles`, query));
+      return read(symbol, granularity, count, beforeMs);
     },
     async ticker(symbol): Promise<Ticker> {
       const days = parseOandaCandles(await get(`/v3/instruments/${instrument(symbol)}/candles`,

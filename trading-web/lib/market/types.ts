@@ -46,12 +46,13 @@ export class MarketError extends Error {
   }
 }
 
-export const INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
+export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type Interval = (typeof INTERVALS)[number];
 
 export function intervalMs(interval: string): number {
   switch (interval) {
     case "1m": return 60_000;
+    case "3m": return 180_000;
     case "5m": return 300_000;
     case "15m": return 900_000;
     case "30m": return 1_800_000;
@@ -66,6 +67,7 @@ export function intervalMs(interval: string): number {
 export function higherInterval(interval: string): string | null {
   switch (interval) {
     case "1m": return "15m";
+    case "3m": return "15m";
     case "5m": return "1h";
     case "15m": return "1h";
     case "30m": return "4h";
@@ -133,4 +135,58 @@ export function cleanCandles(rows: Candle[]): Candle[] {
     out.push(c);
   }
   return out;
+}
+
+// Timeframes a price service does not give, built from a smaller one it
+// does: neither OANDA nor Kraken has 3-minute candles, so three 1-minute
+// candles make one, starting on the hour and every 3 minutes after it, as
+// TradingView draws them.
+export const BUILT_INTERVALS: Record<string, { from: string; factor: number }> = { "3m": { from: "1m", factor: 3 } };
+
+// The candles of 'stepMs' that 'parts' (smaller candles, oldest first) make:
+// the first part's open, the highest high, the lowest low, the last close,
+// the volumes added up. One is closed when all its parts are and its time is
+// over. Minutes with no part (the market was shut) are simply not in it.
+export function combineCandles(parts: readonly Candle[], stepMs: number, nowMs: number): Candle[] {
+  const out: Candle[] = [];
+  let partsClosed = true;
+  for (const c of parts) {
+    const openTime = Math.floor(c.openTime / stepMs) * stepMs;
+    const last = out[out.length - 1];
+    if (last && last.openTime === openTime) {
+      last.high = Math.max(last.high, c.high);
+      last.low = Math.min(last.low, c.low);
+      last.close = c.close;
+      last.volume += c.volume;
+      partsClosed = partsClosed && c.closed;
+      last.closed = partsClosed && openTime + stepMs <= nowMs;
+    } else {
+      partsClosed = c.closed;
+      out.push({ openTime, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume,
+                 closed: partsClosed && openTime + stepMs <= nowMs });
+    }
+  }
+  return out;
+}
+
+// 'count' candles of a built timeframe (see BUILT_INTERVALS), the newest
+// last; with 'beforeMs', those that started before it. 'read' gives the
+// newest n candles of the smaller timeframe that start before a time (or the
+// newest n when there is none).
+export async function builtCandles(
+  interval: string, count: number, beforeMs: number | undefined,
+  read: (from: string, n: number, beforeMs?: number) => Promise<Candle[]>, nowMs = Date.now(),
+): Promise<Candle[]> {
+  const built = BUILT_INTERVALS[interval];
+  if (!built) throw new MarketError(`No ${interval} candles.`, "unlisted");
+  const step = intervalMs(interval);
+  // Whole candles: up to the end of the one 'beforeMs' falls in.
+  const limit = beforeMs && beforeMs > 0 ? Math.ceil(beforeMs / step) * step : 0;
+  let parts = await read(built.from, Math.max(1, count) * built.factor + built.factor - 1, limit || undefined);
+  if (limit) parts = parts.filter((c) => c.openTime < limit);
+  let candles = combineCandles(parts, step, nowMs);
+  // The oldest one can lack its first minutes (they are older than what was
+  // read): its open is not known, so it is left out.
+  if (candles.length > 1 && parts[0].openTime !== candles[0].openTime) candles = candles.slice(1);
+  return candles.slice(-Math.max(1, count));
 }
