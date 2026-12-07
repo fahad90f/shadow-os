@@ -14,9 +14,13 @@
 // price never reached after the entry is undone, and the trade goes on as
 // the rules take it: closed where the price really reached its stop or its
 // target first, or open again when it reached neither.
+//
+// Below: closed trades taken off the history (a Remove button in Trade
+// History, and once the trades you listed), as if they had not been made.
 import { getJson, log, setJson } from "./db";
 import { makePosition, makeTrade, moveValue, notionalOf, type PaperAccount, type Trade } from "./core";
 import { displayName, type Candle, type MarketSource } from "./market";
+import { modelOfReasoning } from "./report";
 
 const MINUTE = 60_000;
 // The browsers' own timeframes came on 3 December 2026; the days before are
@@ -208,5 +212,70 @@ export async function repairCloses(src: MarketSource, account: PaperAccount, now
   }
   state.done = due.every((t) => state.checked.includes(t.id));
   await setJson("bot:repair", state);
+  return changed;
+}
+
+// ---- trades taken off the history -----------------------------------------------
+
+/**
+ * Closed trades taken off the history, as if they had not been made: the
+ * balance gives back what they made, or gets back what they lost. Returns
+ * the trades removed; none when the account refuses the result (a balance
+ * below zero) and it is then left as it was.
+ */
+export function dropTrades(account: PaperAccount, ids: readonly number[]): Trade[] {
+  const s = account.state();
+  const gone = s.trades.filter((t) => ids.includes(t.id));
+  if (!gone.length) return [];
+  s.trades = s.trades.filter((t) => !ids.includes(t.id));
+  for (const t of gone) s.balance -= t.pnl;
+  return account.restore(s) ? gone : [];
+}
+
+/** How the log names a trade taken off the history. */
+export function removedText(t: Trade): string {
+  const model = modelOfReasoning(t.reasoning);
+  const pnl = `${t.pnl >= 0 ? "+" : "−"}${Math.abs(t.pnl).toFixed(2)} USD`;
+  return `${displayName(t.symbol)}${t.interval ? ` ${t.interval}` : ""} ${t.isLong ? "BUY" : "SELL"}${model ? ` ${model}` : ""} `
+    + `from ${num(t.entry)} to ${num(t.exit)} (${pnl})`;
+}
+
+// The trades you asked on 7 December 2026 to have taken off the history, as
+// the list showed them: the market, the side, the entry, the exit and the
+// P&L, all closed on 3 December. Each goes once, when exactly one trade
+// matches it.
+export interface Listed { symbol: string; isLong: boolean; entry: number; exit: number; pnl: number }
+export const LISTED: readonly Listed[] = [
+  { symbol: "USDCHF", isLong: true, entry: 0.84928, exit: 0.847997, pnl: -5.04 },
+  { symbol: "NZDUSD", isLong: false, entry: 0.540012, exit: 0.5394, pnl: -2.88 },
+  { symbol: "EURUSD", isLong: false, entry: 1.08124, exit: 1.08208, pnl: -9.23 },
+];
+const LISTED_FROM = Date.UTC(2026, 11, 2, 12), LISTED_TO = Date.UTC(2026, 11, 4, 12);
+const shown = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 6e-6; // the list rounds the prices
+
+/** The one trade a listed line names, or null (none, or more than one). */
+export function tradeListed(trades: readonly Trade[], l: Listed): Trade | null {
+  const found = trades.filter((t) => t.symbol === l.symbol && t.isLong === l.isLong && shown(t.entry, l.entry) && shown(t.exit, l.exit)
+                                  && Math.abs(t.pnl - l.pnl) < 0.006 && t.closedAt >= LISTED_FROM && t.closedAt < LISTED_TO);
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Take the listed trades off the history, once; true when the account changed (the caller saves it). */
+export async function removeListed(account: PaperAccount): Promise<boolean> {
+  const state = await getJson<{ version: number; removed: number[]; runs: number; done: boolean } | null>("bot:removed", null);
+  if (state?.version === 1 && state.done) return false;
+  const st = state?.version === 1 ? state : { version: 1, removed: [], runs: 0, done: false };
+  let changed = false;
+  for (const [i, l] of LISTED.entries()) {
+    if (st.removed.includes(i)) continue;
+    const t = tradeListed(account.trades(), l);
+    if (!t || !dropTrades(account, [t.id]).length) continue;
+    st.removed.push(i);
+    changed = true;
+    await log("trade", `Removed from the history, as you asked: ${removedText(t)}. The balance is as if it had not been made.`);
+  }
+  st.runs += 1;
+  st.done = st.removed.length === LISTED.length || st.runs >= 60;
+  await setJson("bot:removed", st);
   return changed;
 }

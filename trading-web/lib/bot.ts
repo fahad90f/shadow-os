@@ -32,7 +32,7 @@ import {
   displayName, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
-import { repairCloses } from "./repair";
+import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { loadSettings, type Settings } from "./settings";
 import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
@@ -437,6 +437,8 @@ async function runTick(settings: Settings): Promise<TickResult> {
 
   // ---- wrong closes from before the fix (lib/repair.ts), a few per run ----
   if (await repairCloses(src, acc.account, now)) await afterAccountChange(acc, settings, true, now);
+  // ---- trades you asked to have taken off the history (once) ----
+  if (await removeListed(acc.account)) await afterAccountChange(acc, settings, true, now);
 
   // ---- open positions (on any market) against their stops and targets ----
   // On one-minute candles, whatever timeframe this run is for: every browser
@@ -913,6 +915,22 @@ export async function closeByHand(id: number): Promise<string> {
     const closed = acc.account.close(id, price, Date.now(), "manual");
     if (!closed) return "The position could not be closed.";
     await recordClosed([closed]);
+    await afterAccountChange(acc, settings, true);
+    return "";
+  });
+  return result ?? "The bot is busy; try again in a moment.";
+}
+
+// A closed trade taken off the history by you, as if it had not been made:
+// the balance gives back what it made, or gets back what it lost.
+export async function removeTrade(id: number): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const acc = await loadAccount(settings);
+    if (!acc.account.trades().some((t) => t.id === id)) return "No such closed trade.";
+    const gone = dropTrades(acc.account, [id]);
+    if (!gone.length) return "It cannot be removed: the balance would go below zero without its profit.";
+    await log("trade", `Removed from the history by you: ${removedText(gone[0])}. The balance is as if it had not been made.`);
     await afterAccountChange(acc, settings, true);
     return "";
   });

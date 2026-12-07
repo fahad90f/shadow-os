@@ -207,3 +207,47 @@ describe("the bot", () => {
     expect((await db.getJson<{ done: boolean } | null>("bot:repair", null))?.done).toBe(true);
   });
 });
+
+describe("taking trades off the history", () => {
+  // The three trades of 3 December the list showed, and one like them that stays.
+  const day = Date.UTC(2026, 11, 3, 8);
+  const listed = [
+    { symbol: "USDCHF", isLong: true, entry: 0.8492801, exit: 0.8479972, pnl: -5.04, reason: "stop_loss", interval: "1h", reasoning: "[SBT Model 4] x" },
+    { symbol: "NZDUSD", isLong: false, entry: 0.5400118, exit: 0.5394, pnl: -2.88, reason: "take_profit", interval: "15m", reasoning: "[SBT Model 4] x" },
+    { symbol: "EURUSD", isLong: false, entry: 1.081241, exit: 1.082079, pnl: -9.23, reason: "stop_loss", interval: "1m", reasoning: "[SBT Model 7B] x" },
+    { symbol: "EURUSD", isLong: false, entry: 1.08124, exit: 1.08208, pnl: -9.5, reason: "stop_loss", interval: "5m", reasoning: "[SBT Model 2] x" },
+  ];
+
+  it("removes the trades you listed, once, and gives the balance back what they lost", async () => {
+    const acc = await account();
+    const s = acc.account.state();
+    const start = s.balance;
+    for (const [i, l] of listed.entries())
+      s.trades.push(makeTrade({ ...l, id: 900 + i, quantity: 1000, takeProfit: 0.5394, stop: 1, openedAt: day + i * 60 * MIN, closedAt: day + i * 60 * MIN + 600_000 }));
+    s.balance += listed.reduce((a, l) => a + l.pnl, 0);
+    expect(acc.account.restore(s)).toBe(true);
+    await bot.saveAccount(acc.account, false, 0);
+    await bot.tick(true);
+    const { account: a } = await account();
+    expect(a.trades().filter((t) => t.id >= 900).map((t) => t.id)).toEqual([903]); // the fourth is not on the list
+    expect(a.balance()).toBeCloseTo(start - 9.5, 6);
+    const said = (await db.activity()).map((r) => r.text).filter((x) => x.startsWith("Removed from the history, as you asked: "));
+    expect(said.length).toBe(3);
+    expect(said.some((x) => x.includes("USD/CHF 1h BUY 4 from 0.8492801 to 0.8479972 (−5.04 USD)"))).toBe(true);
+    // Done: a later run removes nothing more.
+    await bot.tick(true);
+    expect((await account()).account.trades().some((t) => t.id === 903)).toBe(true);
+    expect((await db.getJson<{ done: boolean } | null>("bot:removed", null))?.done).toBe(true);
+  });
+
+  it("removes a closed trade by hand from Trade History", async () => {
+    const before = (await account()).account;
+    const t = before.trades().find((x) => x.id === 903)!;
+    expect(await bot.removeTrade(903)).toBe("");
+    const { account: a } = await account();
+    expect(a.trades().some((x) => x.id === 903)).toBe(false);
+    expect(a.balance()).toBeCloseTo(before.balance() - t.pnl, 6);
+    expect(await bot.removeTrade(903)).toBe("No such closed trade.");
+    expect((await db.activity()).some((r) => r.text.startsWith("Removed from the history by you: "))).toBe(true);
+  });
+});

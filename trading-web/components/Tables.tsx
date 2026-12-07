@@ -49,14 +49,17 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
 
 const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
 
-export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; onPick: (id: number) => void; limit?: number }) {
+// 'removable': each trade has a Remove button (Trade History), which takes it
+// off the history as if it had not been made.
+export function TradesTable({ trades, onPick, limit, removable }: { trades: TradeView[]; onPick: (id: number) => void; limit?: number; removable?: boolean }) {
+  const { act, toast } = useApp();
   if (!trades.length) return <div className="empty">No closed trades yet. Only trades made on live prices are listed.</div>;
   return (
     <div className="table-wrap">
       <table className="table">
         <thead>
           <tr><th>Closed</th><th>Market</th><th>Side</th><th className="num">Entry</th><th className="num">Exit</th>
-            <th>Why</th><th className="num">Duration</th><th className="num">P&amp;L</th></tr>
+            <th>Why</th><th className="num">Duration</th><th className="num">P&amp;L</th>{removable && <th />}</tr>
         </thead>
         <tbody>
           {(limit ? trades.slice(0, limit) : trades).map((t) => (
@@ -69,6 +72,17 @@ export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; on
               <td className="small">{REASON[t.reason] ?? t.reason}</td>
               <td className="num small">{duration((t.closedAt - t.openedAt) / 60000)}</td>
               <td className={`num ${t.pnl >= 0 ? "up" : "down"}`}>{signedMoney(t.pnl)} <span className="small">({signedPct(t.pnlPct)})</span></td>
+              {removable && (
+                <td>
+                  <button className="btn small" title="Take this trade off the history: the balance is as if it had not been made"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            if (!window.confirm(`Remove the ${t.name} ${t.side === "buy" ? "BUY" : "SELL"}${t.model ? ` ${t.model}` : ""} trade (${signedMoney(t.pnl)}) from the history? The balance will be as if it had not been made.`)) return;
+                            const error = await act("remove", { id: t.id });
+                            toast(error || "Removed from the history.", error ? "error" : "success");
+                          }}>Remove</button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
