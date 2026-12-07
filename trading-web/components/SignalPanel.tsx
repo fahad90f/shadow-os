@@ -10,7 +10,7 @@ import type { AppState } from "@/lib/view";
 
 const STATUS: Record<string, string> = {
   armed: "Waiting for the retest", triggered: "Retest confirmed: entry at the next open", entered: "Entered",
-  target: "Level 3 reached", stopped: "Stopped", invalidated: "Invalidated", skipped: "Not taken", expired: "Expired", wait: "WAIT",
+  target: "Target reached", stopped: "Stopped", invalidated: "Invalidated", skipped: "Not taken", expired: "Expired", wait: "WAIT",
 };
 
 export function SignalPanel({ state, onReview }: { state: AppState; onReview?: () => void }) {
@@ -50,10 +50,11 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
             <dt>Level 2</dt><dd>{price(s.level2?.price)}</dd>
             <dt>BOS</dt><dd>{price(s.bos?.price)}</dd>
             <dt>Level 3{s.level3Confirmed ? "" : " (forming)"}</dt><dd>{price(s.level3?.price)}</dd>
+            <dt>Level 3 body</dt><dd>{price(s.level3Body)}</dd>
             <dt>{s.zoneName}</dt><dd>{price(s.zone.bottom)} – {price(s.zone.top)}</dd>
             <dt>Entry</dt><dd>{price(sig.entry)}</dd>
             <dt>Stop loss</dt><dd className="down">{price(sig.stop)}</dd>
-            <dt>Take profit</dt><dd className="up">{price(sig.takeProfit)}</dd>
+            <dt>Take profit{Math.abs(sig.takeProfit - s.level3Body) < 1e-12 ? " (Level 3 body)" : ""}</dt><dd className="up">{price(sig.takeProfit)}</dd>
             <dt>Reward / risk</dt><dd>{number(sig.rewardRisk, 2)}</dd>
           </dl>
           <p className="small dim" style={{ lineHeight: 1.5 }}>{sig.reasoning}</p>

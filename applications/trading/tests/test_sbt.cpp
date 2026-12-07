@@ -99,6 +99,16 @@ static std::vector<Candle> mirror(const std::vector<Candle> &v)
     return out;
 }
 
+// The target: the body of the candle that made Level 3 (bullish: the higher
+// of its open and close; bearish: the lower), read from the chart itself.
+static double level3BodyOf(const std::vector<Candle> &v, const Setup &s)
+{
+    for (const Candle &c : v)
+        if (c.openTime == s.level3.time)
+            return s.direction == Direction::Bullish ? std::max(c.open, c.close) : std::min(c.open, c.close);
+    return -1;
+}
+
 // The models' own rules, without the shared validation (whose tests are
 // further down): these charts start with no earlier structure, so the
 // validation would WAIT on them (no higher low yet).
@@ -195,7 +205,10 @@ static void testBullish()
         NEAR(s.level3.price, 106.5, 1e-9);
         CHECK(s.level3.time == v[30].openTime);
         CHECK(s.level3Confirmed);
-        NEAR(s.target, 106.5, 1e-9);
+        // The target: Level 3's body (the candle at 30 opened 105.8 and closed
+        // 105.2), not its wick (106.5).
+        NEAR(s.target, 105.8, 1e-9);
+        NEAR(s.target, level3BodyOf(v, s), 1e-9);
         CHECK(s.stop < 100.0 && s.stop > 99.0); // below the zone by a quarter ATR
         CHECK(!s.confirmations.empty());
         CHECK(hasKind(s, PdKind::OrderBlock)); // the last bearish candle before the displacement at 20
@@ -218,7 +231,7 @@ static void testBullish()
         NEAR(in->setup.entry, 101.3, 1e-9);
         CHECK(in->setup.entryTime == v[35].openTime);
         CHECK(in->setup.rewardRisk > 1.5);
-        NEAR(in->setup.rewardRisk, (106.5 - 101.3) / (101.3 - in->setup.stop), 1e-9);
+        NEAR(in->setup.rewardRisk, (105.8 - 101.3) / (101.3 - in->setup.stop), 1e-9); // to Level 3's body
         CHECK(!in->setup.historical);
         CHECK(in->live);
     }
@@ -261,7 +274,8 @@ static void testBearish()
     CHECK(in != nullptr);
     if (in) {
         NEAR(in->setup.entry, 200 - 101.3, 1e-9);
-        NEAR(in->setup.target, 200 - 106.5, 1e-9);
+        NEAR(in->setup.target, 200 - 105.8, 1e-9);
+        NEAR(in->setup.target, level3BodyOf(v, in->setup), 1e-9);
         CHECK(in->setup.stop > 100.0 && in->setup.stop < 101.0);
         CHECK(hasKind(in->setup, PdKind::OrderBlock));
     }
@@ -804,7 +818,8 @@ static void testTheOwnersChart(const std::vector<Candle> &v, bool bull)
         CHECK(trig->setup.retest.time == v[24].openTime);
         NEAR(trig->setup.level3.price, bull ? 182 : 18, 1e-9);
         CHECK(trig->setup.level3.time == v[17].openTime);
-        NEAR(trig->setup.target, bull ? 182 : 18, 1e-9);
+        NEAR(trig->setup.target, bull ? 178 : 22, 1e-9); // Level 3's body: 17 opened 165 and closed 178 (its wick: 182)
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         CHECK(bull ? trig->setup.stop < 78 : trig->setup.stop > 122); // beyond the zone
     }
     CHECK(r.find("entered") == nullptr); // only when the next candle opens
@@ -923,7 +938,8 @@ static void testExternalNotInternal(const std::vector<Candle> &v, bool bull)
     if (trig) {
         CHECK(trig->setup.retest.time == v[31].openTime);
         CHECK(trig->setup.level3.time == v[24].openTime); // the leg's top, not the internal 150
-        NEAR(trig->setup.target, bull ? 182 : 18, 1e-9);
+        NEAR(trig->setup.target, bull ? 178 : 22, 1e-9); // its body, not its wick (182)
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
     }
     // The external points now: Level 3 is the external high (bearish: low),
     // Level 2 the external low (high).
@@ -1019,7 +1035,8 @@ static void testModel2(bool bull)
     CHECK(trig != nullptr);
     if (trig) {
         CHECK(trig->setup.retest.time == v[36].openTime);
-        NEAR(trig->setup.target, P(107.0), 1e-9);
+        NEAR(trig->setup.target, P(106.8), 1e-9);
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         // Below the zone and the demand candle (102.9) by the buffer.
         CHECK(bull ? trig->setup.stop < 102.9 && trig->setup.stop > 102.0
                    : trig->setup.stop > 200 - 102.9 && trig->setup.stop < 200 - 102.0);
@@ -1150,7 +1167,8 @@ static void testModel3(bool bull)
     CHECK(trig != nullptr);
     if (trig) {
         CHECK(trig->setup.retest.time == v[34].openTime);
-        NEAR(trig->setup.target, P(106.5), 1e-9);
+        NEAR(trig->setup.target, P(106.2), 1e-9);
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         // Beyond the zone and the gap (102.8) by the buffer.
         CHECK(bull ? trig->setup.stop < 102.8 && trig->setup.stop > 102.0
                    : trig->setup.stop > 200 - 102.8 && trig->setup.stop < 200 - 102.0);
@@ -1282,7 +1300,8 @@ static void testModel4(bool bull)
     CHECK(trig != nullptr);
     if (trig) {
         CHECK(trig->setup.retest.time == v[34].openTime);
-        NEAR(trig->setup.target, P(106.5), 1e-9);
+        NEAR(trig->setup.target, P(105.8), 1e-9);
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         // Beyond the MCOB and Level 2 (100.0) by the buffer.
         CHECK(bull ? trig->setup.stop < 100.0 && trig->setup.stop > 99.0
                    : trig->setup.stop > 200 - 100.0 && trig->setup.stop < 200 - 99.0);
@@ -1461,7 +1480,8 @@ static void testModel5(bool bull)
     CHECK(trig != nullptr);
     if (trig) {
         CHECK(trig->setup.retest.time == v[36].openTime);
-        NEAR(trig->setup.target, P(107.0), 1e-9);
+        NEAR(trig->setup.target, P(106.8), 1e-9);
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         // Beyond the SCOB (102.9) by the buffer.
         CHECK(bull ? trig->setup.stop < 102.9 && trig->setup.stop > 102.0
                    : trig->setup.stop > 200 - 102.9 && trig->setup.stop < 200 - 102.0);
@@ -1709,6 +1729,7 @@ static void tradeOf(const std::vector<Candle> &v, bool bull, int model, int test
     if (trig) {
         CHECK(trig->setup.retest.time == v[size_t(test)].openTime);
         NEAR(trig->setup.target, P(target), 1e-9);
+        NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
         CHECK(bull ? trig->setup.stop < stopBelow && trig->setup.stop > stopAbove
                    : trig->setup.stop > 200 - stopBelow && trig->setup.stop < 200 - stopAbove);
     }
@@ -1758,7 +1779,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(101.4), 1e-9);
             }
             CHECK(findModel(r, "armed", 72) == nullptr); // no order block above the area of 2
-            tradeOf(v, bull, 71, 38, 101.3, 106.5, 99.0, 100.0, r);
+            tradeOf(v, bull, 71, 38, 101.3, 105.8, 99.0, 100.0, r);
             const Event *t = findModel(r, "triggered", 71);
             if (t) {
                 CHECK(t->setup.induced && !t->setup.inducedByOb);
@@ -1803,7 +1824,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.inducementBottom : a->setup.inducementTop, P(101.9), 1e-9);
                 NEAR(bull ? a->setup.inducementTop : a->setup.inducementBottom, P(102.6), 1e-9);
             }
-            tradeOf(v, bull, 72, 38, 101.3, 106.5, 99.0, 100.0, r);
+            tradeOf(v, bull, 72, 38, 101.3, 105.8, 99.0, 100.0, r);
             // 7A on the same chart: no support before the test.
             CHECK(findModel(r, "entered", 71) == nullptr);
         }
@@ -1820,7 +1841,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.zoneBottom : a->setup.zoneTop, P(103.0), 1e-9);
                 NEAR(bull ? a->setup.zoneTop : a->setup.zoneBottom, P(103.5), 1e-9);
             }
-            tradeOf(v, bull, 81, 36, 103.4, 106.5, 102.0, 103.0, r);
+            tradeOf(v, bull, 81, 36, 103.4, 106.2, 102.0, 103.0, r);
             const Event *t = findModel(r, "triggered", 81);
             if (t) {
                 CHECK(t->setup.inducement.time == v[32].openTime);
@@ -1855,7 +1876,7 @@ static void testModels7and8and9()
             r.closeAll(v, 31);
             const Event *a = findModel(r, "armed", 82);
             CHECK(a != nullptr && !a->setup.induced);
-            tradeOf(v, bull, 82, 35, 103.4, 106.6, 102.0, 103.0, r);
+            tradeOf(v, bull, 82, 35, 103.4, 106.4, 102.0, 103.0, r);
             const Event *t = findModel(r, "triggered", 82);
             if (t) {
                 CHECK(t->setup.induced && t->setup.inducedByOb);
@@ -1879,7 +1900,7 @@ static void testModels7and8and9()
                 NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.8), 1e-9);
             }
             // Just below the PD array's top (102.8) by the buffer, inside it.
-            tradeOf(v, bull, 9, 34, 103.2, 107.0, 101.4, 102.8, r);
+            tradeOf(v, bull, 9, 34, 103.2, 106.6, 101.4, 102.8, r);
             CHECK(findModel(r, "entered", 81) == nullptr);
             CHECK(findModel(r, "entered", 82) == nullptr);
         }
@@ -1902,7 +1923,7 @@ static void testModels7and8and9()
             r.closeAll(w, 35);
             CHECK(findModel(r, "triggered", 9) == nullptr); // closed below the area: wait
             Run q{all()};
-            tradeOf(w, bull, 9, 35, 103.2, 107.0, 101.4, 102.8, q);
+            tradeOf(w, bull, 9, 35, 103.2, 106.6, 101.4, 102.8, q);
         }
         // 9: a wick into the PD array that closes ABOVE the area of 1 (beyond
         // its far edge) is not a close within it: no entry on that candle.
@@ -1995,7 +2016,7 @@ static void testModel10()
                 NEAR(bull ? a->setup.gapTop : a->setup.gapBottom, P(102.3), 1e-9);
             }
             // Just below the PD array's top (102.3) by the buffer, inside it.
-            tradeOf(v, bull, 10, 39, 103.0, 107.5, 101.6, 102.3, r);
+            tradeOf(v, bull, 10, 39, 103.0, 107.2, 101.6, 102.3, r);
             CHECK(findModel(r, "entered", 71) == nullptr); // no support before the test: not 7A
         }
         // The mitigation: the test of the area of 2 before the BOS (30, its low
@@ -2020,7 +2041,8 @@ static void testModel10()
                 CHECK(trig->setup.swept && !trig->setup.pdTouched);
                 NEAR(trig->setup.sweepExtreme, P(102.9), 1e-9);
                 CHECK(trig->setup.retest.time == w[39].openTime);
-                NEAR(trig->setup.target, P(107.5), 1e-9);
+                NEAR(trig->setup.target, P(107.2), 1e-9);
+                NEAR(trig->setup.target, level3BodyOf(w, trig->setup), 1e-9);
                 CHECK(bull ? trig->setup.stop < 102.6 && trig->setup.stop > 101.9
                            : trig->setup.stop > 200 - 102.6 && trig->setup.stop < 200 - 101.9);
             }
@@ -2053,7 +2075,7 @@ static void testModel10()
             r.closeAll(w, 40);
             CHECK(findModel(r, "triggered", 10) == nullptr); // closed below the area: wait
             Run q{all()};
-            tradeOf(w, bull, 10, 40, 103.0, 107.5, 101.6, 102.3, q);
+            tradeOf(w, bull, 10, 40, 103.0, 107.2, 101.6, 102.3, q);
         }
         // A close below the PD array ends it.
         {
@@ -2867,7 +2889,8 @@ static void testHandOverToModelOne()
             CHECK(trig != nullptr && trig->setup.shiftedFrom == 4);
             if (trig) {
                 CHECK(trig->setup.retest.time == v[33].openTime);
-                NEAR(trig->setup.target, P(106.5), 1e-9);
+                NEAR(trig->setup.target, P(105.8), 1e-9);
+                NEAR(trig->setup.target, level3BodyOf(v, trig->setup), 1e-9);
                 CHECK(bull ? trig->setup.stop < 100.0 : trig->setup.stop > 100.0);
             }
             r.closeAll(v, v.size());
@@ -3041,7 +3064,8 @@ static void testTouchEntry()
                 NEAR(in->setup.entry, P(101.4), 1e-9);
                 CHECK(in->setup.entryTime == v[34].openTime);
                 CHECK(in->setup.retest.time == v[34].openTime);
-                NEAR(in->setup.target, P(106.5), 1e-9);
+                NEAR(in->setup.target, P(105.8), 1e-9);
+                NEAR(in->setup.target, level3BodyOf(v, in->setup), 1e-9);
                 CHECK(bull ? in->setup.stop < 100.0 : in->setup.stop > 100.0); // beyond the zone and Level 2
                 CHECK(bull ? in->setup.stop > 99.0 : in->setup.stop < 101.0);
                 CHECK(in->live && !in->setup.historical);

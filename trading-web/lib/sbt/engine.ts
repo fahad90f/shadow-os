@@ -34,7 +34,7 @@
 //     below the zone, unbroken, reached by the move into the zone, are listed
 //     with it; only with 'requirePdArray' must one confirm the retest. The
 //     candle that marks the zone never counts as its own confirmation.
-//  7. Entry at the OPEN of the next candle; target Level 3; the stop below
+//  7. Entry at the OPEN of the next candle; target Level 3's body; the stop below
 //     the zone, Level 2 and (Model 1) the testing candle's own wick by a
 //     fraction of the ATR. No reward/risk minimum.
 //
@@ -164,6 +164,19 @@ export function pdName(kind: PdKind, bullish: boolean): string {
     case PdKind.Zone: return bullish ? "demand" : "supply";
   }
   return "fvg";
+}
+
+// The target of a setup: the body of the Level 3 candle (bullish: the higher
+// of its open and close; bearish: the lower), not its wick. Level 3 itself,
+// the extreme of the leg, stays the wick: the structure is read from it.
+export function level3Target(s: Setup): number {
+  return s.level3Body > 0 ? s.level3Body : s.level3.price;
+}
+
+// The body edge of 'c' on the side of a leg: its top for a bullish one, its
+// bottom for a bearish one.
+function bodyEdge(c: Candle, bull: boolean): number {
+  return bull ? max(c.open, c.close) : min(c.open, c.close);
 }
 
 // The stop of a setup before its entry: just below the top of its previous
@@ -535,10 +548,13 @@ export class Engine {
         // the area (its wick into the area of 1 is the gap's own edge),
         // not a return to it, so it only extends Level 3.
         const bull = m.direction === Direction.Bullish;
-        if (c.high > m.level3.price && bull)
+        if (c.high > m.level3.price && bull) {
           m.level3 = makePoint(c.openTime, c.high, n);
-        else if (!bull && c.low < m.level3.price)
+          m.level3Body = bodyEdge(c, true);
+        } else if (!bull && c.low < m.level3.price) {
           m.level3 = makePoint(c.openTime, c.low, n);
+          m.level3Body = bodyEdge(c, false);
+        }
         if (m.model === 4) {
           // Model 1 and Model 4 never share a structure: one that Model 1
           // already traded (or is trading) is not Model 4's; once Model 4
@@ -1096,6 +1112,7 @@ export class Engine {
       base.updated = c.openTime;
       base.level2 = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
       base.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      base.level3Body = bodyEdge(c, bull);
       const known = (id: string): boolean => {
         for (const other of this.m_setups) {
           if (other.id === id)
@@ -1576,6 +1593,7 @@ export class Engine {
       && (bull ? c.close < this.at(s.level3.index).low : c.close > this.at(s.level3.index).high);
     if (newExtreme && !s.level3Confirmed) {
       s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      s.level3Body = bodyEdge(c, bull);
       // 7A/8A: the support must come after Level 3; one made earlier in
       // the leg does not count once the leg makes a new extreme.
       if ((s.model === 71 || s.model === 81) && s.induced && !s.inducedByOb) {
@@ -1680,7 +1698,7 @@ export class Engine {
           // Model 10 also: a close in the area of 2 after the mitigation was swept.
           s.retest = makePoint(c.openTime, c.close, n);
           s.confirmations = this.confirmationsFor(s, c);
-          s.target = s.level3.price;
+          s.target = level3Target(s);
           s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
           if (!byPd) { // the sweep: beyond it, the area of 2 and Level 2
             const buffer = this.m_settings.stopBufferAtr * this.m_atr;
@@ -1749,7 +1767,7 @@ export class Engine {
       }
       s.retest = makePoint(c.openTime, c.close, n);
       s.confirmations = this.confirmationsFor(s, c);
-      s.target = s.level3.price;
+      s.target = level3Target(s);
       // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
       s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
       // Model 1 without a previous PD array: also past the testing candle's
@@ -1813,7 +1831,7 @@ export class Engine {
     const price = bull ? min(c.open, s.zoneTop) : max(c.open, s.zoneBottom);
     s.retest = makePoint(c.openTime, price, n);
     s.confirmations = this.confirmationsFor(s, c);
-    s.target = s.level3.price;
+    s.target = level3Target(s);
     s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
     if (this.m_settings.requirePdArray && s.confirmations.length === 0)
       return end(Status.Skipped, bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
@@ -1846,7 +1864,7 @@ export class Engine {
     s.rewardRisk = risk > 0 && reward > 0 ? reward / risk : 0;
     let why = "";
     if (reward <= 0)
-      why = "the entry candle opened at or beyond Level 3";
+      why = "the entry candle opened at or beyond the target (Level 3's body)";
     else if (risk <= 0)
       why = "the entry candle opened beyond the stop";
     // No reward/risk minimum: a setup the rules made is entered whatever its

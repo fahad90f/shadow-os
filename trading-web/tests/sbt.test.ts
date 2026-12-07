@@ -159,7 +159,10 @@ describe("SBT Model 1", () => {
     near(t.level3.price, 106.5);
     expect(t.level3.time).toBe(v[30].openTime);
     expect(t.level3Confirmed).toBe(true);
-    near(t.target, 106.5);
+    // The target: Level 3's body (the candle at 30 opened 105.8 and closed
+    // 105.2), not its wick (106.5).
+    near(t.target, 105.8);
+    near(t.target, level3BodyOf(v, t));
     expect(t.stop < 100.0 && t.stop > 99.0).toBe(true);
     expect(t.confirmations.length).toBeGreaterThan(0);
     expect(hasKind(t, PdKind.OrderBlock)).toBe(true);
@@ -176,7 +179,7 @@ describe("SBT Model 1", () => {
     near(e.entry, 101.3);
     expect(e.entryTime).toBe(v[35].openTime);
     expect(e.rewardRisk).toBeGreaterThan(1.5);
-    near(e.rewardRisk, (106.5 - 101.3) / (101.3 - e.stop));
+    near(e.rewardRisk, (105.8 - 101.3) / (101.3 - e.stop)); // to Level 3's body
     expect(e.historical).toBe(false);
     expect(must(r.find("entered")).live).toBe(true);
     r.form(forming);
@@ -204,7 +207,8 @@ describe("SBT Model 1", () => {
     expect(s.id).toBe(`bearish:${v[22].openTime}`);
     const e = must(r.find("entered")).setup;
     near(e.entry, 200 - 101.3);
-    near(e.target, 200 - 106.5);
+    near(e.target, 200 - 105.8);
+    near(e.target, level3BodyOf(v, e));
     expect(e.stop > 100.0 && e.stop < 101.0).toBe(true);
     expect(hasKind(e, PdKind.OrderBlock)).toBe(true);
     expect(r.find("target")).not.toBeNull();
@@ -451,7 +455,8 @@ describe("SBT Model 1", () => {
       expect(r.find("invalidated")).toBeNull();
       const t = must(r.find("triggered")).setup;
       expect(t.retest.time).toBe(v[24].openTime);
-      near(t.target, bull ? 182 : 18);
+      near(t.target, bull ? 178 : 22); // Level 3's body: 17 opened 165 and closed 178 (its wick: 182)
+      near(t.target, level3BodyOf(v, t));
       r.form(formingOf(v[25]));
       near(must(r.find("entered")).setup.entry, bull ? 88 : 112);
       r.closeAll(v, v.length);
@@ -536,12 +541,20 @@ describe("SBT Model 1", () => {
 // ---- Models 2 to 10 ----
 
 // Runs a chart and checks the model's trade from the test to the target.
+// The target: the body of the candle that made Level 3 (bullish: the higher
+// of its open and close; bearish: the lower), read from the chart itself.
+function level3BodyOf(v: readonly Candle[], s: Setup): number {
+  const c = must(v.find((x) => x.openTime === s.level3.time) ?? null);
+  return s.direction === "bullish" ? Math.max(c.open, c.close) : Math.min(c.open, c.close);
+}
+
 function tradeOf(v: Candle[], bull: boolean, model: number, test: number, entry: number, target: number, stopAbove: number, stopBelow: number, r: Run): void {
   const p = P(bull);
   r.closeAll(v, test + 1);
   const t = must(findModel(r, "triggered", model)).setup;
   expect(t.retest.time).toBe(v[test].openTime);
   near(t.target, p(target));
+  near(t.target, level3BodyOf(v, t));
   expect(bull ? t.stop < stopBelow && t.stop > stopAbove : t.stop > 200 - stopBelow && t.stop < 200 - stopAbove).toBe(true);
   r.form(formingOf(v[test + 1]));
   const e = must(findModel(r, "entered", model)).setup;
@@ -567,7 +580,8 @@ describe("SBT Models 2 to 5", () => {
       expect(zoneName(s)).toBe("area of 1");
       const t = must(findModel(r, "triggered", 2)).setup;
       expect(t.retest.time).toBe(v[36].openTime);
-      near(t.target, p(107.0));
+      near(t.target, p(106.8));
+      near(t.target, level3BodyOf(v, t));
       r.form(formingOf(v[37]));
       near(must(findModel(r, "entered", 2)).setup.entry, p(103.4));
       r.closeAll(v, v.length);
@@ -741,7 +755,8 @@ describe("SBT hand-over to Model 1", () => {
       const trig = must(findModel(r, "triggered", 1)).setup;
       expect(trig.shiftedFrom).toBe(4);
       expect(trig.retest.time).toBe(v[33].openTime);
-      near(trig.target, p(106.5));
+      near(trig.target, p(105.8));
+      near(trig.target, level3BodyOf(v, trig));
       expect(bull ? trig.stop < 100.0 : trig.stop > 100.0).toBe(true);
       r.closeAll(v, v.length);
       near(must(findModel(r, "entered", 1)).setup.entry, p(101.2));
@@ -838,7 +853,7 @@ describe("SBT Models 7 to 10", () => {
       expect(a.id).toBe(`m7a:${sideName(bull)}${v[22].openTime}`);
       expect(zoneName(a)).toBe("area of 2");
       expect(findModel(r, "armed", 72)).toBeNull();
-      tradeOf(v, bull, 71, 38, 101.3, 106.5, 99.0, 100.0, r);
+      tradeOf(v, bull, 71, 38, 101.3, 105.8, 99.0, 100.0, r);
       const t = must(findModel(r, "triggered", 71)).setup;
       expect(t.induced && !t.inducedByOb).toBe(true);
       expect(t.inducement.time).toBe(v[34].openTime);
@@ -868,7 +883,7 @@ describe("SBT Models 7 to 10", () => {
       expect(a.inducement.time).toBe(v[30].openTime);
       near(bull ? a.inducementBottom : a.inducementTop, p(101.9));
       near(bull ? a.inducementTop : a.inducementBottom, p(102.6));
-      tradeOf(v, bull, 72, 38, 101.3, 106.5, 99.0, 100.0, r);
+      tradeOf(v, bull, 72, 38, 101.3, 105.8, 99.0, 100.0, r);
       expect(findModel(r, "entered", 71)).toBeNull();
     });
 
@@ -880,7 +895,7 @@ describe("SBT Models 7 to 10", () => {
       expect(a.id).toBe(`m8a:${sideName(bull)}${v[22].openTime}`);
       near(bull ? a.zoneBottom : a.zoneTop, p(103.0));
       near(bull ? a.zoneTop : a.zoneBottom, p(103.5));
-      tradeOf(v, bull, 81, 36, 103.4, 106.5, 102.0, 103.0, r);
+      tradeOf(v, bull, 81, 36, 103.4, 106.2, 102.0, 103.0, r);
       expect(must(findModel(r, "triggered", 81)).setup.inducement.time).toBe(v[32].openTime);
       expect(invalidNote(r, 82)).toBe("the area of 1 was tested before an order block formed above it");
       expect(invalidNote(r, 9)).toBe(bull ? "a support formed above the area of 1: an inducement (Model 8)"
@@ -901,7 +916,7 @@ describe("SBT Models 7 to 10", () => {
       const r = new Run(all());
       r.closeAll(v, 31);
       expect(must(findModel(r, "armed", 82)).setup.induced).toBe(false);
-      tradeOf(v, bull, 82, 35, 103.4, 106.6, 102.0, 103.0, r);
+      tradeOf(v, bull, 82, 35, 103.4, 106.4, 102.0, 103.0, r);
       const t = must(findModel(r, "triggered", 82)).setup;
       expect(t.induced && t.inducedByOb).toBe(true);
       expect(t.inducement.time).toBe(v[30].openTime);
@@ -920,7 +935,7 @@ describe("SBT Models 7 to 10", () => {
       near(bull ? a.gapBottom : a.gapTop, p(101.4));
       near(bull ? a.gapTop : a.gapBottom, p(102.8));
       // Just below the PD array's top (102.8) by the buffer, inside it.
-      tradeOf(v, bull, 9, 34, 103.2, 107.0, 101.4, 102.8, r);
+      tradeOf(v, bull, 9, 34, 103.2, 106.6, 101.4, 102.8, r);
       expect(findModel(r, "entered", 81)).toBeNull();
       // The 2nd condition: closes below the area of 1, then back in it.
       const second = model9Bullish();
@@ -932,7 +947,7 @@ describe("SBT Models 7 to 10", () => {
       const wait = new Run(all());
       wait.closeAll(w, 35);
       expect(findModel(wait, "triggered", 9)).toBeNull();
-      tradeOf(w, bull, 9, 35, 103.2, 107.0, 101.4, 102.8, new Run(all()));
+      tradeOf(w, bull, 9, 35, 103.2, 106.6, 101.4, 102.8, new Run(all()));
       // Closing beyond the area's far edge is not within it.
       const beyond = new Run(all());
       beyond.closeAll(M(bull)(edit(model9Bullish(), 34, 103.8, 103.9, 102.6, 103.7)), 35);
@@ -954,7 +969,7 @@ describe("SBT Models 7 to 10", () => {
       near(bull ? a.gapBottom : a.gapTop, p(101.6));
       near(bull ? a.gapTop : a.gapBottom, p(102.3));
       // Just below the PD array's top (102.3) by the buffer, inside it.
-      tradeOf(v, bull, 10, 39, 103.0, 107.5, 101.6, 102.3, r);
+      tradeOf(v, bull, 10, 39, 103.0, 107.2, 101.6, 102.3, r);
       expect(findModel(r, "entered", 71)).toBeNull();
       const induced = model10Bullish();
       edit(induced, 37, 105.2, 106.8, 105.1, 106.6);
@@ -985,7 +1000,8 @@ describe("SBT Models 7 to 10", () => {
       expect(t.swept && !t.pdTouched).toBe(true);
       near(t.sweepExtreme, p(102.9));
       expect(t.retest.time).toBe(w[39].openTime);
-      near(t.target, p(107.5));
+      near(t.target, p(107.2));
+      near(t.target, level3BodyOf(w, t));
       if (bull) expect(t.stop < 102.6 && t.stop > 101.9).toBe(true);
       else expect(t.stop > 200 - 102.6 && t.stop < 200 - 101.9).toBe(true);
       r.closeAll(w, w.length);

@@ -56,6 +56,18 @@ const char *pdName(PdKind kind, bool bullish)
     return "fvg";
 }
 
+double level3Target(const Setup &s)
+{
+    return s.level3Body > 0 ? s.level3Body : s.level3.price;
+}
+
+// The body edge of 'c' on the side of a leg: its top for a bullish one, its
+// bottom for a bearish one.
+static double bodyEdge(const Candle &c, bool bull)
+{
+    return bull ? std::max(c.open, c.close) : std::min(c.open, c.close);
+}
+
 double plannedStop(const Setup &s, double buffer)
 {
     const bool bull = s.direction == Direction::Bullish;
@@ -283,10 +295,13 @@ std::vector<Event> Engine::close(const Candle &input)
             // the area (its wick into the area of 1 is the gap's own edge),
             // not a return to it, so it only extends Level 3.
             const bool bull = m.direction == Direction::Bullish;
-            if (c.high > m.level3.price && bull)
+            if (c.high > m.level3.price && bull) {
                 m.level3 = {c.openTime, c.high, n};
-            else if (!bull && c.low < m.level3.price)
+                m.level3Body = bodyEdge(c, true);
+            } else if (!bull && c.low < m.level3.price) {
                 m.level3 = {c.openTime, c.low, n};
+                m.level3Body = bodyEdge(c, false);
+            }
             if (m.model == 4) {
                 // Model 1 and Model 4 never share a structure: one that Model 1
                 // already traded (or is trading) is not Model 4's; once Model 4
@@ -865,6 +880,7 @@ void Engine::checkBos(const Candle &c, std::vector<Event> *events)
         base.updated = c.openTime;
         base.level2 = {at(l2).openTime, bull ? at(l2).low : at(l2).high, l2};
         base.level3 = {c.openTime, bull ? c.high : c.low, n};
+        base.level3Body = bodyEdge(c, bull);
         const auto known = [this](const std::string &id) {
             for (const Setup &other : m_setups) {
                 if (other.id == id)
@@ -1346,6 +1362,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         && (bull ? c.close < at(s.level3.index).low : c.close > at(s.level3.index).high);
     if (newExtreme && !s.level3Confirmed) {
         s.level3 = {c.openTime, bull ? c.high : c.low, n};
+        s.level3Body = bodyEdge(c, bull);
         // 7A/8A: the support must come after Level 3; one made earlier in
         // the leg does not count once the leg makes a new extreme.
         if ((s.model == 71 || s.model == 81) && s.induced && !s.inducedByOb) {
@@ -1450,7 +1467,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
                 // Model 10 also: a close in the area of 2 after the mitigation was swept.
                 s.retest = {c.openTime, c.close, n};
                 s.confirmations = confirmationsFor(s, c);
-                s.target = s.level3.price;
+                s.target = level3Target(s);
                 s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
                 if (!byPd) { // the sweep: beyond it, the area of 2 and Level 2
                     const double buffer = m_settings.stopBufferAtr * m_atr;
@@ -1521,7 +1538,7 @@ void Engine::advance(Setup &s, const Candle &c, std::vector<Event> *events)
         }
         s.retest = {c.openTime, c.close, n};
         s.confirmations = confirmationsFor(s, c);
-        s.target = s.level3.price;
+        s.target = level3Target(s);
         // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
         s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
         // Model 1 without a previous PD array: also past the testing candle's
@@ -1586,7 +1603,7 @@ bool Engine::touch(Setup &s, const Candle &c, int n, bool newExtreme, std::vecto
     const double price = bull ? std::min(c.open, s.zoneTop) : std::max(c.open, s.zoneBottom);
     s.retest = {c.openTime, price, n};
     s.confirmations = confirmationsFor(s, c);
-    s.target = s.level3.price;
+    s.target = level3Target(s);
     s.stop = plannedStop(s, m_settings.stopBufferAtr * m_atr);
     if (m_settings.requirePdArray && s.confirmations.empty())
         return end(Status::Skipped, bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
@@ -1623,7 +1640,7 @@ void Engine::enter(Setup &s, const Candle &e, std::vector<Event> *events)
     s.rewardRisk = risk > 0 && reward > 0 ? reward / risk : 0;
     std::string why;
     if (reward <= 0)
-        why = "the entry candle opened at or beyond Level 3";
+        why = "the entry candle opened at or beyond the target (Level 3's body)";
     else if (risk <= 0)
         why = "the entry candle opened beyond the stop";
     // No reward/risk minimum: a setup the rules made is entered whatever its

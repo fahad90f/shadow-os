@@ -46,7 +46,7 @@ export interface SbtSettings {
   validation: boolean;
   strict_impulse: boolean;
   sl_pips: number; // 0: the stop at the previous demand (supply)
-  tp_pips: number; // 0: the take profit at Level 3
+  tp_pips: number; // 0: the take profit at Level 3's body
 }
 
 export interface RiskValues {

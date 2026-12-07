@@ -165,6 +165,7 @@ void setup(std::string &o, const Setup &s)
     point(j.key("level2"), s.level2);
     point(j.key("bos"), s.bos);
     point(j.key("level3"), s.level3);
+    num(j.key("level3Body"), s.level3Body);
     boolean(j.key("level3Confirmed"), s.level3Confirmed);
     num(j.key("zoneTop"), s.zoneTop);
     num(j.key("zoneBottom"), s.zoneBottom);

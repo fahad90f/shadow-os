@@ -166,7 +166,7 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   add(s.bos.time, 5, "bos", "Break of structure", s.bos.price, bull ? "A candle closed above Level 1" : "A candle closed below Level 1");
   add(Number(gap.time) || 0, 6, "gap", model === "9" || model === "10" ? "Previous PD array" : "Fair value gap", Number(gap.top) || 0,
       `From ${num(Number(gap.bottom) || 0)} to ${num(Number(gap.top) || 0)}`);
-  add(s.level3.time, 7, "level3", "Level 3", s.level3.price, "The target");
+  add(s.level3.time, 7, "level3", "Level 3", s.level3.price, "The extreme of the leg; the target is its candle's body");
   add(Number(inducement.time) || 0, 8, "inducement", "Inducement", Number(inducement.price) || 0, "The early entries it was meant to catch");
   const sweptMitigation = mitigation.swept === true && (Number(mitigation.price) || 0) > 0;
   add(s.retest.time, 9, "retest", "Retest", s.retest.price, sweptMitigation

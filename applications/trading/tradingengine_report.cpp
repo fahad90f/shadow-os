@@ -298,7 +298,7 @@ QVariantList eventsOf(const Story &s)
                                                                           : QStringLiteral("Fair value gap"),
         s.gap.price, QStringLiteral("From %1 to %2").arg(number(s.gapBottom), number(s.gap.price)));
     add(s.level3.time, 7, QStringLiteral("level3"), QStringLiteral("Level 3"), s.level3.price,
-        QStringLiteral("The target"));
+        QStringLiteral("The extreme of the leg; the target is its candle's body"));
     add(s.inducement.time, 8, QStringLiteral("inducement"), QStringLiteral("Inducement"), s.inducement.price,
         QStringLiteral("The early entries it was meant to catch"));
     add(s.retest.time, 9, QStringLiteral("retest"), QStringLiteral("Retest"), s.retest.price,

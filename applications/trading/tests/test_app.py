@@ -584,7 +584,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual((signal["action"], signal["confidence"]), ("buy", 100))
         # The levels are the strategy's: the stop below the zone, Level 3 the target.
         self.assertAlmostEqual(signal["stop"], signal["sbt"]["stop"], places=6)
-        self.assertAlmostEqual(signal["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(signal["takeProfit"], 105.8 * self.SCALE, delta=0.01)
         self.assertTrue(signal["risk"]["allowed"], signal["risk"]["reason"])
         self.assertTrue(signal["placeable"])        # auto trade is off: it waits to be placed by hand
         self.assertEqual(self.requests("chat"), [])
@@ -619,7 +619,7 @@ class AppTest(unittest.TestCase):
         self.assertTrue(sbt["review"]["confirmed"])
         # Levels: the strategy's, not what the models proposed (1 % and 2.5 % from the price).
         self.assertAlmostEqual(signal["stop"], sbt["stop"], places=6)
-        self.assertAlmostEqual(signal["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(signal["takeProfit"], 105.8 * self.SCALE, delta=0.01)
         proposed = [v["stop"] for v in signal["verdicts"] if v["ok"] and v["stop"] > 0]
         self.assertTrue(proposed)
         self.assertNotAlmostEqual(signal["stop"], statistics.median(proposed), delta=100)
@@ -702,7 +702,7 @@ class AppTest(unittest.TestCase):
         position = out["account"]["positions"][0]
         self.assertEqual(position["side"], "sell")
         self.assertGreater(position["stop"], position["entry"])
-        self.assertAlmostEqual(position["takeProfit"], (200 - 106.5) * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(position["takeProfit"], (200 - 105.8) * self.SCALE, delta=0.01)
 
     def test_an_open_position_stays_on_show_when_the_next_analysis_says_hold(self):
         # The trade is placed; then the team is asked about the setup again
@@ -1019,7 +1019,7 @@ class AppTest(unittest.TestCase):
 
     def test_forex_exits_at_the_demand_and_level_3_or_in_pips_when_set(self):
         # By default a buy's stop is at its previous demand (beyond the setup's
-        # zone) and its take profit at Level 3, as the model sets them. Stop
+        # zone) and its take profit at Level 3's body, as the model sets them. Stop
         # loss and take profit in pips are an option (0 = off): a pip is
         # 0.0001 on EUR/USD and 0.10 on gold.
         plan = {"*": BUY, "market": self.BULL}
@@ -1045,7 +1045,7 @@ class AppTest(unittest.TestCase):
                     self.assertAlmostEqual(position["takeProfit"], entry + tp * pip, delta=pip / 100)
                 else:
                     s = scale[symbol]
-                    self.assertAlmostEqual(position["takeProfit"], 106.5 * s, delta=0.01 * s)   # Level 3
+                    self.assertAlmostEqual(position["takeProfit"], 105.8 * s, delta=0.01 * s)   # Level 3's body
                     self.assertLess(position["stop"], 100.0 * s)          # beyond the demand (the Level 2 zone)
                     self.assertGreater(position["stop"], 99.0 * s)
                 self.stop_server()
@@ -1123,12 +1123,12 @@ class AppTest(unittest.TestCase):
         # Their instructions, character for character: the website's systemPrompt("analysis", seat)
         # is pinned to the same SHA-256 and length (trading-web/tests/ai-review.test.ts).
         self.assertEqual([(first[model]["system_sha"], first[model]["system_length"]) for model in team], [
-            ("03aa3ab2683933373bc6e19c5037589a1bcf69dd3993e394ca55cf8b238400ed", 12746),
-            ("62db5c2cdc0181b68454b5c1e924691224bbd2d05a958880485aecafe7e2e541", 12758),
-            ("884d987fcaf443ef4b3cc98ac07f608d298d4a37db9fff0306ce157cb1c99c05", 12794),
-            ("408338876636556d5e4bf8c72ae60e46203cea44de23d197dae049f6adb78fd2", 12844),
-            ("f440aa2cf5db40a90b0b7f0b0eb470ddbeefff5a0ffe287523d36818be0d6aff", 12733),
-            ("52803b1bd1be3362e396de9758ad725a085ace316fe982a69953a622eb4176a5", 12716),
+            ("34d1bed52b3c8c0053afd7f22af9602538f6d6bbb990c67b8471a65273eec68e", 12988),
+            ("69288dc02bea9ef6f0f48e6443af5987b8d1d413103347bc4c07132e7edbd837", 13000),
+            ("c1906267113d2cc523df52afb4bc45bdf74fcfa72d29ed29c2c1e07ef7f98622", 13043),
+            ("26310168aa4f3bc32056f0628536a8b56c6a536923dac231b4d2014d6ef1f45c", 13086),
+            ("ee5d099f48663c61afb2c6e66f1ebd1ec895833d19ca6dcaaad33863651950fc", 12975),
+            ("5994db223095e8a1441d45f5d552fb669f2a8c81fc4c0a85e9b6b413e27cdc53", 12958),
         ])
         for model in PANEL_MODELS:
             if model not in team:
@@ -1449,7 +1449,7 @@ class AppTest(unittest.TestCase):
         trade = out["account"]["trades"][0]
         self.assertEqual(trade["reason"], "take_profit")
         self.assertAlmostEqual(trade["exit"], out["signal"]["takeProfit"], places=6)  # a limit order fills at its price
-        self.assertAlmostEqual(trade["exit"], 106.5 * self.SCALE, delta=0.01)           # Level 3
+        self.assertAlmostEqual(trade["exit"], 105.8 * self.SCALE, delta=0.01)           # Level 3's body
         self.assertGreater(trade["pnl"], 140)  # 4.8 % of a third of the account, less fees
         self.assertEqual(out["account"]["account"]["wins"], 1)
         self.assertAlmostEqual(out["account"]["account"]["winRatePct"], 100)
@@ -1502,7 +1502,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(results[:2], ["", ""])   # reviewed, placed
         self.assertNotEqual(results[2], "")       # not twice
         self.assertEqual(len(out["account"]["positions"]), 1)
-        self.assertAlmostEqual(out["account"]["positions"][0]["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(out["account"]["positions"][0]["takeProfit"], 105.8 * self.SCALE, delta=0.01)
         self.assertTrue(out["signal"]["traded"])
         self.assertFalse(out["signal"]["placeable"])
 
@@ -1598,7 +1598,7 @@ class AppTest(unittest.TestCase):
         short = [p for p in out["account"]["positions"] if p["symbol"] == "BTCUSDT"]
         self.assertEqual([p["side"] for p in short], ["sell"])
         self.assertGreater(short[0]["stop"], short[0]["entry"])
-        self.assertAlmostEqual(short[0]["takeProfit"], (200 - 106.5) * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(short[0]["takeProfit"], (200 - 105.8) * self.SCALE, delta=0.01)
         self.assertTrue(any("signal reversed" in a["text"] for a in out["account"]["activity"]))
 
     # ---- SBT Model 1: where every trade comes from -------------------------------
@@ -1636,7 +1636,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(positions), 1)
         p = positions[0]
         self.assertEqual(p["side"], "buy")
-        self.assertAlmostEqual(p["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(p["takeProfit"], 105.8 * self.SCALE, delta=0.01)
         self.assertAlmostEqual(p["stop"], sbt["stop"], delta=0.01)
         self.assertLess(p["stop"], 100.0 * self.SCALE)
         # Every model was asked about this setup, not for trades of its own.
@@ -1665,7 +1665,7 @@ class AppTest(unittest.TestCase):
         positions = out["account"]["positions"]
         self.assertEqual(len(positions), 1)
         self.assertEqual(positions[0]["side"], "buy")
-        self.assertAlmostEqual(positions[0]["takeProfit"], 106.5 * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(positions[0]["takeProfit"], 105.8 * self.SCALE, delta=0.01)
         self.assertLess(positions[0]["stop"], 100.0 * self.SCALE)  # beyond the zone and Level 2
         self.assertEqual(self.dump("config")["sbt"]["touch_entry"], True)
 
@@ -1735,7 +1735,7 @@ class AppTest(unittest.TestCase):
         self.assertTrue(sbt["traded"])
         p = out["account"]["positions"][0]
         self.assertEqual(p["side"], "buy")
-        self.assertAlmostEqual(p["takeProfit"], 107.0 * self.SCALE, delta=0.01)   # the area of 3
+        self.assertAlmostEqual(p["takeProfit"], 106.8 * self.SCALE, delta=0.01)   # the area of 3: Level 3's body
         self.assertLess(p["stop"], 102.9 * self.SCALE)                             # under the demand candle
         self.assertGreater(p["stop"], 102.0 * self.SCALE)
         # The models were asked about the Model 2 setup, with its rules.
@@ -1754,7 +1754,7 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(sbt["zone"]["top"], (200 - 103.0) * self.SCALE, delta=0.01)
         p = out["account"]["positions"][0]
         self.assertEqual(p["side"], "sell")
-        self.assertAlmostEqual(p["takeProfit"], (200 - 107.0) * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(p["takeProfit"], (200 - 106.8) * self.SCALE, delta=0.01)
         self.assertGreater(p["stop"], (200 - 102.9) * self.SCALE)
         config = self.dump("config")
         self.assertEqual((config["sbt"]["model1"], config["sbt"]["model2"], config["sbt"]["model3"]), (True, True, False))
@@ -1789,7 +1789,7 @@ class AppTest(unittest.TestCase):
             self.assertAlmostEqual(sbt["entry"], P(103.4), delta=0.01)
             p = out["account"]["positions"][0]
             self.assertEqual(p["side"], "buy" if bull else "sell")
-            self.assertAlmostEqual(p["takeProfit"], P(106.5), delta=0.01)   # the area of 3
+            self.assertAlmostEqual(p["takeProfit"], P(106.2), delta=0.01)   # the area of 3: Level 3's body
             # The trade remembers its model, so the chart writes BUY 3 / SELL 3.
             trades = out["market"]["sbtHistory"]["trades"]
             self.assertEqual([t["model"] for t in trades if t["open"]], [3])
@@ -1822,7 +1822,7 @@ class AppTest(unittest.TestCase):
             self.assertIn("MCOB", signal["reasoning"])
             p = out["account"]["positions"][0]
             self.assertEqual(p["side"], "buy" if bull else "sell")
-            self.assertAlmostEqual(p["takeProfit"], P(106.5), delta=0.01)   # the area of 3
+            self.assertAlmostEqual(p["takeProfit"], P(105.8), delta=0.01)   # the area of 3: Level 3's body
             # The trade remembers its model, so the chart writes BUY 4 / SELL 4.
             trades = out["market"]["sbtHistory"]["trades"]
             self.assertEqual([t["model"] for t in trades if t["open"]], [4])
@@ -1856,7 +1856,7 @@ class AppTest(unittest.TestCase):
             self.assertIn("SCOB", signal["reasoning"])
             p = out["account"]["positions"][0]
             self.assertEqual(p["side"], "buy" if bull else "sell")
-            self.assertAlmostEqual(p["takeProfit"], P(107.0), delta=0.01)   # the area of 3
+            self.assertAlmostEqual(p["takeProfit"], P(106.8), delta=0.01)   # the area of 3: Level 3's body
             # The trade remembers its model, so the chart writes BUY 5 / SELL 5.
             trades = out["market"]["sbtHistory"]["trades"]
             self.assertEqual([t["model"] for t in trades if t["open"]], [5])
@@ -1864,14 +1864,14 @@ class AppTest(unittest.TestCase):
             self.stop_server()
 
     # SBT Models 7A, 7B, 8A, 8B and 9: the owner's pictures drawn as candles (tests/test_sbt.cpp).
-    # (pattern, model number, label, zone bottom, zone top, entry, target, inducement)
+    # (pattern, model number, label, zone bottom, zone top, entry, target (Level 3's body), inducement)
     LATER_MODELS = (
-        ("sbt7a", 71, "7A", "area of 2", 100.0, 101.4, 101.3, 106.5, "support"),
-        ("sbt7b", 72, "7B", "area of 2", 100.0, 101.4, 101.3, 106.5, "order_block"),
-        ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.4, 106.5, "support"),
-        ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.4, 106.6, "order_block"),
-        ("sbt9", 9, "9", "area of 1", 103.0, 103.5, 103.2, 107.0, None),
-        ("sbt10", 10, "10", "area of 2", 102.6, 103.4, 103.0, 107.5, None),
+        ("sbt7a", 71, "7A", "area of 2", 100.0, 101.4, 101.3, 105.8, "support"),
+        ("sbt7b", 72, "7B", "area of 2", 100.0, 101.4, 101.3, 105.8, "order_block"),
+        ("sbt8a", 81, "8A", "area of 1", 103.0, 103.5, 103.4, 106.2, "support"),
+        ("sbt8b", 82, "8B", "area of 1", 103.0, 103.5, 103.4, 106.4, "order_block"),
+        ("sbt9", 9, "9", "area of 1", 103.0, 103.5, 103.2, 106.6, None),
+        ("sbt10", 10, "10", "area of 2", 102.6, 103.4, 103.0, 107.2, None),
     )
 
     def test_sbt_models_7_8_9_and_10_are_traded_with_their_labels(self):
@@ -1951,7 +1951,7 @@ class AppTest(unittest.TestCase):
         t = trades[0]
         self.assertEqual((t["side"], t["open"], t["reason"]), ("buy", False, "take_profit"))
         self.assertAlmostEqual(t["entryTime"], out["account"]["trades"][0]["openedAt"], delta=1)
-        self.assertAlmostEqual(t["target"], 106.5 * self.SCALE, delta=0.01)   # Level 3 (no pips off forex)
+        self.assertAlmostEqual(t["target"], 105.8 * self.SCALE, delta=0.01)   # Level 3's body (no pips off forex)
         self.assertLess(t["stop"], 100.0 * self.SCALE)                        # beyond the Level 2 zone
         # Kept with the trade in the account's file, for the next start.
         with open(os.path.join(self.data_dir, "paper.json"), encoding="utf-8") as f:
@@ -1971,7 +1971,7 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(sbt["zone"]["top"], 100.0 * self.SCALE, delta=0.01)
         p = out["account"]["positions"][0]
         self.assertEqual(p["side"], "sell")
-        self.assertAlmostEqual(p["takeProfit"], (200 - 106.5) * self.SCALE, delta=0.01)
+        self.assertAlmostEqual(p["takeProfit"], (200 - 105.8) * self.SCALE, delta=0.01)
         self.assertGreater(p["stop"], 100.0 * self.SCALE)
 
     def test_sbt_setup_the_team_rejects_is_traded_by_the_rules(self):

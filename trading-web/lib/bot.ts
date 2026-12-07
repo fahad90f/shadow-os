@@ -27,7 +27,7 @@ import {
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
 } from "./core";
 import { lotText, withLots } from "./lots";
-import { Engine, afterInvalidation, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
+import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
   displayName, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
@@ -162,7 +162,7 @@ export function sbtRules(s: Settings) {
     touchEntry: s.sbt.touch_entry,
     pdDistanceAtr: s.sbt.pd_distance_atr, maxArmedCandles: s.sbt.max_wait_candles,
     // Fixed exits in pips are an option (off: the stop at the previous
-    // demand or supply, the target at Level 3).
+    // demand or supply, the target at Level 3's body).
     fixedStop: s.sbt.sl_pips * pip, fixedTarget: s.sbt.tp_pips * pip,
   };
 }
@@ -178,10 +178,10 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   const sig = makeSignal({ action: signal ? actionOf(s) : Action.Hold, leaning: actionOf(s) });
   const rules = engine.settings();
   // Before the retest the levels are the plan: entry at the zone, the stop
-  // beyond it, the target at Level 3 as it stands.
+  // beyond it, the target at Level 3's body as it stands (not its wick).
   const buffer = rules.stopBufferAtr * engine.atr();
   sig.stop = s.stop > 0 ? s.stop : plannedStop(s, buffer);
-  sig.takeProfit = s.target > 0 ? s.target : s.level3.price;
+  sig.takeProfit = s.target > 0 ? s.target : level3Target(s);
   sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : bull ? s.zoneTop : s.zoneBottom;
   if (s.stop <= 0 && rules.fixedStop > 0) sig.stop = bull ? sig.entry - rules.fixedStop : sig.entry + rules.fixedStop;
   if (s.target <= 0 && rules.fixedTarget > 0) sig.takeProfit = bull ? sig.entry + rules.fixedTarget : sig.entry - rules.fixedTarget;
@@ -222,7 +222,7 @@ export function signalFor(engine: Engine, s: Setup): Signal {
       break;
     case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case "entered": break;
-    case "target": sig.note = "Level 3 was reached."; break;
+    case "target": sig.note = "The target was reached."; break;
     case "stopped": sig.note = "The stop was reached."; break;
     default: sig.note = s.note;
   }
@@ -263,13 +263,13 @@ export function setupView(s: Setup, state: MarketState): SetupView {
     id: s.id, model: s.model, label: modelLabel(s.model), modelName: modelName(s), zoneName: zoneName(s), direction: s.direction,
     status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "",
     shiftedOnStop: s.shiftedFrom > 0 && s.shiftedOnStop, level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
-    level3: point(s.level3), level3Confirmed: s.level3Confirmed,
+    level3: point(s.level3), level3Body: level3Target(s), level3Confirmed: s.level3Confirmed,
     zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
     gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || (s.model === 10 && s.gapTop > s.gapBottom) ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
     mitigation: s.model === 10 && s.mitigation > 0 ? { price: s.mitigation, swept: s.swept, sweep: s.sweepExtreme } : null,
     demand: s.model === 2 || s.model === 4 || s.model === 5 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
     inducement: s.induced ? { time: s.inducement.time, price: s.inducement.price, top: s.inducementTop, bottom: s.inducementBottom, orderBlock: s.inducedByOb } : null,
-    entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : s.level3.price, rewardRisk: s.rewardRisk,
+    entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : level3Target(s), rewardRisk: s.rewardRisk,
     confirmations: s.confirmations.map((a) => ({ kind: pdName(a.kind, a.bullish), top: a.top, bottom: a.bottom, time: a.time })),
     traded: state.placed.includes(s.id), outcome: state.outcomes[s.id] ?? "", updated: s.updated,
   };
@@ -559,13 +559,13 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       // the model that traded it first for the others): that model was
       // stopped out, or invalidated, so this one carries on.
       const how = s.shiftedOnStop ? "was stopped out" : "was invalidated";
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} ${how}, so the structure carries on as SBT Model ${modelLabel(s.model)}${s.shiftedOnStop ? " at once" : ""}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target Level 3 ${+s.level3.price.toPrecision(8)}.`);
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} ${how}, so the structure carries on as SBT Model ${modelLabel(s.model)}${s.shiftedOnStop ? " at once" : ""}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target ${+level3Target(s).toPrecision(8)} (Level 3's body).`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {
       await once(e, "info", `${name} ${dir}: break of structure, WAIT for every SBT model: ${s.note.startsWith("WAIT: ") ? s.note.slice(6) : s.note}.`);
     } else if (e.kind === "triggered") {
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target Level 3 ${+s.target.toPrecision(8)}.`);
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target ${+s.target.toPrecision(8)}${s.target === level3Target(s) ? " (Level 3's body)" : ""}.`);
     } else if (e.kind === "entered") {
       if (state.traded.includes(s.id) || s.historical) continue;
       // Weighed already: with auto trade off it waits to be placed by hand,
@@ -588,7 +588,7 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "skipped" || e.kind === "expired") {
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
     } else if ((e.kind === "target" || e.kind === "stopped") && !s.historical) {
-      const what = e.kind === "target" ? "Level 3 reached"
+      const what = e.kind === "target" ? "the target was reached"
         : s.handedTo > 0 ? `the stop was reached; the structure carries on as SBT Model ${modelLabel(s.handedTo)}`
         : "the stop was reached";
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);

@@ -10,6 +10,7 @@ export {
   finished,
   modelPlace,
   impulseCorrection,
+  level3Target,
   modelLabel,
   modelOfLabel,
   pdName,

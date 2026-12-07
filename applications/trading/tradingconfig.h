@@ -148,7 +148,7 @@ public:
     // pip is 10 points: 0.10 on gold, 0.01 on silver and the yen pairs, 0.0001
     // on the other pairs). 0, the default: the model's own levels, the stop at
     // the previous demand (a sell: supply), beyond the setup's zone, and the
-    // take profit at Level 3.
+    // take profit at Level 3's body (not its wick).
     double sbtSlPips() const { return m_sbtSlPips; }
     double sbtTpPips() const { return m_sbtTpPips; }
     // name: require_pd_array, touch_entry (bool), zone ("wick" | "body"), swing_strength,

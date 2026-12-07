@@ -280,11 +280,11 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
             log(QStringLiteral("signal"),
                 (s.shiftedOnStop
                      ? tr("%1, %2 %3: SBT Model %4 was stopped out, so the structure carries on as SBT Model %9 at once. "
-                          "Waiting for the retest of the %5 %6 – %7; target Level 3 %8.")
+                          "Waiting for the retest of the %5 %6 – %7; target %8 (Level 3's body).")
                      : tr("%1, %2 %3: SBT Model %4 was invalidated, so the structure carries on as SBT Model %9. "
-                          "Waiting for the retest of the %5 %6 – %7; target Level 3 %8."))
+                          "Waiting for the retest of the %5 %6 – %7; target %8 (Level 3's body)."))
                     .arg(modelName(s), name, dir, qs(Sbt::modelLabel(s.shiftedFrom))).arg(zoneOf(s))
-                    .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(s.level3.price, 0, 'g', 8)
+                    .arg(s.zoneBottom, 0, 'g', 8).arg(s.zoneTop, 0, 'g', 8).arg(Sbt::level3Target(s), 0, 'g', 8)
                     .arg(qs(Sbt::modelLabel(s.model))));
         } else if (e.kind == "armed") {
             log(QStringLiteral("signal"),
@@ -300,9 +300,10 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
         } else if (e.kind == "triggered") {
             log(QStringLiteral("signal"),
                 tr("%1, %2 %3: the %4 was retested and the candle closed %5 it. Entry at the next "
-                   "candle's open; target Level 3 %6.")
+                   "candle's open; target %6%7.")
                     .arg(modelName(s), name, dir, zoneOf(s), s.direction == Sbt::Direction::Bullish ? tr("above") : tr("below"))
-                    .arg(s.target, 0, 'g', 8));
+                    .arg(s.target, 0, 'g', 8)
+                    .arg(s.target == Sbt::level3Target(s) ? tr(" (Level 3's body)") : QString()));
         } else if (e.kind == "entered") {
             onSbtEntry(s);
         } else if (e.kind == "invalidated") {
@@ -322,7 +323,7 @@ void TradingEngine::handleSbt(const std::vector<Sbt::Event> &events)
             log(QStringLiteral("info"),
                 tr("%1, %2 %3 setup: %4.")
                     .arg(modelName(s), name, dir,
-                         e.kind == "target" ? tr("Level 3 reached")
+                         e.kind == "target" ? tr("the target was reached")
                          : s.handedTo > 0   ? tr("the stop was reached; the structure carries on as SBT Model %1")
                                                 .arg(qs(Sbt::modelLabel(s.handedTo)))
                                             : tr("the stop was reached")));
@@ -379,10 +380,10 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
     sig.action = signal ? actionOf(s) : Action::Hold;
     sig.leaning = actionOf(s);
     // Before the retest the levels are the plan: entry at the zone, the stop
-    // beyond it, the target at Level 3 as it stands.
+    // beyond it, the target at Level 3's body as it stands (not its wick).
     const double buffer = m_config->sbt().stopBufferAtr * m_sbt.atr();
     sig.stop = s.stop > 0 ? s.stop : Sbt::plannedStop(s, buffer);
-    sig.takeProfit = s.target > 0 ? s.target : s.level3.price;
+    sig.takeProfit = s.target > 0 ? s.target : Sbt::level3Target(s);
     sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : (bull ? s.zoneTop : s.zoneBottom);
     // The fixed exits in pips: before the retest, measured from the planned entry.
     const Sbt::Settings &rules = m_sbt.settings();
@@ -465,7 +466,7 @@ Signal TradingEngine::signalFor(const Sbt::Setup &s, bool rulesOnly) const
         break;
     case Sbt::Status::Triggered: sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case Sbt::Status::Entered: break;
-    case Sbt::Status::Target: sig.note = "Level 3 was reached."; break;
+    case Sbt::Status::Target: sig.note = "The target was reached."; break;
     case Sbt::Status::Stopped: sig.note = "The stop was reached."; break;
     default: sig.note = s.note; break;
     }
@@ -535,7 +536,7 @@ void TradingEngine::executeSbt(const QString &id)
         decision = evaluate(signal, accountView(m_analysisSymbol, now), risk, now);
     }
     log(QStringLiteral("signal"),
-        tr("%1 %2 on %3 %4: entry %5, stop %6, target Level 3 %7, reward/risk %8.")
+        tr("%1 %2 on %3 %4: entry %5, stop %6, target %7, reward/risk %8.")
             .arg(modelName(s), signal.action == Action::Buy ? tr("BUY") : tr("SELL"), symbolName(), m_analysisInterval)
             .arg(signal.entry, 0, 'g', 8).arg(signal.stop, 0, 'g', 8).arg(signal.takeProfit, 0, 'g', 8)
             .arg(signal.rewardRisk, 0, 'f', 2));
@@ -614,6 +615,7 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("level2"), point(s.level2)},
         {QStringLiteral("bos"), point(s.bos)},
         {QStringLiteral("level3"), point(s.level3)},
+        {QStringLiteral("level3Body"), Sbt::level3Target(s)},
         {QStringLiteral("level3Confirmed"), s.level3Confirmed},
         {QStringLiteral("zone"), QVariantMap{{QStringLiteral("top"), s.zoneTop}, {QStringLiteral("bottom"), s.zoneBottom},
                                              {QStringLiteral("time"), double(s.zoneTime)}}},
@@ -622,7 +624,7 @@ QVariantMap TradingEngine::setupMap(const Sbt::Setup &s) const
         {QStringLiteral("entry"), s.entry},
         {QStringLiteral("entryTime"), double(s.entryTime)},
         {QStringLiteral("stop"), s.stop},
-        {QStringLiteral("target"), s.target > 0 ? s.target : s.level3.price},
+        {QStringLiteral("target"), s.target > 0 ? s.target : Sbt::level3Target(s)},
         {QStringLiteral("rewardRisk"), s.rewardRisk},
         {QStringLiteral("historical"), s.historical},
         {QStringLiteral("confirmations"), pd},

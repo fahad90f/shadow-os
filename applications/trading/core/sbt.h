@@ -35,7 +35,7 @@
 //     original rules: only with 'requirePdArray' (off by default) must one
 //     confirm the retest. The candle that marks the zone never counts as its
 //     own confirmation.
-//  7. Entry at the OPEN of the next candle; target Level 3; the stop below
+//  7. Entry at the OPEN of the next candle; target Level 3's body; the stop below
 //     the zone, Level 2 and the testing candle's own wick by a fraction of
 //     the ATR. Entered whatever its reward/risk (there is no minimum).
 //
@@ -320,6 +320,10 @@ struct Setup
     Point level2;
     Point bos;                // the candle that closed beyond Level 1 (its close)
     Point level3;
+    // The body of the candle that made Level 3: its top (bearish: its bottom),
+    // the higher (lower) of its open and close. The target: Level 3's body, not
+    // its wick.
+    double level3Body = 0;
     bool level3Confirmed = false;
     double zoneTop = 0;
     double zoneBottom = 0;
@@ -393,7 +397,7 @@ struct Settings
     // Optional fixed exits, as price distances from the entry (the app sets
     // them from pips, off by default). > 0: every model's stop (target) is
     // this far from its entry; 0: the model's own, the stop beyond its demand
-    // (supply) zone and the target Level 3.
+    // (supply) zone and the target Level 3's body.
     double fixedStop = 0;
     double fixedTarget = 0;
     int keepFinished = 12;        // finished setups kept (the history view keeps many)
@@ -412,6 +416,10 @@ struct Swing
     bool high = false;
 };
 
+// The target of a setup: the body of the Level 3 candle (bullish: the higher
+// of its open and close; bearish: the lower), not its wick. Level 3 itself,
+// the extreme of the leg, stays the wick: the structure is read from it.
+double level3Target(const Setup &s);
 // The stop of a setup before its entry: just below the top of its previous
 // PD array (bearish: just above its bottom) by 'buffer'; without one, beyond
 // its zone and, for Models 1, 4, 7A, 7B and 10, Level 2, for Model 2 the

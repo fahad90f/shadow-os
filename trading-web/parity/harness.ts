@@ -119,6 +119,7 @@ export function setupJson(s: Setup): Json {
     level2: pointJson(s.level2),
     bos: pointJson(s.bos),
     level3: pointJson(s.level3),
+    level3Body: num(s.level3Body),
     level3Confirmed: s.level3Confirmed,
     zoneTop: num(s.zoneTop),
     zoneBottom: num(s.zoneBottom),

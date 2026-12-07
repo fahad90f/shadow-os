@@ -30,7 +30,7 @@ interface Props {
 }
 
 const DONE: Record<string, string> = {
-  target: "Level 3 reached", stopped: "stopped", invalidated: "invalidated", skipped: "not taken", expired: "expired",
+  target: "target reached", stopped: "stopped", invalidated: "invalidated", skipped: "not taken", expired: "expired",
 };
 
 export function Chart({ symbol, interval, setup, trades, positions, touchEntry = true, onPick }: Props) {
@@ -245,6 +245,14 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       }
       if (setup.level1) segment(setup.level1.time, Math.max(setup.bos?.time ?? end, setup.level1.time + step), setup.level1.price, MUTED, LineStyle.Dotted);
       if (setup.level3) segment(setup.level3.time, Math.max(end, setup.level3.time + step), setup.level3.price, MUTED, setup.level3Confirmed ? LineStyle.Dotted : LineStyle.Dashed);
+      // The take profit: Level 3's body (the dotted line above is Level 3 itself, its wick).
+      if (setup.level3 && setup.target > 0 && data.current.length) {
+        const body = Math.abs(setup.target - setup.level3Body) < 1e-12;
+        boxes.push({
+          from: snap(setup.level3.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
+          label: `TP ${setup.target.toFixed(precision(setup.target))}${body ? " · Level 3 body" : ""}`, labelAbove: !bull,
+        });
+      }
       if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#f2b84b", LineStyle.Dashed);
       const pt = (p: { time: number } | null, text: string, above: boolean, color = MUTED) => {
         if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });

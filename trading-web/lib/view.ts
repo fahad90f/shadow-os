@@ -21,7 +21,8 @@ export interface SetupView {
   level1: PointView | null;
   level2: PointView | null;
   bos: PointView | null;
-  level3: PointView | null;
+  level3: PointView | null; // the extreme of the leg (its wick)
+  level3Body: number; // the body of that candle: the target
   level3Confirmed: boolean;
   zone: { top: number; bottom: number; time: number };
   retest: PointView | null;

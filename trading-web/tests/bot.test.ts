@@ -122,7 +122,7 @@ describe("the bot", () => {
     const p = positions[0];
     expect(p.isLong).toBe(true);
     expect(p.entry).toBeCloseTo(101.3, 6); // the price now (no trading costs by default)
-    expect(p.takeProfit).toBeCloseTo(106.5, 6); // Level 3
+    expect(p.takeProfit).toBeCloseTo(105.8, 6); // Level 3's body (its wick: 106.5)
     expect(p.stop).toBeLessThan(100.0); // beyond the demand (the Level 2 zone)
     expect(p.reasoning.startsWith("[SBT Model 1] ")).toBe(true);
     expect(p.interval).toBe("1m");
@@ -207,7 +207,7 @@ describe("the bot", () => {
     expect(positions[0].isLong).toBe(true);
     expect(positions[0].entry).toBeCloseTo(101.5, 6); // the price now
     expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
-    expect(positions[0].takeProfit).toBeCloseTo(106.5, 6); // Level 3
+    expect(positions[0].takeProfit).toBeCloseTo(105.8, 6); // Level 3's body (its wick: 106.5)
     expect(positions[0].stop).toBeLessThan(100.0); // beyond the zone and Level 2
     // The candle then closes: no second trade.
     feeds.USDCHF = chart(34, 35, base);
@@ -216,7 +216,7 @@ describe("the bot", () => {
   });
 
   it("never closes a trade by what its candle did before the entry", async () => {
-    // Candle 34 first rises to Level 3 (106.5, the target), then comes down to the zone
+    // Candle 34 first rises to Level 3 (106.5; the target, its body, is 105.8), then comes down to the zone
     // (101.35): the buy opens on the touch. That candle's high is from before the entry.
     expect(await settings.changeSetting("market", "add", "USDCAD")).toBe("");
     clear();
@@ -231,7 +231,7 @@ describe("the bot", () => {
     feeds.USDCAD = forming({ high: 106.5, low: 101.35, close: 101.5 });
     await bot.tick(true);
     expect((await positionsOn("USDCAD")).length).toBe(1);
-    expect((await positionsOn("USDCAD"))[0].takeProfit).toBeCloseTo(106.5, 6);
+    expect((await positionsOn("USDCAD"))[0].takeProfit).toBeCloseTo(105.8, 6);
     // The next look: the same candle, a little lower. Its high (106.5) was before the entry.
     feeds.USDCAD = forming({ high: 106.5, low: 101.3, close: 101.6 });
     await bot.tick(true);
@@ -245,7 +245,7 @@ describe("the bot", () => {
     const { account } = await bot.loadAccount(await settings.loadSettings());
     const trade = account.trades().find((t) => t.symbol === "USDCAD")!;
     expect(trade.reason).toBe("take_profit");
-    expect(trade.exit).toBeCloseTo(106.5, 6);
+    expect(trade.exit).toBeCloseTo(105.8, 6); // Level 3's body
   });
 
   it("has no trading costs by default, and drops the old crypto costs of saved settings once", async () => {
@@ -320,7 +320,7 @@ describe("the bot", () => {
     expect(positions.length).toBe(1);
     expect(positions[0].reasoning.startsWith("[SBT Model 1] ")).toBe(true);
     expect(positions[0].entry).toBeCloseTo(101.3, 6);
-    expect(positions[0].takeProfit).toBeCloseTo(106.5, 6);
+    expect(positions[0].takeProfit).toBeCloseTo(105.8, 6); // Level 3's body
     // Asked again: the hand-over is logged once.
     await bot.tick(true);
     log = (await db.activity()).map((a) => a.text);

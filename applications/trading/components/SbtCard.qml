@@ -130,7 +130,8 @@ GlowCard {
             Cell { label: !root.has ? qsTr("Zone") : root.s.model === 5 ? qsTr("SCOB") : root.s.model === 4 ? qsTr("MCOB")
                               : root.s.model === 71 || root.s.model === 72 || root.s.model === 10 ? qsTr("Area of 2")
                               : root.s.model >= 2 ? qsTr("Area of 1") : qsTr("Zone"); value: root.has ? Format.price(root.s.zone.bottom) + "–" + Format.price(root.s.zone.top) : "" }
-            Cell { label: root.has && root.s.level3Confirmed ? qsTr("Level 3 · target") : qsTr("Level 3 (forming)")
+            Cell { label: !root.has ? qsTr("Target") : !root.s.level3Confirmed ? qsTr("Level 3 body (forming)")
+                              : Math.abs(root.s.target - root.s.level3Body) < 1e-12 ? qsTr("Target · Level 3 body") : qsTr("Target")
                    value: root.has ? Format.price(root.s.target) : ""; valueColor: root.sideTone }
         }
         Flow {

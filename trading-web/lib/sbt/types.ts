@@ -97,6 +97,10 @@ export interface Setup {
   level2: Point;
   bos: Point; // the candle that closed beyond Level 1 (its close)
   level3: Point;
+  // The body of the candle that made Level 3: its top (bearish: its bottom),
+  // the higher (lower) of its open and close. The target: Level 3's body, not
+  // its wick.
+  level3Body: number;
   level3Confirmed: boolean;
   zoneTop: number;
   zoneBottom: number;
@@ -169,7 +173,7 @@ export interface Settings {
   // Optional fixed exits, as price distances from the entry (the app sets
   // them from pips, off by default). > 0: every model's stop (target) is
   // this far from its entry; 0: the model's own, the stop beyond its demand
-  // (supply) zone and the target Level 3.
+  // (supply) zone and the target Level 3's body.
   fixedStop: number;
   fixedTarget: number;
   keepFinished: number; // finished setups kept (the history view keeps many) (int)
@@ -271,6 +275,7 @@ export function makeSetup(): Setup {
     level2: makePoint(),
     bos: makePoint(),
     level3: makePoint(),
+    level3Body: 0,
     level3Confirmed: false,
     zoneTop: 0,
     zoneBottom: 0,

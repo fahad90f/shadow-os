@@ -99,7 +99,9 @@ GlowCard {
                       label: "2", dashed: true })
         if (s.level3 && s.level3.price)
             shapes.push({ kind: "line", price: s.target, from: s.level3.time, to: 0, color: tone,
-                          label: s.level3Confirmed ? qsTr("3 · target") : qsTr("3 (forming)"), dashed: !s.level3Confirmed })
+                          label: !s.level3Confirmed ? qsTr("3 body (forming)")
+                                 : Math.abs(s.target - s.level3Body) < 1e-12 ? qsTr("TP · Level 3 body") : qsTr("TP"),
+                          dashed: !s.level3Confirmed })
         shapes.push({ kind: "mark", price: s.level1.price, from: s.bos.time, color: Theme.accent, label: qsTr("BOS") })
         // The retest candle's close; the entry is the position's own line once it is open.
         if (s.retest && s.retest.time)

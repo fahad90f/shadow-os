@@ -95,7 +95,7 @@ export const TEAM_SEATS: readonly Seat[] = [
     key: "volatility",
     title: "Volatility",
     focus:
-      "the stop and the target: the stop at the previous PD array (or beyond the zone) and Level 3 as the target against " +
+      "the stop and the target: the stop at the previous PD array (or beyond the zone) and Level 3's body as the target against " +
       "the ATR and the Bollinger bands, and whether the reward/risk is realistic.",
   },
   {
@@ -182,7 +182,7 @@ const SYSTEM_TEMPLATE =
   "4) Price comes back to test that zone.\n" +
   "5) The testing candle must not close below the zone (bearish: above it).\n" +
   "6) Entry at the next candle's open.\n" +
-  "7) Target: Level 3.\n" +
+  "7) Target: Level 3's body (the higher of its candle's open and close; bearish: the lower), not its wick.\n" +
   "SBT Model 2 (bullish; a bearish setup mirrors it) uses the same 1-2-3 and BOS (rules 1 and 2), then:\n" +
   "3) The area of 1 (the Level 1 candle from its high down to its body; bearish: from its low up to its body) " +
   "overlaps a demand candle: the last bearish candle before the BOS (bearish: a supply candle, the last " +
@@ -197,7 +197,7 @@ const SYSTEM_TEMPLATE =
   "4) Price comes back to test the area of 1 (the setup's zone), after Level 3 formed: a new extreme of " +
   "the leg after the BOS candle, on the same external structure (no newer break of structure since).\n" +
   "5) The testing candle must not close below the zone (bearish: above it).\n" +
-  "6) Entry at the next candle's open. 7) Target: the area of 3.\n" +
+  "6) Entry at the next candle's open. 7) Target: the area of 3, at the body of the Level 3 candle (not its wick).\n" +
   "SBT Model 4 (bullish; a bearish setup mirrors it) uses the same 1-2-3 and BOS, then:\n" +
   "3) There is a fair value gap after the last bearish candle before the BOS (the first gap of the move " +
   "after it, up to the BOS candle's own; bearish: after the last bullish candle).\n" +
@@ -219,13 +219,13 @@ const SYSTEM_TEMPLATE =
   "3) 7A: after Level 3 the market creates a support above the area of 2 to induce buyers to buy early. 7B: " +
   "before the BOS the market created an order block (IDM OB) above the area of 2 for the same purpose.\n" +
   "4) The market breaks that support (order block) and tests the area of 2.\n" +
-  "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3.\n" +
+  "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3, at the body of the Level 3 candle (not its wick).\n" +
   "SBT Models 8A and 8B (bullish; a bearish setup mirrors them) use the same 1-2-3, then:\n" +
   "2) No PD array is on the area of 1 or overlaps it (the setup's zone is the area of 1).\n" +
   "3) 8A: the market creates a support above the area of 1 to induce buyers to buy early. 8B: the market creates " +
   "an order block (IDM OB) above the area of 1 for the same purpose.\n" +
   "4) The market breaks it and tests the area of 1.\n" +
-  "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3.\n" +
+  "5) The testing candle must not close below the zone. 6) Entry at the next candle's open. 7) Target: the area of 3, at the body of the Level 3 candle (not its wick).\n" +
   "SBT Model 9 (bullish; a bearish setup mirrors it) uses the same 1-2-3, then:\n" +
   "2) No PD array on the area of 1 or overlapping it, and no inducement; wait for the previous PD array below the " +
   "area of 1 (the setup's \"gap\").\n" +
@@ -276,7 +276,7 @@ const SYSTEM_TEMPLATE =
   "with hold. Answer the opposite direction only when the snapshot clearly shows the other side is stronger.\n" +
   "- confidence is 0 to 100: how clearly the setup follows the rules and the snapshot supports it. It is not a " +
   "probability of profit. Use 0 for hold.\n" +
-  "- stop_loss and take_profit: the setup's stop and target (Level 3); you do not move them. The strategy " +
+  "- stop_loss and take_profit: the setup's stop and target (Level 3's body); you do not move them. The strategy " +
   "takes its setups whatever their reward/risk, and your answer is shown to the trader only: it does not " +
   "decide the trade.\n" +
   "- reasoning: at most 60 words of plain language naming the rules and readings that decided it.\n\n" +
@@ -308,7 +308,7 @@ export function systemPrompt(role: string, seatKey = ""): string {
       "you also get a picture of the chart. Find Level 1, 2 and 3, the break and the retest " +
       "in it, and check that the picture agrees with the numbers.";
   } else {
-    focus = "work the numbers: the distances from the entry to the stop and to Level 3 in ATR units, and the reward/risk.";
+    focus = "work the numbers: the distances from the entry to the stop and to the target (Level 3's body) in ATR units, and the reward/risk.";
   }
   let prompt = SYSTEM_TEMPLATE.replace("%1", () => focus);
   for (const skill of skillsOf(role)) prompt += "\n\n" + SKILL_BRIEFS[skill];
