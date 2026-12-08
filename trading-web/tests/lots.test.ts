@@ -200,4 +200,12 @@ describe("the lot sizes in the settings", () => {
     expect(normalize({ lots: "x" as unknown as Record<string, number> }).lots).toEqual({});
     expect(normalize({ paper: { starting_balance: 500, fee_pct: 0, slippage_pct: 0 } as never }).paper.leverage).toBe(100); // saved before there was one
   });
+  it("trades every model by its own rules: the shared validation is off unless switched on", async () => {
+    const { defaults, normalize } = await import("@/lib/settings");
+    const { sbtRules } = await import("@/lib/bot");
+    expect(defaults().sbt.validation).toBe(false);
+    expect(normalize({}).sbt.validation).toBe(false);
+    expect(normalize({ sbt: { validation: true } as never }).sbt.validation).toBe(true); // a choice made in Settings stays
+    expect(sbtRules(defaults()).validation).toBe(false);
+  });
 });

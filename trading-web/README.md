@@ -5,12 +5,18 @@ TypeScript)** with **one JSON document** as its database (no database
 server), ready to host on **Vercel**. On Vercel the JSON is kept permanently in
 the project's own **Vercel Blob** storage.
 
-- **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10, run behind one
-  shared structure validation:
-  1. the momentum shift;
+- **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10. Every model
+  that forms is traded by its own rules alone. A shared structure validation
+  can be switched on (*Settings → Shared structure validation*, off by
+  default); while it is on, a structure is traded only after:
+  1. the momentum shift (the first break against the trend, not traded);
   2. the break of structure;
   3. the impulse-correction (1 + 1, 2 + 2 or the inside bar);
   4. HH/HL.
+
+  It is off because it held back models the market made: on NAS100 15m from
+  6 November to 8 December 2026 it let 3 trades through where the models
+  alone made 56.
 
   **The entry:** the trade opens the moment the price touches the zone's
   near edge (a buy: the top of the demand zone; a sell: the bottom of the
@@ -414,7 +420,7 @@ stays in the JSON database: traded setups, the log, the account.
 activity log says why. The reasons, most common first: the bot was not
 running (no page open and no scheduler: what happens meanwhile is history;
 or the entry's candle closed before the next look: *missed*); the shared
-validation said WAIT (a momentum shift, or no valid impulse-correction at
+validation, when switched on, said WAIT (a momentum shift, or no valid impulse-correction at
 Level 2); a newer break of structure replaced the structure before its
 retest; the account's limits (one position per market, the number of open
 positions, the daily loss limit, the drawdown halt); news (*Not traded*); the

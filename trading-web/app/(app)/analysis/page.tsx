@@ -82,7 +82,8 @@ export default function AnalysisPage() {
                     <dl className="kv">
                       <dt>Switched on</dt><dd>{state.validation.enabled ? "yes" : "no"}</dd>
                       <dt>Newest structure</dt><dd>{state.validation.direction} · {stamp(state.validation.time)}</dd>
-                      <dt>Result</dt><dd className={state.validation.passed ? "up" : "warn"}>{state.validation.passed ? "passed" : "WAIT"}</dd>
+                      <dt>Result</dt>{!state.validation.enabled ? <dd className="muted">not used (switched off: the models decide)</dd>
+                        : <dd className={state.validation.passed ? "up" : "warn"}>{state.validation.passed ? "passed" : "WAIT"}</dd>}
                       <dt>Impulse-correction</dt><dd>{state.validation.pattern > 0 ? `pattern ${state.validation.pattern}` : "—"}</dd>
                       <dt>Trend</dt><dd>{state.validation.trend > 0 ? "up" : state.validation.trend < 0 ? "down" : "none yet"}</dd>
                       {state.validation.note && <><dt>Note</dt><dd className="text">{state.validation.note}</dd></>}

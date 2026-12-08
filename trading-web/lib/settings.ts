@@ -100,7 +100,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   min_correction_atr: 1.0, require_pd_array: false, touch_entry: true,
   model1: true, model2: true, model3: true, model4: true, model5: true,
   model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
-  conditions: true, model_order: true, validation: true, strict_impulse: true, sl_pips: 0, tp_pips: 0,
+  // The shared validation is off: every model trades on its own rules alone.
+  conditions: true, model_order: true, validation: false, strict_impulse: true, sl_pips: 0, tp_pips: 0,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
