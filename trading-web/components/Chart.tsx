@@ -290,6 +290,9 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         marks.push({ time: sec(bar(p.openedAt)), position: buy ? "belowBar" : "aboveBar", color: ACCENT, shape: buy ? "arrowUp" : "arrowDown",
                      text: `${buy ? "BUY" : "SELL"}${p.model ? ` ${p.model}` : ""}`, id: `p${p.id}` });
       priceLines.push(s.createPriceLine({ price: p.entry, color: ACCENT, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Entry" }));
+      // The open trade's stop and target, whatever timeframe it was made on.
+      if (p.stop > 0) priceLines.push(s.createPriceLine({ price: p.stop, color: DOWN, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "SL" }));
+      if (p.takeProfit > 0) priceLines.push(s.createPriceLine({ price: p.takeProfit, color: UP, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "TP" }));
     }
     marks.sort((a, b) => (a.time as number) - (b.time as number));
     markers.current?.setMarkers(marks);

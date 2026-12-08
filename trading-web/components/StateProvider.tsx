@@ -104,7 +104,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
     // At once on this page; the market's own state follows from the server.
     // (Another market's setup is not drawn on this one's candles meanwhile.)
     setState((s) => (!s ? s : s.chart.symbol === next.symbol ? { ...s, chart: next }
-      : { ...s, chart: next, sbt: null, setups: [], pdArrays: [] }));
+      : { ...s, chart: next, sbt: null, inTrade: null, setups: [], pdArrays: [] }));
     await refresh();
   }, [state?.chart, refresh]);
 
@@ -112,7 +112,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
     saveStrategyChoice(interval);
     generation.current++;
     // The setups shown are those of the strategy's timeframe: read afresh.
-    setState((s) => (!s ? s : { ...s, settings: { ...s.settings, interval }, sbt: null, setups: [], pdArrays: [] }));
+    setState((s) => (!s ? s : { ...s, settings: { ...s.settings, interval }, sbt: null, inTrade: null, setups: [], pdArrays: [] }));
     await refresh();
   }, [refresh]);
 

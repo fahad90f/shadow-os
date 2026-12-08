@@ -57,6 +57,14 @@ the project's own **Vercel Blob** storage.
   with its reason, or the models invalidated on it). The strategy looks for
   a new structure at every closed candle.
 
+  **An open trade is shown on every timeframe.** Each browser trades its
+  own strategy timeframe, so a trade on the chart's market can come from
+  another one (a 15m trade on a 5m chart). The chart then draws that trade's
+  setup (its zone, levels and target, kept with the position), every open
+  position has its Entry, SL and TP lines, the SBT panel shows the trade
+  first (model, why it was taken, entry, stop, target, P&L, the timeframe
+  that made it) and the watchlist marks the market "in the trade".
+
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.
@@ -361,7 +369,10 @@ page in a background tab looks once a minute, give or take some seconds). An ent
 closed before the bot looked again is **missed**: the log says so, the card
 says "Missed", and the chart marks the strategy's entry "entry · missed".
 Buying it a candle later would be another trade at another price. The
-strategy's own entry mark is drawn only for a setup that was not traded:
+previous look has to be in the entry's own candle: when a rule is changed in
+Settings the market is read again by the new rules, and an entry found in a
+candle the bot had already looked past is missed too, never bought at the
+price now. The strategy's own entry mark is drawn only for a setup that was not traded:
 a traded one shows the paper trade's arrow alone, so one trade is never
 drawn as two. One position per market at a time, as before.
 

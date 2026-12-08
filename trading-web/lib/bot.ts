@@ -581,8 +581,13 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       // Only the strategy's own entry is a trade: in its candle, or just after
       // it (the bot's previous look was in that candle, a moment ago).
       // An entry whose candle closed before the bot looked again is missed: a
-      // buy now would be another trade at another price.
-      const inTime = s.entryTime >= forming || (state.lastTick >= s.entryTime && now - state.lastTick <= LATE_ENTRY_MS);
+      // buy now would be another trade at another price. The previous look has
+      // to be in the entry's own candle: an entry found in a candle the bot had
+      // looked past already (the rules were changed in Settings, and the market
+      // is read again) is an old one, never bought now.
+      const step = intervalMs(settings.interval);
+      const inTime = s.entryTime >= forming
+        || (state.lastTick >= s.entryTime && state.lastTick < s.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
       const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
       if (release) await heldByNews(s, settings, state, release);
       else if (inTime) await executeSbt(engine, s, settings, state, acc, price, now);

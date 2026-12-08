@@ -204,6 +204,11 @@ export interface AppState {
   // 'timer': the service that runs the bot with no page open (lib/timer.ts).
   bot: { lastTick: number; liveSince: number; error: string; timer: TimerView };
   sbt: SetupView | null;
+  // An open trade on the chart's market, made on any strategy timeframe (each
+  // browser trades its own): its setup as kept with the position, drawn on the
+  // chart and shown in the SBT panel. Null when there is none, or when 'sbt'
+  // is that trade's setup already.
+  inTrade: { positionId: number; interval: string; setup: SetupView | null } | null;
   setups: SetupView[]; // the newest few, newest first
   validation: ValidationView | null;
   pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];

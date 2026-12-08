@@ -53,7 +53,7 @@ export default function LivePage() {
                     </div>
                   }>
                   {view === "strategy" ? (
-                    <Chart symbol={state.chart.symbol} interval={state.chart.interval} setup={state.sbt}
+                    <Chart symbol={state.chart.symbol} interval={state.chart.interval} setup={state.inTrade?.setup ?? state.sbt}
                            touchEntry={state.settings.sbt.touch_entry}
                            trades={state.trades} positions={state.positions} onPick={pick} />
                   ) : (
@@ -93,13 +93,21 @@ export default function LivePage() {
                         <span className={`tiny ${w.changePct >= 0 ? "up" : "down"}`} style={{ textAlign: "right" }}>{signedPct(w.changePct)}</span>
                         <span className="tiny" style={{ gridColumn: "1 / -1" }}>
                           {w.newsUntil > 0 && <span className="badge warn" style={{ marginRight: 6 }} title="Economic news that concerns this market: no new trade until then.">news: no trade until {hourMinute(w.newsUntil)}</span>}
-                          {w.setup && ["armed", "triggered", "entered"].includes(w.setup.status) ? (
+                          {(() => {
+                            // An open trade on this market, from any strategy timeframe.
+                            const p = state.positions.find((x) => x.symbol === w.symbol);
+                            return p ? (
+                              <span className={`badge ${p.side === "buy" ? "up" : "down"}`}>
+                                {p.side === "buy" ? "BUY" : "SELL"}{p.model ? ` ${p.model}` : ""} · in the trade{p.interval ? ` (${p.interval})` : ""}
+                              </span>
+                            ) : null;
+                          })() ?? (w.setup && ["armed", "triggered", "entered"].includes(w.setup.status) ? (
                             <span className={`badge ${w.setup.status === "entered" ? (w.setup.direction === "bullish" ? "up" : "down") : "accent"}`}>
                               {w.setup.direction === "bullish" ? "BUY" : "SELL"} {w.setup.label}{w.setup.shiftedFrom ? ` (from ${w.setup.shiftedFrom})` : ""} · {w.setup.status === "armed" ? "waiting for the retest" : w.setup.status === "triggered" ? "entry at the next open" : "entered"}
                             </span>
                           ) : (
                             <span className="muted">{w.scanned ? "Scanned: no setup in play" : "Not scanned yet"}</span>
-                          )}
+                          ))}
                         </span>
                       </div>
                     ))}

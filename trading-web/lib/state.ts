@@ -9,8 +9,8 @@ import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
-import type { Trade } from "./core/paper";
-import type { AppState, PositionView, SignalView, TradeView } from "./view";
+import type { Position, Trade } from "./core/paper";
+import type { AppState, PositionView, SetupView, SignalView, TradeView } from "./view";
 
 /** A closed trade as the browser lists it. */
 export function tradeViewOf(t: Trade): TradeView {
@@ -53,6 +53,12 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
     };
   });
+  // An open trade on this market made on another strategy timeframe (each
+  // browser trades its own), or one whose setup is not this view's entered
+  // one: the chart and the SBT panel show it, from the setup kept with it.
+  const open = account.positions().find((p) => p.symbol === settings.symbol) ?? null;
+  const inTrade = open && !(open.interval === settings.interval && view?.sbt?.status === "entered")
+    ? { positionId: open.id, interval: open.interval, setup: setupOfPosition(open) } : null;
   const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map(tradeViewOf);
   const openRisk = account.positions().reduce((sum, p) => sum + Math.abs(moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity)), 0);
   const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
@@ -98,6 +104,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     dataError: viewError,
     bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError, timer: timerView(timer, now) },
     sbt: view?.sbt ?? null,
+    inTrade,
     setups: view?.setups ?? [],
     validation: view?.validation ?? null,
     pdArrays: view?.pdArrays ?? [],
@@ -119,5 +126,24 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     trades,
     activity: log,
     equityCurve: curve.map((r) => ({ t: Number(r.time), v: Number(r.value) })).reverse(),
+  };
+}
+
+// The setup an open position was opened on (kept with it as JSON when the
+// strategy placed it), as the chart draws it: entered, at the trade's own
+// entry, stop and target. Null when the position has none (placed by hand
+// before there was one, or the text cannot be read).
+export function setupOfPosition(p: Pick<Position, "id" | "setup" | "entry" | "stop" | "takeProfit" | "openedAt">): SetupView | null {
+  let o: Partial<SetupView> | null = null;
+  try {
+    o = JSON.parse(p.setup || "null") as Partial<SetupView> | null;
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== "object" || typeof o.label !== "string" || !o.zone || typeof o.zone.top !== "number") return null;
+  return {
+    ...(o as SetupView),
+    id: `position:${p.id}`, status: "entered", traded: true, outcome: "", updated: p.openedAt,
+    entry: p.entry, stop: p.stop, target: p.takeProfit > 0 ? p.takeProfit : Number(o.target) || 0,
   };
 }

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useApp } from "./StateProvider";
 import { Card, SideBadge } from "./ui";
-import { price, number, ago, stamp } from "@/lib/format";
+import { price, number, ago, stamp, signedMoney } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
 const STATUS: Record<string, string> = {
@@ -27,6 +27,10 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
   };
   return (
     <Card title="SBT signal" right={s ? <SideBadge side={s.direction === "bullish" ? "buy" : "sell"} model={s.label} /> : null}>
+      {state.inTrade && <InTrade state={state} />}
+      {state.inTrade && (
+        <p className="small muted" style={{ margin: "12px 0 6px" }}>On {state.settings.interval}, this browser&apos;s strategy timeframe:</p>
+      )}
       {!s ? <Searching state={state} /> : (
         <div className="col" style={{ gap: 10 }}>
           <div className="row wrap">
@@ -73,6 +77,49 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
         <p className="small muted" style={{ marginTop: 8 }}>Your chart shows {state.chart.interval}; the strategy runs on {state.settings.interval} (Settings → Strategy timeframe); its levels are drawn on your chart.</p>
       )}
     </Card>
+  );
+}
+
+// An open trade on this market, made on another strategy timeframe (each
+// browser trades its own), from the setup kept with it: why it was taken and
+// where it stands. Its levels are drawn on the chart.
+function InTrade({ state }: { state: AppState }) {
+  const t = state.inTrade!;
+  const p = state.positions.find((x) => x.id === t.positionId);
+  if (!p) return null;
+  const s = t.setup;
+  const bull = p.side === "buy";
+  const risk = Math.abs(p.entry - p.stop);
+  return (
+    <div className="col" style={{ gap: 10 }}>
+      <div className="row wrap">
+        <strong>{s?.modelName ?? (p.model ? `SBT Model ${p.model}` : "Paper trade")}</strong>
+        <span className="muted">·</span>
+        <span className="dim">{bull ? "Bullish" : "Bearish"}</span>
+        <span className={`badge ${bull ? "up" : "down"}`}>In the trade</span>
+        {p.interval && <span className="badge accent">{p.interval} strategy</span>}
+      </div>
+      <dl className="kv">
+        {s && (
+          <>
+            <dt>Level 1</dt><dd>{price(s.level1?.price)}</dd>
+            <dt>Level 2</dt><dd>{price(s.level2?.price)}</dd>
+            <dt>BOS</dt><dd>{price(s.bos?.price)}{s.bos?.time ? <span className="muted"> · {stamp(s.bos.time)}</span> : null}</dd>
+            <dt>Level 3</dt><dd>{price(s.level3?.price)}</dd>
+            <dt>{s.zoneName}</dt><dd>{price(s.zone.bottom)} – {price(s.zone.top)}</dd>
+          </>
+        )}
+        <dt>Entry</dt><dd>{price(p.entry)} <span className="muted">· {stamp(p.openedAt)}</span></dd>
+        <dt>Stop loss</dt><dd className="down">{price(p.stop)}</dd>
+        <dt>Take profit</dt><dd className="up">{price(p.takeProfit)}</dd>
+        <dt>Reward / risk</dt><dd>{risk > 0 && p.takeProfit > 0 ? number(Math.abs(p.takeProfit - p.entry) / risk, 2) : "—"}</dd>
+        <dt>Open P&amp;L</dt><dd className={p.pnl >= 0 ? "up" : "down"}>{signedMoney(p.pnl)}</dd>
+      </dl>
+      {p.reasoning && <p className="small dim" style={{ lineHeight: 1.5 }}>{p.reasoning.replace(/^\[[^\]]*\]\s*/, "")}</p>}
+      {p.interval && p.interval !== state.settings.interval && (
+        <p className="small muted">Opened by the {p.interval} strategy (a browser trading {p.interval}); its levels, stop and target are drawn on your chart.</p>
+      )}
+    </div>
   );
 }
 
