@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import { Chart } from "@/components/Chart";
 import { runReview } from "@/components/review";
 import { NewsPanel } from "@/components/NewsPanel";
+import { SetupExplain } from "@/components/SetupExplain";
 import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable, TradesTable } from "@/components/Tables";
@@ -61,10 +62,15 @@ export default function LivePage() {
                   )}
                   <p className="tiny muted" style={{ marginTop: 8 }}>
                     {view === "strategy"
-                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Scroll left for older candles. Charting by TradingView."
+                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Scroll left for older candles. Charting by TradingView."
                       : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
                   </p>
                 </Card>
+                {(() => {
+                  // The setup on the Strategy chart (an open trade's, else this strategy's), explained.
+                  const setup = state.inTrade?.setup ?? state.sbt;
+                  return setup ? <SetupExplain key={setup.id} state={state} setup={setup} interval={state.inTrade?.interval ?? state.settings.interval} /> : null;
+                })()}
                 <Card title={`Open positions (${state.positions.length})`}>
                   <PositionsTable positions={state.positions} onPick={setPicked} />
                 </Card>

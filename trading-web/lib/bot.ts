@@ -275,6 +275,7 @@ export function setupView(s: Setup, state: MarketState): SetupView {
     gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || (s.model === 10 && s.gapTop > s.gapBottom) ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
     mitigation: s.model === 10 && s.mitigation > 0 ? { price: s.mitigation, swept: s.swept, sweep: s.sweepExtreme } : null,
     demand: s.model === 2 || s.model === 4 || s.model === 5 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
+    previous: s.previousTop > s.previousBottom ? { top: s.previousTop, bottom: s.previousBottom, time: s.previousTime } : null,
     inducement: s.induced ? { time: s.inducement.time, price: s.inducement.price, top: s.inducementTop, bottom: s.inducementBottom, orderBlock: s.inducedByOb } : null,
     entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : level3Target(s), rewardRisk: s.rewardRisk,
     confirmations: s.confirmations.map((a) => ({ kind: pdName(a.kind, a.bullish), top: a.top, bottom: a.bottom, time: a.time })),

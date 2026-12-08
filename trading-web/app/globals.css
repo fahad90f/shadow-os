@@ -162,6 +162,13 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 
 .log { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; font-size: 12.5px; }
 .log-row { display: grid; grid-template-columns: 70px 64px 1fr; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--border); line-height: 1.45; }
+/* Why this setup: one row per point or condition of the setup on the chart. */
+.why { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.why-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 7px 2px; border-bottom: 1px solid var(--border); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.why-row:last-child { border-bottom: 0; }
+.why-icon { font-weight: 700; text-align: center; font-family: var(--mono); }
+.why-title { font-weight: 600; color: var(--text); }
+.accent-text { color: #b5abff; }
 
 .dialog-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
 .dialog { width: min(680px, 100%); max-height: min(780px, 100%); overflow-y: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 18px; }

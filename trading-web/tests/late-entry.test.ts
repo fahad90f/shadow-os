@@ -121,6 +121,13 @@ describe("an open trade made on another strategy timeframe", () => {
     expect(same.inTrade).toBeNull();
     // Another market's chart: nothing of GBP/USD.
     expect((await buildState({ symbol: "PAXGUSD", strategy: "5m" })).inTrade).toBeNull();
+    // Why this setup, from the real setup: every point has its price and time, the entry is made.
+    const { explainSetup } = await import("@/lib/explain");
+    const why = explainSetup(other.inTrade!.setup!, { sbt: other.settings.sbt, validation: other.validation });
+    for (const title of ["Level 1", "Level 2", "Break of structure", "Level 3", "Entry", "Stop loss", "Take profit"])
+      expect(why.find((s) => s.title.startsWith(title))).toMatchObject({ state: "done" });
+    expect(why.find((s) => s.title.startsWith("Level 1"))?.text).not.toContain("—");
+    expect(why.at(-1)).toMatchObject({ title: "Now", text: "In the trade." });
     // A position without a readable setup still shows (its levels from the position).
     expect(setupOfPosition({ ...open[0], setup: "" })).toBeNull();
     expect(setupOfPosition({ ...open[0], setup: "{not json" })).toBeNull();

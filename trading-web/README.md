@@ -65,6 +65,16 @@ the project's own **Vercel Blob** storage.
   first (model, why it was taken, entry, stop, target, P&L, the timeframe
   that made it) and the watchlist marks the market "in the trade".
 
+  **Why this setup.** Under the Strategy chart, the setup it draws is
+  explained step by step (lib/explain.ts): Level 1, Level 2, the BOS and
+  Level 3 with their prices and times (the marks 1, 2, BOS and 3), the shared
+  validation, the model's own rules (its zone, the gap, the demand candle, the
+  inducement, the previous PD array or the mitigation sweep), the conditions
+  of Models 1 to 5, the retest, the entry, where the stop sits and why, the
+  target, and where the setup stands now. Each step is marked met, waiting,
+  failed or a note, and follows the settings (touch entry, fixed stop and
+  target, the required PD array).
+
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.
