@@ -50,7 +50,10 @@ describe("why this setup", () => {
     expect(step(steps, "Level 3")).toMatchObject({ state: "done" });
     const retest = step(steps, "The retest");
     expect(retest.state).toBe("waiting");
-    expect(retest.text).toContain(`touches the top of the Level 2 zone (${price(1.1015)})`);
+    // The default: no trade on the test candle; it has to close inside the zone, valid, then the next open.
+    expect(retest.text).toContain("No trade on the test candle: the bot waits for it to close, then checks it");
+    expect(retest.text).toContain("close inside it, after Level 3 was confirmed and without a new high first, and be the zone's first test");
+    expect(retest.text).toContain("Only then the entry, at the next candle's open");
     expect(retest.text).toContain("closes below the zone");
     expect(step(steps, "Entry")).toMatchObject({ state: "waiting" });
     const sl = step(steps, "Stop loss");
@@ -77,7 +80,8 @@ describe("why this setup", () => {
     expect(step(steps, "The MCOB").text).toContain("last bullish candle before the BOS");
     expect(step(steps, "The fair value gap after it")).toMatchObject({ state: "done" });
     expect(step(steps, "The fair value gap after it").text).toContain("MCOB plus the gap make Model 4");
-    expect(step(steps, "The retest").text).toContain(stamp(min(50)));
+    expect(step(steps, "The retest").text).toBe(`The test candle of ${stamp(min(50))} closed at ${price(19_850)}, inside the MCOB zone, `
+      + "after Level 3 was confirmed and without a new low first: valid.");
     expect(step(steps, "Entry")).toMatchObject({ state: "done" });
     expect(step(steps, "Entry").text).toContain(`SELL at ${price(19_850)}`);
     expect(step(steps, "Stop loss").text).toContain("above the MCOB zone and Level 2");
@@ -119,8 +123,12 @@ describe("why this setup", () => {
   });
 
   it("follows the settings: the close rule, a fixed stop, the required PD array", () => {
+    const touch = explainSetup(setup(), ctx({ touch_entry: true }));
+    expect(step(touch, "The retest").text).toContain(`touches the top of the Level 2 zone (${price(1.1015)})`);
+    expect(step(touch, "Entry").text).toContain(`BUY at the first touch of the zone, ${price(1.1015)}`);
     const close = explainSetup(setup({ previous: null }), ctx({ touch_entry: false }));
-    expect(step(close, "The retest").text).toContain("close inside it; the entry is the next candle's open");
+    expect(step(close, "The retest").text).toContain("Only then the entry, at the next candle's open");
+    expect(step(close, "Entry").text).toBe("BUY at the open of the candle after the one that closes in the zone.");
     expect(step(close, "Stop loss").text).toContain("below the Level 2 zone and Level 2");
     expect(step(close, "Stop loss").text).toContain("beyond the testing candle's low");
     const fixed = explainSetup(setup(), ctx({ sl_pips: 30, tp_pips: 60 }));

@@ -38,7 +38,7 @@ export interface SbtSettings {
   max_wait_candles: number;
   min_correction_atr: number;
   require_pd_array: boolean;
-  touch_entry: boolean; // enter on the first touch of the zone (off: a candle closes inside it, entry at the next open)
+  touch_entry: boolean; // enter on the first touch of the zone (off, the default: the test candle closes inside it, entry at the next open)
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
@@ -93,11 +93,13 @@ export interface Settings {
   risk: RiskValues;
   paper: PaperValues;
   costsVersion: number; // see COSTS_VERSION
+  entryVersion: number; // see ENTRY_VERSION
 }
 
 export const SBT_DEFAULTS: SbtSettings = {
   swing_strength: 2, zone: "wick", stop_buffer_atr: 0.25, pd_distance_atr: 1.5, max_wait_candles: 200,
-  min_correction_atr: 1.0, require_pd_array: false, touch_entry: true,
+  // The entry: the test candle has to close (inside the zone, valid), the trade opens at the next candle's open.
+  min_correction_atr: 1.0, require_pd_array: false, touch_entry: false,
   model1: true, model2: true, model3: true, model4: true, model5: true,
   model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
   // The shared validation is off: every model trades on its own rules alone.
@@ -126,6 +128,9 @@ const lotOf = (v: unknown): number => {
 // Version of the cost defaults: settings saved before 2 had the crypto costs,
 // and are set to none once.
 const COSTS_VERSION = 2;
+// Version of the entry rule: settings saved before 1 entered on the first
+// touch of the zone, and are set once to wait for the test candle to close.
+const ENTRY_VERSION = 1;
 
 // [low, high, whole number]
 export const SBT_RANGES: Record<string, [number, number, boolean]> = {
@@ -168,6 +173,7 @@ export function defaults(): Settings {
     risk: { ...RISK_DEFAULTS },
     paper: { ...PAPER_DEFAULTS },
     costsVersion: COSTS_VERSION,
+    entryVersion: ENTRY_VERSION,
   };
 }
 
@@ -218,6 +224,8 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   sbt.zone = rs.zone === "body" ? "body" : "wick";
   for (const [key, range] of Object.entries(SBT_RANGES))
     (sbt as unknown as Record<string, number>)[key] = clamp((rs as Record<string, unknown>)[key], range, (SBT_DEFAULTS as unknown as Record<string, number>)[key]);
+  if (raw && (Number(raw.entryVersion) || 0) < ENTRY_VERSION)
+    sbt.touch_entry = false; // the first-touch entry, once: wait for the test candle to close
   s.sbt = sbt;
   const risk = { ...RISK_DEFAULTS };
   for (const key of Object.keys(RISK_RANGES) as (keyof RiskValues)[])
@@ -232,14 +240,16 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   }
   s.paper = paper;
   s.costsVersion = COSTS_VERSION;
+  s.entryVersion = ENTRY_VERSION;
   return s;
 }
 
 export async function loadSettings(): Promise<Settings> {
   const raw = await getJson<Partial<Settings> | null>("settings", null);
   const s = normalize(raw);
-  // Settings from before the cost change: kept with no costs from now on.
-  if (raw && (Number(raw.costsVersion) || 0) < COSTS_VERSION) await saveSettings(s);
+  // Settings from before the cost change (kept with no costs from now on) or
+  // the entry change (kept waiting for the test candle to close).
+  if (raw && ((Number(raw.costsVersion) || 0) < COSTS_VERSION || (Number(raw.entryVersion) || 0) < ENTRY_VERSION)) await saveSettings(s);
   return s;
 }
 

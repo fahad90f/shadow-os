@@ -149,10 +149,16 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     ? `First the price reaches the previous PD array. Then a candle has to close back within the ${s.zoneName}; the entry is the next candle's open`
     : sbt.touch_entry
       ? `The trade opens the moment the price touches the ${bull ? "top" : "bottom"} of the ${s.zoneName} (${price(edge)}), or at the open of a candle that opens inside it`
-      : `A candle has to reach the ${s.zoneName} and close inside it${m >= 3 && m <= 5 && gap ? " (or inside the gap)" : ""}; the entry is the next candle's open`;
+      : `No trade on the test candle: the bot waits for it to close, then checks it. It has to reach the ${s.zoneName} and close inside it`
+        + `${m >= 3 && m <= 5 && gap ? " (or inside the gap)" : ""}, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first`
+        + `${m >= 1 && m <= 5 && sbt.conditions ? ", and be the zone's first test" : ""}${sevenEight ? ", after the inducement" : ""}. `
+        + "Only then the entry, at the next candle's open";
   if (s.retest && s.retest.time)
-    add("The retest (mark test)", `${at(s.retest)}: the price came back to the ${s.zoneName}${sevenEight ? " after the inducement" : ""}, `
-      + `after Level 3 was confirmed and without making a new ${bull ? "high" : "low"} first.`);
+    add("The retest (mark test)", !nine && !sbt.touch_entry
+      ? `The test candle of ${stamp(s.retest.time)} closed at ${price(s.retest.price)}, inside the ${s.zoneName}`
+        + `${sevenEight ? " after the inducement" : ""}, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first: valid.`
+      : `${at(s.retest)}: the price came back to the ${s.zoneName}${sevenEight ? " after the inducement" : ""}, `
+        + `after Level 3 was confirmed and without making a new ${bull ? "high" : "low"} first.`);
   else if (open)
     add("The retest", `Waiting for the price to come back to the ${s.zoneName} (${zone}). ${how}. `
       + `A candle that closes ${bull ? "below" : "above"} the zone before that invalidates the setup.`, "waiting");

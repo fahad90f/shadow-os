@@ -208,4 +208,17 @@ describe("the lot sizes in the settings", () => {
     expect(normalize({ sbt: { validation: true } as never }).sbt.validation).toBe(true); // a choice made in Settings stays
     expect(sbtRules(defaults()).validation).toBe(false);
   });
+
+  it("enters after the test candle closed, at the next open: settings saved with the touch entry switch once", async () => {
+    const { defaults, normalize } = await import("@/lib/settings");
+    const { sbtRules } = await import("@/lib/bot");
+    expect(defaults().sbt.touch_entry).toBe(false);
+    expect(sbtRules(defaults()).touchEntry).toBe(false);
+    expect(normalize({}).sbt.touch_entry).toBe(false);
+    // Saved before the change (no entry version) with the touch entry on: switched to the close rule, once.
+    expect(normalize({ sbt: { touch_entry: true } as never }).sbt.touch_entry).toBe(false);
+    expect(normalize({ sbt: { touch_entry: true } as never }).entryVersion).toBe(defaults().entryVersion);
+    // Switched on again in Settings afterwards: it stays on.
+    expect(normalize({ entryVersion: defaults().entryVersion, sbt: { touch_entry: true } as never }).sbt.touch_entry).toBe(true);
+  });
 });

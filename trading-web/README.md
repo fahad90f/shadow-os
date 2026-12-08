@@ -18,12 +18,16 @@ the project's own **Vercel Blob** storage.
   6 November to 8 December 2026 it let 3 trades through where the models
   alone made 56.
 
-  **The entry:** the trade opens the moment the price touches the zone's
-  near edge (a buy: the top of the demand zone; a sell: the bottom of the
-  supply zone), on live prices, without waiting for a candle to close in
-  the zone (*Settings → Enter on the first touch of the zone*; off: a candle
-  closes inside the zone and the trade opens at the next open). Models 9 and
-  10 keep their own rule, a close back in the area.
+  **The entry:** never on the test candle. The bot waits for the test
+  candle to close and checks it: it reached the zone and closed inside it
+  (not through it), after Level 3 was confirmed, without a new high (a sell:
+  low) first, the first test of the zone (Models 1 to 5), and for Models 7
+  and 8 after the inducement. Only then does the trade open, at the next
+  candle's open. A candle that closes through the zone invalidates the
+  setup. (*Settings → Enter on the first touch of the zone*, off by default;
+  on: the trade opens the moment the price touches the zone's near edge.
+  Settings saved before this change were switched to the close rule once.)
+  Models 9 and 10 keep their own rule, a close back in the area.
 
   **The order of the models** (*Settings → The order of the models*, on by
   default): one trade at a time on each structure, the models read **in

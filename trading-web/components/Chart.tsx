@@ -33,7 +33,7 @@ const DONE: Record<string, string> = {
   target: "target reached", stopped: "stopped", invalidated: "invalidated", skipped: "not taken", expired: "expired",
 };
 
-export function Chart({ symbol, interval, setup, trades, positions, touchEntry = true, onPick }: Props) {
+export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -214,7 +214,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
           : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
           : nine ? `${title} · step 2: ${side} when a candle closes inside this box`
           : touchEntry ? `${title} · ${side} at the first touch of the ${bull ? "top" : "bottom"} line`
-          : `${title} · ${side} after a candle closes inside`;
+          : `${title} · ${side} at the next open, after the test candle closes inside`;
         boxes.push({
           from: snap(setup.zone.time), top: setup.zone.top, bottom: setup.zone.bottom, color: tone,
           strength: open || setup.status === "entered" ? 0.16 : 0.06, label, labelAbove: bull,

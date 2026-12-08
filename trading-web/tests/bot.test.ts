@@ -190,7 +190,8 @@ describe("the bot", () => {
   });
 
   it("opens the trade the moment the price touches the zone, before the candle closes", async () => {
-    expect((await settings.loadSettings()).sbt.touch_entry).toBe(true); // the default
+    expect((await settings.loadSettings()).sbt.touch_entry).toBe(false); // the default: the test candle has to close
+    expect(await settings.changeSetting("sbt", "touch_entry", true)).toBe(""); // the touch entry, switched on
     expect(await settings.changeSetting("market", "add", "USDCHF")).toBe("");
     clear();
     const base = Date.now() - 34 * 60_000;
