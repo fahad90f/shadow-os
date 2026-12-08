@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useApp } from "./StateProvider";
 import { Card, SideBadge } from "./ui";
-import { price, number, ago } from "@/lib/format";
+import { price, number, ago, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
 const STATUS: Record<string, string> = {
@@ -27,13 +27,7 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
   };
   return (
     <Card title="SBT signal" right={s ? <SideBadge side={s.direction === "bullish" ? "buy" : "sell"} model={s.label} /> : null}>
-      {!s ? (
-        <div className="empty">
-          {state.validation && !state.validation.passed && state.validation.note
-            ? <>Newest structure: WAIT. {state.validation.note}</>
-            : <>No setup yet. The strategy is watching {state.quote.name} {state.settings.interval} for a 1-2-3 with a break of structure.</>}
-        </div>
-      ) : (
+      {!s ? <Searching state={state} /> : (
         <div className="col" style={{ gap: 10 }}>
           <div className="row wrap">
             <strong>{s.modelName}</strong>
@@ -79,6 +73,32 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
         <p className="small muted" style={{ marginTop: 8 }}>Your chart shows {state.chart.interval}; the strategy runs on {state.settings.interval} (Settings → Strategy timeframe); its levels are drawn on your chart.</p>
       )}
     </Card>
+  );
+}
+
+// Nothing in play: an invalidated setup is off the chart at once, and the
+// strategy looks for a new structure on every closed candle. What the newest
+// structure gave: a WAIT, the models invalidated on it, or none that applies.
+function Searching({ state }: { state: AppState }) {
+  const check = state.validation;
+  const newest = check && check.time > 0 ? state.setups.filter((x) => x.bos?.time === check.time && x.direction === check.direction) : [];
+  const head = check && check.time > 0
+    ? `Newest structure: ${check.direction} BOS, ${stamp(check.time)}`
+    : "";
+  return (
+    <div className="col" style={{ gap: 6 }}>
+      <p className="small">No setup in play. The strategy looks for a new 1-2-3 with a break of structure on {state.quote.name} {state.settings.interval} at every closed candle.</p>
+      {head && (check!.enabled && !check!.passed && check!.note ? (
+        <p className="small dim">{head}: WAIT. {check!.note}</p>
+      ) : newest.length ? (
+        <div className="col small dim" style={{ gap: 2 }}>
+          <span>{head}:</span>
+          {newest.slice(0, 5).map((x) => <span key={x.id}>{x.modelName} {STATUS[x.status]?.toLowerCase() ?? x.status}{x.note ? `: ${x.note}` : ""}</span>)}
+        </div>
+      ) : (
+        <p className="small dim">{head}: no SBT model applies to it.</p>
+      ))}
+    </div>
   );
 }
 

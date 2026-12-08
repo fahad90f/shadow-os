@@ -230,9 +230,13 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   return sig;
 }
 
-// The setup the panel shows: one entered (on live prices), then triggered,
-// then armed (of two on one structure, the nearer zone), else the one that
-// changed last, never a trade made in the history.
+// The setup the panel shows and the chart draws: one entered (on live
+// prices), then triggered, then armed (of two on one structure, the nearer
+// zone). Nothing in play: the newest trade that ended (target or stopped),
+// until a newer structure breaks. Never an invalidated, skipped or expired
+// setup: it leaves the chart at once, and the panel says what the newest
+// structure is (the engine looks for one on every closed candle). Never a
+// trade made in the history.
 export function currentSetup(engine: Engine, price: number): Setup | null {
   const all = engine.setups();
   for (const want of ["entered", "triggered", "armed"] as const) {
@@ -251,10 +255,12 @@ export function currentSetup(engine: Engine, price: number): Setup | null {
   let last: Setup | null = null;
   let lastTime = -1;
   for (let i = all.length - 1; i >= 0; i--) {
-    const t = Math.max(all[i].updated, all[i].outcomeTime);
-    if (!all[i].historical && t > lastTime) { last = all[i]; lastTime = t; }
+    const it = all[i];
+    if (it.historical || (it.status !== "target" && it.status !== "stopped")) continue;
+    const t = Math.max(it.updated, it.outcomeTime);
+    if (t > lastTime) { last = it; lastTime = t; }
   }
-  return last;
+  return last && engine.validation().time <= lastTime ? last : null;
 }
 
 const point = (p: { index: number; time: number; price: number }) => (p.index < 0 && p.time === 0 ? null : { price: p.price, time: p.time });
@@ -698,7 +704,7 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
   const base: SignalView = {
     state: "ready", symbol, symbolName: displayName(symbol), interval: settings.interval, strategy: "", action: "hold", leaning: "hold",
     entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0, reasoning: "",
-    note: "No SBT setup yet: watching for a 1-2-3 with a break of structure.", time: now, allowed: false, quantity: 0, riskReason: "",
+    note: "No SBT setup in play: watching for a new 1-2-3 with a break of structure.", time: now, allowed: false, quantity: 0, riskReason: "",
     checks: [], traded: false, placeable: false, outcome: "",
   };
   let signal = base;

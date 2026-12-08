@@ -44,6 +44,13 @@ the project's own **Vercel Blob** storage.
   model is closed and waits for the market to make a new structure. The
   activity log says which.
 
+  **On the chart and the SBT panel:** only a setup in play (waiting for its
+  retest, triggered or entered), or a trade that just ended until the next
+  structure breaks. An invalidated, skipped or expired setup leaves the
+  chart at once; the panel then says what the newest structure gave (a WAIT
+  with its reason, or the models invalidated on it). The strategy looks for
+  a new structure at every closed candle.
+
   `lib/sbt/` is a line-for-line port of the desktop engine
   (`applications/trading/core/sbt.cpp`). `parity/` runs both engines on the
   same candles and compares every event, setup and number.
