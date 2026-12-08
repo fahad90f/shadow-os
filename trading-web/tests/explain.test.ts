@@ -152,3 +152,14 @@ describe("why this setup: prices", () => {
     expect(step(explainSetup(setup(), ctx()), "The retest").text).toContain(`Level 2 zone (${price(1.1)} – ${price(1.1015)})`);
   });
 });
+
+describe("why this setup: a setup saved before the previous PD array was kept", () => {
+  it("gives the stop's rule instead of saying there is none", () => {
+    const old = setup({ model: 5, label: "5", modelName: "SBT Model 5", zoneName: "SCOB zone" });
+    delete old.previous;
+    const text = step(explainSetup(old, ctx()), "Stop loss").text;
+    expect(text).toContain("just below the top of the previous PD array below the zone");
+    expect(text).toContain("without one, below the zone");
+    expect(text).not.toContain("There is no previous PD array");
+  });
+});

@@ -179,13 +179,16 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const buffer = `${sbt.stop_buffer_atr} ATR`;
   const prev = s.previous && s.previous.top > s.previous.bottom ? s.previous : null;
   let why: string;
+  const beyondOf = () => (m === 2 ? `the zone and the ${bull ? "demand" : "supply"} candle` : m === 3 ? "the zone and the gap"
+    : m === 5 || m === 81 || m === 82 ? "the zone" : `the ${s.zoneName} and Level 2`);
   if (sbt.sl_pips > 0) why = `a fixed distance from the entry, set in Settings (${sbt.sl_pips} pips)`;
+  // A setup saved before the previous PD array was kept with it: the rule, not a claim.
+  else if (s.previous === undefined) why = `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${bull ? "below" : "above"} `
+    + `the zone, by ${buffer}; without one, ${bull ? "below" : "above"} ${beyondOf()}`;
   else if (prev) why = `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${range(prev.bottom, prev.top)} `
     + `(${stamp(prev.time)}), by ${buffer}${nine ? "" : `: the nearest unbroken one ${bull ? "below" : "above"} the zone`}`;
   else {
-    const beyond = m === 2 ? `the zone and the ${bull ? "demand" : "supply"} candle` : m === 3 ? "the zone and the gap"
-      : m === 5 || m === 81 || m === 82 ? "the zone" : `the ${s.zoneName} and Level 2`;
-    why = `${bull ? "below" : "above"} ${beyond}, by ${buffer}. There is no previous PD array ${bull ? "below" : "above"} the zone to put it behind`;
+    why = `${bull ? "below" : "above"} ${beyondOf()}, by ${buffer}. There is no previous PD array ${bull ? "below" : "above"} the zone to put it behind`;
     if (m === 1 && !sbt.touch_entry) why += `; Model 1 also puts it beyond the testing candle's ${bull ? "low" : "high"}`;
   }
   if (m === 10 && s.mitigation?.swept && sbt.sl_pips <= 0)
