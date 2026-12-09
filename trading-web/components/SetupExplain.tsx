@@ -30,7 +30,7 @@ export function SetupExplain({ state, setup, interval }: { state: AppState; setu
       <p className="small dim" style={{ lineHeight: 1.5, marginBottom: open ? 8 : 0 }}>
         {setup.model === 61
           ? <>The point: two candles closed {bull ? "above the confirmed LH" : "below the confirmed HL"}, so the structure shifted {bull ? "up" : "down"} and the
-            strategy {bull ? "buys" : "sells"} at the next candle&apos;s open, with the stop beyond the nearest PD array and the target 3R. Every step below
+            strategy {bull ? "buys" : "sells"} at the next candle&apos;s open, with the stop beyond the nearest PD array and the target 1R (1:1). Every step below
             is on the chart with its mark. ✓ met · … waiting · ✕ failed · i note.</>
           : <>The point: the structure broke {bull ? "up" : "down"} through Level 1, so the strategy {bull ? "buys" : "sells"} when the price comes
             back to the {setup.zoneName} (the shaded box), with the stop beyond it and the target at Level 3. Every step below is on the chart

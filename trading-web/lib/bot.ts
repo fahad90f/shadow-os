@@ -239,7 +239,7 @@ export function signalFor(engine: Engine, s: Setup): Signal {
     ? `SBT Model 6A, ${s.direction}: a market structure shift. The ${bull ? "LH" : "HL"} confirmed by the last break of structure `
       + `(${+s.level1.price.toPrecision(8)}) was broken by a ${bull ? "bullish" : "bearish"} candle's close`
       + (s.retest.index >= 0 ? `, and the next candle's whole body closed ${bull ? "above" : "below"} it` : `; waiting for the next candle to close with its whole body ${bull ? "above" : "below"} it`)
-      + `. ${bull ? "BUY" : "SELL"} at the next candle's open; the stop ${bull ? "just below the top of the nearest PD array below the entry (none: below the LL)" : "just above the bottom of the nearest PD array above the entry (none: above the HH)"}, the target 3R.`
+      + `. ${bull ? "BUY" : "SELL"} at the next candle's open; the stop ${bull ? "just below the top of the nearest PD array below the entry (none: below the LL)" : "just above the bottom of the nearest PD array above the entry (none: above the HH)"}, the target 1R (as far from the entry as the stop).`
     : `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
       + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
       + (pd ? `; PD arrays: ${pd}` : "") + ".";
@@ -602,7 +602,7 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "armed" && s.model === 61) {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${dir === "bullish" ? "LH" : "HL"} confirmed by the last break of structure (${+s.level1.price.toPrecision(8)}) was broken by a ${dir} candle closing at ${+s.bos.price.toPrecision(8)}. A market structure shift if the next candle closes with its whole body ${dir === "bullish" ? "above" : "below"} it.`);
     } else if (e.kind === "triggered" && s.model === 61) {
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: a proper market structure shift (two candles closed ${dir === "bullish" ? "above the LH" : "below the HL"} ${+s.level1.price.toPrecision(8)}). ${dir === "bullish" ? "BUY" : "SELL"} at the next candle's open; stop ${+s.stop.toPrecision(8)}, target ${+s.target.toPrecision(8)} (3R).`);
+      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: a proper market structure shift (two candles closed ${dir === "bullish" ? "above the LH" : "below the HL"} ${+s.level1.price.toPrecision(8)}). ${dir === "bullish" ? "BUY" : "SELL"} at the next candle's open; stop ${+s.stop.toPrecision(8)}, target ${+s.target.toPrecision(8)} (1R).`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {

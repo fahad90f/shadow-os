@@ -36,7 +36,7 @@ the project's own **Vercel Blob** storage.
   the second (red or green) with its whole body below. Only then a SELL, at
   the next candle's open. The stop sits just above the bottom of the nearest
   PD array above the entry (without one, just above the HH); the target is
-  3R. A downtrend mirrors it (two closes above the confirmed LH: a BUY). An
+  1R, as far from the entry as the stop (1:1). A downtrend mirrors it (two closes above the confirmed LH: a BUY). An
   HL of the first break against the old trend (the momentum shift) is not a
   confirmed one; the shared validation is not used by 6A (it never trades a
   momentum shift). A second candle whose body is not wholly below the HL

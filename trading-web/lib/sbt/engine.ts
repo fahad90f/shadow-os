@@ -58,7 +58,8 @@
 //   (its Level 2). Two consecutive candles then close below it: the first
 //   bearish (it is the bearish BOS), the second with its whole body below.
 //   A SELL at the next candle's open; the stop just above the bottom of the
-//   nearest PD array above the entry (none: above the HH), the target 3R.
+//   nearest PD array above the entry (none: above the HH), the target 1R
+//   (the same distance from the entry as the stop).
 //   Bearish trends mirror it (two closes above the confirmed LH: a BUY).
 // Model 9: the area of 1, no PD array, no inducement: the previous PD array below
 //   it is waited for (a wick into it closing within the area, or a close
@@ -1885,7 +1886,7 @@ export class Engine {
     const bull = s.direction === Direction.Bullish;
     s.entry = e.open;
     if (s.model === 61)
-      this.mssExits(s, s.entry); // Model 6A: its stop and 3R target from the entry itself
+      this.mssExits(s, s.entry); // Model 6A: its stop and 1R target from the entry itself
     this.fixedExits(s, s.entry);
     s.entryTime = e.openTime;
     s.updated = e.openTime;
@@ -2022,8 +2023,8 @@ export class Engine {
   // Model 6A's exits from an entry: the stop just above the bottom of the
   // nearest unbroken PD array above the entry (bullish: just below the top of
   // the nearest one below it), else just above the HH (Level 2 of the break;
-  // bullish: below the LL), by the stop buffer; the target three times the
-  // risk away.
+  // bullish: below the LL), by the stop buffer; the target 1R, as far from
+  // the entry as the stop.
   private mssExits(s: Setup, entry: number): void {
     const bull = s.direction === Direction.Bullish;
     const buffer = this.m_settings.stopBufferAtr * this.m_atr;
@@ -2047,8 +2048,8 @@ export class Engine {
       s.stop = bull ? s.level2.price - buffer : s.level2.price + buffer;
     }
     const risk = bull ? entry - s.stop : s.stop - entry;
-    s.target = bull ? entry + 3 * risk : entry - 3 * risk;
-    s.rewardRisk = risk > 0 ? 3 : 0;
+    s.target = bull ? entry + risk : entry - risk;
+    s.rewardRisk = risk > 0 ? 1 : 0;
   }
 
   private confirmationsFor(s: Setup, r: Candle): PdArray[] {

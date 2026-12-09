@@ -77,7 +77,7 @@ describe("SBT Model 6A on the website", () => {
     expect(p.reasoning.startsWith("[SBT Model 6A]")).toBe(true);
     expect(p.entry).toBe(98.8);
     expect(p.stop).toBeGreaterThan(98.8);
-    expect(p.takeProfit).toBeCloseTo(98.8 - 3 * (p.stop - 98.8), 9);
+    expect(p.takeProfit).toBeCloseTo(98.8 - (p.stop - 98.8), 9); // 1R
     const log = (await (await import("@/lib/db")).activity()).map((a) => a.text);
     expect(log.some((t) => t.startsWith("SBT Model 6A, EUR/USD 1m bearish: a proper market structure shift"))).toBe(true);
 
@@ -94,7 +94,7 @@ describe("SBT Model 6A on the website", () => {
     expect(titles).toEqual(["The trend (HH and HL)", "The confirmed HL (mark HL, the MSS line)", "The HH (mark HH)", "Shared structure validation",
       "First candle (mark MSS 1)", "Second candle (mark MSS 2)", "Entry", "Stop loss", "Take profit", "Now"]);
     expect(why.find((x) => x.title.startsWith("Second candle"))!.text).toContain("with its whole body below the HL: a proper market structure shift");
-    expect(why.find((x) => x.title === "Take profit")!.text).toContain("3R, three times the distance from the entry to the stop. Reward to risk 3.00.");
+    expect(why.find((x) => x.title === "Take profit")!.text).toContain("1R, the same distance from the entry as the stop (1:1). Reward to risk 1.00.");
     expect(why.at(-1)).toMatchObject({ title: "Now", text: "In the trade. Placed on the paper account.", state: "done" });
   });
 });

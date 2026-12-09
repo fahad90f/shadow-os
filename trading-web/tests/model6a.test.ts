@@ -4,7 +4,7 @@
 // made HH and HL confirms that HL; two consecutive candles then close below
 // it, the first bearish, the second with its whole body below: a SELL at the
 // next candle's open, the stop just above the bottom of the nearest PD array
-// above the entry (none: above the HH), the target 3R. Mirrored: a BUY.
+// above the entry (none: above the HH), the target 1R. Mirrored: a BUY.
 // The chart: an earlier bullish structure (trended()) in front of the
 // hand-drawn bullish chart, so the chart's BOS (43) makes HH and HL: its
 // Level 2, 100.0 at 40, is the confirmed HL. The HH after it is 106.6 (51).
@@ -54,7 +54,7 @@ describe("SBT Model 6A: the market structure shift", () => {
     expect(defaultSettings().model6a).toBe(false); // the engine's (C++) defaults: off
   });
 
-  it("sells at the next open after two closes below the confirmed HL, stop at the PD array above, target 3R", () => {
+  it("sells at the next open after two closes below the confirmed HL, stop at the PD array above, target 1R", () => {
     const v = chart();
     const { engine, events } = run(v);
     const armed = of6a(events, "armed")!;
@@ -81,8 +81,8 @@ describe("SBT Model 6A: the market structure shift", () => {
     } else {
       expect(entered.stop).toBeCloseTo(106.6 + buffer, 9); // none: above the HH
     }
-    expect(entered.target).toBeCloseTo(98.8 - 3 * (entered.stop - 98.8), 9);
-    expect(entered.rewardRisk).toBeCloseTo(3, 9);
+    expect(entered.target).toBeCloseTo(98.8 - (entered.stop - 98.8), 9);
+    expect(entered.rewardRisk).toBeCloseTo(1, 9);
     // On the website no other model is on here: 6A is the only setup of the drop.
     expect(events.filter((e) => e.kind === "entered").every((e) => e.setup.model === 61)).toBe(true);
   });
@@ -92,7 +92,7 @@ describe("SBT Model 6A: the market structure shift", () => {
     const entered = of6a(events, "entered")!;
     expect(entered.previousTop).toBe(0);
     expect(entered.stop).toBeGreaterThan(106.6);
-    expect(entered.target).toBeCloseTo(98.8 - 3 * (entered.stop - 98.8), 9);
+    expect(entered.target).toBeCloseTo(98.8 - (entered.stop - 98.8), 9);
   });
 
   it("is not a proper shift when the second candle's body is not wholly below the HL", () => {
@@ -143,7 +143,7 @@ describe("SBT Model 6A: the market structure shift", () => {
     expect(entered.level2.price).toBeCloseTo(93.4, 9); // the LL before the rise
     expect(entered.entry).toBeCloseTo(101.2, 9);
     expect(entered.stop).toBeLessThan(entered.entry);
-    expect(entered.target).toBeCloseTo(entered.entry + 3 * (entered.entry - entered.stop), 9);
+    expect(entered.target).toBeCloseTo(entered.entry + (entered.entry - entered.stop), 9);
   });
 
   it("with the order of the models, trades the structure and holds the other models back", () => {

@@ -225,7 +225,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
 
 // SBT Model 6A, the market structure shift: the confirmed HL (a buy: LH),
 // the HH before the drop (a buy: the LL), the two candles that closed below
-// it, the entry at the next open, the stop and the 3R target.
+// it, the entry at the next open, the stop and the 1R target.
 function explainMss(s: SetupView, ctx: ExplainContext): Step[] {
   const bull = s.direction === "bullish";
   const side = bull ? "BUY" : "SELL";
@@ -269,7 +269,7 @@ function explainMss(s: SetupView, ctx: ExplainContext): Step[] {
   add("Stop loss", `${s.stop > 0 ? price(s.stop) : "Set at the entry"}: ${why}.`, s.stop > 0 ? "done" : "waiting");
   const risk = s.entry > 0 && s.stop > 0 ? Math.abs(s.entry - s.stop) : 0;
   add("Take profit", `${s.target > 0 ? price(s.target) : "—"}: ${sbt.tp_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.tp_pips} pips)`
-    : "3R, three times the distance from the entry to the stop"}.${risk > 0 && s.target > 0 ? ` Reward to risk ${(Math.abs(s.target - s.entry) / risk).toFixed(2)}.` : ""}`,
+    : "1R, the same distance from the entry as the stop (1:1)"}.${risk > 0 && s.target > 0 ? ` Reward to risk ${(Math.abs(s.target - s.entry) / risk).toFixed(2)}.` : ""}`,
     s.target > 0 ? "done" : "waiting");
 
   const note = s.note ? `: ${s.note}` : "";

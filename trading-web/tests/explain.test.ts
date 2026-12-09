@@ -179,7 +179,7 @@ describe("why this setup: SBT Model 6A, the market structure shift", () => {
     retest: null, previous: undefined, stop: 0, target: 0, ...over,
   });
 
-  it("waits for the second candle, with the stop's rule and the 3R target", () => {
+  it("waits for the second candle, with the stop's rule and the 1R target", () => {
     const steps = explainSetup(mss(), ctx());
     expect(step(steps, "The trend (HH and HL)").text).toContain("its Level 2 is the confirmed HL");
     expect(step(steps, "The confirmed HL").text).toContain(price(100));
@@ -189,7 +189,7 @@ describe("why this setup: SBT Model 6A, the market structure shift", () => {
     expect(step(steps, "Second candle")).toMatchObject({ state: "waiting" });
     expect(step(steps, "Second candle").text).toContain("whole body below the HL");
     expect(step(steps, "Stop loss").text).toContain("just above the bottom of the nearest PD array above the entry; without one, above the HH");
-    expect(step(steps, "Take profit").text).toContain("3R");
+    expect(step(steps, "Take profit").text).toContain("1R, the same distance from the entry as the stop (1:1)");
     expect(steps.at(-1)).toMatchObject({ state: "waiting", text: "Waiting for the second candle to close below the HL." });
     expect(titles(steps)).not.toContain("Level 1 (mark 1)"); // its own steps, not the 1-2-3's
   });
@@ -199,11 +199,11 @@ describe("why this setup: SBT Model 6A, the market structure shift", () => {
     expect(step(failed, "Second candle")).toMatchObject({ state: "failed",
       text: "Not a proper market structure shift: the second candle's body is not wholly below the HL." });
     const buy = explainSetup(mss({ direction: "bullish", status: "entered", retest: { price: 101.2, time: min(31) }, entry: 101.2, entryTime: min(32),
-      stop: 100.1, target: 104.5, previous: null, level2: { price: 93.4, time: min(20) } }), ctx());
+      stop: 100.1, target: 102.3, previous: null, level2: { price: 93.4, time: min(20) } }), ctx());
     expect(step(buy, "The trend (LL and LH)").text).toContain("confirmed LH");
     expect(step(buy, "Second candle (mark MSS 2)").text).toContain("whole body above the LH");
     expect(step(buy, "Entry").text).toContain(`BUY at ${price(101.2)}`);
     expect(step(buy, "Stop loss").text).toContain(`no PD array below the entry, so just below the LL (${price(93.4)})`);
-    expect(step(buy, "Take profit").text).toContain("Reward to risk 3.00");
+    expect(step(buy, "Take profit").text).toContain("Reward to risk 1.00");
   });
 });

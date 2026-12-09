@@ -205,7 +205,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       const end = Math.max(lastTime, setup.updated);
       if (setup.model === 61) {
         // SBT Model 6A, the market structure shift: the confirmed HL (a buy: LH) it broke,
-        // the HH before the drop (a buy: the LL), its two candles, the stop and the 3R target.
+        // the HH before the drop (a buy: the LL), its two candles, the stop and the 1R target.
         const side = bull ? "BUY" : "SELL";
         const open = setup.status === "armed" || setup.status === "triggered";
         const hl = bull ? "LH" : "HL";
@@ -222,7 +222,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
                        label: `SL ${setup.stop.toFixed(precision(setup.stop))}${setup.previous ? " · just beyond the PD array" : ` · beyond the ${bull ? "LL" : "HH"}`}`, labelAbove: !bull });
         if (setup.target > 0 && data.current.length && setup.bos)
           boxes.push({ from: snap(setup.bos.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
-                       label: `TP ${setup.target.toFixed(precision(setup.target))} · 3R`, labelAbove: bull });
+                       label: `TP ${setup.target.toFixed(precision(setup.target))} · 1R`, labelAbove: bull });
         const pt = (p: { time: number } | null | undefined, text: string, above: boolean, color = MUTED) => {
           if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });
         };
