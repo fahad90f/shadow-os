@@ -29,7 +29,7 @@ import {
 import { lotText, withLots } from "./lots";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, dollarPair, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
@@ -57,6 +57,9 @@ interface MarketState {
   outcomes: Record<string, string>;
   logged: string[]; // events already written to the log
   lastDecision: { id: string; signal: Signal; decision: RiskDecision } | null;
+  // A market priced in another currency (XAU/GBP): its dollar rate at the last
+  // look (GBP/USD), which sizes its trades in the account's dollars; 0: unread.
+  usdRate?: number;
 }
 
 interface BotView {
@@ -141,12 +144,33 @@ export function riskSettings(s: Settings) {
 // The risk rules on a trade of the strategy, on the market of 'settings'. With
 // a lot size set for that market (Settings → Markets), the trade's size is
 // that, not what the risk per trade gives (lib/lots.ts).
-export function weigh(signal: Signal, view: AccountView, settings: Settings, now: number): RiskDecision {
+// 'usdRate': a market priced in another currency (XAU/GBP), its dollar rate:
+// a lot size is held as its units times the rate (lib/lots.ts). The risk per
+// trade sizes in the account's dollars already.
+export function weigh(signal: Signal, view: AccountView, settings: Settings, now: number, usdRate = 1): RiskDecision {
   const decision = evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
   return withLots(decision, signal, view, settings.symbol, {
     lots: settings.lots[settings.symbol] ?? 0, leverage: settings.paper.leverage, feePct: settings.paper.fee_pct,
-    riskPerTradePct: settings.risk.risk_per_trade_pct,
+    riskPerTradePct: settings.risk.risk_per_trade_pct, usdRate,
   });
+}
+
+// The dollar rate of a market priced in another currency (XAU/GBP: the price
+// of GBP/USD), from the candles read this run when that pair is among them,
+// else asked for. 1: priced in dollars. 0: it could not be read (no trade).
+export async function usdRateOf(settings: Settings, symbol: string, read?: Map<string, { candles: Candle[] }>): Promise<number> {
+  const conv = dollarPair(symbol);
+  if (!conv) return 1;
+  let p = read?.get(conv.pair)?.candles.at(-1)?.close ?? 0;
+  if (!(p > 0)) p = await priceNow(settings, conv.pair).catch(() => 0);
+  if (!(p > 0)) return 0;
+  return conv.invert ? 1 / p : p;
+}
+
+// Why a market priced in another currency is not traded: its dollar rate is unknown.
+export function rateMissing(symbol: string): string {
+  const conv = dollarPair(symbol);
+  return `the ${displayName(conv?.pair ?? "")} price, which turns ${displayName(symbol)}'s ${quoteCurrency(symbol)} into the account's dollars, could not be read`;
 }
 
 // ---- the strategy's settings for the market on the chart ------------------------
@@ -516,6 +540,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
     const price = newest.close;
     // The candle forming now (when the newest one has closed, the next one).
     const forming = newest.closed ? newest.openTime + step : newest.openTime;
+    state.usdRate = await usdRateOf(m, symbol, fetched);
     await handleEvents(handled, engine, m, state, acc, price, now, forming, news);
     const view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
     state.lastTick = now;
@@ -642,6 +667,13 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
   signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
   const symbol = settings.symbol;
   const inverse = inverseOf(symbol);
+  const usdRate = state.usdRate ?? 1;
+  if (!(usdRate > 0)) {
+    const outcome = `Not traded: ${rateMissing(symbol)}.`;
+    await log("risk", `${modelName(s)} on ${displayName(symbol)} ${settings.interval}: ${outcome}`);
+    state.outcomes[s.id] = outcome;
+    return;
+  }
   let opposite = acc.account.positionOn(symbol);
   if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
   const view = accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse });
@@ -649,11 +681,11 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     view.positionOnSymbol = false;
     view.openPositions = Math.max(0, view.openPositions - 1);
   }
-  let decision = weigh(signal, view, settings, now);
+  let decision = weigh(signal, view, settings, now, usdRate);
   if (decision.allowed && opposite && settings.autoTrade) {
     const closed = acc.account.close(opposite.id, price, now, "signal_flip");
     if (closed) await recordClosed([closed]);
-    decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
+    decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now, usdRate);
   }
   await log("signal", `${modelName(s)} ${signal.action === Action.Buy ? "BUY" : "SELL"} on ${displayName(symbol)} ${settings.interval}: entry ${+signal.entry.toPrecision(8)}, stop ${+signal.stop.toPrecision(8)}, target ${+signal.takeProfit.toPrecision(8)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
@@ -666,7 +698,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
     if (!error) {
       state.placed.push(s.id);
-      decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
+      decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now, usdRate);
     }
   } else {
     outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
@@ -694,9 +726,15 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
     story.previousLevel2 = check.previousLevel2;
   }
   story.signalTime = now;
+  // Priced in another currency: the dollar rate the position was sized with (its quantity / rate: the real units).
+  const usdRate = dollarPair(symbol) && (state.usdRate ?? 0) > 0 ? state.usdRate! : 1;
+  if (usdRate !== 1) {
+    story.usdRate = usdRate;
+    story.quoteCurrency = quoteCurrency(symbol);
+  }
   acc.account.describe(p.id, settings.interval, JSON.stringify(story));
   const lots = settings.lots[symbol] ?? 0;
-  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lots > 0 ? `${lotText(symbol, lots)}, your lot size,` : +p.quantity.toPrecision(6)} at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
+  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lots > 0 ? `${lotText(symbol, lots)}, your lot size,` : +(p.quantity / usdRate).toPrecision(6)} at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
 }
@@ -718,7 +756,7 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
     const sig = signalFor(engine, s);
     const last = state.lastDecision && state.lastDecision.id === s.id ? state.lastDecision : null;
     const decision = last ? last.decision
-      : weigh(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), settings, now);
+      : weigh(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), settings, now, (state.usdRate ?? 0) > 0 ? state.usdRate : 1);
     const shown = last ? { ...sig, entry: last.signal.entry, stop: last.signal.stop, takeProfit: last.signal.takeProfit, rewardRisk: last.signal.rewardRisk } : sig;
     const placed = state.placed.includes(s.id);
     signal = {
@@ -889,8 +927,10 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     if (release) return heldText(release, settings.symbol, settings.news);
     const signal = { ...last.signal, entry: candles[candles.length - 1].close };
     signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
+    state.usdRate = await usdRateOf(settings, settings.symbol);
+    if (!(state.usdRate > 0)) return `Not placed: ${rateMissing(settings.symbol)}.`;
     const acc = await loadAccount(settings);
-    const decision = weigh(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }), settings, now);
+    const decision = weigh(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }), settings, now, state.usdRate);
     if (!decision.allowed) return decision.reason;
     signal.reasoning = `[SBT Model ${modelLabel(setup.model)}] ${signal.reasoning}`;
     const error = await placeOrder(engine, setup, signal, decision, settings, state, acc, now);

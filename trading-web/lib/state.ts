@@ -12,10 +12,22 @@ import { resolveChart, type BrowserChoice } from "./chart";
 import type { Position, Trade } from "./core/paper";
 import type { AppState, PositionView, SetupView, SignalView, TradeView } from "./view";
 
+// A market priced in another currency (XAU/GBP): the account holds the units
+// times the dollar rate the trade opened at (kept with its story); the real
+// units are the quantity divided by it. 1: priced in dollars.
+export function usdRateOfStory(setup: string | undefined): number {
+  try {
+    const r = Number((JSON.parse(setup || "null") as { usdRate?: unknown } | null)?.usdRate);
+    return r > 0 ? r : 1;
+  } catch {
+    return 1;
+  }
+}
+
 /** A closed trade as the browser lists it. */
 export function tradeViewOf(t: Trade): TradeView {
   return {
-    id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity, entry: t.entry,
+    id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity / usdRateOfStory(t.setup), entry: t.entry,
     exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
     fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval,
   };
@@ -48,7 +60,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     const pnl = moveValue(p.inverse, p.entry, price, p.quantity) * (p.isLong ? 1 : -1);
     const value = notionalOf(p.inverse, p.entry, p.quantity);
     return {
-      id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity, entry: p.entry,
+      id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
       price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
       model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
     };

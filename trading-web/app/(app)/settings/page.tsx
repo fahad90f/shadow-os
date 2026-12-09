@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, INTERVALS, inverseOf, pipSize } from "@/lib/market/types";
+import { displayName, dollarPair, INTERVALS, inverseOf, pipSize, quoteCurrency } from "@/lib/market/types";
 import { lotText, lotValue } from "@/lib/lots";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
@@ -24,7 +24,7 @@ const MODELS: { key: string; title: string; sub: string }[] = [
 ];
 
 const SOURCES: Record<string, string> = {
-  oanda: "OANDA: gold, silver, the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL), with the server's OANDA token (OANDA_TOKEN).",
+  oanda: "OANDA: gold in dollars and in pounds (XAU/GBP), silver, the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL), with the server's OANDA token (OANDA_TOKEN).",
   kraken: "Kraken: public prices of the dollar pairs and the gold tokens (PAXG, XAUT); no account needed.",
   demo: "Demo: made-up prices from the site itself, for trying it without any price service.",
 };
@@ -87,7 +87,7 @@ export default function SettingsPage() {
         <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
           <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 4 }}>
             Lot size: the size of every trade the bot opens on that market. 0: sized by the risk per trade (Risk Manager). One lot is
-            100,000 of a pair&apos;s first currency, 100 oz of gold, 5,000 oz of silver, 1,000 barrels of oil, and 1 index (1 USD a point) on
+            100,000 of a pair&apos;s first currency, 100 oz of gold (in dollars or in pounds), 5,000 oz of silver, 1,000 barrels of oil, and 1 index (1 USD a point) on
             NAS100 and US30. The paper account reserves the position&apos;s value divided by its leverage (1:{leverage}, Risk Manager → Paper
             account). With a lot size, what is lost at the stop depends on how far the stop is, not on the risk per trade.
           </p>
@@ -102,7 +102,7 @@ export default function SettingsPage() {
                     <div className="setting-title">{displayName(m)}{m === sym && <span className="badge" style={{ marginLeft: 8 }}>on your chart</span>}</div>
                     <div className="setting-sub">
                       {lot > 0
-                        ? <>Every trade: {lotText(m, lot)}{worth ? `, about ${money(worth.value)} USD at the price now; margin ${money(worth.margin)}` : ""}.</>
+                        ? <>Every trade: {lotText(m, lot)}{worth ? `, about ${money(worth.value)} ${quoteCurrency(m)} at the price now; margin ${money(worth.margin)} ${quoteCurrency(m)}` : ""}{dollarPair(m) ? `. Priced in ${quoteCurrency(m)}: the account counts it in dollars at the ${displayName(dollarPair(m)!.pair)} rate when the trade opens` : ""}.</>
                         : <>Sized by the risk per trade.</>}
                     </div>
                   </div>

@@ -125,6 +125,28 @@ export function inverseOf(symbol: string): boolean {
   return symbol.length === 6 && symbol.startsWith("USD") && symbol !== "USDUSD";
 }
 
+const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"];
+
+// The currency a market is priced in: the dollar for the indices and oil,
+// else its last three letters (XAU/GBP: the pound).
+export function quoteCurrency(symbol: string): string {
+  if (symbol === "NAS100" || symbol === "US30" || symbol === "USOIL") return "USD";
+  const q = symbol.slice(-3);
+  return CURRENCIES.includes(q) ? q : "USD";
+}
+
+// A market priced in another currency than the account's dollars, and not a
+// dollar-first pair (gold in pounds, XAU/GBP): its profit is in that
+// currency, turned into dollars with this pair's price (GBP/USD; for the yen,
+// the franc and the Canadian dollar, one over USD/JPY ...). null: priced in
+// dollars, or counted in them (USD/JPY).
+export function dollarPair(symbol: string): { pair: string; invert: boolean } | null {
+  if (inverseOf(symbol)) return null;
+  const q = quoteCurrency(symbol);
+  if (q === "USD") return null;
+  return ["EUR", "GBP", "AUD", "NZD"].includes(q) ? { pair: `${q}USD`, invert: false } : { pair: `USD${q}`, invert: true };
+}
+
 // Candles in time order, one per start time, valid prices only.
 export function cleanCandles(rows: Candle[]): Candle[] {
   const out: Candle[] = [];

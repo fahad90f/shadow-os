@@ -11,6 +11,7 @@ export function tradingViewSymbol(symbol: string): string {
   // The indices and oil: OANDA's own charts, as their prices are OANDA's.
   if (symbol === "USOIL") return "OANDA:WTICOUSD";
   if (symbol === "NAS100" || symbol === "US30") return `OANDA:${symbol}USD`;
+  if (symbol === "XAUGBP") return "OANDA:XAUGBP"; // gold in pounds: OANDA's chart, as its prices are OANDA's
   return `FOREXCOM:${symbol}`;
 }
 

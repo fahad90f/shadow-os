@@ -5,9 +5,9 @@
 // structures to find. Never real prices: the site says so wherever they show.
 import { intervalMs, type Candle, type MarketSource, type Ticker } from "./types";
 
-export const DEMO_MARKETS = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "USDJPY", "NAS100", "US30", "USOIL"];
+export const DEMO_MARKETS = ["XAUUSD", "XAUGBP", "XAGUSD", "EURUSD", "GBPUSD", "USDJPY", "NAS100", "US30", "USOIL"];
 const BASE: Record<string, number> = {
-  XAUUSD: 4050, XAGUSD: 51.2, EURUSD: 1.0982, GBPUSD: 1.3124, USDJPY: 157.2, NAS100: 21480, US30: 44210, USOIL: 68.42,
+  XAUUSD: 4050, XAUGBP: 3086, XAGUSD: 51.2, EURUSD: 1.0982, GBPUSD: 1.3124, USDJPY: 157.2, NAS100: 21480, US30: 44210, USOIL: 68.42,
 };
 
 // A hash of (symbol, index) in [0, 1).

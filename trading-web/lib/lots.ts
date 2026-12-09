@@ -13,6 +13,11 @@
 // With a fixed size, what is lost at the stop depends on how far the stop is:
 // the risk per trade does not size these trades, so the check says what is at
 // risk, and when that is more than the risk per trade.
+// A market priced in another currency (gold in pounds, XAU/GBP): the account
+// is in dollars, so its position holds the units times that currency's dollar
+// rate when the trade opens (usdRate). Its value, margin and profit then come
+// out in dollars, the profit converted at the opening rate; the lots shown
+// are the real ones (the position's quantity divided by that rate).
 // Plain data in and out, no I/O: the pages use it too.
 import { levelsValid, moveValue, notionalOf, type AccountView, type RiskDecision, type Signal } from "./core";
 import { lotUnitName, lotUnits } from "./market/types";
@@ -22,6 +27,7 @@ export interface LotRules {
   leverage: number;
   feePct: number;
   riskPerTradePct: number;
+  usdRate?: number; // a market priced in another currency: its dollar rate (1: priced in dollars)
 }
 
 const trim = (n: number, digits = 2) => (+n.toFixed(digits)).toLocaleString("en-US", { maximumFractionDigits: digits });
@@ -32,10 +38,11 @@ export function lotText(symbol: string, lots: number): string {
   return `${lots.toFixed(2)} lot (${trim(units, 4)} ${lotUnitName(symbol)})`;
 }
 
-// What a lot size means on a market at a price: the position's value and the
-// margin it reserves, in the account's currency.
-export function lotValue(symbol: string, lots: number, price: number, inverse: boolean, leverage: number): { quantity: number; value: number; margin: number } {
-  const quantity = lots * lotUnits(symbol);
+// What a lot size means on a market at a price: the position's quantity on
+// the account, its value and the margin it reserves, in the account's
+// currency (with usdRate 1 on a market priced in another currency: in that one).
+export function lotValue(symbol: string, lots: number, price: number, inverse: boolean, leverage: number, usdRate = 1): { quantity: number; value: number; margin: number } {
+  const quantity = lots * lotUnits(symbol) * (usdRate > 0 ? usdRate : 1);
   const value = notionalOf(inverse, price, quantity);
   return { quantity, value, margin: value / Math.max(1, leverage) };
 }
@@ -48,7 +55,7 @@ export function withLots(decision: RiskDecision, signal: Signal, account: Accoun
   let pass = false;
   let detail = "Needs a valid signal";
   if (levelsValid(signal.action, signal.entry, signal.stop, signal.takeProfit) && account.equity > 0) {
-    const { quantity, value, margin } = lotValue(symbol, rules.lots, signal.entry, account.inverse, rules.leverage);
+    const { quantity, value, margin } = lotValue(symbol, rules.lots, signal.entry, account.inverse, rules.leverage, rules.usdRate ?? 1);
     const needed = margin + (value * rules.feePct) / 100;
     const atRisk = Math.abs(moveValue(account.inverse, signal.entry, signal.stop, quantity));
     const riskPct = (atRisk / account.equity) * 100;

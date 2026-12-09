@@ -137,7 +137,9 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   const status: TradeStory["status"] = open ? "open" : "closed";
   const s: TradeStory = {
     source: "paper", id: t.id, symbol: t.symbol, name, interval: t.interval, model, side: t.isLong ? "buy" : "sell", open, status,
-    quantity: t.quantity, entry: t.entry, exit, stop: t.stop, target: t.takeProfit, openedAt: t.openedAt, closedAt,
+    // Priced in another currency (XAU/GBP): the real units (the account holds them times the dollar rate).
+    quantity: Number(setup.usdRate) > 0 ? t.quantity / Number(setup.usdRate) : t.quantity,
+    entry: t.entry, exit, stop: t.stop, target: t.takeProfit, openedAt: t.openedAt, closedAt,
     durationMinutes: t.openedAt > 0 && closedAt > t.openedAt ? (closedAt - t.openedAt) / 60000 : 0,
     fees: open ? Number(t.openFee) || 0 : Number(t.fees) || 0, pnl, pnlPct, r, reason: t.reason ?? "",
     reasonText: closeReasonText(t.reason ?? ""), high: t.high, low: t.low, highAt: t.highAt, lowAt: t.lowAt, lead: t.lead,

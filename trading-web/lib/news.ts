@@ -103,7 +103,8 @@ export async function keptCalendar(): Promise<Calendar> {
 // The currencies whose news concerns a market.
 export function currenciesOf(symbol: string): string[] {
   if (symbol === "NAS100" || symbol === "US30" || symbol === "USOIL") return ["USD"];
-  if (/^(XAU|XAG|PAXG)/.test(symbol)) return ["USD"]; // priced in dollars
+  // Gold and silver move with the dollar; priced in another currency (XAU/GBP), its news counts too.
+  if (/^(XAU|XAG|PAXG)/.test(symbol)) return symbol.endsWith("USD") ? ["USD"] : ["USD", symbol.slice(-3)];
   if (symbol.length === 6) return [symbol.slice(0, 3), symbol.slice(3)];
   return ["USD"];
 }

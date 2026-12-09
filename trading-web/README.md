@@ -110,6 +110,14 @@ the project's own **Vercel Blob** storage.
   pip for the fixed exits is one index point (NAS100, US30) and one cent
   (USOIL); TradingView shows OANDA's own charts of them. Kraken has none of
   the three; the demo prices have all three.
+- **Gold in pounds (`XAUGBP`, OANDA's `XAU_GBP`):** priced in pounds, while the
+  paper account is in dollars. A trade on it is held as its ounces times the
+  GBP/USD price when it opens (read with the market's candles, or asked for),
+  so its value, margin, risk and profit come out in dollars, the profit
+  converted at that opening rate. The tables, the log and the report show the
+  real ounces and lots. Without a GBP/USD price no trade is made on it (the
+  log says why). Its news is the dollar's and the pound's; TradingView shows
+  OANDA's chart. Kraken does not have it; the demo prices do.
 - **No AI before a trade:** a setup made on live prices is placed on the paper
   account at once, by the rules alone, when *Auto trade* is on. There is no AI
   confirmation and no confidence or reward/risk minimum. The AI team (NVIDIA's
@@ -204,8 +212,8 @@ prices: EUR/USD, GBP/USD and the gold token PAXG/USD. The database is
 `data/shadow-trading.json`, a plain JSON file (`DATABASE_FILE` puts it
 elsewhere).
 
-- **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD), silver,
-  the dollar pairs, NAS100, US30 and USOIL from OANDA.
+- **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD and
+  XAU/GBP), silver, the dollar pairs, NAS100, US30 and USOIL from OANDA.
 - **AI review and AI Desk:** set `NVIDIA_API_KEY`.
 - **Demo prices:** `MARKET_SOURCE=demo` uses made-up prices and needs no
   network.

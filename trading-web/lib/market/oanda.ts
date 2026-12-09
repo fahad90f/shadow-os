@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OANDA's v20 REST API: gold, silver, the dollar pairs, the US indices and US
-// oil, with the user's own token (a free practice account is enough). The token lives in the
+// OANDA's v20 REST API: gold (in dollars and in pounds), silver, the dollar
+// pairs, the US indices and US oil, with the user's own token (a free practice account is enough). The token lives in the
 // server's environment (OANDA_TOKEN) and is sent only to OANDA.
 import { BUILT_INTERVALS, builtCandles, cleanCandles, MarketError, type Candle, type MarketSource, type Ticker } from "./types";
 
-export const OANDA_MARKETS = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD",
+export const OANDA_MARKETS = ["XAUUSD", "XAUGBP", "XAGUSD", "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD",
   "NAS100", "US30", "USOIL"];
 
 // The Nasdaq 100, the Dow Jones 30 and West Texas crude: OANDA's CFDs, in dollars.

@@ -193,3 +193,56 @@ describe("the 3-minute timeframe", () => {
     }
   });
 });
+
+describe("gold in pounds (XAU/GBP)", () => {
+  it("is OANDA's XAU_GBP, a gold market priced in pounds", async () => {
+    const { currenciesOf } = await import("@/lib/news");
+    const { dollarPair, lotUnits, quoteCurrency } = await import("@/lib/market/types");
+    expect(OANDA_MARKETS).toContain("XAUGBP");
+    expect(instrument("XAUGBP")).toBe("XAU_GBP");
+    expect(displayName("XAUGBP")).toBe("XAU/GBP");
+    expect(pipSize("XAUGBP")).toBe(0.1);
+    expect(lotUnits("XAUGBP")).toBe(100);
+    expect(tradingViewSymbol("XAUGBP")).toBe("OANDA:XAUGBP");
+    expect(quoteCurrency("XAUGBP")).toBe("GBP");
+    expect(currenciesOf("XAUGBP")).toEqual(["USD", "GBP"]);
+    expect(currenciesOf("XAUUSD")).toEqual(["USD"]);
+    // Its profit is in pounds: turned into the account's dollars with GBP/USD.
+    expect(dollarPair("XAUGBP")).toEqual({ pair: "GBPUSD", invert: false });
+    for (const m of ["XAUUSD", "EURUSD", "USDJPY", "USDCAD", "NAS100", "US30", "USOIL", "PAXGUSD"]) expect(dollarPair(m)).toBeNull();
+    expect(quoteCurrency("NAS100")).toBe("USD");
+  });
+
+  it("asks OANDA for XAU_GBP, and has made-up demo prices", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL) => {
+      asked.push(String(url));
+      return new Response(JSON.stringify({ candles: [{ time: "1700000000", complete: true, volume: 5, mid: { o: "3090.1", h: "3095.4", l: "3088.0", c: "3093.2" } }] }), { status: 200 });
+    });
+    const candles = await oandaSource("token", "practice").candles("XAUGBP", "15m", 10);
+    expect(asked[0]).toContain("/v3/instruments/XAU_GBP/candles");
+    expect(candles[0].close).toBe(3093.2);
+    expect(DEMO_MARKETS).toContain("XAUGBP");
+    const demo = await demoSource().candles("XAUGBP", "15m", 20);
+    expect(demo.at(-1)!.close).toBeGreaterThan(2000);
+    expect(demo.at(-1)!.close).toBeLessThan(4500);
+  });
+
+  it("sizes a lot in the account's dollars with the GBP/USD rate", async () => {
+    const { lotValue, withLots } = await import("@/lib/lots");
+    const plain = lotValue("XAUGBP", 0.1, 3000, false, 100); // in pounds: 10 oz
+    expect(plain.quantity).toBe(10);
+    expect(plain.value).toBe(30_000);
+    const usd = lotValue("XAUGBP", 0.1, 3000, false, 100, 1.25); // in dollars: held as 12.5
+    expect(usd.quantity).toBeCloseTo(12.5, 9);
+    expect(usd.value).toBeCloseTo(37_500, 6);
+    expect(usd.margin).toBeCloseTo(375, 6);
+    const signal = { action: "buy", leaning: "buy", entry: 3000, stop: 2990, takeProfit: 3030, rewardRisk: 3, confidence: 0, lead: "", reasoning: "", note: "" };
+    const account = { equity: 100_000, available: 100_000, inverse: false } as never;
+    const decision = { allowed: true, reason: "", quantity: 0, notional: 0, riskAmount: 0, reducedByBalance: false, checks: [] } as never;
+    const sized = withLots(decision, signal as never, account, "XAUGBP", { lots: 0.1, leverage: 100, feePct: 0, riskPerTradePct: 1, usdRate: 1.25 });
+    expect(sized.allowed).toBe(true);
+    expect(sized.quantity).toBeCloseTo(12.5, 9);
+    expect(sized.riskAmount).toBeCloseTo(125, 6); // 10 points × 10 oz = £100 = $125
+  });
+});
