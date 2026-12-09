@@ -10,7 +10,7 @@ export default function AboutPage() {
         <section className="card col" style={{ gap: 12, lineHeight: 1.6 }}>
           <h2 style={{ fontSize: 18 }}>Shadow Trading on the web</h2>
           <p className="dim">
-            The Shadow Trading assistant of Shadow OS as a website. The trader&apos;s own strategy, SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10
+            The Shadow Trading assistant of Shadow OS as a website. The trader&apos;s own strategy, SBT Models 1–5, 6A (the market structure shift), 7A, 7B, 8A, 8B, 9 and 10
             (each model by its own rules; a shared structure validation can be switched on), reads live forex prices and trades a paper account by its rules alone. The same strategy
             code as the desktop application, ported line for line and checked against it on the same candles.
           </p>

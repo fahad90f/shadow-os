@@ -40,6 +40,7 @@ export interface SbtSettings {
   require_pd_array: boolean;
   touch_entry: boolean; // enter on the first touch of the zone (off, the default: the test candle closes inside it, entry at the next open)
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
+  model6a: boolean; // the market structure shift (the website's own model)
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
   model_order: boolean; // in line, 1 to 10, one trade at a time; a stop hands the structure on
@@ -101,7 +102,7 @@ export const SBT_DEFAULTS: SbtSettings = {
   // The entry: the test candle has to close (inside the zone, valid), the trade opens at the next candle's open.
   min_correction_atr: 1.0, require_pd_array: false, touch_entry: false,
   model1: true, model2: true, model3: true, model4: true, model5: true,
-  model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
+  model6a: true, model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
   // The shared validation is off: every model trades on its own rules alone.
   conditions: true, model_order: true, validation: false, strict_impulse: true, sl_pips: 0, tp_pips: 0,
 };
@@ -147,7 +148,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
   starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false], leverage: [1, 500, true],
 };
 
-const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
+const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model6a", "model7a", "model7b",
   "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {

@@ -27,6 +27,7 @@ const at = (p: { price: number; time: number } | null | undefined) => (p && p.ti
 const range = (bottom: number, top: number) => (price(bottom) === price(top) ? price(top) : `${price(bottom)} – ${price(top)}`);
 
 export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
+  if (s.model === 61) return explainMss(s, ctx);
   const bull = s.direction === "bullish";
   const side = bull ? "BUY" : "SELL";
   const steps: Step[] = [];
@@ -210,6 +211,71 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const now: Record<string, [string, StepState]> = {
     armed: ["Armed: waiting for the retest.", "waiting"],
     triggered: ["The retest closed in the zone: the entry is the next candle's open.", "waiting"],
+    entered: ["In the trade.", "done"],
+    target: ["The target was reached.", "done"],
+    stopped: ["The stop was reached.", "failed"],
+    invalidated: [`Invalidated${note}.`, "failed"],
+    skipped: [`Not taken${note}.`, "failed"],
+    expired: [`Expired${note}.`, "failed"],
+  };
+  const [text, state] = now[s.status] ?? [`${s.status}${note}.`, "info"];
+  add("Now", s.outcome ? `${text} ${s.outcome}` : text, state);
+  return steps;
+}
+
+// SBT Model 6A, the market structure shift: the confirmed HL (a buy: LH),
+// the HH before the drop (a buy: the LL), the two candles that closed below
+// it, the entry at the next open, the stop and the 3R target.
+function explainMss(s: SetupView, ctx: ExplainContext): Step[] {
+  const bull = s.direction === "bullish";
+  const side = bull ? "BUY" : "SELL";
+  const hl = bull ? "LH" : "HL";
+  const hh = bull ? "LL" : "HH";
+  const below = bull ? "above" : "below";
+  const steps: Step[] = [];
+  const add = (title: string, text: string, state: StepState = "done") => steps.push({ title, text, state });
+  const sbt = ctx.sbt;
+  const open = s.status === "armed" || s.status === "triggered";
+
+  add(`The trend (${bull ? "LL and LH" : "HH and HL"})`, `The last break of structure made a ${bull ? "lower low and a lower high" : "higher high and a higher low"}: `
+    + `its Level 2 is the confirmed ${hl}. An ${hl} of the first break against the old trend (the momentum shift) is not confirmed.`);
+  add(`The confirmed ${hl} (mark ${hl}, the MSS line)`, `${at(s.level1)}: the ${bull ? "high of the pullback in the downtrend" : "low of the pullback in the uptrend"} `
+    + `that the break of structure confirmed. Breaking it shifts the structure.`);
+  add(`The ${hh} (mark ${hh})`, `${at(s.level2)}: the ${bull ? "bottom before the rise" : "top before the drop"}.`);
+  add("Shared structure validation", "Not used by Model 6A: it trades the momentum shift itself, which the shared validation never trades.", "info");
+  add("First candle (mark MSS 1)", s.bos && s.bos.time
+    ? `The ${bull ? "bullish (green)" : "bearish (red)"} candle of ${stamp(s.bos.time)} closed at ${price(s.bos.price)}, ${below} the ${hl} (${price(s.level1?.price ?? 0)}).`
+    : "Not yet.", s.bos && s.bos.time ? "done" : "waiting");
+  if (s.retest && s.retest.time)
+    add("Second candle (mark MSS 2)", `The candle of ${stamp(s.retest.time)} closed at ${price(s.retest.price)} with its whole body ${below} the ${hl}: `
+      + "a proper market structure shift.");
+  else if (s.status === "invalidated")
+    add("Second candle", `${s.note ? s.note.charAt(0).toUpperCase() + s.note.slice(1) : "Not a proper market structure shift"}.`, "failed");
+  else
+    add("Second candle", `Waiting: the next candle (red or green) has to close with its whole body ${below} the ${hl}. Then the trade opens at the following candle's open.`, "waiting");
+
+  if (s.entryTime > 0) add("Entry", `${side} at ${price(s.entry)}, ${stamp(s.entryTime)}: the open of the candle after the second one.`);
+  else if (s.status === "triggered") add("Entry", `${side} at the next candle's open.`, "waiting");
+  else if (open) add("Entry", `${side} at the open of the candle after the second one.`, "waiting");
+  else add("Entry", "No entry was made.", "info");
+
+  const buffer = `${sbt.stop_buffer_atr} ATR`;
+  const prev = s.previous && s.previous.top > s.previous.bottom ? s.previous : null;
+  const why = sbt.sl_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.sl_pips} pips)`
+    : prev ? `just ${bull ? "below the top" : "above the bottom"} of the nearest PD array ${bull ? "below" : "above"} the entry, `
+      + `${range(prev.bottom, prev.top)} (${stamp(prev.time)}), by ${buffer}`
+    : s.previous === null ? `no PD array ${bull ? "below" : "above"} the entry, so just ${bull ? "below the LL" : "above the HH"} (${price(s.level2?.price ?? 0)}), by ${buffer}`
+    : `just ${bull ? "below the top" : "above the bottom"} of the nearest PD array ${bull ? "below" : "above"} the entry; without one, ${bull ? "below the LL" : "above the HH"}, by ${buffer}`;
+  add("Stop loss", `${s.stop > 0 ? price(s.stop) : "Set at the entry"}: ${why}.`, s.stop > 0 ? "done" : "waiting");
+  const risk = s.entry > 0 && s.stop > 0 ? Math.abs(s.entry - s.stop) : 0;
+  add("Take profit", `${s.target > 0 ? price(s.target) : "—"}: ${sbt.tp_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.tp_pips} pips)`
+    : "3R, three times the distance from the entry to the stop"}.${risk > 0 && s.target > 0 ? ` Reward to risk ${(Math.abs(s.target - s.entry) / risk).toFixed(2)}.` : ""}`,
+    s.target > 0 ? "done" : "waiting");
+
+  const note = s.note ? `: ${s.note}` : "";
+  const now: Record<string, [string, StepState]> = {
+    armed: [`Waiting for the second candle to close ${below} the ${hl}.`, "waiting"],
+    triggered: ["A proper market structure shift: the entry is the next candle's open.", "waiting"],
     entered: ["In the trade.", "done"],
     target: ["The target was reached.", "done"],
     stopped: ["The stop was reached.", "failed"],

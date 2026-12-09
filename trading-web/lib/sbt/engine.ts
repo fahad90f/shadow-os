@@ -53,6 +53,13 @@
 //   BOS; the test before the inducement ends the setup.
 // Models 8A / 8B: the area of 1 with no PD array on it; 8A a support after
 //   Level 3, 8B an IDM order block in the leg to Level 3.
+// Model 6A (the website's own; no C++ counterpart, off in defaultSettings()):
+//   the market structure shift. A BOS that made HH and HL confirms that HL
+//   (its Level 2). Two consecutive candles then close below it: the first
+//   bearish (it is the bearish BOS), the second with its whole body below.
+//   A SELL at the next candle's open; the stop just above the bottom of the
+//   nearest PD array above the entry (none: above the HH), the target 3R.
+//   Bearish trends mirror it (two closes above the confirmed LH: a BUY).
 // Model 9: the area of 1, no PD array, no inducement: the previous PD array below
 //   it is waited for (a wick into it closing within the area, or a close
 //   back in the area after closing below it). Model 10: the same at the area
@@ -206,6 +213,7 @@ export function zoneName(s: Setup): string {
     case 1: return "Level 2 zone";
     case 4: return "MCOB zone";
     case 5: return "SCOB zone";
+    case 61: return "MSS";
     case 71:
     case 72:
     case 10: return "area of 2";
@@ -316,6 +324,7 @@ export function impulseCorrection(c: readonly Candle[], turn: number, last: numb
 // The model as the trader names it: "1" to "5", "7A", "7B", "8A", "8B", "9", "10".
 export function modelLabel(model: number): string {
   switch (model) {
+    case 61: return "6A";
     case 71: return "7A";
     case 72: return "7B";
     case 81: return "8A";
@@ -328,6 +337,9 @@ export function modelLabel(model: number): string {
 // Model 10 (1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9, 10); 11 for any other number.
 const LINE = [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10];
 export function modelPlace(model: number): number {
+  // Model 6A (the website's own) between Model 5 and 7A, without moving the others' places.
+  if (model === 61)
+    return 4.5;
   for (let i = 0; i < LINE.length; ++i) {
     if (LINE[i] === model)
       return i;
@@ -337,7 +349,7 @@ export function modelPlace(model: number): number {
 
 // The model number of a label ("7A": 71); 0 when there is none.
 export function modelOfLabel(label: string): number {
-  for (const m of [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10]) {
+  for (const m of [1, 2, 3, 4, 5, 61, 71, 72, 81, 82, 9, 10]) {
     if (modelLabel(m) === label)
       return m;
   }
@@ -396,6 +408,10 @@ export class Engine {
   private m_previousTwoBull: Point = makePoint();
   private m_previousTwoBear: Point = makePoint();
   private m_validation: Validation = makeValidation();
+  // Model 6A: the confirmed HL (the Level 2 of a bullish BOS that made HH
+  // and HL) and the confirmed LH (bearish); index -1: none.
+  private m_confirmedHl: Point = makePoint();
+  private m_confirmedLh: Point = makePoint();
   private m_arrays: PdArray[] = [];
   private m_formingTime = 0; // the forming candle last seen
   private m_live = false;
@@ -874,6 +890,8 @@ export class Engine {
       } else if (s.status === Status.Entered && c.openTime >= s.entryTime) {
         this.outcome(s, c, false, events);
       } else if (s.status === Status.Armed) {
+        if (s.model === 61)
+          continue; // Model 6A waits for its second candle to close
         const bull = s.direction === Direction.Bullish;
         const inZone = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
         const newExtreme = bull ? c.high > s.level3.price : c.low < s.level3.price;
@@ -1086,6 +1104,9 @@ export class Engine {
         check.msLow = this.m_msLow;
       }
       this.m_validation = check;
+      // Model 6A trades the momentum shift itself: it does not wait for the shared validation.
+      if (this.m_settings.model6a)
+        this.mss(d, one, l2, check, c, n, events);
       if (this.m_settings.validation && !check.passed) {
         // WAIT: no model is armed on this structure.
         const wait = makeSetup();
@@ -1501,6 +1522,10 @@ export class Engine {
   // beyond its zone (bullish: below it; bearish: above it), a fair value gap
   // not yet filled. None: the stop stays beyond the zone (plannedStop).
   private markPrevious(s: Setup): void {
+    if (s.model === 61) {
+      this.mssExits(s, s.bos.price); // its own: the PD array beyond the entry (planned from the break's close)
+      return;
+    }
     const bull = s.direction === Direction.Bullish;
     if (s.model === 9 || s.model === 10) {
       if (s.gapTop > s.gapBottom) {
@@ -1581,6 +1606,10 @@ export class Engine {
   }
 
   private advance(s: Setup, c: Candle, events: Event[]): void {
+    if (s.model === 61) {
+      this.confirmMss(s, c, events);
+      return;
+    }
     const n = this.m_count - 1;
     const bull = s.direction === Direction.Bullish;
     // Level 3 follows the leg after the BOS until a valid pullback confirms
@@ -1855,6 +1884,8 @@ export class Engine {
   private enter(s: Setup, e: Candle, events: Event[]): void {
     const bull = s.direction === Direction.Bullish;
     s.entry = e.open;
+    if (s.model === 61)
+      this.mssExits(s, s.entry); // Model 6A: its stop and 3R target from the entry itself
     this.fixedExits(s, s.entry);
     s.entryTime = e.openTime;
     s.updated = e.openTime;
@@ -1863,7 +1894,9 @@ export class Engine {
     const reward = bull ? s.target - s.entry : s.entry - s.target;
     s.rewardRisk = risk > 0 && reward > 0 ? reward / risk : 0;
     let why = "";
-    if (reward <= 0)
+    if (s.model === 61 && risk <= 0)
+      why = "the entry candle opened beyond the stop";
+    else if (reward <= 0)
       why = "the entry candle opened at or beyond the target (Level 3's body)";
     else if (risk <= 0)
       why = "the entry candle opened beyond the stop";
@@ -1910,6 +1943,112 @@ export class Engine {
     s.outcomeTime = c.openTime;
     s.updated = c.openTime;
     this.emit(stop ? "stopped" : "target", s, events);
+  }
+
+  // SBT Model 6A at a break of structure 'd' (Level 1 'one', Level 2 at
+  // engine index 'l2', the break on candle 'c'). 1. A break of the other
+  // side's confirmed HL (bullish break: LH) by a candle of its own colour is
+  // the market structure shift's first candle: Model 6A is armed on this
+  // structure and waits for the second (confirmMss). 2. This break's Level 2
+  // is the new confirmed HL (bearish: LH) when the break continued the trend
+  // with HH and HL (LL and LH); a momentum shift confirms none.
+  private mss(d: Direction, one: Point, l2: number, check: Validation, c: Candle, n: number, events: Event[]): void {
+    const bull = d === Direction.Bullish;
+    const confirmed = bull ? this.m_confirmedLh : this.m_confirmedHl;
+    const two = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
+    if (confirmed.index >= 0 && confirmed.time === one.time && confirmed.price === one.price
+        && (bull ? bullishCandle(c) : bearishCandle(c))) {
+      const m = makeSetup();
+      m.model = 61;
+      m.id = this.m_prefix + "m6a:" + directionName(d) + ":" + toString(one.time);
+      m.direction = d;
+      m.level1 = copyPoint(one); // the confirmed HL (bullish: LH), broken
+      // The HH (bullish: the LL): the top before the drop, Level 2 of this break.
+      m.level2 = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
+      m.bos = makePoint(c.openTime, c.close, n); // the first candle of the shift
+      m.demand = makePoint(c.openTime, c.close, n);
+      m.demandLow = c.low;
+      m.demandHigh = c.high;
+      m.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      m.level3Body = bodyEdge(c, bull);
+      // Shown: the broken HL down to the close beyond it (bullish: the LH up to it).
+      m.zoneTime = one.time;
+      m.zoneTop = bull ? c.close : one.price;
+      m.zoneBottom = bull ? one.price : c.close;
+      m.updated = c.openTime;
+      let known = false;
+      for (const other of this.m_setups)
+        known = known || other.id === m.id;
+      if (!known)
+        this.add(m, events);
+    }
+    if (bull) {
+      this.m_confirmedHl = !check.momentumShift && check.trend ? two : makePoint();
+      this.m_confirmedLh = makePoint();
+    } else {
+      this.m_confirmedLh = !check.momentumShift && check.trend ? two : makePoint();
+      this.m_confirmedHl = makePoint();
+    }
+  }
+
+  // Model 6A's second candle: its whole body below the broken HL (bullish:
+  // above the LH) makes the shift proper, and the trade opens at the next
+  // candle's open; anything else is not a proper shift.
+  private confirmMss(s: Setup, c: Candle, events: Event[]): void {
+    const n = this.m_count - 1;
+    const bull = s.direction === Direction.Bullish;
+    s.updated = c.openTime;
+    const proper = bull ? min(c.open, c.close) > s.level1.price : max(c.open, c.close) < s.level1.price;
+    if (!proper) {
+      s.status = Status.Invalidated;
+      s.note = bull ? "not a proper market structure shift: the second candle's body is not wholly above the LH"
+                    : "not a proper market structure shift: the second candle's body is not wholly below the HL";
+      s.outcomeTime = c.openTime;
+      this.emit("invalidated", s, events);
+      return;
+    }
+    s.retest = makePoint(c.openTime, c.close, n); // the second candle
+    if (bull ? c.high > s.level3.price : c.low < s.level3.price) {
+      s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      s.level3Body = bodyEdge(c, bull);
+    }
+    if (bull) s.zoneTop = max(s.zoneTop, c.close); else s.zoneBottom = min(s.zoneBottom, c.close);
+    this.mssExits(s, c.close); // planned from its close; set again from the entry
+    this.fixedExits(s, c.close);
+    s.status = Status.Triggered;
+    this.emit("triggered", s, events);
+  }
+
+  // Model 6A's exits from an entry: the stop just above the bottom of the
+  // nearest unbroken PD array above the entry (bullish: just below the top of
+  // the nearest one below it), else just above the HH (Level 2 of the break;
+  // bullish: below the LL), by the stop buffer; the target three times the
+  // risk away.
+  private mssExits(s: Setup, entry: number): void {
+    const bull = s.direction === Direction.Bullish;
+    const buffer = this.m_settings.stopBufferAtr * this.m_atr;
+    let next: PdArray | null = null;
+    for (const a of this.m_arrays) {
+      if (a.bullish !== bull || a.broken || (a.kind === PdKind.FairValueGap && a.filled))
+        continue;
+      if (bull ? a.top >= entry : a.bottom <= entry)
+        continue;
+      if (!next || (bull ? a.top > next.top : a.bottom < next.bottom))
+        next = a;
+    }
+    if (next) {
+      s.previousTop = next.top;
+      s.previousBottom = next.bottom;
+      s.previousTime = next.time;
+      s.stop = bull ? next.top - buffer : next.bottom + buffer;
+    } else {
+      s.previousTop = s.previousBottom = 0;
+      s.previousTime = 0;
+      s.stop = bull ? s.level2.price - buffer : s.level2.price + buffer;
+    }
+    const risk = bull ? entry - s.stop : s.stop - entry;
+    s.target = bull ? entry + 3 * risk : entry - 3 * risk;
+    s.rewardRisk = risk > 0 ? 3 : 0;
   }
 
   private confirmationsFor(s: Setup, r: Candle): PdArray[] {

@@ -40,10 +40,14 @@ function numText(x: number): string {
   return String(x); // the shortest text that reads back as the same double (strtod does too)
 }
 
+// The website's own settings with no C++ counterpart (Model 6A, off by
+// default) are left out: the C++ engine has no such field to compare.
+const WEB_ONLY = new Set(["model6a"]);
+
 export function scenarioText(s: Scenario): string {
   const lines: string[] = [`scenario ${s.name}`];
   for (const [key, value] of Object.entries(s.settings)) {
-    if (value === undefined) continue;
+    if (value === undefined || WEB_ONLY.has(key)) continue; // the C++ driver has no such setting
     lines.push(`set ${key} ${typeof value === "boolean" ? (value ? 1 : 0) : numText(value)}`);
   }
   lines.push(`digest ${s.digest ? 1 : 0}`);
@@ -158,7 +162,10 @@ function validationJson(v: Readonly<Validation>): Json {
 
 function settingsJson(s: Readonly<Settings>): Json {
   const out: { [key: string]: Json } = {};
-  for (const [key, value] of Object.entries(s)) out[key] = typeof value === "number" ? num(value) : value;
+  for (const [key, value] of Object.entries(s)) {
+    if (WEB_ONLY.has(key)) continue;
+    out[key] = typeof value === "number" ? num(value) : value;
+  }
   return out;
 }
 

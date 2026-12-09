@@ -5,7 +5,7 @@ TypeScript)** with **one JSON document** as its database (no database
 server), ready to host on **Vercel**. On Vercel the JSON is kept permanently in
 the project's own **Vercel Blob** storage.
 
-- **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10. Every model
+- **The strategy:** SBT Models 1–5, 6A, 7A, 7B, 8A, 8B, 9 and 10. Every model
   that forms is traded by its own rules alone. A shared structure validation
   can be switched on (*Settings → Shared structure validation*, off by
   default); while it is on, a structure is traded only after:
@@ -29,9 +29,26 @@ the project's own **Vercel Blob** storage.
   Settings saved before this change were switched to the close rule once.)
   Models 9 and 10 keep their own rule, a close back in the area.
 
+  **SBT Model 6A, the market structure shift** (the website's own; the
+  desktop app does not have it). A break of structure that made a higher
+  high and a higher low confirms that HL (its Level 2). Two consecutive
+  candles then close below it: the first bearish (red) with its close below,
+  the second (red or green) with its whole body below. Only then a SELL, at
+  the next candle's open. The stop sits just above the bottom of the nearest
+  PD array above the entry (without one, just above the HH); the target is
+  3R. A downtrend mirrors it (two closes above the confirmed LH: a BUY). An
+  HL of the first break against the old trend (the momentum shift) is not a
+  confirmed one; the shared validation is not used by 6A (it never trades a
+  momentum shift). A second candle whose body is not wholly below the HL
+  ends it ("not a proper market structure shift"). On the chart: the MSS line
+  (the confirmed HL), HH, MSS 1, MSS 2, SL and TP; *Why this setup* explains
+  each step. In the engine (lib/sbt) it sits behind its own switch, off in the
+  engine's defaults, so the parity with the C++ engine holds; the website
+  switches it on (*Settings → SBT Model 6A*).
+
   **The order of the models** (*Settings → The order of the models*, on by
   default): one trade at a time on each structure, the models read **in
-  line: 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9 and 10**. The first whose entry
+  line: 1, 2, 3, 4, 5, 6A, 7A, 7B, 8A, 8B, 9 and 10**. The first whose entry
   comes trades the structure (two on the same candle: the one earlier in
   line). While it trades, the others are held back (they follow the market
   without trading). When its **stop is hit**, they carry on **at once**: the

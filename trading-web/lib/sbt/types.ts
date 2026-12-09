@@ -66,7 +66,7 @@ export interface Point {
 
 export interface Setup {
   id: string; // "<prefix>bullish:<time of Level 1>" (Model 2: "<prefix>m2:bullish:…"): one per structure and model
-  model: number; // 1, 2, 3, 4, 5, 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 or 10 (0: a WAIT)
+  model: number; // 1, 2, 3, 4, 5, 61 (6A), 71 (7A), 72 (7B), 81 (8A), 82 (8B), 9 or 10 (0: a WAIT)
   // Models 7A, 8A, 8B and 9: what the pullback is watched for (engine indexes).
   pullbackIndex: number; // the pullback's lowest candle so far (bearish: highest), above the zone
   obCandidate: number; // the last opposite candle above the zone, not yet an order block
@@ -151,6 +151,12 @@ export interface Settings {
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap
   model4: boolean; // SBT Model 4: the MCOB with a fair value gap after it
   model5: boolean; // SBT Model 5: the SCOB (on the area of 1) with a fair value gap after it
+  // SBT Model 6A (the website's own, no C++ counterpart; off here, so the
+  // parity with the C++ engine holds): the market structure shift. After a
+  // BOS that made HH and HL (bearish: LL and LH), two consecutive candles
+  // close below that confirmed HL: the first bearish, the second with its
+  // whole body below. A SELL at the next candle's open (bullish: the mirror).
+  model6a: boolean;
   model7a: boolean; // SBT Model 7A: the area of 2 after a support that induces buyers
   model7b: boolean; // SBT Model 7B: the area of 2 after an IDM order block
   model8a: boolean; // SBT Model 8A: the area of 1 (no PD array) after a support
@@ -190,6 +196,7 @@ export function defaultSettings(): Settings {
     model3: true,
     model4: true,
     model5: true,
+    model6a: false,
     model7a: true,
     model7b: true,
     model8a: true,
