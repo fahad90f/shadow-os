@@ -51,7 +51,9 @@ export function timerCaller(req: Request, env: Record<string, string | undefined
     if (keyAccepted(g, hashes)) return { allowed: true, why: "" };
   }
   if (given.length) return { allowed: false, why: "This key is not one of this site's." };
-  if (!secret && !(env.APP_PASSWORD ?? "").trim()) return { allowed: true, why: "" }; // a site without a password
+  // A site with no password or secret at all (your computer): anyone may.
+  const locked = ["APP_PASSWORD", "ADMIN_PASSWORD", "SESSION_SECRET", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"].some((n) => (env[n] ?? "").trim());
+  if (!secret && !locked) return { allowed: true, why: "" };
   return { allowed: false, why: "The timer's address needs its key: /api/tick?key=… (see the README), or the CRON_SECRET." };
 }
 

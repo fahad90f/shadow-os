@@ -19,7 +19,7 @@ async function handle(req: Request) {
   await noteTimerCall(now);
   // Every strategy timeframe the browsers chose (each browser sets its own).
   const result = await tickScheduled();
-  return answer({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, time: now });
+  return answer({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, accounts: result.accounts.length, time: now });
 }
 
 export const GET = handle;

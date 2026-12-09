@@ -31,6 +31,12 @@ const SOURCES: Record<string, string> = {
 
 // Where the data is kept, and for Vercel Blob when it was last saved.
 function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; onSave: () => void }) {
+  if (status.kind === "supabase")
+    return (
+      <p className={`small ${status.error ? "down" : "dim"}`} style={{ lineHeight: 1.5 }}>
+        {status.error ? `Supabase: ${status.error}` : "Supabase (Postgres): every change is saved at once, each account in its own rows. It stays."}
+      </p>
+    );
   if (status.kind === "file")
     return <p className="small dim">A JSON file on this computer (data/shadow-trading.json), saved at every change. It stays.</p>;
   if (status.kind === "temporary")

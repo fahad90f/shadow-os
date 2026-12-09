@@ -7,6 +7,8 @@ import type { AppState } from "@/lib/view";
 import { BASE_PATH } from "@/lib/base";
 import { ensureDevice, saveChartChoice, saveStrategyChoice } from "@/lib/chart";
 
+const onAdminPage = () => typeof window !== "undefined" && window.location.pathname.includes("/admin/");
+
 interface Toast { id: number; text: string; kind: "info" | "error" | "success" }
 
 interface Ctx {
@@ -56,7 +58,8 @@ export function StateProvider({ children }: { children: ReactNode }) {
         const asked = generation.current;
         const r = await fetch(`${BASE_PATH}/api/state`, { cache: "no-store" });
         if (r.status === 401) {
-          window.location.href = `${BASE_PATH}/login`;
+          // The admin dashboard has its own sign-in (ADMIN_PASSWORD): no account needed there.
+          if (!onAdminPage()) window.location.href = `${BASE_PATH}/login`;
           return;
         }
         const body = await r.json();
@@ -77,7 +80,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const answer = await r.json().catch(() => ({}));
       if (r.status === 401) {
-        window.location.href = `${BASE_PATH}/login`;
+        if (!onAdminPage()) window.location.href = `${BASE_PATH}/login`;
         return "Sign in first.";
       }
       if (answer.state) setState(answer.state as AppState);

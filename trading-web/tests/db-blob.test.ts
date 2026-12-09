@@ -66,11 +66,13 @@ delete process.env.DATABASE_FILE;
 process.env.DATABASE_SAVE_MINUTES = "30";
 
 const db = await import("@/lib/db");
-const saved = () => JSON.parse(remote.get(db.BLOB_PATH)!.text);
+// The document holds every account (version 2); the tests' data is the default account's.
+const savedDoc = () => JSON.parse(remote.get(db.BLOB_PATH)!.text);
+const saved = () => savedDoc().users.fahad;
 // Another server instance writes the document.
 const theirs = (edit: (doc: { kv: Record<string, { value: unknown; updated: number }> }) => void) => {
-  const doc = saved();
-  edit(doc);
+  const doc = savedDoc();
+  edit(doc.users.fahad);
   remote.set(db.BLOB_PATH, { text: JSON.stringify(doc), etag: `e${++etags}` });
 };
 

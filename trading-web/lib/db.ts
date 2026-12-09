@@ -1,35 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The site's database: one JSON document, no database server.
+// The site's database, one account at a time.
+//
+// Every account (lib/accounts.ts) has its own data: settings, the paper
+// account, the bot's state, the log, the equity curve, the reviews and the AI
+// Desk. Whose data a call reads or changes is the signed-in account's: the
+// request runs inside asUser() (lib/session.ts), and the scheduler runs each
+// account in turn. Only the economic calendar and the scheduler's last call
+// are shared ("" in the tables).
 //
 // Where it is kept:
-//  - On your computer: the file data/shadow-trading.json (DATABASE_FILE moves
-//    it), written at every change. Permanent.
-//  - On Vercel with a Blob store connected (BLOB_READ_WRITE_TOKEN, or
-//    BLOB_STORE_ID with Vercel's OIDC token): the same JSON document as one
-//    private file in the project's own Vercel Blob storage. Permanent.
-//  - On Vercel without one: /tmp/shadow-trading.json, which lasts only as long
-//    as the server instance (Vercel keeps no files between instances).
+//  - Supabase (SUPABASE_URL and SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY
+//    in the environment): tables, one row per value (lib/supabase.ts,
+//    supabase/schema.sql); every change is saved at once. The first time a
+//    server reaches it, what the site kept in Vercel Blob before (or in the
+//    local file) is imported once, the old single-user data going to the
+//    account "fahad".
+//  - Without Supabase, one JSON document as before: on your computer the file
+//    data/shadow-trading.json (DATABASE_FILE moves it); on Vercel with a Blob
+//    store connected (BLOB_READ_WRITE_TOKEN, or BLOB_STORE_ID with Vercel's
+//    OIDC token) a private file in Vercel Blob; on Vercel without either,
+//    /tmp/shadow-trading.json, lost with the server instance. The document
+//    holds every account (version 2); a version 1 document (one user) is read
+//    as the account "fahad".
 //
 // Vercel Blob counts every upload (2,000 a month on the Hobby plan) and every
-// read from storage (10,000), and it stops answering for the rest of the month
-// past them. So the document is read once when a server instance starts and
-// kept in memory; it is uploaded at once after what must not be lost (a trade
-// opened or closed, a setting, the account reset, a review: saveNow()), and
-// otherwise at most every DATABASE_SAVE_MINUTES (30) when something changed
-// (the log, the equity curve, the bot's scan state: flush()). A write is
-// accepted only if nobody else saved the document since it was read (ETag);
-// otherwise the newer document is read and this instance's changes are
-// applied to it again.
+// read (10,000), so the document is read once when a server instance starts,
+// kept in memory, uploaded at once after what must not be lost (saveNow())
+// and otherwise at most every DATABASE_SAVE_MINUTES (30) when something
+// changed (flush()). A write is accepted only if nobody else saved the
+// document since it was read (ETag); otherwise the newer document is read and
+// this instance's changes are applied to it again.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 import fs from "node:fs";
 import path from "node:path";
+import * as sb from "./supabase";
 
 export interface ActivityRow { id: number; time: number; kind: string; text: string }
 export interface EquityRow { time: number; value: number }
 export interface DeskRow { id: number; time: number; role: string; text: string; market: string; model: string; state: string }
+export interface AccountRow { username: string; passwordHash: string; createdAt: number; lastLogin: number }
 
-interface Store {
-  version: 1;
+// One account's data in the document.
+interface UserStore {
   kv: Record<string, { value: unknown; updated: number }>; // settings, the paper account, the bot's state
   activity: ActivityRow[]; // oldest first
   activityId: number;
@@ -39,23 +52,69 @@ interface Store {
   deskId: number;
 }
 
-type Edit = (store: Store) => unknown;
+export interface Doc {
+  version: 2;
+  users: Record<string, UserStore>; // by username; "" holds what the accounts share
+  accounts: Record<string, AccountRow>;
+}
+
+type Edit = (doc: Doc) => unknown;
 
 const KEEP_ACTIVITY = 2000;
 const KEEP_EQUITY = 2000;
 export const BLOB_PATH = "shadow-trading/database.json";
 
-const empty = (): Store => ({
-  version: 1, kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0,
-});
+// ---- whose data ----------------------------------------------------------------------------
 
-function parse(text: string): Store {
-  const read = JSON.parse(text) as Partial<Store> & { locks?: unknown };
-  delete read.locks; // older files kept the run lock here
-  return { ...empty(), ...read, version: 1 };
+// The account the data of a single-user site went to, and whose data a call
+// outside any account (a site without accounts, the tests) reads.
+export const DEFAULT_USER = "fahad";
+const scope = new AsyncLocalStorage<string>();
+
+// Runs 'work' on the data of 'username'.
+export function asUser<T>(username: string, work: () => Promise<T>): Promise<T> {
+  return scope.run(username, work);
 }
 
-// ---- where the document lives ---------------------------------------------------------
+export function currentUser(): string {
+  return scope.getStore() ?? DEFAULT_USER;
+}
+
+// The keys every account shares: the economic calendar (one copy for all) and
+// the scheduler's last call.
+const SHARED = new Set(["news:calendar", "bot:timer"]);
+const ownerOf = (key: string) => (SHARED.has(key) ? "" : currentUser());
+
+const emptyUser = (): UserStore => ({ kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0 });
+const emptyDoc = (): Doc => ({ version: 2, users: {}, accounts: {} });
+
+function userOf(doc: Doc, username: string): UserStore {
+  return (doc.users[username] ??= emptyUser());
+}
+
+// A stored document of either version. Version 1 (a single user) becomes the
+// account "fahad", its shared keys going to "".
+export function parseDoc(text: string): Doc {
+  const read = JSON.parse(text) as Partial<Doc> & Partial<UserStore> & { version?: number; locks?: unknown };
+  if (read.version === 2 && read.users && typeof read.users === "object") {
+    const doc: Doc = { version: 2, users: {}, accounts: { ...(read.accounts ?? {}) } };
+    for (const [name, u] of Object.entries(read.users)) doc.users[name] = { ...emptyUser(), ...u };
+    return doc;
+  }
+  delete read.locks; // older files kept the run lock here
+  const one: UserStore = { ...emptyUser(), ...read } as UserStore;
+  delete (one as unknown as Record<string, unknown>).version;
+  const shared: UserStore = emptyUser();
+  for (const key of Object.keys(one.kv ?? {})) {
+    if (SHARED.has(key)) {
+      shared.kv[key] = one.kv[key];
+      delete one.kv[key];
+    }
+  }
+  return { version: 2, users: { [DEFAULT_USER]: one, "": shared }, accounts: {} };
+}
+
+// ---- where the data lives -----------------------------------------------------------------
 
 // The Blob store connected to the project. Vercel connects a store in one of
 // two ways: a read-write token (BLOB_READ_WRITE_TOKEN), or the store's id
@@ -97,16 +156,20 @@ export function databaseFile(): string {
   return path.join(process.cwd(), "data", "shadow-trading.json");
 }
 
-// "file": a file that stays (your computer); "blob": Vercel Blob (stays);
-// "temporary": Vercel's /tmp (lost with the server instance).
-export function databaseKind(): "file" | "blob" | "temporary" {
+// "supabase": the tables (stay); "file": a file that stays (your computer);
+// "blob": Vercel Blob (stays); "temporary": Vercel's /tmp (lost with the instance).
+export type DatabaseKind = "supabase" | "file" | "blob" | "temporary";
+
+export function databaseKind(): DatabaseKind {
+  if (sb.supabaseSettings()) return "supabase";
   if (blobConfigured()) return "blob";
   return process.env.VERCEL ? "temporary" : "file";
 }
 
-// How often what can wait is uploaded: every 30 minutes while somebody has a
-// page open, every 60 while only a timer runs the bot (all day, that is 720
-// uploads a month instead of 1,440, of the 2,000 the Hobby plan allows).
+const onSupabase = () => databaseKind() === "supabase";
+
+// How often what can wait is uploaded to Blob: every 30 minutes while somebody
+// has a page open, every 60 while only a timer runs the bot.
 // DATABASE_SAVE_MINUTES sets one time for both.
 const LOOKING_MS = 10 * 60_000;
 let lookedAt = 0; // when a page last asked this instance for the state
@@ -125,7 +188,7 @@ export function saveEveryMs(now = Date.now()): number {
 // (turbopackIgnore: the path is only known at run time; without it the build
 // would trace the whole project into the server bundle.)
 
-let fileCache: { file: string; store: Store; mtimeMs: number; size: number } | null = null;
+let fileCache: { file: string; doc: Doc; mtimeMs: number; size: number } | null = null;
 
 function stamp(file: string): { mtimeMs: number; size: number } | null {
   try {
@@ -136,16 +199,16 @@ function stamp(file: string): { mtimeMs: number; size: number } | null {
   }
 }
 
-function loadFile(): Store {
+function loadFile(): Doc {
   const file = databaseFile();
   const now = stamp(file);
   if (fileCache && fileCache.file === file
       && (now ? now.mtimeMs === fileCache.mtimeMs && now.size === fileCache.size : fileCache.size < 0))
-    return fileCache.store;
-  let store = empty();
+    return fileCache.doc;
+  let doc = emptyDoc();
   if (now) {
     try {
-      store = parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8"));
+      doc = parseDoc(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8"));
     } catch {
       // A damaged file is kept aside, never thrown away, and the site starts afresh.
       try {
@@ -155,24 +218,24 @@ function loadFile(): Store {
       }
     }
   }
-  fileCache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
-  return store;
+  fileCache = { file, doc, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
+  return doc;
 }
 
-function saveFile(store: Store): void {
+function saveFile(doc: Doc): void {
   const file = databaseFile();
   fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(/*turbopackIgnore: true*/ temp, JSON.stringify(store));
+  fs.writeFileSync(/*turbopackIgnore: true*/ temp, JSON.stringify(doc));
   fs.renameSync(/*turbopackIgnore: true*/ temp, file);
   const now = stamp(file);
-  fileCache = { file, store, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
+  fileCache = { file, doc, mtimeMs: now?.mtimeMs ?? -1, size: now?.size ?? -1 };
 }
 
 // ---- Vercel Blob ----------------------------------------------------------------------------
 
 interface BlobState {
-  store: Store;
+  doc: Doc;
   etag: string | null; // of the document this copy is based on; null: there was none
   loaded: boolean;
   loadError: string; // reading failed: nothing is saved until it succeeds (it would overwrite the data)
@@ -189,7 +252,7 @@ let blob: BlobState = freshBlob();
 
 function freshBlob(): BlobState {
   return {
-    store: empty(), etag: null, loaded: false, loadError: "", loadTried: 0, pending: [], urgent: false,
+    doc: emptyDoc(), etag: null, loaded: false, loadError: "", loadTried: 0, pending: [], urgent: false,
     savedAt: 0, saveError: "", loading: null, saving: null,
   };
 }
@@ -200,6 +263,7 @@ export function resetForTests(): void {
   fileCache = null;
   locks.clear();
   lookedAt = 0;
+  supabaseReady = null;
 }
 
 // The document and its ETag. The ETag comes from head() (Blob's API), the
@@ -207,19 +271,19 @@ export function resetForTests(): void {
 // HTTP headers, in another form, and would make every save look like a
 // conflict. head() first: when the document changes in between, the older
 // ETag only costs a retry, never another instance's changes.
-async function readBlob(): Promise<{ store: Store; etag: string | null }> {
+async function readBlob(): Promise<{ doc: Doc; etag: string | null }> {
   const credentials = blobCredentials();
   let etag: string;
   try {
     etag = (await head(BLOB_PATH, { ...credentials })).etag;
   } catch (e) {
-    if (e instanceof BlobNotFoundError) return { store: empty(), etag: null }; // no document yet
+    if (e instanceof BlobNotFoundError) return { doc: emptyDoc(), etag: null }; // no document yet
     throw e;
   }
   const got = await get(BLOB_PATH, { access: "private", useCache: false, ...credentials });
-  if (!got || got.statusCode !== 200) return { store: empty(), etag: null };
+  if (!got || got.statusCode !== 200) return { doc: emptyDoc(), etag: null };
   const text = await new Response(got.stream).text();
-  return { store: parse(text), etag };
+  return { doc: parseDoc(text), etag };
 }
 
 async function ensureLoaded(): Promise<void> {
@@ -228,10 +292,10 @@ async function ensureLoaded(): Promise<void> {
   blob.loading ??= (async () => {
     blob.loadTried = Date.now();
     try {
-      const { store, etag } = await readBlob();
+      const { doc, etag } = await readBlob();
       // Changes made while it could not be read are applied to what was read.
-      for (const edit of blob.pending) edit(store);
-      blob.store = store;
+      for (const edit of blob.pending) edit(doc);
+      blob.doc = doc;
       blob.etag = etag;
       blob.loaded = true;
       blob.loadError = "";
@@ -265,7 +329,7 @@ async function saveBlob(): Promise<void> {
         // write in the last moment could be lost; never saving would lose more.
         const last = attempt === 3;
         try {
-          const result = await put(BLOB_PATH, JSON.stringify(blob.store), {
+          const result = await put(BLOB_PATH, JSON.stringify(blob.doc), {
             access: "private", addRandomSuffix: false, contentType: "application/json", cacheControlMaxAge: 60,
             ...blobCredentials(),
             ...(last ? { allowOverwrite: true } : blob.etag ? { ifMatch: blob.etag } : { allowOverwrite: false }),
@@ -280,9 +344,9 @@ async function saveBlob(): Promise<void> {
           if (!isConflict(e) || last) throw e;
           if (attempt === 2) console.warn("Vercel Blob: the database kept changing while saving; writing the merged copy.");
           // Someone else saved since: take theirs and apply this instance's changes to it.
-          const { store, etag } = await readBlob();
-          for (const edit of blob.pending) edit(store);
-          blob.store = store;
+          const { doc, etag } = await readBlob();
+          for (const edit of blob.pending) edit(doc);
+          blob.doc = doc;
           blob.etag = etag;
         }
       }
@@ -296,30 +360,115 @@ async function saveBlob(): Promise<void> {
   await blob.saving;
 }
 
-// ---- reading and changing -------------------------------------------------------------------
+// ---- the document: reading and changing ------------------------------------------------
 
-async function current(): Promise<Store> {
+async function current(): Promise<Doc> {
   if (databaseKind() !== "blob") return loadFile();
   await ensureLoaded();
-  return blob.store;
+  return blob.doc;
 }
 
 // Reads and changes the document in one step (nothing else runs in between).
-async function change<T>(edit: (store: Store) => T): Promise<T> {
+async function change<T>(edit: (doc: Doc) => T): Promise<T> {
   if (databaseKind() !== "blob") {
-    const store = loadFile();
-    const result = edit(store);
-    saveFile(store);
+    const doc = loadFile();
+    const result = edit(doc);
+    saveFile(doc);
     return result;
   }
   await ensureLoaded();
-  const result = edit(blob.store);
+  const result = edit(blob.doc);
   blob.pending.push(edit);
   return result;
 }
 
-// Save now what must not be lost (a trade, a setting). The file is saved at
-// every change already.
+// ---- Supabase: the one-time import --------------------------------------------------------
+
+// What the site kept before Supabase, imported once: the Vercel Blob document
+// when a store is connected, else the local file (not Vercel's /tmp). The
+// first server to reach Supabase does it (app_meta "import"); the others wait
+// for it. A version 1 document is the account "fahad"; a version 2 one keeps
+// its accounts. Then "fahad" signs in with APP_PASSWORD (lib/accounts.ts).
+let supabaseReady: Promise<void> | null = null;
+
+async function readyForSupabase(): Promise<void> {
+  supabaseReady ??= importOnce().catch((e) => {
+    supabaseReady = null; // tried again by the next call
+    throw e;
+  });
+  await supabaseReady;
+}
+
+export interface ImportResult { from: string; users: string[]; values: number; logLines: number; equityPoints: number; reviews: number; deskMessages: number; accounts: number }
+
+async function importOnce(): Promise<void> {
+  const done = (v: unknown) => !!v && (v as { state?: string }).state === "done";
+  if (done(await sb.metaGet("import"))) return;
+  const now = Date.now();
+  if (!(await sb.metaClaim("import", { state: "running", at: now }, now))) {
+    // Another server is importing (or one that died did): wait for it.
+    for (let i = 0; i < 25; i++) {
+      const v = (await sb.metaGet("import")) as { state?: string; at?: number } | null;
+      if (done(v)) return;
+      if (v && Date.now() - Number(v.at ?? 0) > 5 * 60_000) break; // it died: take it over
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    const v = (await sb.metaGet("import")) as { state?: string; at?: number } | null;
+    if (done(v)) return;
+    if (v && Date.now() - Number(v.at ?? 0) <= 5 * 60_000) throw new Error("The database is being imported into Supabase; try again in a minute.");
+    await sb.metaSet("import", { state: "running", at: Date.now() }, Date.now());
+  }
+  try {
+    const source = blobConfigured() ? "vercel-blob" : !process.env.VERCEL && stamp(databaseFile()) ? "file" : "none";
+    const doc = source === "vercel-blob" ? (await readBlob()).doc : source === "file" ? loadFile() : emptyDoc();
+    const result = await importDoc(doc, source);
+    await sb.metaSet("import", { state: "done", at: Date.now(), ...result }, Date.now());
+    console.info(`Supabase: imported ${source}: ${JSON.stringify(result)}`);
+  } catch (e) {
+    await sb.metaSet("import", { state: "failed", at: Date.now(), error: (e as Error).message }, Date.now()).catch(() => undefined);
+    throw e;
+  }
+}
+
+// Every account's data of a document into the tables (again from the start
+// when an import is repeated: the log and the desk are replaced, the rest
+// written over). Accounts that exist already keep their passwords.
+export async function importDoc(doc: Doc, from: string): Promise<ImportResult> {
+  const result: ImportResult = { from, users: [], values: 0, logLines: 0, equityPoints: 0, reviews: 0, deskMessages: 0, accounts: 0 };
+  for (const [username, u] of Object.entries(doc.users)) {
+    if (username) result.users.push(username);
+    const kv = Object.entries(u.kv ?? {}).map(([key, v]) => ({ username, key, value: v.value ?? null, updated: Number(v.updated) || 0 }));
+    await sb.bulkUpsert("kv", kv, "username,key");
+    result.values += kv.length;
+    if (!username) continue; // "": shared values only
+    await sb.deleteRows("activity", username);
+    await sb.bulkInsert("activity", (u.activity ?? []).map((a) => ({ username, time: a.time, kind: a.kind, text: a.text })));
+    result.logLines += (u.activity ?? []).length;
+    await sb.bulkUpsert("equity", (u.equity ?? []).map((p) => ({ username, time: p.time, value: p.value })), "username,time");
+    result.equityPoints += (u.equity ?? []).length;
+    const reviews = Object.entries(u.reviews ?? {}).map(([setupId, r]) => ({ username, setup_id: setupId, time: r.time, result: r.result ?? null }));
+    await sb.bulkUpsert("reviews", reviews, "username,setup_id");
+    result.reviews += reviews.length;
+    await sb.deleteRows("desk", username);
+    await sb.bulkInsert("desk", (u.desk ?? []).map((m) => ({ username, time: m.time, role: m.role, text: m.text, market: m.market ?? "", model: m.model ?? "", state: m.state ?? "" })));
+    result.deskMessages += (u.desk ?? []).length;
+  }
+  for (const a of Object.values(doc.accounts ?? {})) {
+    if (await sb.userInsert({ username: a.username, password_hash: a.passwordHash, created_at: a.createdAt, last_login: a.lastLogin })) result.accounts++;
+  }
+  return result;
+}
+
+// What the import did (null before it ran, or without Supabase).
+export async function importStatus(): Promise<Record<string, unknown> | null> {
+  if (!onSupabase()) return null;
+  return (await sb.metaGet("import")) as Record<string, unknown> | null;
+}
+
+// ---- saving --------------------------------------------------------------------------------
+
+// Save now what must not be lost (a trade, a setting). The file and Supabase
+// are saved at every change already.
 export async function saveNow(): Promise<void> {
   if (databaseKind() !== "blob") return;
   await ensureLoaded();
@@ -339,13 +488,15 @@ export async function flush(): Promise<void> {
 }
 
 export interface DatabaseStatus {
-  kind: "file" | "blob" | "temporary";
+  kind: DatabaseKind;
   savedAt: number; // Vercel Blob: the last save (0: not yet)
   unsaved: number; // changes not saved yet
   saveEveryMinutes: number;
   error: string;
   variables: string[]; // on Vercel without a store: the Blob-like variable names the server sees
 }
+
+let supabaseError = "";
 
 export function databaseStatus(): DatabaseStatus {
   const kind = databaseKind();
@@ -354,9 +505,22 @@ export function databaseStatus(): DatabaseStatus {
     savedAt: kind === "blob" ? blob.savedAt : 0,
     unsaved: kind === "blob" ? blob.pending.length : 0,
     saveEveryMinutes: Math.round(saveEveryMs() / 60_000),
-    error: kind === "blob" ? blob.loadError || blob.saveError : "",
+    error: kind === "blob" ? blob.loadError || blob.saveError : kind === "supabase" ? supabaseError : "",
     variables: kind === "temporary" ? blobVariablesSeen() : [],
   };
+}
+
+// A Supabase call, after the import, remembering its error for the status.
+async function onTables<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    await readyForSupabase();
+    const out = await work();
+    supabaseError = "";
+    return out;
+  } catch (e) {
+    supabaseError = (e as Error).message;
+    throw e;
+  }
 }
 
 // A deep copy, so a caller changing what it read never changes the store.
@@ -365,59 +529,80 @@ const copy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON
 // ---- small key/value store: settings, the paper account, the bot's state ----
 
 export async function getJson<T>(key: string, fallback: T): Promise<T> {
-  const item = (await current()).kv[key];
+  const owner = ownerOf(key);
+  if (onSupabase()) {
+    const row = await onTables(() => sb.kvGet(owner, key));
+    return row && row.value !== null && row.value !== undefined ? (row.value as T) : fallback;
+  }
+  const item = (await current()).users[owner]?.kv[key];
   return item ? copy(item.value as T) : fallback;
 }
 
 export async function setJson(key: string, value: unknown): Promise<void> {
+  const owner = ownerOf(key);
   const stored = copy(value);
   const updated = Date.now();
-  await change((s) => {
-    s.kv[key] = { value: stored, updated };
+  if (onSupabase()) return onTables(() => sb.kvSet(owner, key, stored, updated));
+  await change((d) => {
+    userOf(d, owner).kv[key] = { value: stored, updated };
   });
 }
 
 // The values whose key starts with 'prefix', oldest change first.
 export async function listJson<T>(prefix: string): Promise<T[]> {
-  return Object.entries((await current()).kv)
+  const owner = ownerOf(prefix);
+  if (onSupabase()) return (await onTables(() => sb.kvList(owner, prefix))).map((r) => r.value as T);
+  return Object.entries((await current()).users[owner]?.kv ?? {})
     .filter(([k]) => k.startsWith(prefix))
     .sort((a, b) => a[1].updated - b[1].updated)
     .map(([, v]) => copy(v.value as T));
 }
 
 export async function deleteKey(key: string): Promise<void> {
-  await change((s) => {
-    delete s.kv[key];
+  const owner = ownerOf(key);
+  if (onSupabase()) return onTables(() => sb.kvDelete(owner, key));
+  await change((d) => {
+    delete userOf(d, owner).kv[key];
   });
 }
 
 export async function deleteKeys(prefix: string): Promise<void> {
-  await change((s) => {
-    for (const k of Object.keys(s.kv)) if (k.startsWith(prefix)) delete s.kv[k];
+  const owner = ownerOf(prefix);
+  if (onSupabase()) return onTables(() => sb.kvDeletePrefix(owner, prefix));
+  await change((d) => {
+    const kv = userOf(d, owner).kv;
+    for (const k of Object.keys(kv)) if (k.startsWith(prefix)) delete kv[k];
   });
 }
 
-// ---- one bot run at a time: requests can overlap ------------------------------
-// Held in this server's memory (a lock in the document would cost an upload
-// each time); a lock left by a run that died expires after 'ms'.
+// ---- one bot run at a time per account: requests (and servers) can overlap ----
+// In this server's memory, and on Supabase also in the database (other server
+// instances); a lock left by a run that died expires after 'ms'.
 
 const locks = new Map<string, number>();
 
 export async function withLock<T>(name: string, ms: number, work: () => Promise<T>): Promise<T | null> {
+  const key = `${currentUser()}:${name}`;
   const now = Date.now();
-  if ((locks.get(name) ?? 0) >= now) return null; // someone else is running it
-  locks.set(name, now + ms);
+  if ((locks.get(key) ?? 0) >= now) return null; // someone else is running it
+  const until = now + ms;
+  if (onSupabase() && !(await onTables(() => sb.lockTake(key, until, now)))) return null;
+  locks.set(key, until);
   try {
     return await work();
   } finally {
-    locks.delete(name);
+    locks.delete(key);
+    if (onSupabase()) await sb.lockRelease(key, until).catch(() => undefined);
   }
 }
 
 // ---- the activity log ---------------------------------------------------------
 
 export async function log(kind: string, text: string, time = Date.now()): Promise<void> {
-  await change((s) => {
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.logInsert(owner, time, kind, text));
+  await change((d) => {
+    const s = userOf(d, owner);
     s.activity.push({ id: ++s.activityId, time, kind, text });
     if (s.activity.length > KEEP_ACTIVITY) s.activity.splice(0, s.activity.length - KEEP_ACTIVITY);
   });
@@ -425,13 +610,18 @@ export async function log(kind: string, text: string, time = Date.now()): Promis
 
 // The newest lines first.
 export async function activity(limit = 200): Promise<ActivityRow[]> {
-  return (await current()).activity.slice(-limit).reverse().map((a) => ({ ...a }));
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.activityList(owner, limit));
+  return ((await current()).users[owner]?.activity ?? []).slice(-limit).reverse().map((a) => ({ ...a }));
 }
 
 // ---- the equity curve -------------------------------------------------------------
 
 export async function addEquity(time: number, value: number): Promise<void> {
-  await change((s) => {
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.equityUpsert(owner, time, value));
+  await change((d) => {
+    const s = userOf(d, owner);
     const last = s.equity[s.equity.length - 1];
     if (!last || last.time < time) s.equity.push({ time, value }); // the usual case: a newer point
     else {
@@ -448,33 +638,47 @@ export async function addEquity(time: number, value: number): Promise<void> {
 
 // The newest points first.
 export async function equityPoints(limit: number): Promise<EquityRow[]> {
-  return (await current()).equity.slice(-limit).reverse().map((p) => ({ ...p }));
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.equityList(owner, limit));
+  return ((await current()).users[owner]?.equity ?? []).slice(-limit).reverse().map((p) => ({ ...p }));
 }
 
 export async function clearEquity(): Promise<void> {
-  await change((s) => {
-    s.equity = [];
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.equityClear(owner));
+  await change((d) => {
+    userOf(d, owner).equity = [];
   });
 }
 
 // ---- the AI team's reviews ------------------------------------------------------
 
 export async function saveReview(setupId: string, time: number, result: unknown): Promise<void> {
+  const owner = currentUser();
   const stored = copy(result);
-  await change((s) => {
-    s.reviews[setupId] = { time, result: stored };
+  if (onSupabase()) return onTables(() => sb.reviewSet(owner, setupId, time, stored));
+  await change((d) => {
+    userOf(d, owner).reviews[setupId] = { time, result: stored };
   });
 }
 
 export async function loadReview<T>(setupId: string): Promise<T | null> {
-  const r = (await current()).reviews[setupId];
+  const owner = currentUser();
+  if (onSupabase()) {
+    const r = await onTables(() => sb.reviewGet(owner, setupId));
+    return r ? (r.result as T) : null;
+  }
+  const r = (await current()).users[owner]?.reviews[setupId];
   return r ? copy(r.result as T) : null;
 }
 
 // ---- the AI Desk's conversation ------------------------------------------------
 
 export async function addDeskMessage(m: Omit<DeskRow, "id">): Promise<number> {
-  return change((s) => {
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.deskInsert(owner, m));
+  return change((d) => {
+    const s = userOf(d, owner);
     const id = ++s.deskId;
     s.desk.push({ id, ...m });
     if (s.desk.length > KEEP_ACTIVITY) s.desk.splice(0, s.desk.length - KEEP_ACTIVITY);
@@ -484,11 +688,69 @@ export async function addDeskMessage(m: Omit<DeskRow, "id">): Promise<number> {
 
 // The newest messages first.
 export async function deskMessages(limit: number): Promise<DeskRow[]> {
-  return (await current()).desk.slice(-limit).reverse().map((m) => ({ ...m }));
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.deskList(owner, limit));
+  return ((await current()).users[owner]?.desk ?? []).slice(-limit).reverse().map((m) => ({ ...m }));
 }
 
 export async function clearDesk(): Promise<void> {
-  await change((s) => {
-    s.desk = [];
+  const owner = currentUser();
+  if (onSupabase()) return onTables(() => sb.deskClear(owner));
+  await change((d) => {
+    userOf(d, owner).desk = [];
   });
+}
+
+// ---- accounts (lib/accounts.ts has the rules; here only where they are kept) ---------------
+
+export async function accountList(): Promise<AccountRow[]> {
+  if (onSupabase())
+    return (await onTables(() => sb.usersList())).map((u) => ({ username: u.username, passwordHash: u.password_hash, createdAt: u.created_at, lastLogin: u.last_login }));
+  return Object.values((await current()).accounts).map((a) => ({ ...a })).sort((a, b) => a.username.localeCompare(b.username));
+}
+
+export async function accountGet(username: string): Promise<AccountRow | null> {
+  if (onSupabase()) {
+    const u = await onTables(() => sb.userGet(username));
+    return u ? { username: u.username, passwordHash: u.password_hash, createdAt: u.created_at, lastLogin: u.last_login } : null;
+  }
+  const a = (await current()).accounts[username];
+  return a ? { ...a } : null;
+}
+
+// False when the username is taken.
+export async function accountCreate(a: AccountRow): Promise<boolean> {
+  if (onSupabase())
+    return onTables(() => sb.userInsert({ username: a.username, password_hash: a.passwordHash, created_at: a.createdAt, last_login: a.lastLogin }));
+  const made = await change((d) => {
+    if (d.accounts[a.username]) return false;
+    d.accounts[a.username] = { ...a };
+    return true;
+  });
+  await saveNow();
+  return made;
+}
+
+export async function accountUpdate(username: string, fields: Partial<Pick<AccountRow, "passwordHash" | "lastLogin">>): Promise<void> {
+  if (onSupabase()) {
+    const row: Partial<Pick<sb.UserRow, "password_hash" | "last_login">> = {};
+    if (fields.passwordHash !== undefined) row.password_hash = fields.passwordHash;
+    if (fields.lastLogin !== undefined) row.last_login = fields.lastLogin;
+    return onTables(() => sb.userUpdate(username, row));
+  }
+  await change((d) => {
+    const a = d.accounts[username];
+    if (a) Object.assign(a, fields);
+  });
+  if (fields.passwordHash !== undefined) await saveNow();
+}
+
+// The account and all its data.
+export async function accountDelete(username: string): Promise<void> {
+  if (onSupabase()) return onTables(() => sb.userDelete(username));
+  await change((d) => {
+    delete d.accounts[username];
+    delete d.users[username];
+  });
+  await saveNow();
 }

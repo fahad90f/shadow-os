@@ -19,7 +19,7 @@ const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("
 
 // The route with this test's key in place of the site's own, and without the bot's work.
 vi.mock("@/lib/timer-keys", () => ({ TIMER_KEY_HASHES: [createHash("sha256").update("kq3vX0m9Zt1uYw7AaBbCcDdEeFfGgHhIiJjKkLlMmNn", "utf8").digest("hex")] }));
-const ran = vi.fn(async () => ({ ran: true, error: "", intervals: ["15m"] }));
+const ran = vi.fn(async () => ({ ran: true, error: "", intervals: ["15m"], accounts: ["fahad"] }));
 vi.mock("@/lib/bot", () => ({ tickScheduled: () => ran() }));
 
 let timer: typeof import("@/lib/timer");

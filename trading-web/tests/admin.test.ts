@@ -135,8 +135,17 @@ describe("admin dashboard", () => {
   });
 
   it("is no longer a public action", async () => {
+    const body = JSON.stringify({ action: "remove", id: 700 });
+    // Not signed in to an account (the site has a password): refused.
+    const anonymous = await action.POST(new Request("http://localhost/trading/api/action", { method: "POST", headers: { "Content-Type": "application/json" }, body }));
+    expect(anonymous.status).toBe(401);
+    // Signed in: an account has no such action either.
+    const { createAccount } = await import("@/lib/accounts");
+    const { SESSION_COOKIE, sessionToken } = await import("@/lib/auth");
+    expect(await createAccount("fahad", "a password")).toBe("");
+    const cookie = `${SESSION_COOKIE}=${await sessionToken("fahad")}`;
     const r = await action.POST(new Request("http://localhost/trading/api/action", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove", id: 700 }),
+      method: "POST", headers: { "Content-Type": "application/json", cookie }, body,
     }));
     expect(r.status).toBe(400);
   });

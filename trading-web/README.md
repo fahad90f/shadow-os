@@ -1,9 +1,35 @@
 # Shadow Trading on the web
 
 The Shadow Trading assistant of Shadow OS as a website: **Next.js (React +
-TypeScript)** with **one JSON document** as its database (no database
-server), ready to host on **Vercel**. On Vercel the JSON is kept permanently in
-the project's own **Vercel Blob** storage.
+TypeScript)** with **Supabase** (Postgres) as its database, ready to host on
+**Vercel**, and **accounts**: everyone signs in with a username and a
+password, and each account has its own settings, paper account, trades, log
+and bot. There is no sign-up; the admin creates the accounts. (Without
+Supabase it keeps one JSON document: a file on your computer, or Vercel Blob
+as before.)
+
+- **Accounts.** The sign-in page asks for a username and a password. The
+  admin makes every account on the admin dashboard
+  (`/trading/admin/dashboard`, `ADMIN_PASSWORD`): *Create account*, *Set
+  password*, *Delete* (the account and all its data; the username is typed
+  again to confirm), the time of each account's last sign-in, and each
+  account's trade history. The first account, **fahad**, is made from the
+  site's old password (`APP_PASSWORD`) and has all the data the site kept
+  before accounts. Passwords are kept as salted scrypt hashes; the browser
+  keeps a session cookie signed by the server (30 days), and the sidebar
+  shows who is signed in, with *Sign out*. The scheduler runs the bot for
+  every account in turn, each on its own data; only the economic calendar
+  and the timer's last call are shared.
+- **Supabase.** The project *shadow-trading* (us-east-1, next to Vercel's
+  servers) holds the tables of `supabase/schema.sql`: `app_users`, `kv`
+  (settings, the paper account, the bot's state), `activity`, `equity`,
+  `reviews`, `desk`, `locks` (one bot run at a time per account, across
+  server instances) and `app_meta`. Row level security is on with no
+  policies: only the server, with the project's secret key, reads or writes;
+  the public key reads nothing. Every change is saved at once. The first
+  time the site reaches Supabase it imports what it kept in Vercel Blob once
+  (all of it to the account fahad; the admin dashboard says how much), then
+  writes only to Supabase.
 
 - **The strategy:** SBT Models 1–5, 6A, 7A, 7B, 8A, 8B, 9 and 10. Every model
   that forms is traded by its own rules alone. A shared structure validation
@@ -315,8 +341,11 @@ there.
    |---|---|
    | `OANDA_TOKEN`, `OANDA_ACCOUNT` (`practice` or `live`) | Prices from OANDA |
    | `NVIDIA_API_KEY` | The AI review and the AI Desk |
-   | `APP_PASSWORD` | **Advised.** Protects every page and API of `/trading`; without it, anyone with the address can use the app |
-   | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where closed trades are taken off the history; without it the dashboard stays shut |
+   | `SUPABASE_URL` | The Supabase project's address: `https://sxpdzfgxudesgoxjitvn.supabase.co` |
+   | `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) | The project's **secret** key (Supabase → Project Settings → API Keys: a `sb_secret_…` key, or the legacy `service_role` key). Server only, never `NEXT_PUBLIC_`. With both set, the site uses Supabase and imports the Blob data once |
+   | `APP_PASSWORD` | The first account's password: **fahad** signs in with it (and gets the data from before accounts) |
+   | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where the accounts are made and closed trades are taken off an account's history; without it the dashboard stays shut |
+   | `SESSION_SECRET` | Optional: signs the sign-in cookies (by default a secret derived from the keys and passwords above) |
    | `CRON_SECRET` | For a scheduler that sends a secret of your own, see step 5 (a timer with a key needs none) |
    | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |
    | `DATABASE_SAVE_MINUTES` | How often the log and the scan state are saved to Blob (30) |
@@ -387,7 +416,14 @@ there.
    activity log names each one. Trade History itself is read-only. The page
    is not in the menu. The browser keeps only a hash of the password, in an
    httpOnly cookie for 12 hours; changing the password signs everyone out.
-   With `APP_PASSWORD` set, the site's password is asked first.
+   The dashboard needs no account sign-in, only the admin password.
+7. **Move to Supabase (once).** Add `SUPABASE_URL` and `SUPABASE_SECRET_KEY`
+   (table above) in *Settings → Environment Variables* (all environments)
+   and redeploy. **Keep the Blob store connected until the import is done.**
+   The first request imports the Blob document into Supabase; the admin
+   dashboard then shows *Database: Supabase* and what was imported. Sign in
+   as **fahad** with the old site password; make the other accounts on the
+   admin dashboard. From then on Blob is only read for that import.
 
 **The update site in this project has no packages.** The `website` service
 here is the Shadow OS update page only. The packages it lists, and the
@@ -430,7 +466,9 @@ drawn as two. One position per market at a time, as before.
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
 | `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |
-| `lib/db.ts` | The JSON database (a file on your computer, Vercel Blob on Vercel): settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation; a lock so runs never overlap |
+| `lib/db.ts` | The database, one account at a time (`asUser`): Supabase when configured (with the one-time import from Blob), else one JSON document (a file, or Vercel Blob); settings, the paper account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation, the accounts; a lock so runs never overlap |
+| `lib/supabase.ts`, `supabase/schema.sql` | The Supabase tables and their queries (server only, the secret key) |
+| `lib/accounts.ts`, `lib/auth.ts`, `lib/session.ts` | Accounts (scrypt passwords, made by the admin), the signed session cookie, and the API running as the signed-in account |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |

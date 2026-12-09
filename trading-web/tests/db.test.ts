@@ -13,7 +13,9 @@ const file = path.join(dir, "nested", "store.json");
 process.env.DATABASE_FILE = file;
 
 const db = await import("@/lib/db");
-const onDisk = () => JSON.parse(fs.readFileSync(file, "utf8"));
+// The file holds every account (version 2); the tests' data is the default account's.
+const disk = () => JSON.parse(fs.readFileSync(file, "utf8"));
+const onDisk = () => disk().users.fahad;
 
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -42,10 +44,11 @@ describe("the JSON database", () => {
   });
 
   it("sees a change another process made to the file", async () => {
-    const store = onDisk();
+    const doc = disk();
+    const store = doc.users.fahad;
     store.kv.settings.value = { symbol: "EURUSD" };
     store.kv.extra = { value: "theirs", updated: Date.now() };
-    fs.writeFileSync(file, JSON.stringify(store, null, 1)); // another size: read again
+    fs.writeFileSync(file, JSON.stringify(doc, null, 1)); // another size: read again
     expect(await db.getJson("settings", null)).toEqual({ symbol: "EURUSD" });
     expect(await db.getJson("extra", "")).toBe("theirs");
   });

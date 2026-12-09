@@ -21,7 +21,8 @@
 // before reads only the candles that closed since (see replay()). What was
 // already handled (traded setups, the log) is kept in the JSON database
 // (lib/db.ts).
-import { addEquity, clearEquity, databaseKind, flush, getJson, loadReview, log, markUrgent, saveEveryMs, setJson, withLock } from "./db";
+import { addEquity, asUser, clearEquity, currentUser, databaseKind, flush, getJson, loadReview, log, markUrgent, saveEveryMs, setJson, withLock } from "./db";
+import { botAccounts } from "./accounts";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
@@ -410,17 +411,25 @@ export async function strategyIntervals(settings: Settings, now = Date.now()): P
   return chosen.length ? (INTERVALS as readonly string[]).filter((i) => chosen.includes(i)) : [settings.interval];
 }
 
-// For a scheduler (/api/tick): one run on every timeframe the browsers trade on.
-export async function tickScheduled(): Promise<TickResult & { intervals: string[] }> {
-  const intervals = await strategyIntervals(await loadSettings());
+// For a scheduler (/api/tick): every account in turn, each on its own data,
+// one run on every timeframe its browsers trade on.
+export async function tickScheduled(): Promise<TickResult & { intervals: string[]; accounts: string[] }> {
+  const accounts = await botAccounts();
+  const all = new Set<string>();
   let ran = false;
   let error = "";
-  for (const interval of intervals) {
-    const r = await tick(true, interval);
-    ran ||= r.ran;
-    error ||= r.error;
+  for (const user of accounts) {
+    await asUser(user, async () => {
+      const intervals = await strategyIntervals(await loadSettings());
+      for (const interval of intervals) {
+        all.add(interval);
+        const r = await tick(true, interval);
+        ran ||= r.ran;
+        if (r.error && !error) error = accounts.length > 1 ? `${user}: ${r.error}` : r.error;
+      }
+    });
   }
-  return { ran, error, intervals };
+  return { ran, error, intervals: [...all], accounts };
 }
 
 // The settings as seen from a browser's chart: its market when it is one of
@@ -529,7 +538,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
       // a server instance that has just started knows the last look saved,
       // not the last one made by the instance before it.
       const every = saveEveryMs(now);
-      const newInstance = databaseKind() === "blob" && !reads.has(key) && now - state.lastTick <= every + 5 * 60_000;
+      const newInstance = databaseKind() === "blob" && !reads.has(readKey(key)) && now - state.lastTick <= every + 5 * 60_000;
       await log("info", newInstance
         ? `SBT: a new server instance started; the last look it has on record for ${displayName(symbol)} ${settings.interval} is ${minutes} min old (looks are saved every ${Math.round(every / 60000)} minutes, trades at once). It cannot tell what was looked at since, so those candles are read as history and not traded again.`
         : `SBT: candles were missed on ${displayName(symbol)} ${settings.interval} (the bot did not run for ${minutes} min); what happened meanwhile is read as history and not traded.`);
@@ -858,9 +867,12 @@ const RECENT_CANDLES = 20;
 
 // As a new server instance: nothing kept (of one market, or of all).
 export function forgetReads(market?: string): void {
-  if (market) reads.delete(market);
+  if (market) reads.delete(readKey(market));
   else reads.clear();
 }
+
+// Each account reads its markets by its own rules: its reads are its own.
+const readKey = (market: string) => `${currentUser()}|${market}`;
 
 // A running number over the candles read, in order: another candle anywhere
 // gives another number.
@@ -882,7 +894,7 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
   const rules = sbtRules(settings);
   const key = `${state.liveSince}|${JSON.stringify(rules)}`;
   const closed = candles.filter((c) => c.closed);
-  let read = reads.get(market) ?? null;
+  let read = reads.get(readKey(market)) ?? null;
   if (read && (read.key !== key || read.count > closed.length || read.first !== (closed[0]?.openTime ?? 0))) read = null;
   if (read) {
     let print = 0;
@@ -903,8 +915,8 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
   read.count = closed.length;
   const since = closed.length > RECENT_CANDLES ? closed[closed.length - RECENT_CANDLES].openTime : 0;
   read.events = read.events.filter((e) => e.time >= since);
-  reads.delete(market);
-  reads.set(market, read);
+  reads.delete(readKey(market));
+  reads.set(readKey(market), read);
   if (reads.size > KEEP_READS) reads.delete(reads.keys().next().value as string);
   // The forming candle is read on a copy: what it does there is not final.
   const engine = copyEngine(read.engine);

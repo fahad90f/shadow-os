@@ -5,11 +5,12 @@ import { INTERVALS, MarketError, sourceFor } from "@/lib/market";
 import { forDevice } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const settings = forDevice(await loadSettings(), chartOfRequest(req).strategy);
   const symbol = url.searchParams.get("symbol") || settings.symbol;
@@ -25,3 +26,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: e instanceof MarketError ? e.message : `The prices could not be read: ${(e as Error).message}` }, { status: 502 });
   }
 }
+
+// As the signed-in account (lib/session.ts).
+export const GET = withUser(handleGET);

@@ -1,9 +1,10 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Admin dashboard (/admin/dashboard): edit the trade history. It has its own
-// password, ADMIN_PASSWORD in the server's environment; a removed trade goes
-// as if it had not been made (the balance gives back its profit or gets back
-// its loss). Not linked from the menu.
+// Admin dashboard (/admin/dashboard): the accounts (there is no sign-up: the
+// admin creates every account here) and each account's trade history. It has
+// its own password, ADMIN_PASSWORD in the server's environment; a removed
+// trade goes as if it had not been made (the balance gives back its profit or
+// gets back its loss). Not linked from the menu.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, SideBadge, Stat } from "@/components/ui";
@@ -11,7 +12,9 @@ import { BASE_PATH } from "@/lib/base";
 import { duration, money, price, signedMoney, signedPct, stamp } from "@/lib/format";
 import type { TradeView } from "@/lib/view";
 
-interface History { trades: TradeView[]; balance: number; currency: string; wins: number; losses: number }
+interface History { user: string; trades: TradeView[]; balance: number; currency: string; wins: number; losses: number }
+interface Account { username: string; createdAt: number; lastLogin: number }
+interface Accounts { accounts: Account[]; database: string; imported: Record<string, unknown> | null }
 type Phase = { kind: "loading" } | { kind: "login"; note?: string } | { kind: "unset"; note: string } | { kind: "ready"; data: History };
 
 const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
@@ -24,6 +27,8 @@ export default function AdminDashboard() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const [accounts, setAccounts] = useState<Accounts | null>(null);
+  const [user, setUser] = useState("");
 
   // 'acting': the answer to a change (a sign-in that has ended is then said).
   const answer = useCallback(async (r: Response, acting = false): Promise<string> => {
@@ -37,17 +42,37 @@ export default function AdminDashboard() {
     return r.ok ? "" : body.error || "Something went wrong.";
   }, []);
 
-  const load = useCallback(async () => {
-    try { await answer(await fetch(`${API}/trades`, { cache: "no-store" })); }
+  const loadAccounts = useCallback(async () => {
+    const r = await fetch(`${API}/accounts`, { cache: "no-store" }).catch(() => null);
+    if (r?.ok) setAccounts(await r.json());
+  }, []);
+  const load = useCallback(async (who = user) => {
+    try {
+      await answer(await fetch(`${API}/trades${who ? `?user=${encodeURIComponent(who)}` : ""}`, { cache: "no-store" }));
+      await loadAccounts();
+    }
     catch { setPhase({ kind: "login", note: "The server did not answer; try again." }); }
-  }, [answer]);
+  }, [answer, loadAccounts, user]);
   useEffect(() => { void load(); }, [load]);
+  // Another account's trades: loaded by the effect above (load follows 'user').
+  const pickUser = (who: string) => { setUser(who); setPicked(new Set()); };
+
+  // An account change (create, password, delete): "" when done, else why not.
+  const accountAction = async (body: Record<string, string>): Promise<string> => {
+    try {
+      const r = await fetch(`${API}/accounts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const out = await r.json().catch(() => ({}));
+      if (r.status === 401) { setPhase({ kind: "login", note: "Your admin sign-in has ended; sign in again." }); return "Sign in again."; }
+      if (Array.isArray(out.accounts)) setAccounts(out as Accounts);
+      return r.ok ? "" : out.error || "Something went wrong.";
+    } catch { return "The server did not answer; try again."; }
+  };
 
   const remove = async (ids: number[], what: string) => {
     if (!ids.length || !window.confirm(`Remove ${what} from the history? The balance will be as if ${ids.length === 1 ? "it" : "they"} had not been made. This cannot be undone.`)) return;
     setBusy(true);
     try {
-      const error = await answer(await fetch(`${API}/trades`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove", ids }) }), true);
+      const error = await answer(await fetch(`${API}/trades${user ? `?user=${encodeURIComponent(user)}` : ""}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove", ids }) }), true);
       toast(error || (ids.length === 1 ? "Removed from the history." : `${ids.length} trades removed from the history.`), error ? "error" : "success");
       if (!error) { setPicked(new Set()); void refresh(); }
     } catch { toast("The server did not answer; nothing was removed.", "error"); }
@@ -63,15 +88,19 @@ export default function AdminDashboard() {
   return (
     <>
       <header className="topbar">
-        <h1>Admin · Trade history</h1>
+        <h1>Admin · Accounts and trade history</h1>
         {phase.kind === "ready" && <button className="btn" onClick={() => void signOut()}>Sign out</button>}
       </header>
       <div className="page">
         {phase.kind === "loading" && <div className="empty"><span className="spin" /></div>}
         {phase.kind === "unset" && <Card title="The admin dashboard is shut"><p className="small">{phase.note}</p></Card>}
         {phase.kind === "login" && <AdminLogin note={phase.note} onDone={load} />}
+        {phase.kind === "ready" && accounts && (
+          <AccountsCard data={accounts} current={phase.data.user} act={accountAction} toast={toast} view={pickUser} />
+        )}
         {phase.kind === "ready" && (
-          <Ready data={phase.data} picked={picked} setPicked={setPicked} filter={filter} setFilter={setFilter} busy={busy} remove={remove} />
+          <Ready data={phase.data} picked={picked} setPicked={setPicked} filter={filter} setFilter={setFilter} busy={busy} remove={remove}
+                 accounts={accounts?.accounts ?? []} pickUser={pickUser} />
         )}
       </div>
     </>
@@ -95,7 +124,7 @@ function AdminLogin({ note, onDone }: { note?: string; onDone: () => Promise<voi
       setBusy(false);
     }}>
       <h2 style={{ fontSize: 16 }}>Admin sign-in</h2>
-      <p className="small muted">The trade history is edited here. Sign in with the admin password (ADMIN_PASSWORD on the server).</p>
+      <p className="small muted">The accounts and their trade history are managed here. Sign in with the admin password (ADMIN_PASSWORD on the server).</p>
       <input className="input" type="password" autoFocus autoComplete="current-password" placeholder="Admin password" aria-label="Admin password"
              value={password} onChange={(e) => setPassword(e.target.value)} />
       {(error || note) && <p className="small down">{error || note}</p>}
@@ -104,9 +133,72 @@ function AdminLogin({ note, onDone }: { note?: string; onDone: () => Promise<voi
   );
 }
 
-function Ready({ data, picked, setPicked, filter, setFilter, busy, remove }: {
+function AccountsCard({ data, current, act, toast, view }: {
+  data: Accounts; current: string; act: (body: Record<string, string>) => Promise<string>;
+  toast: (text: string, kind?: "info" | "success" | "error") => void; view: (who: string) => void;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (body: Record<string, string>, done: string) => {
+    setBusy(true);
+    const error = await act(body);
+    setBusy(false);
+    toast(error || done, error ? "error" : "success");
+    return error;
+  };
+  const imported = data.imported as { state?: string; from?: string; values?: number; logLines?: number; users?: string[] } | null;
+  return (
+    <Card title={`Accounts (${data.accounts.length})`} right={<span className="small muted">Database: {data.database === "supabase" ? "Supabase" : data.database === "blob" ? "Vercel Blob" : data.database}</span>}>
+      <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 8 }}>
+        There is no sign-up: every account is made here, with a username and a password you give its user. Each account has its own
+        settings, paper account, trades, log and bot. The first account, fahad, signs in with the site&apos;s old password (APP_PASSWORD) and
+        has the data from before accounts.
+        {imported?.state === "done" && imported.from && imported.from !== "none" &&
+          ` Imported into Supabase from ${imported.from === "vercel-blob" ? "Vercel Blob" : "the local file"}: ${imported.values ?? 0} values and ${imported.logLines ?? 0} log lines${imported.users?.length ? ` (${imported.users.join(", ")})` : ""}.`}
+      </p>
+      <form className="row wrap" style={{ gap: 8, marginBottom: 10 }} onSubmit={async (e) => {
+        e.preventDefault();
+        if (!(await run({ action: "create", username, password }, `Account ${username.trim().toLowerCase()} created.`))) { setUsername(""); setPassword(""); }
+      }}>
+        <input className="input" placeholder="Username" aria-label="New account's username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} style={{ width: 180 }} />
+        <input className="input" type="password" placeholder="Password (6 or more)" aria-label="New account's password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 200 }} />
+        <button className="btn primary" type="submit" disabled={busy || !username.trim() || password.length < 6}>{busy ? <span className="spin" /> : "Create account"}</button>
+      </form>
+      {!data.accounts.length ? <div className="empty">No accounts yet.</div> : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Username</th><th>Created</th><th>Last sign-in</th><th /></tr></thead>
+            <tbody>
+              {data.accounts.map((a) => (
+                <tr key={a.username}>
+                  <td><strong>{a.username}</strong>{a.username === current && <span className="badge" style={{ marginLeft: 8 }}>trades shown below</span>}</td>
+                  <td className="small muted">{a.createdAt ? stamp(a.createdAt) : "—"}</td>
+                  <td className="small muted">{a.lastLogin ? stamp(a.lastLogin) : "never"}</td>
+                  <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                    <button className="btn small" disabled={a.username === current} onClick={() => view(a.username)}>Trades</button>
+                    <button className="btn small" disabled={busy} onClick={() => {
+                      const pw = window.prompt(`New password for ${a.username} (6 or more characters):`);
+                      if (pw) void run({ action: "password", username: a.username, password: pw }, `Password of ${a.username} changed.`);
+                    }}>Set password</button>
+                    <button className="btn small danger" disabled={busy} onClick={() => {
+                      const typed = window.prompt(`Delete the account ${a.username} and ALL its data (settings, paper account, trades, log)? This cannot be undone. Type the username to confirm:`);
+                      if (typed !== null) void run({ action: "delete", username: a.username, confirm: typed }, `Account ${a.username} deleted.`);
+                    }}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Ready({ data, picked, setPicked, filter, setFilter, busy, remove, accounts, pickUser }: {
   data: History; picked: Set<number>; setPicked: (s: Set<number>) => void; filter: string; setFilter: (s: string) => void;
-  busy: boolean; remove: (ids: number[], what: string) => Promise<void>;
+  busy: boolean; remove: (ids: number[], what: string) => Promise<void>; accounts: Account[]; pickUser: (who: string) => void;
 }) {
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -131,8 +223,13 @@ function Ready({ data, picked, setPicked, filter, setFilter, busy, remove }: {
         <Stat label="Balance" value={money(data.balance)} sub={data.currency} />
         <Stat label="Chosen" value={String(chosen.length)} sub={chosen.length ? `${signedMoney(chosenPnl)} would leave the balance` : "tick trades to remove them together"} />
       </div>
-      <Card title={`Closed trades (${shown.length}${shown.length !== data.trades.length ? ` of ${data.trades.length}` : ""})`} right={
+      <Card title={`Closed trades of ${data.user} (${shown.length}${shown.length !== data.trades.length ? ` of ${data.trades.length}` : ""})`} right={
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {accounts.length > 1 && (
+            <select className="select" aria-label="Whose trades" value={data.user} onChange={(e) => pickUser(e.target.value)}>
+              {accounts.map((a) => <option key={a.username} value={a.username}>{a.username}</option>)}
+            </select>
+          )}
           <input className="input" placeholder="Filter: market, timeframe, model…" aria-label="Filter the trades" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 220 }} />
           <button className="btn danger" disabled={busy || !chosen.length}
                   onClick={() => void remove(chosen.map((t) => t.id), chosen.length === 1 ? `the ${named(chosen[0])} trade` : `these ${chosen.length} trades (${signedMoney(chosenPnl)} in all)`)}>

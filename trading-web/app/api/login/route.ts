@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Sign in with an account's username and password (POST), or sign out
+// (DELETE). There is no sign-up: the admin creates the accounts.
 import { NextResponse } from "next/server";
-import { appPassword, AUTH_COOKIE, passwordToken } from "@/lib/auth";
+import { checkLogin } from "@/lib/accounts";
+import { SESSION_COOKIE, sessionCookieOptions, SESSION_DAYS, sessionToken, signInRequired } from "@/lib/auth";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const password = appPassword();
-  if (!password) return NextResponse.json({ ok: true });
-  const body = (await req.json().catch(() => ({}))) as { password?: string };
-  // The same time whatever is typed: compare hashes.
-  const given = await passwordToken(String(body.password ?? ""));
-  const want = await passwordToken(password);
-  if (given !== want) return NextResponse.json({ error: "That is not the password." }, { status: 401 });
+  if (!signInRequired()) return NextResponse.json({ ok: true, user: "" });
+  const body = (await req.json().catch(() => ({}))) as { username?: unknown; password?: unknown };
+  const user = await checkLogin(body.username, body.password);
+  if (!user) {
+    await new Promise((r) => setTimeout(r, 600)); // slows down guessing
+    return NextResponse.json({ error: "Wrong username or password." }, { status: 401 });
+  }
+  const res = NextResponse.json({ ok: true, user });
+  res.cookies.set(SESSION_COOKIE, await sessionToken(user), sessionCookieOptions(SESSION_DAYS * 86_400));
+  return res;
+}
+
+export async function DELETE() {
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(AUTH_COOKIE, want, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 30 });
+  res.cookies.set(SESSION_COOKIE, "", sessionCookieOptions(0));
   return res;
 }

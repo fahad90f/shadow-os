@@ -21,6 +21,7 @@ import { displayName } from "@/lib/market";
 import { loadSettings } from "@/lib/settings";
 import { hasNvidiaKey } from "@/lib/state";
 import type { ReviewView } from "@/lib/view";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ async function storedVerdicts(id: string, kind: "first" | "final"): Promise<Verd
   return listJson<Verdict>(`review-${kind}:${id}:`);
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   if (!hasNvidiaKey()) return bad("No AI model can review the setup: there is no NVIDIA_API_KEY on the server. SBT trades by its rules alone.");
   const body = (await req.json().catch(() => ({}))) as { op?: string; setupId?: string; model?: string; role?: string };
   const browser = chartOfRequest(req);
@@ -156,3 +157,6 @@ export async function POST(req: Request) {
   }
   return bad("Unknown step.");
 }
+
+// As the signed-in account (lib/session.ts).
+export const POST = withUser(handlePOST);

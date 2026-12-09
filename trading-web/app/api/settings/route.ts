@@ -4,12 +4,13 @@ import { tick } from "@/lib/bot";
 import { changeSetting } from "@/lib/settings";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { group?: string; name?: string; value?: unknown };
   const error = await changeSetting(String(body.group ?? ""), String(body.name ?? ""), body.value);
   if (error) return NextResponse.json({ error }, { status: 400 });
@@ -18,3 +19,6 @@ export async function POST(req: Request) {
   if (body.group === "market" || body.group === "sbt") await tick(true, chartOfRequest(req).strategy).catch(() => undefined);
   return NextResponse.json({ error: "", state: await buildState(chartOfRequest(req)) });
 }
+
+// As the signed-in account (lib/session.ts).
+export const POST = withUser(handlePOST);

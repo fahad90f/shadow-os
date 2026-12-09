@@ -192,8 +192,10 @@ export interface WatchView {
 
 export interface AppState {
   now: number;
-  database: "file" | "blob" | "temporary"; // the JSON document: a file kept, Vercel Blob (kept), or Vercel's /tmp (lost)
-  databaseStatus: { kind: "file" | "blob" | "temporary"; savedAt: number; unsaved: number; saveEveryMinutes: number; error: string; variables: string[] };
+  database: "supabase" | "file" | "blob" | "temporary"; // Supabase tables, a file kept, Vercel Blob (kept), or Vercel's /tmp (lost)
+  user: string; // the signed-in account
+  signIn: boolean; // the site has accounts to sign in to (false on your computer without passwords)
+  databaseStatus: { kind: "supabase" | "file" | "blob" | "temporary"; savedAt: number; unsaved: number; saveEveryMinutes: number; error: string; variables: string[] };
   locked: boolean; // a password is set and this browser is not signed in
   source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
   settings: Settings; // the site's (shared): the bot, the account, the strategy and its timeframe (settings.interval)

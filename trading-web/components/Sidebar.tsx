@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BrandMark, IconAbout, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
 import { useApp } from "./StateProvider";
+import { BASE_PATH } from "@/lib/base";
 import { ago } from "@/lib/format";
 
 const PAGES = [
@@ -52,8 +53,17 @@ export function Sidebar() {
                     : `Timer: last call ${ago(state.bot.timer.last, state.now)}`}
             </div>
             <div className="muted tiny">
-              {state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob (permanent)" : "Database: JSON file"}
+              {state.database === "supabase" ? "Database: Supabase" : state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob (permanent)" : "Database: JSON file"}
             </div>
+            {state.signIn && (
+              <div className="row tiny" style={{ gap: 6, marginTop: 4 }}>
+                <span className="dim" title="The account signed in on this browser">Signed in: <strong>{state.user}</strong></span>
+                <button className="btn small ghost" style={{ padding: "1px 6px" }} onClick={async () => {
+                  await fetch(`${BASE_PATH}/api/login`, { method: "DELETE" }).catch(() => undefined);
+                  window.location.href = `${BASE_PATH}/login`;
+                }}>Sign out</button>
+              </div>
+            )}
           </div>
         ) : (
           <span className="muted tiny">Connecting…</span>

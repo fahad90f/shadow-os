@@ -7,12 +7,13 @@ import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
 import { loadSettings } from "@/lib/settings";
 import { noteLooking } from "@/lib/db";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function GET(req?: Request) {
+async function handleGET(req?: Request) {
   try {
     const browser = req ? chartOfRequest(req) : {};
     noteLooking(); // a page is open: the database is saved as often as with one
@@ -25,3 +26,6 @@ export async function GET(req?: Request) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
 }
+
+// As the signed-in account (lib/session.ts).
+export const GET = withUser(handleGET);

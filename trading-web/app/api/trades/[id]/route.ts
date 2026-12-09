@@ -5,11 +5,12 @@ import { loadAccount } from "@/lib/bot";
 import { displayName } from "@/lib/market";
 import { storyOf } from "@/lib/report";
 import { loadSettings } from "@/lib/settings";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id);
   const { account } = await loadAccount(await loadSettings());
   const open = account.positions().find((p) => p.id === id);
@@ -18,3 +19,6 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   if (closed) return NextResponse.json(storyOf(closed, displayName(closed.symbol), false));
   return NextResponse.json({ error: "No such trade." }, { status: 404 });
 }
+
+// As the signed-in account (lib/session.ts).
+export const GET = withUser(handleGET);

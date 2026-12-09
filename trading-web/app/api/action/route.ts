@@ -7,12 +7,13 @@ import { closeByHand, placeByHand, resetAccount, resumeTrading } from "@/lib/bot
 import { databaseStatus, saveNow } from "@/lib/db";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
+import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: number };
   let error = "";
   const chart = chartOfRequest(req); // this browser's chart
@@ -29,3 +30,6 @@ export async function POST(req: Request) {
   if (body.action === "save") error = databaseStatus().error; // never "Saved." when it was not
   return NextResponse.json({ error, state: await buildState(chart) }, { status: error ? 409 : 200 });
 }
+
+// As the signed-in account (lib/session.ts).
+export const POST = withUser(handlePOST);
