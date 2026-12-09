@@ -65,7 +65,7 @@ export interface PaperValues {
   starting_balance: number;
   fee_pct: number;
   slippage_pct: number;
-  leverage: number; // 1:N. A position reserves its value / N of the balance (the lot sizes need it)
+  leverage: number; // 1:N. A position reserves its value / N of the balance; the risk per trade sizes up to it
 }
 
 // No trades around economic news (lib/news.ts).
@@ -81,9 +81,6 @@ export interface Settings {
   symbol: string;
   interval: string;
   watchlist: Partial<Record<SourceName, string[]>>;
-  // The lot size of a market's trades, by its symbol (1 lot: lotUnits() in
-  // lib/market). A market without one is sized by the risk per trade.
-  lots: Record<string, number>;
   news: NewsSettings;
   autoTrade: boolean;
   teamReview: boolean;
@@ -114,17 +111,13 @@ export const RISK_DEFAULTS: RiskValues = {
 
 // No trading costs by default: the P&L is the price move (a crypto exchange's
 // 0.1 % per side was about 5 pips each way on forex, more than many targets).
-// Leverage 1:100, as a retail forex account has: 0.10 lot of gold (10 ounces)
-// reserves a hundredth of its value, not all of it.
+// Leverage 1:100, as a retail forex account has: a position reserves a
+// hundredth of its value, so the risk per trade (1 %: 100 of 10,000) can size
+// a trade with a normal stop in full.
 export const PAPER_DEFAULTS: PaperValues = { starting_balance: 10000, fee_pct: 0, slippage_pct: 0, leverage: 100 };
 export const NEWS_DEFAULTS: NewsSettings = { enabled: true, before_minutes: 60, after_minutes: 60, impact: "medium" };
 export const NEWS_RANGES: Record<"before_minutes" | "after_minutes", [number, number, boolean]> = {
   before_minutes: [0, 720, true], after_minutes: [0, 720, true],
-};
-export const LOT_MAX = 100; // lots; two decimals (0.01 is the smallest)
-const lotOf = (v: unknown): number => {
-  const n = Math.round(Number(v) * 100) / 100;
-  return Number.isFinite(n) && n > 0 && n <= LOT_MAX ? n : 0;
 };
 // Version of the cost defaults: settings saved before 2 had the crypto costs,
 // and are set to none once.
@@ -163,7 +156,6 @@ export function defaults(): Settings {
     symbol: defaultWatchlist(source)[0],
     interval: "15m",
     watchlist: {},
-    lots: {},
     news: { ...NEWS_DEFAULTS },
     autoTrade: false, // off until the user turns it on
     teamReview: true,
@@ -200,10 +192,8 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   s.watchlist = watch;
   if (!offered.includes(s.symbol)) s.symbol = watch[s.source]![0];
   if (!(INTERVALS as readonly string[]).includes(s.interval)) s.interval = "15m";
-  const lots: Record<string, number> = {};
-  for (const [symbol, value] of Object.entries(raw?.lots && typeof raw.lots === "object" ? raw.lots : {}))
-    if (/^[A-Z0-9]{3,12}$/.test(symbol) && lotOf(value) > 0) lots[symbol] = lotOf(value);
-  s.lots = lots;
+  // Lot sizes per market are gone: every trade is sized by the risk per trade.
+  delete (s as unknown as Record<string, unknown>).lots;
   const rn = (raw?.news ?? {}) as Partial<NewsSettings>;
   s.news = {
     enabled: rn.enabled !== false,
@@ -283,14 +273,7 @@ export async function changeSetting(group: string, name: string, value: unknown)
     if (!Number.isFinite(n) || n < range[0] || n > range[1]) return `That value is outside the allowed range (${range[0]} to ${range[1]}).`;
     (s[group] as unknown as Record<string, number>)[name] = range[2] ? Math.floor(n) : n;
   } else if (group === "lots") {
-    // The lot size of one market's trades; 0: sized by the risk per trade again.
-    const symbol = name.toUpperCase().replace("/", "");
-    if (!availableSources().some((src) => sourceFor(src).markets().includes(symbol))) return `${symbol} is not a market here.`;
-    const n = Number(value);
-    if (!Number.isFinite(n) || n < 0 || n > LOT_MAX) return `A lot size is between 0.01 and ${LOT_MAX} (0: sized by the risk per trade).`;
-    if (n > 0 && lotOf(n) <= 0) return "The smallest lot size is 0.01.";
-    if (lotOf(n) > 0) s.lots[symbol] = lotOf(n);
-    else delete s.lots[symbol];
+    return "Lot sizes are not used: every trade is sized by the risk per trade (Risk Manager).";
   } else if (group === "news") {
     if (name === "enabled") {
       if (typeof value !== "boolean") return "Expected on or off.";

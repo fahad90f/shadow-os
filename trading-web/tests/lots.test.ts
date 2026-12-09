@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A lot size of the user's own for a market (lib/lots.ts): the trade's size
-// is that, the account reserves its value / leverage, and the other rules of
-// the account stay. The paper account's leverage (the website's addition to
-// the core): at 1 every number is the desktop's.
+// Every trade is sized by the risk per trade: its stop loses that share of the
+// account (1 %: 100 of 10,000), up to what the account's free margin at its
+// leverage carries; there are no lot sizes of your own. The paper account's
+// leverage (the website's addition to the core): at 1 every number is the
+// desktop's. And a trade's size in lots (lib/lots.ts).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import {
-  Action, accountViewOf, evaluate, makeAccountView, makePaperSettings, makeRiskSettings, makeSignal, PaperAccount, sbtRisk,
-} from "@/lib/core";
-import { lotText, lotValue, withLots } from "@/lib/lots";
+import { Action, accountViewOf, makeAccountView, makePaperSettings, makeSignal, PaperAccount } from "@/lib/core";
+import { lotText } from "@/lib/lots";
 import { lotUnitName, lotUnits } from "@/lib/market/types";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-lots-"));
@@ -22,8 +21,6 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const NOW = 1_800_000_000_000;
 const buy = (entry: number, stop: number, target: number) =>
   makeSignal({ action: Action.Buy, leaning: Action.Buy, entry, stop, takeProfit: target, confidence: 100, voters: 1, agreeing: 1 });
-const rules = (lots: number, leverage = 100) => ({ lots, leverage, feePct: 0, riskPerTradePct: 1 });
-const risk = sbtRisk(makeRiskSettings());
 
 describe("one lot of each market", () => {
   it("is the standard lot", () => {
@@ -36,16 +33,6 @@ describe("one lot of each market", () => {
     expect(lotText("EURUSD", 1)).toBe("1.00 lot (100,000 EUR)");
     expect(lotText("EURUSD", 0.01)).toBe("0.01 lot (1,000 EUR)");
     expect(lotText("US30", 2.5)).toBe("2.50 lot (2.5 index)");
-  });
-  it("is worth its units at the price, and reserves that / leverage", () => {
-    expect(lotValue("XAUUSD", 0.1, 4200, false, 100)).toEqual({ quantity: 10, value: 42000, margin: 420 });
-    const eur = lotValue("EURUSD", 0.5, 1.16, false, 50);
-    expect(eur.quantity).toBe(50000);
-    expect(eur.value).toBeCloseTo(58000, 6);
-    expect(eur.margin).toBeCloseTo(1160, 6);
-    // The dollar first: the quantity is in dollars, whatever the price.
-    expect(lotValue("USDJPY", 0.2, 155.2, true, 100)).toEqual({ quantity: 20000, value: 20000, margin: 200 });
-    expect(lotValue("US30", 1, 48000, false, 1)).toEqual({ quantity: 1, value: 48000, margin: 48000 });
   });
 });
 
@@ -87,118 +74,75 @@ describe("the paper account's leverage", () => {
   });
 });
 
-describe("a trade's size with a lot size set", () => {
-  const account = () => makeAccountView({ equity: 10000, available: 10000, dayStartEquity: 10000, peakEquity: 10000 });
-  it("is left alone without one", () => {
-    const signal = buy(4200, 4180, 4260);
-    const decision = evaluate(signal, account(), risk, NOW);
-    expect(withLots(decision, signal, account(), "XAUUSD", rules(0))).toBe(decision);
-    expect(decision.quantity).toBeCloseTo(3333.3333 / 4200, 3); // a third of the account, by the risk per trade
+describe("every trade's size: the risk per trade", () => {
+  const account = (equity = 10000) => makeAccountView({ equity, available: equity, dayStartEquity: equity, peakEquity: equity });
+  it("loses 1 % of the account at the stop: 100 of 10,000, on every market", async () => {
+    const { defaults } = await import("@/lib/settings");
+    const { riskSettings, weigh } = await import("@/lib/bot");
+    const s = defaults();
+    expect(s.risk.risk_per_trade_pct).toBe(1);
+    expect(s.paper.starting_balance).toBe(10000);
+    expect(riskSettings(s).maxLeverage).toBe(100); // the paper account's leverage, not 1:1
+    // Gold, a stop 20 away: 5 oz (0.05 lot).
+    const gold = weigh(buy(4200, 4180, 4260), account(), s, NOW);
+    expect(gold.allowed).toBe(true);
+    expect(gold.riskAmount).toBeCloseTo(100, 9);
+    expect(gold.quantity).toBeCloseTo(5, 9);
+    expect(gold.reducedByBalance).toBe(false);
+    expect(gold.checks.at(-1)!.detail).toBe("100.00 at risk (1.00 % of equity)");
+    expect(lotText("XAUUSD", gold.quantity / lotUnits("XAUUSD"))).toBe("0.05 lot (5 oz)");
+    // EUR/USD, a stop 20 pips away: 50,000 EUR (0.50 lot); a near stop gives a bigger position.
+    const eur = weigh(buy(1.16, 1.158, 1.165), account(), s, NOW);
+    expect([eur.riskAmount, eur.quantity]).toEqual([expect.closeTo(100, 6), expect.closeTo(50000, 3)]);
+    const near = weigh(buy(1.16, 1.159, 1.165), account(), s, NOW);
+    expect(near.quantity).toBeCloseTo(100000, 3);
+    expect(near.riskAmount).toBeCloseTo(100, 6);
+    // USD/JPY, counted in dollars: the yen lost at the stop is 100 dollars.
+    const jpy = weigh(buy(155.2, 154.7, 156.4), { ...account(), inverse: true }, s, NOW);
+    expect(jpy.riskAmount).toBeCloseTo(100, 6);
+    expect(jpy.quantity).toBeCloseTo((100 * 154.7) / 0.5, 3);
+    // It follows the account and the setting: 95 of 9,500; 2 %: 200.
+    expect(weigh(buy(4200, 4180, 4260), account(9500), s, NOW).riskAmount).toBeCloseTo(95, 9);
+    expect(weigh(buy(4200, 4180, 4260), account(), { ...s, risk: { ...s.risk, risk_per_trade_pct: 2 } }, NOW).riskAmount).toBeCloseTo(200, 9);
   });
-  it("is the lots, whatever the risk per trade would give", () => {
-    const signal = buy(4200, 4180, 4260);
-    const d = withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", rules(0.1));
-    expect(d.allowed).toBe(true);
-    expect([d.quantity, d.notional, d.riskAmount, d.reducedByBalance]).toEqual([10, 42000, 200, false]);
-    const size = d.checks.filter((c) => c.key === "size");
-    expect(size.length).toBe(1);
-    expect(size[0]).toEqual({
-      key: "size", label: "Position size", pass: true,
-      detail: "0.10 lot (10 oz), your lot size: 200.00 at risk (2.00 % of equity, above the 1 % risk per trade), margin 420.00 at 1:100",
-    });
-    expect(d.checks.map((c) => c.key)).toEqual(["signal", "confidence", "agreement", "stop", "reward", "positions", "daily_loss", "drawdown", "cooldown", "size"]);
-    // A smaller lot: inside the risk per trade, and it says nothing about it.
-    const small = withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", rules(0.02));
-    expect(small.quantity).toBe(2);
-    expect(small.checks.at(-1)!.detail).toBe("0.02 lot (2 oz), your lot size: 40.00 at risk (0.40 % of equity), margin 84.00 at 1:100");
+  it("is cut only when the account's free margin at its leverage cannot carry the position", async () => {
+    const { defaults } = await import("@/lib/settings");
+    const { weigh } = await import("@/lib/bot");
+    const s = defaults();
+    // At 1:1 a position may use a third of the account (3 positions): gold is cut to 3,333 of value.
+    const one = weigh(buy(4200, 4180, 4260), account(), { ...s, paper: { ...s.paper, leverage: 1 } }, NOW);
+    expect(one.reducedByBalance).toBe(true);
+    expect(one.quantity).toBeCloseTo(10000 / 3 / 4200, 6);
+    expect(one.checks.at(-1)!.detail).toBe("15.87 at risk (0.16 % of equity), size limited by the account");
+    // At 1:100 a very near stop is cut too: 3 pips on EUR/USD wants 333,333 EUR (386,667 of value).
+    const tight = weigh(buy(1.16, 1.1597, 1.165), account(), s, NOW);
+    expect(tight.reducedByBalance).toBe(true);
+    expect(tight.riskAmount).toBeLessThan(100);
   });
-  it("counts a pair with the dollar first in dollars", () => {
-    const signal = buy(155.2, 154.7, 156.4);
-    const view = { ...account(), inverse: true };
-    const d = withLots(evaluate(signal, view, risk, NOW), signal, view, "USDJPY", rules(0.2));
-    expect([d.allowed, d.quantity, d.notional]).toEqual([true, 20000, 20000]);
-    expect(d.riskAmount).toBeCloseTo((0.5 * 20000) / 154.7, 9); // the yen lost, turned back at the stop
-  });
-  it("is refused when the margin is not free, with what to change", () => {
-    const signal = buy(4200, 4180, 4260);
-    const d = withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", rules(5)); // 500 oz: 2.1 million
-    expect([d.allowed, d.quantity, d.notional, d.riskAmount]).toEqual([false, 0, 0, 0]);
-    expect(d.reason).toBe("Position size: 5.00 lot (500 oz) needs 21000.00 of margin at 1:100; 10000.00 is free. "
-      + "Lower the lot size (Settings → Markets) or raise the leverage (Risk Manager)");
-    // The same lots with more leverage, and with a fee that has to fit as well.
-    expect(withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", rules(5, 500)).allowed).toBe(true);
-    const fee = withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", { ...rules(2), feePct: 0.1 });
-    expect(fee.checks.at(-1)!.detail).toContain("margin 9240.00 at 1:100"); // 8,400 and the fee of 840
-    expect(withLots(evaluate(signal, account(), risk, NOW), signal, account(), "XAUUSD", { ...rules(2.2), feePct: 0.1 }).allowed).toBe(false);
-  });
-  it("keeps every other rule of the account", () => {
-    const signal = buy(4200, 4180, 4260);
-    const full = { ...account(), openPositions: 3 };
-    const d = withLots(evaluate(signal, full, risk, NOW), signal, full, "XAUUSD", rules(0.1));
-    expect([d.allowed, d.quantity]).toEqual([false, 0]);
-    expect(d.reason).toBe("Open positions: 3 of 3");
-    expect(d.checks.at(-1)!.pass).toBe(true); // the size itself was fine
-    const halted = { ...account(), halted: true };
-    expect(withLots(evaluate(signal, halted, risk, NOW), signal, halted, "XAUUSD", rules(0.1)).reason).toBe("Max drawdown: Trading is halted until you resume it");
-    // A size the risk per trade found too small is not the lot's problem.
-    const tiny = makeAccountView({ equity: 20, available: 20, dayStartEquity: 20, peakEquity: 20 });
-    expect(evaluate(signal, tiny, risk, NOW).allowed).toBe(false);
-    expect(withLots(evaluate(signal, tiny, risk, NOW), signal, tiny, "XAUUSD", rules(0.01, 500)).allowed).toBe(true); // 1 oz: margin 8.40
-    // No valid stop and target: no size.
-    const bad = buy(4200, 4210, 4260);
-    const none = withLots(evaluate(bad, account(), risk, NOW), bad, account(), "XAUUSD", rules(0.1));
-    expect([none.allowed, none.checks.at(-1)!.detail]).toEqual([false, "Needs a valid signal"]);
-  });
-  it("agrees with what the account then reserves", () => {
+  it("is what the account then opens and reserves", async () => {
+    const { defaults } = await import("@/lib/settings");
+    const { weigh } = await import("@/lib/bot");
     const a = new PaperAccount(makePaperSettings({ feePct: 0, slippagePct: 0, leverage: 100 }));
-    const signal = buy(4200, 4180, 4260);
-    const view = accountViewOf(a, "XAUUSD", NOW);
-    const d = withLots(evaluate(signal, view, risk, NOW), signal, view, "XAUUSD", rules(1)); // 100 oz: margin 4,200
-    expect(d.allowed).toBe(true);
+    const d = weigh(buy(4200, 4180, 4260), accountViewOf(a, "XAUUSD", NOW), defaults(), NOW);
     expect(a.open("XAUUSD", true, d.quantity, 4200, 4180, 4260, NOW).ok).toBe(true);
-    expect(a.available()).toBe(5800);
-    // The next market: 2 lots of silver at 50 need 5,000; 3 lots need 7,500.
-    const silver = buy(50, 49.5, 52);
-    const v2 = accountViewOf(a, "XAGUSD", NOW);
-    expect(withLots(evaluate(silver, v2, risk, NOW), silver, v2, "XAGUSD", rules(2)).allowed).toBe(true);
-    const three = withLots(evaluate(silver, v2, risk, NOW), silver, v2, "XAGUSD", rules(3));
-    expect(three.allowed).toBe(false);
-    expect(a.open("XAGUSD", true, 15000, 50, 49.5, 52, NOW).error).toBe("The balance does not cover this order.");
+    expect(a.marginInUse()).toBeCloseTo(210, 9); // 5 oz at 4,200, a hundredth
+    const closed = a.onPrice("XAUUSD", 4180, 4200, 4180, NOW + 60_000);
+    expect(closed[0].pnl).toBeCloseTo(-100, 9); // the stop: 1 % of the account
   });
 });
 
-describe("the lot sizes in the settings", () => {
-  it("are kept by market, rounded to 0.01, and 0 takes one away", async () => {
+describe("the settings", () => {
+  it("have no lot sizes: the setting is refused, and lot sizes saved before are dropped", async () => {
     const settings = await import("@/lib/settings");
-    const s0 = await settings.loadSettings();
-    expect(s0.lots).toEqual({});
-    expect(s0.paper.leverage).toBe(100);
-    expect(await settings.changeSetting("lots", "PAXGUSD", 0.1)).toBe("");
-    expect(await settings.changeSetting("lots", "eur/usd", "0.257")).toBe(""); // as typed
-    expect((await settings.loadSettings()).lots).toEqual({ PAXGUSD: 0.1, EURUSD: 0.26 });
-    expect(await settings.changeSetting("lots", "PAXGUSD", 0)).toBe("");
-    expect((await settings.loadSettings()).lots).toEqual({ EURUSD: 0.26 });
-    expect(await settings.changeSetting("lots", "EURUSD", 100.5)).toBe("A lot size is between 0.01 and 100 (0: sized by the risk per trade).");
-    expect(await settings.changeSetting("lots", "EURUSD", -1)).toMatch(/^A lot size is between/);
-    expect(await settings.changeSetting("lots", "EURUSD", "many")).toMatch(/^A lot size is between/);
-    expect(await settings.changeSetting("lots", "EURUSD", 0.004)).toBe("The smallest lot size is 0.01.");
-    expect(await settings.changeSetting("lots", "DOGEUSD", 1)).toBe("DOGEUSD is not a market here.");
-    expect((await settings.loadSettings()).lots).toEqual({ EURUSD: 0.26 });
-    // A market keeps its lot size when it leaves the watchlist and comes back.
-    expect(await settings.changeSetting("market", "remove", "EURUSD")).toBe("");
-    expect(await settings.changeSetting("market", "add", "EURUSD")).toBe("");
-    expect((await settings.loadSettings()).lots.EURUSD).toBe(0.26);
+    expect(await settings.changeSetting("lots", "XAUUSD", 0.1)).toBe("Lot sizes are not used: every trade is sized by the risk per trade (Risk Manager).");
+    expect("lots" in (await settings.loadSettings())).toBe(false);
+    expect("lots" in settings.normalize({ lots: { XAUUSD: 0.1 } } as never)).toBe(false);
+    expect((await settings.loadSettings()).paper.leverage).toBe(100);
     // The leverage: a whole number from 1 to 500.
     expect(await settings.changeSetting("paper", "leverage", 30)).toBe("");
     expect(await settings.changeSetting("paper", "leverage", 0)).toBe("That value is outside the allowed range (1 to 500).");
     expect((await settings.loadSettings()).paper.leverage).toBe(30);
-  });
-  it("made valid when read: nothing but lot sizes of 0.01 to 100", async () => {
-    const { normalize } = await import("@/lib/settings");
-    const s = normalize({ lots: { XAUUSD: 0.1, EURUSD: -2, GBPUSD: 1e9, "bad key": 1, USDJPY: "0.5" as unknown as number, NAS100: 0 } });
-    expect(s.lots).toEqual({ XAUUSD: 0.1, USDJPY: 0.5 });
-    expect(normalize({ lots: "x" as unknown as Record<string, number> }).lots).toEqual({});
-    expect(normalize({ paper: { starting_balance: 500, fee_pct: 0, slippage_pct: 0 } as never }).paper.leverage).toBe(100); // saved before there was one
+    expect(settings.normalize({ paper: { starting_balance: 500, fee_pct: 0, slippage_pct: 0 } as never }).paper.leverage).toBe(100); // saved before there was one
   });
   it("trades every model by its own rules: the shared validation is off unless switched on", async () => {
     const { defaults, normalize } = await import("@/lib/settings");

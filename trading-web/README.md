@@ -167,21 +167,21 @@ the project's own **Vercel Blob** storage.
   exactly to Kraken's own 15-minute candle. On OANDA the 5,000 candles of 3m
   are 15,000 one-minute candles, read in three requests; Kraken's 720
   one-minute candles make 240 of 3m (12 hours).
-- **A lot size for each market:** *Settings → Markets* has a lot size next to
-  every market of the watchlist. With one set, every trade on that market
-  opens with exactly that size; at 0 the size comes from the risk per trade,
-  as before. One lot is the standard lot: 100,000 of a pair's first currency
-  (EUR/USD: 100,000 EUR; USD/JPY: 100,000 USD), 100 oz of gold (and 100 of a
-  gold token), 5,000 oz of silver, 1,000 barrels of US oil, and 1 index (1 USD
-  a point) on NAS100 and US30. The smallest is 0.01, the largest 100. The
-  paper account reserves the position's value divided by its **leverage**
-  (*Risk Manager → Paper account*, 1:100 by default): 0.10 lot of gold at
-  4,200 is 10 oz, worth 42,000, and reserves 420. A trade whose margin is not
-  free is refused, with the numbers. The other limits stay: one position per
-  market, the number of open positions, the daily loss limit, the drawdown
-  halt. With a lot size, what is lost at the stop depends on how far the stop
-  is, not on the risk per trade; the risk check shows the amount and says
-  when it is above the risk per trade.
+- **Risk per trade: every trade loses 1 % of the account at its stop**
+  (*Risk Manager → Risk per trade*, 1 % by default: 100 of the 10,000 the
+  paper account starts with; it follows the account, 95 at 9,500). Every
+  trade on every market is sized so: a near stop gives a bigger position, a
+  far one a smaller one (gold with a stop 20 away: 5 oz, 0.05 lot; EUR/USD
+  with a 20 pip stop: 50,000 EUR, 0.50 lot). The position may be as large as
+  the paper account's **leverage** allows (*Risk Manager → Paper account*,
+  1:100 by default: a position reserves a hundredth of its value), one
+  position at most 1/N of the account times the leverage (N: the open
+  positions allowed); only then is it cut, and the log says so. The log
+  writes each trade's size in lots and what its stop loses ("0.05 lot (5 oz),
+  100.00 at risk at the stop (1 % of the account)"). There are no lot sizes of
+  your own any more: settings saved with them are read without them. The
+  other limits stay: one position per market, the number of open positions,
+  the daily loss limit, the drawdown halt.
 - **No trades around news:** from an hour before a medium or high impact
   release of the economic calendar to an hour after it, no SBT model opens a
   trade on a market the release concerns (*Settings → News*: on by default;
@@ -428,7 +428,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in and edits the trade history |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
-| `lib/lots.ts` | A market's own lot size: the trade's size, its margin, the risk check's text |
+| `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
 | `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |
 | `lib/db.ts` | The JSON database (a file on your computer, Vercel Blob on Vercel): settings, the account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation; a lock so runs never overlap |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |

@@ -4,8 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, dollarPair, INTERVALS, inverseOf, pipSize, quoteCurrency } from "@/lib/market/types";
-import { lotText, lotValue } from "@/lib/lots";
+import { displayName, dollarPair, INTERVALS, pipSize, quoteCurrency } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
@@ -57,10 +56,9 @@ export default function SettingsPage() {
   const sym = state.chart.symbol; // this browser's chart
   const pip = pipSize(sym);
   const watch = state.settings.watchlist[state.settings.source] ?? [];
-  const lots = state.settings.lots ?? {};
   const news = state.settings.news;
   const timer = state.bot.timer;
-  const leverage = state.settings.paper.leverage;
+  const riskPct = state.settings.risk.risk_per_trade_pct;
   const sw = (key: keyof typeof sbt, label: string) => (
     <Switch label={label} checked={sbt[key] as boolean} onChange={(on) => setSetting("sbt", key, on)} />
   );
@@ -87,28 +85,20 @@ export default function SettingsPage() {
         </Card>
         <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
           <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 4 }}>
-            Lot size: the size of every trade the bot opens on that market. 0: sized by the risk per trade (Risk Manager). One lot is
-            100,000 of a pair&apos;s first currency, 100 oz of gold (in dollars or in pounds), 5,000 oz of silver, 1,000 barrels of oil, and 1 index (1 USD a point) on
-            NAS100 and US30. The paper account reserves the position&apos;s value divided by its leverage (1:{leverage}, Risk Manager → Paper
-            account). With a lot size, what is lost at the stop depends on how far the stop is, not on the risk per trade.
+            Every trade on every market is sized by the risk per trade (Risk Manager): its stop loses {riskPct} % of the account,
+            {" "}{money((state.account.equity * riskPct) / 100)} USD now. A near stop gives a bigger position, a far one a smaller one.
           </p>
           <div id="markets" className="col" style={{ gap: 0 }}>
             {watch.map((m) => {
-              const lot = lots[m] ?? 0;
-              const at = state.watchlist.find((w) => w.symbol === m)?.price ?? 0;
-              const worth = lot > 0 && at > 0 ? lotValue(m, lot, at, inverseOf(m), leverage) : null;
               return (
                 <div key={m} className="setting market">
                   <div className="setting-text">
                     <div className="setting-title">{displayName(m)}{m === sym && <span className="badge" style={{ marginLeft: 8 }}>on your chart</span>}</div>
                     <div className="setting-sub">
-                      {lot > 0
-                        ? <>Every trade: {lotText(m, lot)}{worth ? `, about ${money(worth.value)} ${quoteCurrency(m)} at the price now; margin ${money(worth.margin)} ${quoteCurrency(m)}` : ""}{dollarPair(m) ? `. Priced in ${quoteCurrency(m)}: the account counts it in dollars at the ${displayName(dollarPair(m)!.pair)} rate when the trade opens` : ""}.</>
-                        : <>Sized by the risk per trade.</>}
+                      Sized by the risk per trade{dollarPair(m) ? `. Priced in ${quoteCurrency(m)}: the account counts it in dollars at the ${displayName(dollarPair(m)!.pair)} rate when the trade opens` : ""}.
                     </div>
                   </div>
                   <div className="row wrap market-controls">
-                    <NumberField label={`Lot size of ${displayName(m)}`} value={lot} onSave={(v) => setSetting("lots", m, v)} step={0.01} min={0} max={100} unit="lot" />
                     <button className="btn small" onClick={() => void setChart({ symbol: m })} disabled={m === sym}>Chart</button>
                     <button className="btn small ghost" onClick={() => setSetting("market", "remove", m)} disabled={watch.length <= 1}>Remove</button>
                   </div>

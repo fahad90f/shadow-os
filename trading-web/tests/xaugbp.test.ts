@@ -2,7 +2,7 @@
 // Gold in pounds (XAU/GBP) on a paper account in dollars: the bot reads the
 // GBP/USD price with the market's candles, opens the trade held as its ounces
 // times that rate, so its value, risk and profit come out in dollars, and shows
-// the real ounces. A fresh JSON database file and a scripted price feed, on a
+// the real ounces. Every trade is sized by the risk per trade (1 %: 100 dollars). A fresh JSON database file and a scripted price feed, on a
 // clock set back so that nothing is ahead of now.
 import fs from "node:fs";
 import os from "node:os";
@@ -48,7 +48,6 @@ beforeAll(async () => {
   expect(await settings.changeSetting("market", "add", "XAUGBP")).toBe("");
   expect(await settings.changeSetting("market", "interval", "1m")).toBe("");
   expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
-  expect(await settings.changeSetting("lots", "XAUGBP", 0.1)).toBe("");
   for (const m of ["model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10"])
     expect(await settings.changeSetting("sbt", m, false)).toBe("");
 });
@@ -74,7 +73,9 @@ describe("gold in pounds on a dollar account", () => {
     expect(open.length).toBe(1);
     const p = open[0];
     expect(p.isLong).toBe(true);
-    expect(p.quantity).toBeCloseTo(0.1 * 100 * RATE, 9); // 10 oz held as 12.5: its profit in dollars
+    // Sized by the risk per trade: the stop loses 100 dollars (1 % of 10,000), held in dollar terms.
+    expect(p.quantity * (p.entry - p.stop)).toBeCloseTo(100, 6);
+    const oz = p.quantity / RATE; // the real ounces
     const story = JSON.parse(p.setup) as { usdRate?: number; quoteCurrency?: string };
     expect(story.usdRate).toBe(RATE);
     expect(story.quoteCurrency).toBe("GBP");
@@ -82,18 +83,20 @@ describe("gold in pounds on a dollar account", () => {
     const { buildState, usdRateOfStory, tradeViewOf } = await import("@/lib/state");
     const state = await buildState({ symbol: "XAUGBP" });
     const shown = state.positions.find((x) => x.id === p.id)!;
-    expect(shown.quantity).toBeCloseTo(10, 9); // the real ounces: 0.10 lot
-    expect(shown.pnl).toBeCloseTo((shown.price - p.entry) * 10 * RATE, 6); // pounds turned into dollars
-    expect(shown.value).toBeCloseTo(p.entry * 10 * RATE, 6);
+    expect(shown.quantity).toBeCloseTo(oz, 9); // the real ounces
+    expect(oz * (p.entry - p.stop) * RATE).toBeCloseTo(100, 6); // their pounds at the stop, in dollars: 100
+    expect(shown.pnl).toBeCloseTo((shown.price - p.entry) * oz * RATE, 6); // pounds turned into dollars
+    expect(shown.value).toBeCloseTo(p.entry * oz * RATE, 6);
     const log = (await (await import("@/lib/db")).activity()).map((a) => a.text);
-    expect(log.some((t) => t.startsWith("Opened long XAU/GBP: 0.10 lot (10 oz), your lot size,"))).toBe(true);
+    const { lotText } = await import("@/lib/lots");
+    expect(log.some((t) => t.startsWith(`Opened long XAU/GBP: ${lotText("XAUGBP", oz / 100)}, 100.00 at risk at the stop (1 % of the account), at `))).toBe(true);
     // The closed trade and the report show the ounces too.
     expect(usdRateOfStory(p.setup)).toBe(RATE);
     expect(usdRateOfStory("")).toBe(1);
     expect(usdRateOfStory("{oops")).toBe(1);
-    expect(tradeViewOf({ ...p, exit: p.entry, closedAt: 1, fees: 0, pnl: 0, pnlPct: 0, reason: "manual" } as never).quantity).toBeCloseTo(10, 9);
+    expect(tradeViewOf({ ...p, exit: p.entry, closedAt: 1, fees: 0, pnl: 0, pnlPct: 0, reason: "manual" } as never).quantity).toBeCloseTo(oz, 9);
     const { storyOf } = await import("@/lib/report");
-    expect(storyOf(p as never, "XAU/GBP", true).quantity).toBeCloseTo(10, 9);
+    expect(storyOf(p as never, "XAU/GBP", true).quantity).toBeCloseTo(oz, 9);
   });
 
   it("makes no trade when the GBP/USD price cannot be read, and says why", async () => {

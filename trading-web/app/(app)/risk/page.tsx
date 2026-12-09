@@ -41,7 +41,7 @@ export default function RiskPage() {
               stop-distance limits and no cooldown after a loss. What still applies is what an order needs (a stop and target on the right
               sides, a size) and these limits of the account:
             </p>
-            <Setting title="Risk per trade" sub="Of the account value, lost if the stop is hit (less when the size is capped). A market with a lot size of its own (Settings → Markets) is not sized by this: its trades open with that lot size.">
+            <Setting title="Risk per trade" sub={`${r.risk_per_trade_pct} % of the account value: ${money((state.account.equity * r.risk_per_trade_pct) / 100)} USD now (of ${money(state.account.equity)}). Every trade on every market is sized so that its stop loses this: a near stop gives a bigger position, a far one a smaller one. Less only when the account's free margin at its leverage cannot carry the position.`}>
               <NumberField label="Risk per trade" value={r.risk_per_trade_pct} onSave={set("risk_per_trade_pct")} step={0.1} min={0.1} max={5} unit="%" />
             </Setting>
             <Setting title="Daily loss limit" sub="Of the day's starting value; then no new trades today.">
@@ -50,7 +50,7 @@ export default function RiskPage() {
             <Setting title="Drawdown halt" sub="Below the account's peak; then trading halts until you resume.">
               <NumberField label="Drawdown halt" value={r.max_drawdown_pct} onSave={set("max_drawdown_pct")} step={1} min={1} max={50} unit="%" />
             </Setting>
-            <Setting title="Open positions" sub="At most this many at once, one per market; one position uses at most 1/N of the account.">
+            <Setting title="Open positions" sub="At most this many at once, one per market; one position's value is at most 1/N of the account times its leverage.">
               <NumberField label="Open positions" value={r.max_open_positions} onSave={set("max_open_positions")} min={1} max={10} />
             </Setting>
           </Card>
@@ -72,7 +72,7 @@ export default function RiskPage() {
               <Setting title="Slippage" sub="Market and stop orders fill this much worse than the price.">
                 <NumberField label="Slippage" value={p.slippage_pct} onSave={(v) => setSetting("paper", "slippage_pct", v)} step={0.01} min={0} max={1} unit="%" />
               </Setting>
-              <Setting title="Leverage" sub={`1:${p.leverage}. An open position reserves its value divided by this from the balance (its margin); profit and loss are the price move on the whole position. It decides how large a lot size (Settings → Markets) the account can carry: at 1:100, 0.10 lot of gold (10 oz) reserves a hundredth of its value. 1: a position reserves its whole value.`}>
+              <Setting title="Leverage" sub={`1:${p.leverage}. An open position reserves its value divided by this from the balance (its margin); profit and loss are the price move on the whole position. It decides how large a position the risk per trade can open: at 1:100 a position reserves a hundredth of its value, so a trade with a normal stop gets its full risk. 1: a position reserves its whole value, and a near stop then risks less than the risk per trade.`}>
                 <NumberField label="Leverage" value={p.leverage} onSave={(v) => setSetting("paper", "leverage", v)} step={1} min={1} max={500} unit="1:N" />
               </Setting>
             </Card>

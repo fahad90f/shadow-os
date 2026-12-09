@@ -228,21 +228,18 @@ describe("gold in pounds (XAU/GBP)", () => {
     expect(demo.at(-1)!.close).toBeLessThan(4500);
   });
 
-  it("sizes a lot in the account's dollars with the GBP/USD rate", async () => {
-    const { lotValue, withLots } = await import("@/lib/lots");
-    const plain = lotValue("XAUGBP", 0.1, 3000, false, 100); // in pounds: 10 oz
-    expect(plain.quantity).toBe(10);
-    expect(plain.value).toBe(30_000);
-    const usd = lotValue("XAUGBP", 0.1, 3000, false, 100, 1.25); // in dollars: held as 12.5
-    expect(usd.quantity).toBeCloseTo(12.5, 9);
-    expect(usd.value).toBeCloseTo(37_500, 6);
-    expect(usd.margin).toBeCloseTo(375, 6);
-    const signal = { action: "buy", leaning: "buy", entry: 3000, stop: 2990, takeProfit: 3030, rewardRisk: 3, confidence: 0, lead: "", reasoning: "", note: "" };
-    const account = { equity: 100_000, available: 100_000, inverse: false } as never;
-    const decision = { allowed: true, reason: "", quantity: 0, notional: 0, riskAmount: 0, reducedByBalance: false, checks: [] } as never;
-    const sized = withLots(decision, signal as never, account, "XAUGBP", { lots: 0.1, leverage: 100, feePct: 0, riskPerTradePct: 1, usdRate: 1.25 });
-    expect(sized.allowed).toBe(true);
-    expect(sized.quantity).toBeCloseTo(12.5, 9);
-    expect(sized.riskAmount).toBeCloseTo(125, 6); // 10 points × 10 oz = £100 = $125
+  it("is sized by the risk per trade in the account's dollars", async () => {
+    const { defaults } = await import("@/lib/settings");
+    const { weigh } = await import("@/lib/bot");
+    const { makeAccountView } = await import("@/lib/core");
+    const signal = { action: "buy", leaning: "buy", entry: 3000, stop: 2990, takeProfit: 3030, rewardRisk: 3, confidence: 100, voters: 1, agreeing: 1, lead: "", reasoning: "", note: "" };
+    const account = makeAccountView({ equity: 10_000, available: 10_000, dayStartEquity: 10_000, peakEquity: 10_000 });
+    const d = weigh(signal as never, account, defaults(), 1_800_000_000_000);
+    expect(d.allowed).toBe(true);
+    // Held in dollar terms: 10 points x 10 held = 100 dollars at the stop. At GBP/USD 1.25 that is 8 oz,
+    // whose 10 points are 80 pounds: 100 dollars.
+    expect(d.quantity).toBeCloseTo(10, 9);
+    expect(d.riskAmount).toBeCloseTo(100, 9);
+    expect((d.quantity / 1.25) * 10 * 1.25).toBeCloseTo(100, 9);
   });
 });

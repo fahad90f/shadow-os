@@ -11,8 +11,8 @@
 //  - candles missed while nobody ran the bot (the page closed, no scheduler)
 //    are read as history, not traded late;
 //  - around economic news that concerns a market no trade is opened on it
-//    (lib/news.ts), and a market with a lot size of its own trades that size
-//    (lib/lots.ts).
+//    (lib/news.ts); every trade is sized by the risk per trade (its stop
+//    loses that share of the account).
 //
 // The strategy reads a long history of each market, always from the same
 // first candle (lib/history.ts): how much it reads decides what structure it
@@ -26,10 +26,10 @@ import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
 } from "./core";
-import { lotText, withLots } from "./lots";
+import { lotText } from "./lots";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, dollarPair, higherInterval, INTERVALS, intervalMs, inverseOf, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, dollarPair, higherInterval, INTERVALS, intervalMs, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
@@ -138,21 +138,19 @@ export function riskSettings(s: Settings) {
     riskPerTradePct: s.risk.risk_per_trade_pct, maxDailyLossPct: s.risk.max_daily_loss_pct, maxDrawdownPct: s.risk.max_drawdown_pct,
     minRewardRisk: s.risk.min_reward_risk, minConfidence: s.risk.min_confidence, minAgreeing: s.risk.min_agreeing,
     maxOpenPositions: s.risk.max_open_positions, cooldownMinutes: s.risk.cooldown_minutes,
+    // The paper account's leverage (1:100 by default): a trade is sized so that
+    // its stop loses the risk per trade (1 %: 100 of 10,000), as far as the
+    // free margin at that leverage allows.
+    maxLeverage: s.paper.leverage,
   });
 }
 
-// The risk rules on a trade of the strategy, on the market of 'settings'. With
-// a lot size set for that market (Settings → Markets), the trade's size is
-// that, not what the risk per trade gives (lib/lots.ts).
-// 'usdRate': a market priced in another currency (XAU/GBP), its dollar rate:
-// a lot size is held as its units times the rate (lib/lots.ts). The risk per
-// trade sizes in the account's dollars already.
-export function weigh(signal: Signal, view: AccountView, settings: Settings, now: number, usdRate = 1): RiskDecision {
-  const decision = evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
-  return withLots(decision, signal, view, settings.symbol, {
-    lots: settings.lots[settings.symbol] ?? 0, leverage: settings.paper.leverage, feePct: settings.paper.fee_pct,
-    riskPerTradePct: settings.risk.risk_per_trade_pct, usdRate,
-  });
+// The risk rules on a trade of the strategy, on the market of 'settings'. Every
+// trade is sized by the risk per trade: its stop loses that share of the
+// account (in the account's dollars, also on a market priced in another
+// currency, XAU/GBP: the position is held in dollar terms, lib/lots.ts).
+export function weigh(signal: Signal, view: AccountView, settings: Settings, now: number): RiskDecision {
+  return evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
 }
 
 // The dollar rate of a market priced in another currency (XAU/GBP: the price
@@ -691,11 +689,11 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     view.positionOnSymbol = false;
     view.openPositions = Math.max(0, view.openPositions - 1);
   }
-  let decision = weigh(signal, view, settings, now, usdRate);
+  let decision = weigh(signal, view, settings, now);
   if (decision.allowed && opposite && settings.autoTrade) {
     const closed = acc.account.close(opposite.id, price, now, "signal_flip");
     if (closed) await recordClosed([closed]);
-    decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now, usdRate);
+    decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
   }
   await log("signal", `${modelName(s)} ${signal.action === Action.Buy ? "BUY" : "SELL"} on ${displayName(symbol)} ${settings.interval}: entry ${+signal.entry.toPrecision(8)}, stop ${+signal.stop.toPrecision(8)}, target ${+signal.takeProfit.toPrecision(8)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
@@ -708,7 +706,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
     if (!error) {
       state.placed.push(s.id);
-      decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now, usdRate);
+      decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
     }
   } else {
     outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
@@ -743,8 +741,12 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
     story.quoteCurrency = quoteCurrency(symbol);
   }
   acc.account.describe(p.id, settings.interval, JSON.stringify(story));
-  const lots = settings.lots[symbol] ?? 0;
-  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lots > 0 ? `${lotText(symbol, lots)}, your lot size,` : +(p.quantity / usdRate).toPrecision(6)} at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
+  // The size in lots (the real units, also on a market priced in another
+  // currency), and what its stop loses: the risk per trade.
+  const lots = p.quantity / usdRate / lotUnits(symbol);
+  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
+    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
+    + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
 }
@@ -766,7 +768,7 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
     const sig = signalFor(engine, s);
     const last = state.lastDecision && state.lastDecision.id === s.id ? state.lastDecision : null;
     const decision = last ? last.decision
-      : weigh(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), settings, now, (state.usdRate ?? 0) > 0 ? state.usdRate : 1);
+      : weigh(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), settings, now);
     const shown = last ? { ...sig, entry: last.signal.entry, stop: last.signal.stop, takeProfit: last.signal.takeProfit, rewardRisk: last.signal.rewardRisk } : sig;
     const placed = state.placed.includes(s.id);
     signal = {
@@ -940,7 +942,7 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     state.usdRate = await usdRateOf(settings, settings.symbol);
     if (!(state.usdRate > 0)) return `Not placed: ${rateMissing(settings.symbol)}.`;
     const acc = await loadAccount(settings);
-    const decision = weigh(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }), settings, now, state.usdRate);
+    const decision = weigh(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }), settings, now);
     if (!decision.allowed) return decision.reason;
     signal.reasoning = `[SBT Model ${modelLabel(setup.model)}] ${signal.reasoning}`;
     const error = await placeOrder(engine, setup, signal, decision, settings, state, acc, now);

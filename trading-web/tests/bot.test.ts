@@ -532,12 +532,11 @@ describe("the bot", () => {
     expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
   }, 30_000);
 
-  it("opens a trade with the lot size set for its market", async () => {
+  it("sizes every trade by the risk per trade: its stop loses 1 % of the account", async () => {
     expect(await bot.resetAccount()).toBe("");
     for (const m of ["XAGUSD", "USDJPY", "AUDUSD"]) expect(await settings.changeSetting("market", "add", m)).toBe("");
-    expect(await settings.changeSetting("lots", "XAGUSD", 0.02)).toBe(""); // 100 ounces
-    expect(await settings.changeSetting("lots", "USDJPY", 0.05)).toBe(""); // 5,000 dollars
-    expect((await settings.loadSettings()).paper.leverage).toBe(100); // the default
+    const s0 = await settings.loadSettings();
+    expect([s0.risk.risk_per_trade_pct, s0.paper.starting_balance, s0.paper.leverage]).toEqual([1, 10000, 100]); // the defaults
     clear();
     const base = Date.now() - 34 * 60_000;
     const traded = ["XAGUSD", "USDJPY", "AUDUSD"];
@@ -548,47 +547,44 @@ describe("the bot", () => {
     const [xag] = await positionsOn("XAGUSD");
     const [jpy] = await positionsOn("USDJPY");
     const [aud] = await positionsOn("AUDUSD");
-    expect([xag.quantity, xag.entry]).toEqual([100, 101.3]); // 0.02 lot
-    expect([jpy.quantity, jpy.inverse]).toEqual([5000, true]); // 0.05 lot, counted in dollars
-    // No lot size: the risk per trade, cut to a third of the account, as before.
-    expect(aud.quantity).toBeCloseTo(10000 / 3 / 101.3, 6);
+    // Each stop loses 100 (1 % of 10,000), whatever the market; USD/JPY counted in dollars.
+    expect(xag.quantity * (101.3 - xag.stop)).toBeCloseTo(100, 6);
+    expect(aud.quantity * (101.3 - aud.stop)).toBeCloseTo(100, 6);
+    expect(jpy.inverse).toBe(true);
+    expect((jpy.quantity * (101.3 - jpy.stop)) / jpy.stop).toBeCloseTo(100, 6);
     const s = await settings.loadSettings();
-    const { account } = await bot.loadAccount(s);
-    expect(account.marginInUse()).toBeCloseTo((100 * 101.3 + 5000 + 10000 / 3) / 100, 6);
     const log = (await db.activity(500)).map((a) => a.text);
-    expect(log.some((t) => t.startsWith("Opened long XAG/USD: 0.02 lot (100 oz), your lot size, at 101.3, stop "))).toBe(true);
-    expect(log.some((t) => t.startsWith("Opened long USD/JPY: 0.05 lot (5,000 USD), your lot size, at 101.3, stop "))).toBe(true);
-    expect(log.some((t) => t.startsWith("Opened long AUD/USD: 32.9056 at 101.3, stop "))).toBe(true);
+    for (const name of ["XAG/USD", "USD/JPY", "AUD/USD"])
+      expect(log.some((t) => t.startsWith(`Opened long ${name}: `) && t.includes(" lot (") && t.includes(", 100.00 at risk at the stop (1 % of the account), at 101.3, stop "))).toBe(true);
     const size = (await bot.viewOf(bot.onMarket(s, "XAGUSD")))!.signal.checks.find((c) => c.name === "Position size")!;
     expect(size.passed).toBe(true);
-    expect(size.detail).toMatch(/^0\.02 lot \(100 oz\), your lot size: \d+\.\d\d at risk \(\d+\.\d\d % of equity.*\), margin 101\.30 at 1:100$/);
-    // The stop closes it: the loss is 100 ounces times the move.
+    expect(size.detail).toBe("100.00 at risk (1.00 % of equity)");
+    // The stop closes it: the loss is 100.
     feeds.XAGUSD = chart(35, 36, base, { 35: { low: 98.0, close: 98.5 } });
     feeds.USDJPY = [];
     feeds.AUDUSD = [];
     await bot.tick(true);
     const closed = (await bot.loadAccount(s)).account.trades().find((t) => t.symbol === "XAGUSD")!;
     expect(closed.reason).toBe("stop_loss");
-    expect(closed.pnl).toBeCloseTo(-100 * (101.3 - xag.stop), 6);
+    expect(closed.pnl).toBeCloseTo(-100, 6);
   });
 
-  it("does not open a trade whose lot size the account cannot carry, and says why", async () => {
+  it("sizes a trade down only when the account's free margin cannot carry it, and says so", async () => {
     expect(await bot.resetAccount()).toBe("");
-    expect(await settings.changeSetting("lots", "NZDUSD", 100)).toBe(""); // 10 million NZD
+    expect(await settings.changeSetting("paper", "leverage", 1)).toBe(""); // a position may use a third of the account
+    expect(await settings.changeSetting("lots", "NZDUSD", 1)).toBe("Lot sizes are not used: every trade is sized by the risk per trade (Risk Manager).");
     clear();
     const base = Date.now() - 34 * 60_000;
     feeds.NZDUSD = chart(33, 34, base);
     await bot.tick(true);
     feeds.NZDUSD = chart(34, 35, base);
     await bot.tick(true);
-    expect(await positionsOn("NZDUSD")).toEqual([]);
-    const s = await settings.loadSettings();
-    const view = await bot.viewOf(bot.onMarket(s, "NZDUSD"));
-    expect(view?.sbt?.outcome).toBe("Not traded. Position size: 100.00 lot (10,000,000 NZD) needs 10130000.00 of margin at 1:100; "
-      + "10000.00 is free. Lower the lot size (Settings → Markets) or raise the leverage (Risk Manager)");
-    // Without the lot size the market is sized by the risk per trade again.
-    expect(await settings.changeSetting("lots", "NZDUSD", 0)).toBe("");
-    expect((await settings.loadSettings()).lots.NZDUSD).toBeUndefined();
+    const [nzd] = await positionsOn("NZDUSD");
+    expect(nzd.quantity).toBeCloseTo(10000 / 3 / 101.3, 6); // cut to a third of the account at 1:1
+    expect(nzd.quantity * (101.3 - nzd.stop)).toBeLessThan(100);
+    const log = (await db.activity(500)).map((a) => a.text);
+    expect(log.some((t) => t.startsWith("Opened long NZD/USD: ") && t.includes("at risk at the stop (1 % of the account, the size limited by the account's free margin), at 101.3"))).toBe(true);
+    expect(await settings.changeSetting("paper", "leverage", 100)).toBe("");
   });
 
   it("opens no trade around news that concerns the market, and trades the others", async () => {
