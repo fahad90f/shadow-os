@@ -15,12 +15,12 @@ function EquityChart({ points }: { points: { t: number; v: number }[] }) {
     if (!box.current) return;
     const chart = createChart(box.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "#11151d" }, textColor: "#b3bac8" },
-      grid: { vertLines: { color: "#1b2130" }, horzLines: { color: "#1b2130" } },
-      timeScale: { timeVisible: true, borderColor: "#252c3b" },
-      rightPriceScale: { borderColor: "#252c3b" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#b9c1d6" },
+      grid: { vertLines: { color: "rgba(255, 255, 255, 0.045)" }, horzLines: { color: "rgba(255, 255, 255, 0.045)" } },
+      timeScale: { timeVisible: true, borderColor: "rgba(255, 255, 255, 0.08)" },
+      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
     });
-    const s = chart.addSeries(AreaSeries, { lineColor: "#7c6cf2", topColor: "rgba(124,108,242,0.35)", bottomColor: "rgba(124,108,242,0.02)", lineWidth: 2 });
+    const s = chart.addSeries(AreaSeries, { lineColor: "#8b7cff", topColor: "rgba(139,124,255,0.42)", bottomColor: "rgba(60,202,255,0.02)", lineWidth: 2 });
     const seen = new Set<number>();
     s.setData(points.filter((p) => (seen.has(Math.floor(p.t / 1000)) ? false : (seen.add(Math.floor(p.t / 1000)), true)))
       .map((p) => ({ time: Math.floor(p.t / 1000) as UTCTimestamp, value: p.v })));

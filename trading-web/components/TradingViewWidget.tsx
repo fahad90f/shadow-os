@@ -31,8 +31,8 @@ export function TradingViewWidget({ symbol, interval }: { symbol: string; interv
     script.type = "text/javascript";
     script.innerHTML = JSON.stringify({
       autosize: true, symbol: tradingViewSymbol(symbol), interval: TV_INTERVAL[interval] ?? "15", timezone: "Etc/UTC",
-      theme: "dark", style: "1", locale: "en", allow_symbol_change: true, backgroundColor: "#11151d",
-      gridColor: "rgba(37, 44, 59, 0.6)", hide_side_toolbar: false, calendar: false, support_host: "https://www.tradingview.com",
+      theme: "dark", style: "1", locale: "en", allow_symbol_change: true, backgroundColor: "#0a0e1a",
+      gridColor: "rgba(255, 255, 255, 0.05)", hide_side_toolbar: false, calendar: false, support_host: "https://www.tradingview.com",
     });
     el.appendChild(script);
     return () => {

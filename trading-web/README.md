@@ -475,6 +475,7 @@ drawn as two. One position per market at a time, as before.
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
 | `lib/base.ts` | Where the app is mounted (`/trading`) |
 | `app/(app)/*` | The pages |
+| `components/Backdrop.tsx`, `components/fx.tsx`, `app/globals.css` | The look: a three.js backdrop behind every page (made-up candles scrolling over a grid; decoration, not market data; one still frame when the browser asks for reduced motion, the CSS gradient without WebGL), glass panels, stat panels that tilt toward the pointer and count to their new values |
 | `parity/` | The differential test against the C++ engine |
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |
 

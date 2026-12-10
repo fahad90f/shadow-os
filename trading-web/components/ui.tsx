@@ -6,6 +6,7 @@ import { useApp } from "./StateProvider";
 import { INTERVALS } from "@/lib/market/types";
 import { displayName } from "@/lib/market/types";
 import { price, signedPct, stamp } from "@/lib/format";
+import { CountUp, useTilt } from "./fx";
 
 export function Card({ title, right, children, className = "" }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -65,10 +66,12 @@ export function NumberField({ value, onSave, step = 1, min, max, unit, label }: 
 }
 
 export function Stat({ label, value, tone, sub }: { label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode }) {
+  const tilt = useTilt<HTMLDivElement>(8);
   return (
-    <div className="card">
+    <div ref={tilt} className="card stat tilt">
+      <span className={`stat-glow ${tone ?? ""}`} aria-hidden />
       <div className="stat-label">{label}</div>
-      <div className={`stat-value ${tone ?? ""}`}>{value}</div>
+      <div className={`stat-value ${tone ?? ""}`}>{typeof value === "string" ? <CountUp text={value} /> : value}</div>
       {sub && <div className="muted small" style={{ marginTop: 4 }}>{sub}</div>}
     </div>
   );
@@ -118,9 +121,14 @@ export function TopBar({ title, children }: { title: string; children?: ReactNod
   );
 }
 
+// Five candles that rise and fall while something loads.
+export function Loader() {
+  return <span className="loader" aria-hidden><i /><i /><i /><i /><i /></span>;
+}
+
 export function Notices() {
   const { state, error } = useApp();
-  if (!state) return error ? <div className="notice error">The server could not be reached: {error}</div> : <div className="empty"><span className="spin" /> Loading…</div>;
+  if (!state) return error ? <div className="notice error">The server could not be reached: {error}</div> : <div className="empty"><Loader /> Loading…</div>;
   return (
     <>
       {error && <div className="notice error">The server could not be reached: {error}</div>}

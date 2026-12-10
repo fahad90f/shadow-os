@@ -16,7 +16,7 @@ import { price } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
 
-const UP = "#22c38e", DOWN = "#f0506e", ACCENT = "#7c6cf2", MUTED = "#7d8699", TEXT = "#b3bac8", BLUE = "#4aa8f0";
+const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 
 interface Props {
@@ -52,11 +52,16 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     if (!box.current) return;
     const c = createChart(box.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "#11151d" }, textColor: TEXT, fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
-      grid: { vertLines: { color: "#1b2130" }, horzLines: { color: "#1b2130" } },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "#252c3b" },
-      timeScale: { borderColor: "#252c3b", timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      // The box behind it (.chart-box) gives the background.
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: TEXT, fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
+      grid: { vertLines: { color: "rgba(255, 255, 255, 0.045)" }, horzLines: { color: "rgba(255, 255, 255, 0.045)" } },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: "rgba(139, 124, 255, 0.55)", labelBackgroundColor: ACCENT },
+        horzLine: { color: "rgba(139, 124, 255, 0.55)", labelBackgroundColor: ACCENT },
+      },
+      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
+      timeScale: { borderColor: "rgba(255, 255, 255, 0.08)", timeVisible: true, secondsVisible: false, rightOffset: 6 },
     });
     const s = c.addSeries(CandlestickSeries, {
       upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
@@ -273,7 +278,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
             : either ? `Mitigation · or step 1: price sweeps ${beyond} this line`
             : `Mitigation · step 1: price sweeps ${beyond} this line first`;
           boxes.push({
-            from: snap(setup.zone.time), top: mit.price, bottom: mit.price, color: "#c78cf2", strength: 0.5, dashed: true,
+            from: snap(setup.zone.time), top: mit.price, bottom: mit.price, color: "#d29cff", strength: 0.5, dashed: true,
             label: text, labelAbove: !bull,
           });
         }
@@ -288,7 +293,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
           label: `TP ${setup.target.toFixed(precision(setup.target))}${body ? " · Level 3 body" : ""}`, labelAbove: !bull,
         });
       }
-      if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#f2b84b", LineStyle.Dashed);
+      if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#ffc35c", LineStyle.Dashed);
       const pt = (p: { time: number } | null, text: string, above: boolean, color = MUTED) => {
         if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });
       };

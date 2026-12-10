@@ -25,9 +25,9 @@ export function Sidebar() {
   return (
     <nav className="sidebar" aria-label="Pages">
       <div className="brand">
-        <BrandMark className="brand-mark" aria-hidden />
+        <span className="brand-mark-wrap"><BrandMark className="brand-mark" aria-hidden /></span>
         <div>
-          <div className="brand-name">Shadow Trading</div>
+          <div className="brand-name gradient-text">Shadow Trading</div>
           <div className="brand-sub">SBT strategy · paper account</div>
         </div>
       </div>

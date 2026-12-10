@@ -149,9 +149,9 @@ export function StateProvider({ children }: { children: ReactNode }) {
   return (
     <StateContext.Provider value={value}>
       {children}
-      <div style={{ position: "fixed", bottom: 16, right: 16, display: "flex", flexDirection: "column", gap: 8, zIndex: 60 }} aria-live="polite">
+      <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`notice ${t.kind === "error" ? "error" : "info"}`} style={{ maxWidth: 380, background: "var(--surface)" }}>
+          <div key={t.id} className={`notice toast ${t.kind === "error" ? "error" : "info"}`}>
             {t.text}
           </div>
         ))}
