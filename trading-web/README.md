@@ -20,8 +20,9 @@ as before.)
   shows who is signed in, with *Sign out*. The scheduler runs the bot for
   every account in turn, each on its own data; only the economic calendar
   and the timer's last call are shared.
-- **Supabase.** The project *shadow-trading* (us-east-1, next to Vercel's
-  servers) holds the tables of `supabase/schema.sql`: `app_users`, `kv`
+- **Supabase.** The project *shadow-trading* (us-east-1; the site's
+  functions run in Washington, iad1, next to it: `"regions"` in
+  `vercel.json`) holds the tables of `supabase/schema.sql`: `app_users`, `kv`
   (settings, the paper account, the bot's state), `activity`, `equity`,
   `reviews`, `desk`, `locks` (one bot run at a time per account, across
   server instances) and `app_meta`. Row level security is on with no
