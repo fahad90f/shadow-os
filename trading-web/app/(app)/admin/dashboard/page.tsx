@@ -17,7 +17,7 @@ interface Account { username: string; createdAt: number; lastLogin: number }
 interface Accounts { accounts: Account[]; database: string; imported: Record<string, unknown> | null }
 type Phase = { kind: "loading" } | { kind: "login"; note?: string } | { kind: "unset"; note: string } | { kind: "ready"; data: History };
 
-const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
+const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", break_even: "break-even", trailing_stop: "trailing stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
 const API = `${BASE_PATH}/api/admin`;
 const named = (t: TradeView) => `${t.name}${t.interval ? ` ${t.interval}` : ""} ${t.side === "buy" ? "BUY" : "SELL"}${t.model ? ` ${t.model}` : ""} (${signedMoney(t.pnl)})`;
 

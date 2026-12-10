@@ -34,6 +34,8 @@ import {
 } from "./market";
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
+import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
+import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { loadSettings, type Settings } from "./settings";
 import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
@@ -109,6 +111,7 @@ export async function equityPoint(account: PaperAccount, now: number): Promise<v
 export async function recordClosed(closed: Trade[]): Promise<void> {
   for (const t of closed) {
     const reason = t.reason === "take_profit" ? "target reached" : t.reason === "stop_loss" ? "stopped out"
+      : t.reason === "break_even" ? "stopped at break-even" : t.reason === "trailing_stop" ? "trailing stop reached"
       : t.reason === "signal_flip" ? "signal reversed" : t.reason === "risk_halt" ? "risk halt" : "closed by you";
     await log("trade", `Closed ${t.isLong ? "long" : "short"} ${displayName(t.symbol)} at ${+t.exit.toPrecision(8)} (${reason}): ${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(2)} USD`);
   }
@@ -179,7 +182,7 @@ export function sbtRules(s: Settings) {
   return {
     swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
-    model6a: s.sbt.model6a, model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
+    model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
     validation: s.sbt.validation,
     minCorrectionAtr: s.sbt.min_correction_atr, strictImpulse: s.sbt.strict_impulse, requirePdArray: s.sbt.require_pd_array,
@@ -234,23 +237,17 @@ export function signalFor(engine: Engine, s: Setup): Signal {
         : "the mitigation swept")
       + " and a close in the area of 2, "
     : ", ";
-  sig.reasoning = s.model === 61
-    ? `SBT Model 6A, ${s.direction}: a market structure shift. The ${bull ? "LH" : "HL"} confirmed by the last break of structure `
-      + `(${+s.level1.price.toPrecision(8)}) was broken by a ${bull ? "bullish" : "bearish"} candle's close`
-      + (s.retest.index >= 0 ? `, and the next candle's whole body closed ${bull ? "above" : "below"} it` : `; waiting for the next candle to close with its whole body ${bull ? "above" : "below"} it`)
-      + `. ${bull ? "BUY" : "SELL"} at the next candle's open; the stop ${bull ? "just below the top of the nearest PD array below the entry (none: below the LL)" : "just above the bottom of the nearest PD array above the entry (none: above the HH)"}, the target 1R (as far from the entry as the stop).`
-    : `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
-      + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
-      + (pd ? `; PD arrays: ${pd}` : "") + ".";
+  sig.reasoning = `SBT Model ${modelLabel(s.model)}, ${s.direction}: 1-2-3 with a BOS beyond Level 1${middle}`
+    + (s.retest.index >= 0 ? `the ${zone} retested` : `waiting for the retest of the ${zone}`)
+    + (pd ? `; PD arrays: ${pd}` : "") + ".";
   switch (s.status) {
     case "armed":
-      sig.note = s.model === 61 ? `Shift started: waiting for the next candle to close with its whole body ${bull ? "above the LH" : "below the HL"}.`
-        : `Setup armed: waiting for the retest of the ${zone}.`
+      sig.note = `Setup armed: waiting for the retest of the ${zone}.`
         + (s.shiftedFrom > 0
           ? ` SBT Model ${modelLabel(s.shiftedFrom)} ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}: the structure carries on as SBT Model ${modelLabel(s.model)}.`
           : "");
       break;
-    case "triggered": sig.note = s.model === 61 ? "A proper market structure shift: entry at the next candle's open." : "Retest confirmed: entry at the next candle's open."; break;
+    case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
     case "entered": break;
     case "target": sig.note = "The target was reached."; break;
     case "stopped": sig.note = "The stop was reached."; break;
@@ -303,7 +300,7 @@ export function setupView(s: Setup, state: MarketState): SetupView {
     zone: { top: s.zoneTop, bottom: s.zoneBottom, time: s.zoneTime }, retest: point(s.retest),
     gap: (s.model >= 3 && s.model <= 5) || s.model === 9 || (s.model === 10 && s.gapTop > s.gapBottom) ? { top: s.gapTop, bottom: s.gapBottom, time: s.gapTime } : null,
     mitigation: s.model === 10 && s.mitigation > 0 ? { price: s.mitigation, swept: s.swept, sweep: s.sweepExtreme } : null,
-    demand: s.model === 2 || s.model === 4 || s.model === 5 || s.model === 61 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
+    demand: s.model === 2 || s.model === 4 || s.model === 5 ? { high: s.demandHigh, low: s.demandLow, time: s.demand.time } : null,
     previous: s.previousTop > s.previousBottom ? { top: s.previousTop, bottom: s.previousBottom, time: s.previousTime } : null,
     inducement: s.induced ? { time: s.inducement.time, price: s.inducement.price, top: s.inducementTop, bottom: s.inducementBottom, orderBlock: s.inducedByOb } : null,
     entry: s.entry, entryTime: s.entryTime, stop: s.stop, target: s.target > 0 ? s.target : level3Target(s), rewardRisk: s.rewardRisk,
@@ -344,6 +341,33 @@ export interface Seen { time: number; high: number; low: number }
 // low then. Any other candle that began at or before the entry (the minute
 // the position was opened in) counts only by its close: its range may be
 // from before the entry.
+// The same, minute by minute: each minute's close, high and low, by the
+// same rules (the minute last looked at only by a new high or low beyond what
+// was seen then, the minute of the entry only by its close). The trailing
+// stop needs the order: each minute is checked against the stop as it stood.
+// 'open' only for a whole minute (NaN for the two kinds above).
+export function minutesSince(recent: Candle[], seen: Seen | undefined, openedAt: number): { open: number; last: number; high: number; low: number }[] {
+  const out: { open: number; last: number; high: number; low: number }[] = [];
+  for (const c of recent) {
+    if (seen && c.openTime < seen.time) continue;
+    if (seen && c.openTime === seen.time)
+      out.push({ open: NaN, last: c.close, high: c.high > seen.high ? c.high : c.close, low: c.low < seen.low ? c.low : c.close });
+    else if (c.openTime <= openedAt) out.push({ open: NaN, last: c.close, high: c.close, low: c.close });
+    else out.push({ open: c.open, last: c.close, high: c.high, low: c.low });
+  }
+  return out;
+}
+
+// The price a minute that reached the stop is checked with: a stop fills at the
+// stop, or at the open when the minute opened past it (a gap). (The paper
+// account fills a stop at the price given when that is past the stop.)
+export function stopCheckPrice(isLong: boolean, stop: number, m: { open: number; last: number; high: number; low: number }): number {
+  const reached = isLong ? m.low <= stop : m.high >= stop;
+  if (!reached || !Number.isFinite(m.open)) return m.last;
+  if (isLong ? m.open <= stop : m.open >= stop) return m.open;
+  return isLong ? Math.max(m.last, stop) : Math.min(m.last, stop);
+}
+
 export function movedSince(recent: Candle[], seen: Seen | undefined, openedAt: number): { last: number; high: number; low: number } {
   const last = recent[recent.length - 1].close;
   let high = last, low = last;
@@ -493,19 +517,48 @@ async function runTick(settings: Settings): Promise<TickResult> {
   // or low beyond what was seen then counts, every later minute whole, and the
   // minute of the entry only by its close (see movedSince()).
   const checked = await getJson<Record<string, Seen>>("bot:checked", {});
+  // Break-even and the trailing stop (lib/trail.ts), by position.
+  const trails = await getJson<Record<string, Trail>>("bot:trail", {});
+  const trailR = settings.risk.trail_r;
+  const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
   for (const p of acc.account.positions()) {
     try {
       const seen = checked[p.id];
       const since = seen ? seen.time : p.openedAt;
       const recent = (await candlesSince(src, p.symbol, since)).filter((c) => c.openTime + 60_000 > since);
       if (!recent.length) continue;
-      const { last, high, low } = movedSince(recent, seen, p.openedAt);
       const newest = recent[recent.length - 1];
       checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low };
-      const closed = acc.account.onPrice(p.symbol, last, high, low, now);
-      if (closed.length) {
-        closedAny = true;
-        await recordClosed(closed);
+      let trail = trails[p.id] ?? startTrail(p);
+      if (trail) trails[p.id] = trail;
+      let stop = p.stop;
+      for (const minute of minutesSince(recent, seen, p.openedAt)) {
+        // The minute against the stop as it stood, then its high or low may move the stop.
+        const closed = acc.account.onPrice(p.symbol, stopCheckPrice(p.isLong, stop, minute), minute.high, minute.low, now);
+        if (closed.length) {
+          closedAny = true;
+          for (const t of closed) {
+            const moved = trail && trail.locked >= 0 && t.reason === "stop_loss";
+            if (moved && relabel(acc.account, t.id, trail!.locked > 0 ? "trailing_stop" : "break_even"))
+              t.reason = trail!.locked > 0 ? "trailing_stop" : "break_even";
+          }
+          await recordClosed(closed);
+          break;
+        }
+        if (!trail || !(trailR > 0)) continue;
+        const was = trail.locked;
+        const step = trailStop(p.isLong, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+        if (step.stop === stop) continue;
+        const name = `${p.isLong ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)}`;
+        const note = step.event === "break-even" ? `Break-even: ${trailR}R reached; from here the trade cannot lose`
+          : step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+        if (!moveStop(acc.account, p.id, step.stop, trail.first, now, note)) { trail.locked = was; continue; }
+        stop = step.stop;
+        closedAny = true; // saved with the account
+        if (step.event === "break-even")
+          await log("trade", `Break-even: ${name} went ${trailR}R its way (best ${+trail.best.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to ${+stop.toPrecision(8)} (the entry was ${+p.entry.toPrecision(8)}): from here the trade cannot lose. The stop now follows the best price ${trailR}R behind; the target stays at ${+p.takeProfit.toPrecision(8)}.`);
+        else if (step.event === "locked")
+          await log("trade", `Trailing stop: ${name} reached ${+(trail.locked + trailR).toFixed(2)}R (best ${+trail.best.toPrecision(8)}); its stop is now ${+stop.toPrecision(8)}, +${trail.locked}R locked.`);
       }
     } catch {
       /* a market this service does not offer keeps its last price */
@@ -513,7 +566,9 @@ async function runTick(settings: Settings): Promise<TickResult> {
   }
   const open = new Set(acc.account.positions().map((p) => String(p.id)));
   for (const id of Object.keys(checked)) if (!open.has(id)) delete checked[id];
+  for (const id of Object.keys(trails)) if (!open.has(id)) delete trails[id];
   await setJson("bot:checked", checked);
+  await setJson("bot:trail", trails);
 
   // ---- the strategy on every market: entries placed whatever chart is open ----
   let error = "";
@@ -606,10 +661,6 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       // stopped out, or invalidated, so this one carries on.
       const how = s.shiftedOnStop ? "was stopped out" : "was invalidated";
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} ${how}, so the structure carries on as SBT Model ${modelLabel(s.model)}${s.shiftedOnStop ? " at once" : ""}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target ${+level3Target(s).toPrecision(8)} (Level 3's body).`);
-    } else if (e.kind === "armed" && s.model === 61) {
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${dir === "bullish" ? "LH" : "HL"} confirmed by the last break of structure (${+s.level1.price.toPrecision(8)}) was broken by a ${dir} candle closing at ${+s.bos.price.toPrecision(8)}. A market structure shift if the next candle closes with its whole body ${dir === "bullish" ? "above" : "below"} it.`);
-    } else if (e.kind === "triggered" && s.model === 61) {
-      await once(e, "signal", `${modelName(s)}, ${name} ${dir}: a proper market structure shift (two candles closed ${dir === "bullish" ? "above the LH" : "below the HL"} ${+s.level1.price.toPrecision(8)}). ${dir === "bullish" ? "BUY" : "SELL"} at the next candle's open; stop ${+s.stop.toPrecision(8)}, target ${+s.target.toPrecision(8)} (1R).`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {

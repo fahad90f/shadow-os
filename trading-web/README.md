@@ -32,7 +32,7 @@ as before.)
   (all of it to the account fahad; the admin dashboard says how much), then
   writes only to Supabase.
 
-- **The strategy:** SBT Models 1–5, 6A, 7A, 7B, 8A, 8B, 9 and 10. Every model
+- **The strategy:** SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10. Every model
   that forms is traded by its own rules alone. A shared structure validation
   can be switched on (*Settings → Shared structure validation*, off by
   default); while it is on, a structure is traded only after:
@@ -56,26 +56,9 @@ as before.)
   Settings saved before this change were switched to the close rule once.)
   Models 9 and 10 keep their own rule, a close back in the area.
 
-  **SBT Model 6A, the market structure shift** (the website's own; the
-  desktop app does not have it). A break of structure that made a higher
-  high and a higher low confirms that HL (its Level 2). Two consecutive
-  candles then close below it: the first bearish (red) with its close below,
-  the second (red or green) with its whole body below. Only then a SELL, at
-  the next candle's open. The stop sits just above the bottom of the nearest
-  PD array above the entry (without one, just above the HH); the target is
-  1R, as far from the entry as the stop (1:1). A downtrend mirrors it (two closes above the confirmed LH: a BUY). An
-  HL of the first break against the old trend (the momentum shift) is not a
-  confirmed one; the shared validation is not used by 6A (it never trades a
-  momentum shift). A second candle whose body is not wholly below the HL
-  ends it ("not a proper market structure shift"). On the chart: the MSS line
-  (the confirmed HL), HH, MSS 1, MSS 2, SL and TP; *Why this setup* explains
-  each step. In the engine (lib/sbt) it sits behind its own switch, off in the
-  engine's defaults, so the parity with the C++ engine holds; the website
-  switches it on (*Settings → SBT Model 6A*).
-
   **The order of the models** (*Settings → The order of the models*, on by
   default): one trade at a time on each structure, the models read **in
-  line: 1, 2, 3, 4, 5, 6A, 7A, 7B, 8A, 8B, 9 and 10**. The first whose entry
+  line: 1, 2, 3, 4, 5, 7A, 7B, 8A, 8B, 9 and 10**. The first whose entry
   comes trades the structure (two on the same candle: the one earlier in
   line). While it trades, the others are held back (they follow the market
   without trading). When its **stop is hit**, they carry on **at once**: the
@@ -209,6 +192,23 @@ as before.)
   your own any more: settings saved with them are read without them. The
   other limits stay: one position per market, the number of open positions,
   the daily loss limit, the drawdown halt.
+- **Break-even at 1:1, then a trailing stop** (*Risk Manager → Break-even
+  and trailing stop*, 1R by default; 0 switches it off; `lib/trail.ts`). R is
+  the distance from the entry to the stop a trade opened with. When the price
+  has gone 1R the trade's way, its stop moves to break-even (the entry, plus
+  what the fees and slippage of a stop fill cost, so a trade stopped there
+  ends at about nothing). From then on the stop follows the best price 1R
+  behind and never moves back: +0.5R locked at 1.5R, +1R at 2R, +2R at 3R.
+  The target stays: the trade ends at the target or the stop, whichever comes
+  first. Open trades are followed minute by minute on one-minute candles;
+  each minute is checked against the stop as it stood before its high or low
+  may move it (a minute that reaches 1R and the old stop is a stop), and a
+  stop fills at the stop, or at the minute's open when the price opened past
+  it. Each move is logged ("Break-even: …", "Trailing stop: … +1R locked") and
+  kept in the trade's story; the open positions show **BE** or **+1.2R** by
+  the stop, and the chart draws a moved stop green ("SL (BE)", "SL (trail
+  +1R)"). A trade closed so is listed as *break-even* or *trailing stop*, and
+  its R is counted from its first stop.
 - **No trades around news:** from an hour before a medium or high impact
   release of the economic calendar to an hour after it, no SBT model opens a
   trade on a market the release concerns (*Settings → News*: on by default;

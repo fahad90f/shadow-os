@@ -13,7 +13,7 @@ export function marketStatus(w: WatchView, positions: PositionView[]): { text: s
   if (p) return { text: `${p.side === "buy" ? "BUY" : "SELL"}${p.model ? ` ${p.model}` : ""} · in the trade${p.interval ? ` (${p.interval})` : ""}`, tone: p.side === "buy" ? "up" : "down" };
   if (w.setup && ["armed", "triggered", "entered"].includes(w.setup.status)) {
     const s = w.setup;
-    const what = s.status === "armed" ? (s.label === "6A" ? "MSS: waiting for the 2nd candle" : "waiting for the retest")
+    const what = s.status === "armed" ? "waiting for the retest"
       : s.status === "triggered" ? "entry at the next open" : "entered";
     return {
       text: `${s.direction === "bullish" ? "BUY" : "SELL"} ${s.label}${s.shiftedFrom ? ` (from ${s.shiftedFrom})` : ""} · ${what}`,

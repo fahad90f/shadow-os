@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
+import { lockedOf } from "./trail";
 import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
@@ -63,7 +64,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     return {
       id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
       price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
-      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
+      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p),
     };
   });
   // An open trade on this market made on another strategy timeframe (each
@@ -73,7 +74,8 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   const inTrade = open && !(open.interval === settings.interval && view?.sbt?.status === "entered")
     ? { positionId: open.id, interval: open.interval, setup: setupOfPosition(open) } : null;
   const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map(tradeViewOf);
-  const openRisk = account.positions().reduce((sum, p) => sum + Math.abs(moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity)), 0);
+  // What the open stops lose; a stop moved to break-even or beyond loses nothing.
+  const openRisk = account.positions().reduce((sum, p) => sum + Math.max(0, -moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity) * (p.isLong ? 1 : -1)), 0);
   const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
   const ticker = prices[settings.symbol];
   const emptySignal: SignalView = {

@@ -130,6 +130,7 @@ export interface PositionView {
   model: string;
   interval: string;
   reasoning: string;
+  locked: number | null; // the stop moved: 0 at break-even, else the R it locks (lib/trail.ts); null: where it opened
 }
 
 export interface TradeView {

@@ -38,9 +38,7 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
             <span className="muted">·</span>
             <span className="dim">{s.direction === "bullish" ? "Bullish" : "Bearish"}</span>
             <span className={`badge ${s.status === "entered" || s.status === "triggered" ? "accent" : s.status === "target" ? "up" : s.status === "stopped" || s.status === "invalidated" ? "down" : ""}`}>
-              {s.model === 61 && s.status === "armed" ? "MSS: waiting for the 2nd candle"
-                : s.model === 61 && s.status === "triggered" ? "MSS confirmed: entry at the next open"
-                : STATUS[s.status] ?? s.status}
+              {STATUS[s.status] ?? s.status}
             </span>
             {s.shiftedFrom && <span className="badge accent" title={`SBT Model ${s.shiftedFrom} ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}: the structure carries on as SBT Model ${s.label}.`}>taken over from Model {s.shiftedFrom}{s.shiftedOnStop ? " (stopped out)" : ""}</span>}
           </div>

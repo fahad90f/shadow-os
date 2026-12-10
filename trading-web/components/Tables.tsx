@@ -28,7 +28,11 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
               <td className="num">{quantity(p.quantity)} <span className="small muted">{inLots(p.symbol, p.quantity)}</span></td>
               <td className="num">{price(p.entry)}</td>
               <td className="num">{price(p.price)}</td>
-              <td className="num">{price(p.stop)}</td>
+              <td className="num">{price(p.stop)}{p.locked !== null && (
+                <span className="badge up" style={{ marginLeft: 6 }} title="The stop moved: break-even at 1:1, then it trails the best price (Risk Manager)">
+                  {p.locked === 0 ? "BE" : `+${p.locked}R`}
+                </span>
+              )}</td>
               <td className="num">{price(p.takeProfit)}</td>
               <td className={`num ${p.pnl >= 0 ? "up" : "down"}`}>{signedMoney(p.pnl)} <span className="small">({signedPct(p.pnlPct)})</span></td>
               <td className="small muted">{stamp(p.openedAt)}</td>
@@ -47,7 +51,7 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
   );
 }
 
-const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
+const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", break_even: "break-even", trailing_stop: "trailing stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
 
 export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; onPick: (id: number) => void; limit?: number }) {
   if (!trades.length) return <div className="empty">No closed trades yet. Only trades made on live prices are listed.</div>;

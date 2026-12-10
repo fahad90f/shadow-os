@@ -260,41 +260,6 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       const bull = setup.direction === "bullish";
       const tone = bull ? UP : DOWN;
       const end = Math.max(lastTime, setup.updated);
-      if (setup.model === 61) {
-        // SBT Model 6A, the market structure shift: the confirmed HL (a buy: LH) it broke,
-        // the HH before the drop (a buy: the LL), its two candles, the stop and the 1R target.
-        const side = bull ? "BUY" : "SELL";
-        const open = setup.status === "armed" || setup.status === "triggered";
-        const hl = bull ? "LH" : "HL";
-        if (setup.level1 && data.current.length) {
-          const label = setup.status === "armed" ? `MSS line (the confirmed ${hl}) · waiting: the next candle must close with its whole body ${bull ? "above" : "below"} it`
-            : setup.status === "triggered" ? `MSS line (the confirmed ${hl}) · ${side} at the next candle's open`
-            : setup.status === "entered" ? `MSS line (the confirmed ${hl}) · ${side} entered`
-            : `MSS line (the confirmed ${hl}) · ${DONE[setup.status] ?? setup.status}`;
-          boxes.push({ from: snap(setup.level1.time), top: setup.level1.price, bottom: setup.level1.price, color: tone,
-                       strength: open || setup.status === "entered" ? 0.9 : 0.4, label, labelAbove: bull });
-        }
-        if (setup.stop > 0 && data.current.length && setup.bos)
-          boxes.push({ from: snap(setup.bos.time), top: setup.stop, bottom: setup.stop, color: DOWN, strength: 0.5, dashed: true,
-                       label: `SL ${setup.stop.toFixed(precision(setup.stop))}${setup.previous ? " · just beyond the PD array" : ` · beyond the ${bull ? "LL" : "HH"}`}`, labelAbove: !bull });
-        if (setup.target > 0 && data.current.length && setup.bos)
-          boxes.push({ from: snap(setup.bos.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
-                       label: `TP ${setup.target.toFixed(precision(setup.target))} · 1R`, labelAbove: bull });
-        const pt = (p: { time: number } | null | undefined, text: string, above: boolean, color = MUTED) => {
-          if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });
-        };
-        pt(setup.level1, hl, bull);
-        pt(setup.level2, bull ? "LL" : "HH", !bull);
-        if (setup.bos && onChart(setup.bos.time))
-          marks.push({ time: sec(setup.bos.time), position: bull ? "belowBar" : "aboveBar", color: ACCENT, shape: "square", text: "MSS 1" });
-        if (setup.retest && onChart(setup.retest.time))
-          marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "square", text: "MSS 2" });
-        if (setup.entryTime > 0 && onChart(setup.entryTime) && !setup.traded) {
-          const why = setup.outcome.startsWith("Missed") ? "missed" : "not traded";
-          marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
-                       text: `${side} 6A entry · ${why}` });
-        }
-      } else {
       // The area the setup is waiting for, shaded, and what has to happen there.
       if (setup.zone.top > 0 && data.current.length) {
         const nine = setup.model === 9 || setup.model === 10;
@@ -363,7 +328,6 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
                      text: `${bull ? "BUY" : "SELL"} ${setup.label} entry · ${why}` });
       }
-      }
     }
     // The paper trades on this market, made on live prices.
     const bar = (t: number) => Math.floor(t / step) * step;
@@ -374,7 +338,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
                      text: `${buy ? "BUY" : "SELL"}${t.model ? ` ${t.model}` : ""}`, id: `t${t.id}` });
       if (onChart(bar(t.closedAt)))
         marks.push({ time: sec(bar(t.closedAt)), position: buy ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? UP : DOWN, shape: "circle",
-                     text: t.reason === "take_profit" ? "TP" : t.reason === "stop_loss" ? "SL" : "exit", id: `x${t.id}` });
+                     text: t.reason === "take_profit" ? "TP" : t.reason === "stop_loss" ? "SL" : t.reason === "break_even" ? "BE" : t.reason === "trailing_stop" ? "TS" : "exit", id: `x${t.id}` });
     }
     const priceLines: ReturnType<typeof s.createPriceLine>[] = [];
     for (const p of positions.filter((x) => x.symbol === symbol)) {
@@ -384,7 +348,10 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
                      text: `${buy ? "BUY" : "SELL"}${p.model ? ` ${p.model}` : ""}`, id: `p${p.id}` });
       priceLines.push(s.createPriceLine({ price: p.entry, color: ACCENT, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Entry" }));
       // The open trade's stop and target, whatever timeframe it was made on.
-      if (p.stop > 0) priceLines.push(s.createPriceLine({ price: p.stop, color: DOWN, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "SL" }));
+      // A stop moved to break-even or trailing past it is drawn green, with where it stands.
+      const moved = p.locked !== null && p.locked !== undefined;
+      if (p.stop > 0) priceLines.push(s.createPriceLine({ price: p.stop, color: moved ? UP : DOWN, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true,
+        title: !moved ? "SL" : p.locked === 0 ? "SL (BE)" : `SL (trail +${p.locked}R)` }));
       if (p.takeProfit > 0) priceLines.push(s.createPriceLine({ price: p.takeProfit, color: UP, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "TP" }));
     }
     marks.sort((a, b) => (a.time as number) - (b.time as number));

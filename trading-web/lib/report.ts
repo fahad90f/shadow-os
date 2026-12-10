@@ -96,6 +96,8 @@ export function closeReasonText(reason: string): string {
   switch (reason) {
     case "take_profit": return "target reached";
     case "stop_loss": return "stop reached";
+    case "break_even": return "stopped at break-even";
+    case "trailing_stop": return "trailing stop reached";
     case "manual": return "closed by hand";
     case "signal_flip": return "closed for a trade the other way";
     case "risk_halt": return "closed by the risk halt";
@@ -130,8 +132,10 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   const mitigation = (setup.mitigation ?? {}) as { price?: number; swept?: boolean; sweep?: number };
   let model = modelOfReasoning(t.reasoning);
   if (!model && typeof setup.label === "string") model = setup.label;
-  const risk = Math.abs(t.entry - t.stop);
-  const hasR = t.stop > 0 && risk > 0 && exit > 0;
+  // R from the stop the trade opened with (its stop may have moved since: break-even, trailing).
+  const firstStop = Number(setup.firstStop) > 0 ? Number(setup.firstStop) : t.stop;
+  const risk = Math.abs(t.entry - firstStop);
+  const hasR = firstStop > 0 && risk > 0 && exit > 0;
   const r = hasR ? ((t.isLong ? exit - t.entry : t.entry - exit) / risk) : null;
   const closedAt = Number(t.closedAt) || 0;
   const status: TradeStory["status"] = open ? "open" : "closed";
@@ -175,7 +179,10 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
     ? `The market swept the mitigation (${num(Number(mitigation.price))}, ${bull ? "down to" : "up to"} ${num(Number(mitigation.sweep) || 0)}) and closed back in the ${s.zoneName || "zone"}`
     : `The market came back to the ${s.zoneName || "zone"}`);
   add(t.openedAt, 10, "entry", bull ? "Entry: BUY" : "Entry: SELL", t.entry,
-      `Stop ${t.stop > 0 ? num(t.stop) : "none"}, target ${t.takeProfit > 0 ? num(t.takeProfit) : "none"}`);
+      `Stop ${firstStop > 0 ? num(firstStop) : "none"}, target ${t.takeProfit > 0 ? num(t.takeProfit) : "none"}`);
+  // Each move of the stop: to break-even, then each R the trailing stop locked.
+  for (const m of Array.isArray(setup.stopMoves) ? (setup.stopMoves as { time?: number; price?: number; note?: string }[]) : [])
+    add(Number(m.time) || 0, 10.5, "stop", "Stop moved", Number(m.price) || 0, String(m.note ?? ""));
   if (t.high > 0 && t.low > 0) {
     add(t.highAt, 11, bull ? "best" : "worst", "Highest price", t.high,
         bull ? `${num(t.high - t.entry)} in profit at most` : `${num(t.high - t.entry)} against the trade at most`);
@@ -186,7 +193,8 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
     add(closedAt, 12, "exit", "Exit", exit, closeReasonText(t.reason ?? "") + (r !== null ? `, ${r.toFixed(2)}R` : ""));
   list.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.order - b.order));
   s.events = list.map(({ order: _order, ...e }) => e);
-  if (!open && (t.reason === "take_profit" || t.reason === "stop_loss")) s.status = t.reason === "take_profit" ? "target" : "stop";
+  if (!open && (t.reason === "take_profit" || t.reason === "stop_loss" || t.reason === "break_even" || t.reason === "trailing_stop"))
+    s.status = t.reason === "take_profit" ? "target" : "stop";
   return s;
 }
 

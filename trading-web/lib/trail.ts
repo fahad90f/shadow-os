@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Break-even and the trailing stop of an open trade (the website's own; the
+// desktop app does not have it). R is the distance from the entry to the stop
+// the trade opened with. Once the price has gone 'r' R the trade's way
+// (Risk Manager → Break-even and trailing stop; 1 by default), the stop moves
+// to break-even: the entry, plus what a stop fill costs in fees and slippage,
+// so a trade stopped there ends at about nothing. From then on it follows the
+// best price at r R behind it and never moves back: at r = 1 it sits at
+// break-even at 1R, locks +0.5R at 1.5R, +1R at 2R, +2R at 3R. The target
+// stays where it was: the trade ends at the target or at the stop, whichever
+// the price reaches first. 0 switches it off.
+//
+// The bot follows each open trade on one-minute candles (lib/bot.ts): each
+// minute is checked against the stop as it stood, and only then may that
+// minute's high or low move the stop for the next ones (the cautious order).
+import type { PaperAccount } from "./core";
+
+export interface Trail {
+  first: number; // the stop the trade opened with
+  risk: number; // R, in price: |entry - first|
+  best: number; // the best price since the entry (a buy: the highest high)
+  locked: number; // whole R locked beyond break-even, for the log (-1: not at break-even yet)
+}
+
+export function startTrail(p: { entry: number; stop: number }): Trail | null {
+  const risk = Math.abs(p.entry - p.stop);
+  if (!(risk > 0) || !Number.isFinite(risk)) return null;
+  return { first: p.stop, risk, best: p.entry, locked: -1 };
+}
+
+export type TrailEvent = "" | "break-even" | "locked";
+
+// The stop after a minute that reached 'high' and 'low'. 'costPct' is what a
+// round trip costs in percent of the price (both fees and the stop's slippage).
+// Updates t.best and t.locked; returns the stop (the same when not moved).
+export function trailStop(isLong: boolean, entry: number, stop: number, t: Trail, high: number, low: number, r: number, costPct: number):
+  { stop: number; event: TrailEvent } {
+  t.best = isLong ? Math.max(t.best, high) : Math.min(t.best, low);
+  const gain = isLong ? t.best - entry : entry - t.best;
+  if (!(r > 0) || gain < r * t.risk - 1e-12) return { stop, event: "" };
+  const cost = (entry * Math.max(0, costPct)) / 100;
+  let be = isLong ? entry + cost : entry - cost;
+  // Costs larger than the move so far: break-even is the entry itself.
+  if (isLong ? be >= t.best : be <= t.best) be = entry;
+  const behind = isLong ? t.best - r * t.risk : t.best + r * t.risk;
+  let next = isLong ? Math.max(be, behind) : Math.min(be, behind);
+  next = isLong ? Math.max(stop, next) : Math.min(stop, next); // never back
+  const locked = Math.max(0, Math.floor(gain / t.risk - r + 1e-9));
+  const event: TrailEvent = t.locked < 0 ? "break-even" : locked > t.locked ? "locked" : "";
+  t.locked = Math.max(t.locked, locked);
+  return { stop: next, event };
+}
+
+// The setup kept with a position (JSON text), with a field or two changed.
+function patched(setup: string, change: (o: Record<string, unknown>) => void): string {
+  let o: Record<string, unknown> = {};
+  try {
+    o = setup ? (JSON.parse(setup) as Record<string, unknown>) : {};
+  } catch {
+    o = {};
+  }
+  change(o);
+  return JSON.stringify(o);
+}
+
+// The stop a trade opened with, kept with its setup once the stop has moved (0: it never moved).
+export function firstStopOf(setup: string): number {
+  try {
+    const o = setup ? (JSON.parse(setup) as Record<string, unknown>) : {};
+    const n = Number(o.firstStop);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Where the stop of an open position stands against its first one: null when it
+// has not moved, else the R locked (0: break-even, 1.5: +1.5R).
+export function lockedOf(p: { isLong: boolean; entry: number; stop: number; setup: string }): number | null {
+  const first = firstStopOf(p.setup);
+  const risk = Math.abs(p.entry - first);
+  if (!(first > 0) || !(risk > 0)) return null;
+  const locked = (p.isLong ? p.stop - p.entry : p.entry - p.stop) / risk;
+  return locked < -1e-9 ? null : Math.max(0, Math.round(locked * 100) / 100);
+}
+
+// Moves an open position's stop, and keeps its first stop and the move with
+// its setup (the trade's story shows each move). False when there is no such
+// position or the stop would not be on the right side of the target.
+export function moveStop(account: PaperAccount, id: number, stop: number, first: number, at: number, note: string): boolean {
+  const s = account.state();
+  const p = s.positions.find((x) => x.id === id);
+  if (!p || !Number.isFinite(stop) || stop <= 0) return false;
+  if (p.takeProfit > 0 && (p.isLong ? stop >= p.takeProfit : stop <= p.takeProfit)) return false;
+  p.stop = stop;
+  if (note) {
+    p.setup = patched(p.setup, (o) => {
+      if (!(Number(o.firstStop) > 0)) o.firstStop = first;
+      const moves = Array.isArray(o.stopMoves) ? (o.stopMoves as unknown[]) : [];
+      moves.push({ time: at, price: stop, note });
+      o.stopMoves = moves.slice(-20);
+    });
+  } else if (!(firstStopOf(p.setup) > 0)) {
+    p.setup = patched(p.setup, (o) => { o.firstStop = first; });
+  }
+  return account.restore(s);
+}
+
+// A closed trade's reason, changed (a stop that had moved: break-even or trailing stop).
+export function relabel(account: PaperAccount, tradeId: number, reason: string): boolean {
+  const s = account.state();
+  const t = s.trades.find((x) => x.id === tradeId);
+  if (!t) return false;
+  t.reason = reason;
+  return account.restore(s);
+}

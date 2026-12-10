@@ -40,7 +40,6 @@ export interface SbtSettings {
   require_pd_array: boolean;
   touch_entry: boolean; // enter on the first touch of the zone (off, the default: the test candle closes inside it, entry at the next open)
   model1: boolean; model2: boolean; model3: boolean; model4: boolean; model5: boolean;
-  model6a: boolean; // the market structure shift (the website's own model)
   model7a: boolean; model7b: boolean; model8a: boolean; model8b: boolean; model9: boolean; model10: boolean;
   conditions: boolean;
   model_order: boolean; // in line, 1 to 10, one trade at a time; a stop hands the structure on
@@ -59,6 +58,9 @@ export interface RiskValues {
   min_agreeing: number;
   max_open_positions: number;
   cooldown_minutes: number;
+  // Break-even and the trailing stop (lib/trail.ts): at this many R the stop
+  // moves to break-even, then follows the best price this many R behind. 0: off.
+  trail_r: number;
 }
 
 export interface PaperValues {
@@ -99,14 +101,14 @@ export const SBT_DEFAULTS: SbtSettings = {
   // The entry: the test candle has to close (inside the zone, valid), the trade opens at the next candle's open.
   min_correction_atr: 1.0, require_pd_array: false, touch_entry: false,
   model1: true, model2: true, model3: true, model4: true, model5: true,
-  model6a: true, model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
+  model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
   // The shared validation is off: every model trades on its own rules alone.
   conditions: true, model_order: true, validation: false, strict_impulse: true, sl_pips: 0, tp_pips: 0,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
   risk_per_trade_pct: 1, max_daily_loss_pct: 3, max_drawdown_pct: 10, min_reward_risk: 1.5,
-  min_confidence: 60, min_agreeing: 2, max_open_positions: 3, cooldown_minutes: 30,
+  min_confidence: 60, min_agreeing: 2, max_open_positions: 3, cooldown_minutes: 30, trail_r: 1,
 };
 
 // No trading costs by default: the P&L is the price move (a crypto exchange's
@@ -135,13 +137,13 @@ export const SBT_RANGES: Record<string, [number, number, boolean]> = {
 export const RISK_RANGES: Record<keyof RiskValues, [number, number, boolean]> = {
   risk_per_trade_pct: [0.1, 5, false], max_daily_loss_pct: [0.5, 20, false], max_drawdown_pct: [1, 50, false],
   min_reward_risk: [1, 10, false], min_confidence: [30, 100, false], min_agreeing: [1, 5, true],
-  max_open_positions: [1, 10, true], cooldown_minutes: [0, 1440, true],
+  max_open_positions: [1, 10, true], cooldown_minutes: [0, 1440, true], trail_r: [0, 10, false],
 };
 export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> = {
   starting_balance: [100, 1e7, false], fee_pct: [0, 1, false], slippage_pct: [0, 1, false], leverage: [1, 500, true],
 };
 
-const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model6a", "model7a", "model7b",
+const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
   "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {

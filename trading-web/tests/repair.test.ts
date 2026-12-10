@@ -41,6 +41,8 @@ beforeAll(async () => {
   db = await import("@/lib/db");
   // NAS100 on the watchlist, as on the site: every run reads its candles on its own timeframe.
   expect(await settings.changeSetting("market", "add", "NAS100")).toBe("");
+  // These trades keep the stop they opened with (break-even and the trailing stop: tests/trail.test.ts).
+  expect(await settings.changeSetting("risk", "trail_r", 0)).toBe("");
 });
 
 // The chart of the screenshot, on one-minute candles: an hour ago a spike to

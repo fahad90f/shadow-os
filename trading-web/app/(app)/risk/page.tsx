@@ -53,6 +53,12 @@ export default function RiskPage() {
             <Setting title="Open positions" sub="At most this many at once, one per market; one position's value is at most 1/N of the account times its leverage.">
               <NumberField label="Open positions" value={r.max_open_positions} onSave={set("max_open_positions")} min={1} max={10} />
             </Setting>
+            <Setting title="Break-even and trailing stop"
+                     sub={r.trail_r > 0
+                       ? `When a trade has gone ${r.trail_r}R its way (R: the distance from the entry to its first stop), its stop moves to break-even (the entry, plus what fees and slippage cost, so it ends at about nothing). From then on the stop follows the best price ${r.trail_r}R behind and never moves back: at ${r.trail_r === 1 ? "1.5R it locks +0.5R, at 2R +1R, at 3R +2R" : `${r.trail_r + 1}R it locks +1R`}. The target stays: the trade ends at the target or the stop, whichever comes first. Checked on one-minute prices. 0: off.`
+                       : "Off: every trade keeps the stop it opened with. Set 1 for break-even at 1:1, then a stop 1R behind the best price."}>
+              <NumberField label="Break-even and trailing stop" value={r.trail_r} onSave={set("trail_r")} step={0.5} min={0} max={10} unit="R" />
+            </Setting>
           </Card>
           <div className="col" style={{ gap: 16 }}>
             <Card title="For trades placed by hand from an AI signal">
