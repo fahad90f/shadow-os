@@ -4,13 +4,14 @@
 // candles the strategy reads, the setup in play (1, 2 with its zone, BOS, 3
 // and the entry) and the paper trades made on live prices (BUY 1, SELL 7A …).
 // No history: the strategy's entries in older candles are not shown.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, LineSeries, LineStyle,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle } from "@/lib/market/types";
-import { intervalMs } from "@/lib/market/types";
+import { displayName, intervalMs } from "@/lib/market/types";
 import type { PositionView, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
@@ -33,6 +34,55 @@ const DONE: Record<string, string> = {
   target: "target reached", stopped: "stopped", invalidated: "invalidated", skipped: "not taken", expired: "expired",
 };
 
+// "04:12", "1:02:09", "13h 05m".
+function left(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec2 = t % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  if (h >= 10) return `${h}h ${two(m)}m`;
+  return h ? `${h}:${two(m)}:${two(sec2)}` : `${two(m)}:${two(sec2)}`;
+}
+
+// How long the newest candle has to run: in the chart's header with a bar of
+// the part gone, and under the price on the price scale (as TradingView does).
+function Countdown({ interval, newest, series, chart }: {
+  interval: string; newest: () => Candle | undefined;
+  series: { current: ISeriesApi<"Candlestick"> | null }; chart: { current: IChartApi | null };
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250); // also follows the chart when it is moved
+    return () => clearInterval(t);
+  }, []);
+  const c = newest();
+  if (!c) return null;
+  const step = intervalMs(interval);
+  const closeAt = c.openTime + step;
+  const rest = closeAt - now;
+  // No newer candle a minute after this one's close: the market is shut (a weekend, a holiday).
+  const shut = rest < -60_000 || (c.closed && rest <= 0);
+  const text = shut ? "Market closed" : rest > 0 ? left(rest) : "closing…";
+  const done = Math.min(1, Math.max(0, (now - c.openTime) / step));
+  const y = series.current?.priceToCoordinate(c.close) ?? null;
+  const width = chart.current?.priceScale("right").width() ?? 0;
+  return (
+    <>
+      <span className={`countdown${shut ? " shut" : ""}`} title={shut ? "No new candle since this one closed" : `The ${interval} candle closes at ${new Date(closeAt).toLocaleTimeString("en-GB")}`}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.6V8l2.3 1.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+        <span className="mono">{shut ? text : `${text}`}</span>
+        {!shut && <span className="countdown-label">to close</span>}
+        {!shut && <span className="countdown-bar"><i style={{ width: `${done * 100}%` }} /></span>}
+      </span>
+      {!shut && y !== null && width > 0 && chart.current && (
+        createPortal(
+          <span className="axis-countdown mono" style={{ top: y + 11, width }} aria-hidden>{text}</span>,
+          chart.current!.chartElement().parentElement!,
+        )
+      )}
+    </>
+  );
+}
+
 export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -46,6 +96,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
   const [error, setError] = useState("");
   const [hover, setHover] = useState<Candle | null>(null);
   const [count, setCount] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
+  const hovering = useRef(false);
 
   // ---- the chart itself ----
   useEffect(() => {
@@ -356,14 +408,86 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     return () => c.unsubscribeClick(handler);
   }, [onPick]);
 
+  // ---- the view: back to the default zoom on the newest candles ----
+  const resetView = useCallback(() => {
+    const c = chart.current;
+    if (!c) return;
+    c.timeScale().resetTimeScale();
+    c.priceScale("right").applyOptions({ autoScale: true });
+    c.timeScale().scrollToRealTime();
+  }, []);
+  // Alt+R resets it while the pointer is on the chart.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === "r" || e.key === "R" || e.code === "KeyR") && hovering.current) { e.preventDefault(); resetView(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [resetView]);
+  // The right-click menu closes on any click elsewhere, a key, a scroll or a resize.
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const down = (e: globalThis.MouseEvent) => { if (!(e.target as HTMLElement).closest?.(".ctx-menu")) close(); };
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+  const openMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const r = box.current?.getBoundingClientRect();
+    const at = r && candles.current ? candles.current.coordinateToPrice(e.clientY - r.top) : null;
+    setMenu({ x: Math.min(e.clientX, window.innerWidth - 230), y: Math.min(e.clientY, window.innerHeight - 170), price: at ?? null });
+  };
+  const newest = useCallback(() => data.current[data.current.length - 1], []);
+
   const last = hover ?? data.current[data.current.length - 1];
   return (
-    <div className="chart-box">
-      <div className="chart-legend mono">
-        {last ? <>O {price(last.open)} H {price(last.high)} L {price(last.low)} C {price(last.close)}</> : "Loading candles…"}
+    <div className="chart-box" onContextMenu={openMenu}
+         onMouseEnter={() => { hovering.current = true; }} onMouseLeave={() => { hovering.current = false; }}>
+      <div className="chart-head">
+        <span className="chart-legend mono">
+          {last ? <><b>O</b> {price(last.open)} <b>H</b> {price(last.high)} <b>L</b> {price(last.low)} <b>C</b> <span className={last.close >= last.open ? "up" : "down"}>{price(last.close)}</span></> : "Loading candles…"}
+        </span>
+        <span className="spacer" />
+        {count > 0 && <Countdown key={`${symbol}-${interval}`} interval={interval} newest={newest} series={candles} chart={chart} />}
+        <button className="chart-reset" onClick={resetView} title="Reset the chart's view (Alt+R; also on the right-click menu)">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.3h2.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          Reset view
+        </button>
       </div>
-      {error && <div className="notice error" style={{ position: "absolute", top: 34, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
-      <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
+      <div className="chart-canvas">
+        {error && <div className="notice error" style={{ position: "absolute", top: 8, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
+        <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
+      </div>
+      {menu && createPortal(
+        <div className="ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
+          <div className="ctx-title">{displayName(symbol)} · {interval}</div>
+          <button role="menuitem" className="ctx-item" onClick={() => { resetView(); setMenu(null); }}>
+            <span>Reset chart view</span><kbd>Alt+R</kbd>
+          </button>
+          <button role="menuitem" className="ctx-item" onClick={() => { chart.current?.timeScale().scrollToRealTime(); setMenu(null); }}>
+            <span>Go to the newest candle</span>
+          </button>
+          {menu.price !== null && (
+            <button role="menuitem" className="ctx-item" onClick={() => {
+              void navigator.clipboard?.writeText(price(menu.price)).catch(() => undefined);
+              setMenu(null);
+            }}>
+              <span>Copy price {price(menu.price)}</span>
+            </button>
+          )}
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

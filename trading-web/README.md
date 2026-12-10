@@ -475,7 +475,10 @@ drawn as two. One position per market at a time, as before.
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
 | `lib/base.ts` | Where the app is mounted (`/trading`) |
 | `app/(app)/*` | The pages |
-| `components/Backdrop.tsx`, `components/fx.tsx`, `app/globals.css` | The look: a three.js backdrop behind every page (made-up candles scrolling over a grid; decoration, not market data; one still frame when the browser asks for reduced motion, the CSS gradient without WebGL), glass panels, stat panels that tilt toward the pointer and count to their new values |
+| `components/Shell.tsx`, `app/(app)/template.tsx` | The frame of every page: the command deck (a turning 3D cube for the mark, the pages with a light that slides to the open one, the clock, the account menu), the ticker of the watchlist's prices, the status bar, the dock on a phone; each page comes in through a short 3D move |
+| `components/Hud.tsx`, `components/fx.tsx` | The Live page's instruments: the watchlist as a 3D carousel of market cards (the chart's market in front; click, arrows or keys to turn it), the win rate as a gyroscope of rings, the account value's line; readouts that tilt toward the pointer and count to their new values |
+| `components/Backdrop.tsx`, `app/globals.css` | The look: a three.js backdrop behind every page (made-up candles scrolling over a grid; decoration, not market data; one still frame when the browser asks for reduced motion, the CSS gradient without WebGL), HUD panels with corner brackets, the fonts (Space Grotesk, Inter, JetBrains Mono, bundled) |
+| `components/Chart.tsx` | The strategy chart; its header shows the candle's values, the time the newest candle has left (also under the price on the price scale) and Reset view; right-click: reset the view (Alt+R), go to the newest candle, copy the price |
 | `parity/` | The differential test against the C++ engine |
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |
 

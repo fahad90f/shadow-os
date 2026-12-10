@@ -4,7 +4,7 @@
 // admin creates the accounts (admin dashboard).
 import { useState } from "react";
 import { useTilt } from "@/components/fx";
-import { BrandMark } from "@/components/Icons";
+import { Cube } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
 
 export default function LoginPage() {
@@ -48,7 +48,7 @@ export default function LoginPage() {
             setBusy(false);
           }}>
             <div className="login-brand">
-              <span className="brand-mark-wrap"><BrandMark className="brand-mark" aria-hidden /></span>
+              <Cube size={40} />
               <div>
                 <h2>Sign in</h2>
                 <div className="tiny muted">Shadow Trading</div>

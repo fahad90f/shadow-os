@@ -65,14 +65,22 @@ export function NumberField({ value, onSave, step = 1, min, max, unit, label }: 
   );
 }
 
-export function Stat({ label, value, tone, sub }: { label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode }) {
+// A readout: its label, a large number that counts to each new value, a line
+// under it; 'aside' goes on its right (a gauge), 'children' under it (a line).
+export function Stat({ label, value, tone, sub, aside, children }: {
+  label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode; aside?: ReactNode; children?: ReactNode;
+}) {
   const tilt = useTilt<HTMLDivElement>(8);
   return (
-    <div ref={tilt} className="card stat tilt">
+    <div ref={tilt} className={`card stat tilt${aside ? " with-aside" : ""}`}>
       <span className={`stat-glow ${tone ?? ""}`} aria-hidden />
-      <div className="stat-label">{label}</div>
-      <div className={`stat-value ${tone ?? ""}`}>{typeof value === "string" ? <CountUp text={value} /> : value}</div>
-      {sub && <div className="muted small" style={{ marginTop: 4 }}>{sub}</div>}
+      <div className="stat-main">
+        <div className="stat-label">{label}</div>
+        <div className={`stat-value ${tone ?? ""}`}>{typeof value === "string" ? <CountUp text={value} /> : value}</div>
+        {sub && <div className="stat-sub">{sub}</div>}
+        {children}
+      </div>
+      {aside}
     </div>
   );
 }
@@ -95,7 +103,11 @@ export function TopBar({ title, children }: { title: string; children?: ReactNod
   };
   return (
     <header className="topbar">
-      <h1>{title}</h1>
+      <div className="topbar-title">
+        <span className="crumb">Shadow // {title}</span>
+        <h1>{title}</h1>
+      </div>
+      <span className="spacer" />
       {children}
       {state && (
         <>
