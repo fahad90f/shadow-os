@@ -169,14 +169,13 @@ as before.)
   always from the same first candle, whose time is kept in the database: every
   run and every server instance finds the same structure. See *Why the bot
   reads 5,000 candles* below.
-- **Timeframes:** 1m, 3m, 5m, 15m, 30m, 1h, 4h and 1d, on the chart and as the
-  strategy's timeframe. Neither OANDA nor Kraken has 3-minute candles, so the
-  site makes each one from three 1-minute candles, starting on the hour and
-  every 3 minutes after it, as TradingView draws them (`combineCandles` in
-  `lib/market/types.ts`). Checked on real Kraken prices: five of them add up
-  exactly to Kraken's own 15-minute candle. On OANDA the 5,000 candles of 3m
-  are 15,000 one-minute candles, read in three requests; Kraken's 720
-  one-minute candles make 240 of 3m (12 hours).
+- **Timeframes: 5m and 15m only**, on the chart (its two tabs) and as the
+  strategy's timeframe (*Settings → Strategy timeframe*); the site, a
+  browser's saved choice and the settings API refuse any other
+  (`TIMEFRAMES` in `lib/market/types.ts`). A browser that had kept another
+  one shows the strategy's timeframe instead. The site still reads other
+  candles for itself: one-minute candles to follow open trades, and a higher
+  timeframe for the AI review.
 - **Risk per trade: every trade loses 1 % of the account at its stop**
   (*Risk Manager → Risk per trade*, 1 % by default: 100 of the 10,000 the
   paper account starts with; it follows the account, 95 at 9,500). Every

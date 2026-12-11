@@ -2,7 +2,7 @@
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
 import { getJson, saveNow, setJson } from "./db";
-import { availableSources, defaultSource, INTERVALS, sourceFor, type SourceName } from "./market";
+import { availableSources, defaultSource, INTERVALS, isTimeframe, sourceFor, type SourceName } from "./market";
 
 export interface Member {
   model: string;
@@ -311,7 +311,7 @@ export async function changeSetting(group: string, name: string, value: unknown)
       const list = s.watchlist[s.source] ?? [];
       if (!list.includes(s.symbol)) s.watchlist[s.source] = [...list, s.symbol].slice(0, 12);
     } else if (name === "interval") {
-      if (!(INTERVALS as readonly string[]).includes(String(value))) return "Unknown interval.";
+      if (!isTimeframe(value)) return "Only the 5m and 15m timeframes are offered.";
       s.interval = String(value);
     } else if (name === "add" || name === "remove") {
       const symbol = String(value).toUpperCase().replace("/", "");

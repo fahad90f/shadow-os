@@ -42,7 +42,7 @@ beforeAll(async () => {
   bot = await import("@/lib/bot");
   settings = await import("@/lib/settings");
   expect(await settings.changeSetting("market", "symbol", "EURUSD")).toBe("");
-  expect(await settings.changeSetting("market", "interval", "1m")).toBe("");
+  await settings.saveSettings({ ...(await settings.loadSettings()), interval: "1m" }); // the engine on one-minute candles (a choice of 5m or 15m only on the site)
   expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
   // Model 1 alone, the close rule: the retest (34) closes, the entry is the open of 35.
   for (const m of ["model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10"])

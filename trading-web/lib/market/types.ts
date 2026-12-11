@@ -48,6 +48,11 @@ export class MarketError extends Error {
 
 export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type Interval = (typeof INTERVALS)[number];
+// The timeframes you can choose, for the chart and the strategy: only these
+// two. (The others above stay for what the site reads itself: one-minute
+// candles to follow open trades, a higher timeframe for the AI review.)
+export const TIMEFRAMES = ["5m", "15m"] as const;
+export const isTimeframe = (interval: unknown): boolean => (TIMEFRAMES as readonly string[]).includes(String(interval));
 
 export function intervalMs(interval: string): number {
   switch (interval) {

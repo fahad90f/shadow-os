@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, dollarPair, INTERVALS, pipSize, quoteCurrency } from "@/lib/market/types";
+import { displayName, dollarPair, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
@@ -126,7 +126,7 @@ export default function SettingsPage() {
           <Setting title="Strategy timeframe"
                    sub="The timeframe the bot reads every market of the watchlist on and trades, for this browser only: every laptop, phone or browser profile sets its own, and changing it here changes no other device. The bot trades the timeframe of each device while its page is open, and every device's timeframe when a scheduler calls /trading/api/tick. The paper account and the other settings are shared; one position per market at a time. The timeframe buttons above the chart change only your chart.">
             <select className="select" aria-label="Strategy timeframe" value={state.settings.interval} onChange={(e) => void setStrategy(e.target.value)}>
-              {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
+              {TIMEFRAMES.map((i) => <option key={i} value={i}>{i}</option>)}
             </select>
           </Setting>
           {MODELS.map((m) => <Setting key={m.key} title={m.title} sub={m.sub}>{sw(m.key as keyof typeof sbt, m.title)}</Setting>)}

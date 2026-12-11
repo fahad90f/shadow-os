@@ -5,7 +5,7 @@
 // that have the site open. The strategy's timeframe (Settings → Strategy
 // timeframe) is each browser's own too (st_strategy). The paper account and
 // the strategy's other settings are the site's own and shared.
-import { INTERVALS } from "./market/types";
+import { isTimeframe } from "./market/types";
 
 export const CHART_COOKIE = "st_chart";
 export const STRATEGY_COOKIE = "st_strategy";
@@ -22,7 +22,7 @@ export function parseChart(value: string | null | undefined): Partial<ChartChoic
   const [symbol = "", interval = ""] = String(value ?? "").split(":");
   const out: Partial<ChartChoice> = {};
   if (SYMBOL.test(symbol)) out.symbol = symbol;
-  if ((INTERVALS as readonly string[]).includes(interval)) out.interval = interval;
+  if (isTimeframe(interval)) out.interval = interval;
   return out;
 }
 
@@ -65,7 +65,7 @@ export function parseStrategy(value: string | null | undefined): StrategyChoice 
   const [device = "", interval = ""] = String(value ?? "").split(".");
   const out: StrategyChoice = {};
   if (DEVICE.test(device)) out.device = device;
-  if ((INTERVALS as readonly string[]).includes(interval)) out.strategy = interval;
+  if (isTimeframe(interval)) out.strategy = interval;
   return out;
 }
 
@@ -87,7 +87,7 @@ export function chartOfRequest(req: Request): BrowserChoice {
 export function resolveChart(watchlist: string[], fallback: ChartChoice, wanted: Partial<ChartChoice> = {}): ChartChoice {
   const symbol = wanted.symbol && watchlist.includes(wanted.symbol) ? wanted.symbol
     : watchlist.includes(fallback.symbol) ? fallback.symbol : (watchlist[0] ?? fallback.symbol);
-  const interval = wanted.interval && (INTERVALS as readonly string[]).includes(wanted.interval) ? wanted.interval : fallback.interval;
+  const interval = wanted.interval && isTimeframe(wanted.interval) ? wanted.interval : fallback.interval;
   return { symbol, interval };
 }
 
@@ -109,7 +109,7 @@ export function saveStrategyChoice(interval: string): void {
   if (typeof document === "undefined") return;
   const own = strategyOfCookies(document.cookie);
   const device = own.device ?? newDevice();
-  const value = (INTERVALS as readonly string[]).includes(interval) ? interval : "";
+  const value = isTimeframe(interval) ? interval : "";
   document.cookie = `${STRATEGY_COOKIE}=${device}.${value}; path=/; max-age=31536000; SameSite=Lax`;
 }
 

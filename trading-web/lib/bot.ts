@@ -30,7 +30,7 @@ import {
 import { lotText } from "./lots";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, dollarPair, higherInterval, INTERVALS, intervalMs, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, dollarPair, higherInterval, intervalMs, isTimeframe, TIMEFRAMES, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
@@ -408,7 +408,7 @@ export const onMarket = (settings: Settings, symbol: string): Settings => ({ ...
 // The settings as seen from one browser: its own strategy timeframe (Settings
 // → Strategy timeframe, kept in its cookie), else the site's default.
 export function forDevice(settings: Settings, strategy?: string): Settings {
-  return strategy && strategy !== settings.interval && (INTERVALS as readonly string[]).includes(strategy)
+  return strategy && strategy !== settings.interval && isTimeframe(strategy)
     ? { ...settings, interval: strategy } : settings;
 }
 
@@ -432,8 +432,8 @@ export async function noteDevice(device: string | undefined, interval: string, n
 export async function strategyIntervals(settings: Settings, now = Date.now()): Promise<string[]> {
   const all = await getJson<Record<string, DeviceSeen>>("bot:devices", {});
   const chosen = Object.values(all).filter((d) => now - d.seen <= DEVICE_DAYS * 86_400_000).map((d) => d.interval)
-    .filter((i) => (INTERVALS as readonly string[]).includes(i));
-  return chosen.length ? (INTERVALS as readonly string[]).filter((i) => chosen.includes(i)) : [settings.interval];
+    .filter((i) => isTimeframe(i));
+  return chosen.length ? (TIMEFRAMES as readonly string[]).filter((i) => chosen.includes(i)) : [settings.interval];
 }
 
 // For a scheduler (/api/tick): every account in turn, each on its own data,
@@ -511,7 +511,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
 
   // ---- open positions (on any market) against their stops and targets ----
   // On one-minute candles, whatever timeframe this run is for: every browser
-  // runs its own (3m, 5m, 1h, ...), all on one account, and a longer
+  // runs its own (5m or 15m), all on one account, and a longer
   // timeframe's candle that began before a trade opened carries a high and a
   // low from before it. Each position is followed from its own entry on
   // (bot:checked, by position): of the minute last looked at only a new high

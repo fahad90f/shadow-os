@@ -2,7 +2,7 @@
 // Trades closed at a stop or a target the price never reached after the entry.
 //
 // Each run of the bot is for one strategy timeframe (every browser runs its
-// own: 3m, 5m, 1h, ...; the timer runs them all), all on one paper account.
+// own: 5m or 15m; the timer runs them all), all on one paper account.
 // Until this was fixed, a run checked every open position against its own
 // timeframe's candles, and on a longer timeframe the candle forming then had
 // begun before the trade opened: its high or low could be from before the

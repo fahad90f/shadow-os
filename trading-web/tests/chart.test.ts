@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chartOfCookies, chartOfRequest, parseChart, parseStrategy, resolveChart, strategyOfCookies } from "@/lib/chart";
-import { INTERVALS } from "@/lib/market/types";
+import { TIMEFRAMES } from "@/lib/market/types";
 import type { Candle, MarketSource } from "@/lib/market/types";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-chart-"));
@@ -44,8 +44,11 @@ describe("the chart choice", () => {
   it("reads only a market and a timeframe from the cookie", () => {
     expect(parseChart("NAS100:5m")).toEqual({ symbol: "NAS100", interval: "5m" });
     expect(parseChart("nas100:7m")).toEqual({});
-    expect(parseChart("<script>:1h")).toEqual({ interval: "1h" });
-    expect(chartOfCookies("a=1; st_chart=US30%3A1h; b=2")).toEqual({ symbol: "US30", interval: "1h" });
+    expect(parseChart("<script>:15m")).toEqual({ interval: "15m" });
+    expect(chartOfCookies("a=1; st_chart=US30%3A15m; b=2")).toEqual({ symbol: "US30", interval: "15m" });
+    // Only 5m and 15m are offered: a chart kept on another timeframe falls back to the strategy's.
+    expect(parseChart("NAS100:1h")).toEqual({ symbol: "NAS100" });
+    expect(parseChart("NAS100:1m")).toEqual({ symbol: "NAS100" });
     expect(chartOfCookies(undefined)).toEqual({});
   });
 
@@ -53,15 +56,17 @@ describe("the chart choice", () => {
     expect(parseStrategy("k3j2h1g0f9.5m")).toEqual({ device: "k3j2h1g0f9", strategy: "5m" });
     expect(parseStrategy("k3j2h1g0f9.")).toEqual({ device: "k3j2h1g0f9" }); // follows the site's default
     expect(parseStrategy("x.7m")).toEqual({});
-    expect(parseStrategy("<b>abcdefgh</b>.1h")).toEqual({ strategy: "1h" });
-    expect(strategyOfCookies("st_chart=US30%3A1h; st_strategy=abcdefgh12.4h")).toEqual({ device: "abcdefgh12", strategy: "4h" });
-    expect(chartOfRequest(request("st_chart=US30%3A1h; st_strategy=abcdefgh12.4h")))
-      .toEqual({ symbol: "US30", interval: "1h", device: "abcdefgh12", strategy: "4h" });
+    expect(parseStrategy("<b>abcdefgh</b>.15m")).toEqual({ strategy: "15m" });
+    expect(parseStrategy("abcdefgh12.4h")).toEqual({ device: "abcdefgh12" }); // not offered: the site's default
+    expect(strategyOfCookies("st_chart=US30%3A15m; st_strategy=abcdefgh12.5m")).toEqual({ device: "abcdefgh12", strategy: "5m" });
+    expect(chartOfRequest(request("st_chart=US30%3A15m; st_strategy=abcdefgh12.5m")))
+      .toEqual({ symbol: "US30", interval: "15m", device: "abcdefgh12", strategy: "5m" });
   });
 
   it("charts a market of the watchlist, else the site's default", () => {
     const fallback = { symbol: "XAUUSD", interval: "15m" };
-    expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "4h" })).toEqual({ symbol: "US30", interval: "4h" });
+    expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "5m" })).toEqual({ symbol: "US30", interval: "5m" });
+    expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "4h" })).toEqual({ symbol: "US30", interval: "15m" });
     expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "USOIL" })).toEqual(fallback);
     expect(resolveChart(["EURUSD"], fallback, {})).toEqual({ symbol: "EURUSD", interval: "15m" });
   });
@@ -73,12 +78,12 @@ describe("two browsers on the site", () => {
     const { loadSettings } = await import("@/lib/settings");
     const before = await loadSettings();
     const laptop = await (await GET(request("st_chart=NAS100:5m"))).json();
-    const profile = await (await GET(request("st_chart=USOIL:1h"))).json();
+    const profile = await (await GET(request("st_chart=USOIL:5m"))).json();
     const fresh = await (await GET(request())).json();
     expect(laptop.chart).toEqual({ symbol: "NAS100", interval: "5m" });
     expect(laptop.quote.symbol).toBe("NAS100");
     expect(laptop.quote.name).toBe("NAS100");
-    expect(profile.chart).toEqual({ symbol: "USOIL", interval: "1h" });
+    expect(profile.chart).toEqual({ symbol: "USOIL", interval: "5m" });
     expect(profile.quote.symbol).toBe("USOIL");
     // A browser with no choice yet: the site's default market and the strategy's timeframe.
     expect(fresh.chart).toEqual({ symbol: before.symbol, interval: before.interval });
@@ -92,11 +97,11 @@ describe("two browsers on the site", () => {
   it("a setting changed on one browser answers with that browser's own chart", async () => {
     const { POST } = await import("@/app/api/settings/route");
     const r = await POST(new Request("http://x/trading/api/settings", {
-      method: "POST", headers: { cookie: "st_chart=US30:4h" }, body: JSON.stringify({ group: "engine", name: "teamReview", value: false }),
+      method: "POST", headers: { cookie: "st_chart=US30:5m" }, body: JSON.stringify({ group: "engine", name: "teamReview", value: false }),
     }));
     const body = await r.json();
     expect(body.error).toBe("");
-    expect(body.state.chart).toEqual({ symbol: "US30", interval: "4h" });
+    expect(body.state.chart).toEqual({ symbol: "US30", interval: "5m" });
   });
 
   it("each browser sets its own strategy timeframe; the other devices keep theirs", async () => {
@@ -105,22 +110,28 @@ describe("two browsers on the site", () => {
     const { loadSettings } = await import("@/lib/settings");
     const { strategyIntervals } = await import("@/lib/bot");
     const site = (await loadSettings()).interval;
-    const laptop = await (await GET(request("st_chart=NAS100:5m; st_strategy=laptop0001.4h"))).json();
+    expect(site).toBe("15m"); // the site's default; the laptop and the phone chose 5m
+    const laptop = await (await GET(request("st_chart=NAS100:15m; st_strategy=laptop0001.5m"))).json();
     const phone = await (await GET(request("st_strategy=phone00001.5m"))).json();
     const fresh = await (await GET(request("st_strategy=fresh00001."))).json();
-    expect(laptop.settings.interval).toBe("4h"); // the bot's timeframe for the laptop
-    expect(laptop.chart).toEqual({ symbol: "NAS100", interval: "5m" }); // its chart stays its own
+    expect(laptop.settings.interval).toBe("5m"); // the bot's timeframe for the laptop
+    expect(laptop.chart).toEqual({ symbol: "NAS100", interval: "15m" }); // its chart stays its own
     expect(phone.settings.interval).toBe("5m");
     expect(phone.chart.interval).toBe("5m"); // no chart choice: the chart shows its strategy's timeframe
     expect(fresh.settings.interval).toBe(site); // no choice yet: the site's default
     expect((await loadSettings()).interval).toBe(site); // nothing shared was written
     // A setting changed on the laptop answers with the laptop's own timeframe.
     const r = await POST(new Request("http://x/trading/api/settings", {
-      method: "POST", headers: { cookie: "st_strategy=laptop0001.4h" }, body: JSON.stringify({ group: "engine", name: "teamReview", value: true }),
+      method: "POST", headers: { cookie: "st_strategy=laptop0001.5m" }, body: JSON.stringify({ group: "engine", name: "teamReview", value: true }),
     }));
-    expect((await r.json()).state.settings.interval).toBe("4h");
+    expect((await r.json()).state.settings.interval).toBe("5m");
     // A scheduler runs every browser's timeframe.
-    const all = new Set(["4h", "5m", site]);
-    expect(await strategyIntervals(await loadSettings())).toEqual(INTERVALS.filter((i) => all.has(i)));
+    const all = new Set(["5m", site]);
+    expect(await strategyIntervals(await loadSettings())).toEqual(TIMEFRAMES.filter((i) => all.has(i)));
+    // The site's own timeframe: 5m or 15m only.
+    const { changeSetting } = await import("@/lib/settings");
+    for (const other of ["1m", "3m", "30m", "1h", "4h", "1d"])
+      expect(await changeSetting("market", "interval", other)).toBe("Only the 5m and 15m timeframes are offered.");
+    expect((await loadSettings()).interval).toBe(site);
   });
 });

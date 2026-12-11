@@ -72,7 +72,7 @@ beforeAll(async () => {
   db = await import("@/lib/db");
   report = await import("@/lib/report");
   expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");
-  expect(await settings.changeSetting("market", "interval", "1m")).toBe("");
+  await settings.saveSettings({ ...(await settings.loadSettings()), interval: "1m" }); // the engine on one-minute candles (a choice of 5m or 15m only on the site)
   expect(await settings.changeSetting("sbt", "validation", false)).toBe("");
   for (const m of ["model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10"])
     expect(await settings.changeSetting("sbt", m, false)).toBe("");
@@ -401,16 +401,19 @@ describe("the bot", () => {
     expect((await bot.tick(false, "15m")).ran).toBe(true);
     const s = await settings.loadSettings();
     expect(await bot.viewOf(bot.onMarket(bot.forDevice(s, "5m"), "GBPUSD"))).not.toBeNull();
-    // The browsers seen: a laptop on 5m, a phone on 15m that then chose 4h, one gone for a month.
+    // The browsers seen: a laptop on 5m, a phone on 5m that then chose 15m, one gone for a month,
+    // and one kept on 4h from before only 5m and 15m were offered (not run).
     await bot.noteDevice("laptop0001", "5m");
+    await bot.noteDevice("phone00001", "5m");
     await bot.noteDevice("phone00001", "15m");
-    await bot.noteDevice("phone00001", "4h");
-    await bot.noteDevice("oldtablet1", "1h", Date.now() - 31 * 86_400_000);
-    expect(await bot.strategyIntervals(s)).toEqual(["5m", "4h"]);
+    await bot.noteDevice("oldtablet1", "5m", Date.now() - 31 * 86_400_000);
+    await bot.noteDevice("oldphone01", "4h");
+    expect(await bot.strategyIntervals(s)).toEqual(["5m", "15m"]);
     const r = await bot.tickScheduled();
-    expect(r.intervals).toEqual(["5m", "4h"]);
+    expect(r.intervals).toEqual(["5m", "15m"]);
     expect(r.ran).toBe(true);
-    expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 4h"))).toBe(true);
+    expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 15m"))).toBe(true);
+    expect((await db.activity()).some((a) => a.text.includes("GBP/USD 4h"))).toBe(false);
   });
 
   it("weighs and logs an entry once with auto trade off, and places it by hand once", async () => {
