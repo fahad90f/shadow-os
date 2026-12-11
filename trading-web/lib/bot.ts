@@ -369,6 +369,16 @@ export function stopCheckPrice(isLong: boolean, stop: number, m: { open: number;
   return isLong ? Math.max(m.last, stop) : Math.min(m.last, stop);
 }
 
+// What the log writes once: a setup's event (a Model 1 setup taken over from
+// another model is armed, or ends, a second time). A WAIT has no setup id: it
+// is told apart by its break of structure, or only the first WAIT ever on a
+// market would be written.
+export function eventKey(e: SbtEvent): string {
+  const s = e.setup;
+  if (e.kind === "wait") return `wait|${s.direction}|${s.bos?.time ?? 0}`;
+  return `${s.id}|${e.kind}${s.shiftedFrom > 0 ? `|${s.shiftedFrom}` : ""}`;
+}
+
 export function movedSince(recent: Candle[], seen: Seen | undefined, openedAt: number): { last: number; high: number; low: number } {
   const last = recent[recent.length - 1].close;
   let high = last, low = last;
@@ -645,8 +655,7 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (e: SbtEvent, kind: string, text: string) => {
-    // A Model 1 setup taken over from another model is armed (or ends) a second time.
-    const k = `${e.setup.id}|${e.kind}${e.setup.shiftedFrom > 0 ? `|${e.setup.shiftedFrom}` : ""}`;
+    const k = eventKey(e);
     if (logged.has(k)) return;
     logged.add(k);
     state.logged.push(k);
@@ -665,7 +674,7 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
     } else if (e.kind === "wait") {
-      await once(e, "info", `${name} ${dir}: break of structure, WAIT for every SBT model: ${s.note.startsWith("WAIT: ") ? s.note.slice(6) : s.note}.`);
+      await once(e, "info", `${name} ${dir}: break of structure at ${+s.bos.price.toPrecision(8)} (Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}), WAIT for every SBT model: ${s.note.startsWith("WAIT: ") ? s.note.slice(6) : s.note}.`);
     } else if (e.kind === "triggered") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: the ${zoneName(s)} was retested and the candle closed ${dir === "bullish" ? "above" : "below"} it. Entry at the next candle's open; target ${+s.target.toPrecision(8)}${s.target === level3Target(s) ? " (Level 3's body)" : ""}.`);
     } else if (e.kind === "entered") {
