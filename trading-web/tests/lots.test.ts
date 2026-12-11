@@ -109,15 +109,17 @@ describe("every trade's size: the risk per trade", () => {
     const { defaults } = await import("@/lib/settings");
     const { weigh } = await import("@/lib/bot");
     const s = defaults();
-    // At 1:1 a position may use a third of the account (3 positions): gold is cut to 3,333 of value.
+    // At 1:1 the free margin carries 9,950 of value (half a percent kept for costs): gold's 5 oz (21,000) is cut.
     const one = weigh(buy(4200, 4180, 4260), account(), { ...s, paper: { ...s.paper, leverage: 1 } }, NOW);
     expect(one.reducedByBalance).toBe(true);
-    expect(one.quantity).toBeCloseTo(10000 / 3 / 4200, 6);
-    expect(one.checks.at(-1)!.detail).toBe("15.87 at risk (0.16 % of equity), size limited by the account");
-    // At 1:100 a very near stop is cut too: 3 pips on EUR/USD wants 333,333 EUR (386,667 of value).
+    expect(one.quantity).toBeCloseTo(9950 / 4200, 6);
+    expect(one.checks.at(-1)!.detail).toBe("47.38 at risk (0.47 % of equity), size limited by the account");
+    // At 1:100 a very near stop gets its full risk: 3 pips on EUR/USD wants 333,333 EUR (386,667 of value),
+    // which the free margin carries (no 1/N share of the account per position any more).
     const tight = weigh(buy(1.16, 1.1597, 1.165), account(), s, NOW);
-    expect(tight.reducedByBalance).toBe(true);
-    expect(tight.riskAmount).toBeLessThan(100);
+    expect(tight.reducedByBalance).toBe(false);
+    expect(tight.riskAmount).toBeCloseTo(100, 6);
+    expect(tight.quantity).toBeCloseTo(100 / 0.0003, 3);
   });
   it("is what the account then opens and reserves", async () => {
     const { defaults } = await import("@/lib/settings");

@@ -24,6 +24,10 @@ export interface RiskSettings {
   minNotional: number; // 10.0: smallest order worth placing, in quote currency
   minStopPct: number; // 0.05: a stop closer than this to the entry is noise
   maxStopPct: number; // 10.0: a stop further than this is not a stop
+  // The website's own (the C++ has no such member and always caps): false
+  // drops the 1/N share, so a trade gets the full risk per trade at its stop
+  // and only the free margin at the leverage can make it smaller.
+  positionShare?: boolean;
 }
 
 /** RiskSettings with the C++ default member values, overridden by `init`. */
@@ -296,7 +300,7 @@ export function evaluate(signal: Signal, account: AccountView, settings: RiskSet
     // this position's share of the account: with N positions allowed, one
     // of them never takes more than 1/N, so a tight stop cannot put the
     // whole account into a single trade and the others can still open.
-    const share = (account.equity * settings.maxLeverage) / stdMax(1, maxOpenPositions);
+    const share = settings.positionShare === false ? Infinity : (account.equity * settings.maxLeverage) / stdMax(1, maxOpenPositions);
     const maxNotional = stdMin(stdMax(0.0, account.available) * settings.maxLeverage * 0.995, share);
     if (quantity * unitValue > maxNotional) {
       quantity = maxNotional / unitValue;

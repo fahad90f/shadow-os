@@ -571,7 +571,8 @@ describe("the bot", () => {
 
   it("sizes a trade down only when the account's free margin cannot carry it, and says so", async () => {
     expect(await bot.resetAccount()).toBe("");
-    expect(await settings.changeSetting("paper", "leverage", 1)).toBe(""); // a position may use a third of the account
+    expect(await settings.changeSetting("paper", "leverage", 1)).toBe(""); // a position may use at most the free balance
+    expect(await settings.changeSetting("risk", "risk_per_trade_pct", 5)).toBe(""); // 500 at risk: about 31,000 of position
     expect(await settings.changeSetting("lots", "NZDUSD", 1)).toBe("Lot sizes are not used: every trade is sized by the risk per trade (Risk Manager).");
     clear();
     const base = Date.now() - 34 * 60_000;
@@ -580,11 +581,13 @@ describe("the bot", () => {
     feeds.NZDUSD = chart(34, 35, base);
     await bot.tick(true);
     const [nzd] = await positionsOn("NZDUSD");
-    expect(nzd.quantity).toBeCloseTo(10000 / 3 / 101.3, 6); // cut to a third of the account at 1:1
-    expect(nzd.quantity * (101.3 - nzd.stop)).toBeLessThan(100);
+    // Cut to what the free balance carries at 1:1 (half a percent kept for the costs), not to a share of the account.
+    expect(nzd.quantity * 101.3).toBeCloseTo(10000 * 0.995, 6); // all the free balance carries at 1:1
+    expect(nzd.quantity * (101.3 - nzd.stop)).toBeLessThan(500);
     const log = (await db.activity(500)).map((a) => a.text);
-    expect(log.some((t) => t.startsWith("Opened long NZD/USD: ") && t.includes("at risk at the stop (1 % of the account, the size limited by the account's free margin), at 101.3"))).toBe(true);
+    expect(log.some((t) => t.startsWith("Opened long NZD/USD: ") && t.includes("at risk at the stop (5 % of the account, the size limited by the account's free margin), at 101.3"))).toBe(true);
     expect(await settings.changeSetting("paper", "leverage", 100)).toBe("");
+    expect(await settings.changeSetting("risk", "risk_per_trade_pct", 1)).toBe("");
   });
 
   it("opens no trade around news that concerns the market, and trades the others", async () => {

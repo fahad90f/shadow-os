@@ -184,9 +184,11 @@ as before.)
   far one a smaller one (gold with a stop 20 away: 5 oz, 0.05 lot; EUR/USD
   with a 20 pip stop: 50,000 EUR, 0.50 lot). The position may be as large as
   the paper account's **leverage** allows (*Risk Manager → Paper account*,
-  1:100 by default: a position reserves a hundredth of its value), one
-  position at most 1/N of the account times the leverage (N: the open
-  positions allowed); only then is it cut, and the log says so. The log
+  1:100 by default: a position reserves a hundredth of its value): a trade
+  gets the full risk per trade at its stop however near the stop is, and is
+  cut only when the account's free margin at that leverage cannot carry it
+  (the log says so). The website has no 1/N share of the account per
+  position (the desktop app keeps it). The log
   writes each trade's size in lots and what its stop loses ("0.05 lot (5 oz),
   100.00 at risk at the stop (1 % of the account)"). There are no lot sizes of
   your own any more: settings saved with them are read without them. The

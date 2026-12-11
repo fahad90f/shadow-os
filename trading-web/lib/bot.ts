@@ -144,8 +144,9 @@ export function riskSettings(s: Settings) {
     maxOpenPositions: s.risk.max_open_positions, cooldownMinutes: s.risk.cooldown_minutes,
     // The paper account's leverage (1:100 by default): a trade is sized so that
     // its stop loses the risk per trade (1 %: 100 of 10,000), as far as the
-    // free margin at that leverage allows.
-    maxLeverage: s.paper.leverage,
+    // free margin at that leverage allows. No 1/N share of the account per
+    // position: a tight stop gets the size the full risk needs.
+    maxLeverage: s.paper.leverage, positionShare: false,
   });
 }
 

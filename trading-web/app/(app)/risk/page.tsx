@@ -50,7 +50,7 @@ export default function RiskPage() {
             <Setting title="Drawdown halt" sub="Below the account's peak; then trading halts until you resume.">
               <NumberField label="Drawdown halt" value={r.max_drawdown_pct} onSave={set("max_drawdown_pct")} step={1} min={1} max={50} unit="%" />
             </Setting>
-            <Setting title="Open positions" sub="At most this many at once, one per market; one position's value is at most 1/N of the account times its leverage.">
+            <Setting title="Open positions" sub="At most this many at once, one per market. Each one is sized for the full risk per trade; only the free margin at the account's leverage can make it smaller.">
               <NumberField label="Open positions" value={r.max_open_positions} onSave={set("max_open_positions")} min={1} max={10} />
             </Setting>
             <Setting title="Break-even and trailing stop"
