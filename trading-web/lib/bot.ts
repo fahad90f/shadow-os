@@ -35,6 +35,7 @@ import {
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
+import { PENDING_KEY, atrOf, levelsError, limitFill, ruleStop, sideError, stopRuleText, type PendingOrder, type StopRule } from "./pending";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { loadSettings, type Settings } from "./settings";
@@ -518,6 +519,9 @@ async function runTick(settings: Settings): Promise<TickResult> {
   if (await repairCloses(src, acc.account, now)) await afterAccountChange(acc, settings, true, now);
   // ---- trades you asked to have taken off the history (once) ----
   if (await removeListed(acc.account)) await afterAccountChange(acc, settings, true, now);
+  // ---- your pending (limit) orders: opened when the price reaches them ----
+  // (before the positions below, which then follow a new one from its fill on)
+  await fillPending(src, acc, settings, now);
 
   // ---- open positions (on any market) against their stops and targets ----
   // On one-minute candles, whatever timeframe this run is for: every browser
@@ -819,6 +823,166 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
+}
+
+// ---- pending (limit) orders you placed (lib/pending.ts) -------------------------
+
+const px = (x: number) => +x.toPrecision(8);
+const pendingName = (o: Pick<PendingOrder, "long" | "symbol" | "entry">) =>
+  `${o.long ? "buy" : "sell"} limit on ${displayName(o.symbol)} at ${px(o.entry)}`;
+const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+
+export async function pendingOrders(): Promise<PendingOrder[]> {
+  const list = await getJson<PendingOrder[]>(PENDING_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+// Each order on the one-minute candles since it was last looked at: its stop
+// set from its rule once, then opened at the first minute that reached its
+// entry. Filled or refused, it is no longer pending (the log says which).
+async function fillPending(src: MarketSource, acc: { account: PaperAccount; halted: boolean; lastCurve: number }, settings: Settings, now: number): Promise<void> {
+  const orders = await pendingOrders();
+  if (!orders.length) return;
+  const left: PendingOrder[] = [];
+  let changed = false;
+  for (const o of orders) {
+    try {
+      if (o.expiresAt > 0 && now >= o.expiresAt) {
+        await log("trade", `Pending ${pendingName(o)} expired unfilled.`);
+        changed = true;
+        continue;
+      }
+      if (!(o.stop > 0) && o.stopRule) {
+        const r = o.stopRule;
+        const minutes = await src.candles(o.symbol, "1m", Math.min(1000, Math.max(5, Math.ceil((now - r.since) / 60000) + 2)));
+        const bars = (await src.candles(o.symbol, r.interval, 200)).filter((c) => c.openTime < r.until);
+        const got = ruleStop(o.long, minutes, r, atrOf(bars));
+        if (!(got.stop > 0)) { left.push(o); continue; } // no prices for that span yet: the next run
+        changed = true;
+        const error = levelsError(o.long, o.entry, got.stop, o.takeProfit);
+        if (error) {
+          await log("error", `Pending ${pendingName(o)} cancelled: the stop from its rule would be ${px(got.stop)}. ${error}`);
+          continue;
+        }
+        o.stop = got.stop;
+        await log("trade", `Pending ${pendingName(o)}: stop set at ${px(o.stop)}, ${o.long ? "the lowest low" : "the highest high"} `
+          + `${px(got.extreme)} (the minute of ${utcClock(got.extremeAt)} UTC, from ${utcClock(r.since)} to ${utcClock(r.until)} UTC) `
+          + `${o.long ? "minus" : "plus"} ${r.bufferAtr} ATR of the ${r.interval} candles (${px(got.buffer)}). Target ${px(o.takeProfit)}; `
+          + `reward/risk ${(Math.abs(o.takeProfit - o.entry) / Math.abs(o.entry - o.stop)).toFixed(2)}. It waits for the price to reach ${px(o.entry)}.`);
+      }
+      if (!(o.stop > 0)) { left.push(o); continue; }
+      const since = o.seen ? o.seen.time : o.createdAt;
+      const recent = (await candlesSince(src, o.symbol, since)).filter((c) => c.openTime + 60_000 > since);
+      if (!recent.length) { left.push(o); continue; }
+      const fill = limitFill(o.long, o.entry, recent, o.seen, o.createdAt);
+      if (!fill) {
+        const newest = recent[recent.length - 1];
+        o.seen = { time: newest.openTime, high: newest.high, low: newest.low };
+        changed = true;
+        left.push(o);
+        continue;
+      }
+      const opened = await openPending(o, fill, acc, settings, now);
+      if (opened === "retry") { left.push(o); continue; }
+      changed = true;
+    } catch {
+      left.push(o); // prices not read this time: the next run
+    }
+  }
+  if (changed) await setJson(PENDING_KEY, left);
+}
+
+// Open a pending order that the price reached: sized by the risk per trade,
+// at its fill price. "retry": not now (its market's dollar rate was not read),
+// "refused" (logged) or "opened".
+async function openPending(o: PendingOrder, fill: { time: number; price: number }, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
+                           settings: Settings, now: number): Promise<"retry" | "refused" | "opened"> {
+  const m = onMarket(settings, o.symbol);
+  const usdRate = await usdRateOf(m, o.symbol);
+  if (!(usdRate > 0)) return "retry";
+  const action = o.long ? Action.Buy : Action.Sell;
+  const signal = makeSignal({ action, leaning: action });
+  signal.entry = fill.price;
+  signal.stop = o.stop;
+  signal.takeProfit = o.takeProfit;
+  signal.rewardRisk = rewardRisk(action, signal.entry, signal.stop, signal.takeProfit);
+  signal.confidence = 100;
+  signal.voters = 1;
+  signal.agreeing = 1;
+  signal.lead = "you";
+  signal.reasoning = `[Limit order] ${o.long ? "Buy" : "Sell"} limit at ${px(o.entry)}, placed by you${o.note ? `: ${o.note}` : ""}.`;
+  const inverse = inverseOf(o.symbol);
+  const decision = weigh(signal, accountViewOf(acc.account, o.symbol, now, { halted: acc.halted, inverse }), m, now);
+  if (!decision.allowed) {
+    await log("risk", `Pending ${pendingName(o)} reached its entry (${px(fill.price)}) but was not opened: ${decision.reason} It is cancelled.`);
+    return "refused";
+  }
+  // A limit fills at its price: the paper account's slippage is taken off.
+  const slip = m.paper.slippage_pct / 100;
+  const asked = o.long ? fill.price / (1 + slip) : fill.price / (1 - slip);
+  const result = acc.account.open(o.symbol, o.long, decision.quantity, asked, o.stop, o.takeProfit, Math.min(now, fill.time),
+                                  signal.confidence, signal.lead, signal.reasoning, inverse);
+  if (!result.ok) {
+    await log("error", `Pending ${pendingName(o)} reached its entry but was not opened: ${result.error} It is cancelled.`);
+    return "refused";
+  }
+  const p = result.position;
+  const story: Record<string, unknown> = { limitOrder: { id: o.id, entry: o.entry, createdAt: o.createdAt, stopRule: o.stopRule ?? null }, signalTime: fill.time };
+  if (usdRate !== 1) {
+    story.usdRate = usdRate;
+    story.quoteCurrency = quoteCurrency(o.symbol);
+  }
+  acc.account.describe(p.id, o.interval || m.interval, JSON.stringify(story));
+  const lots = p.quantity / usdRate / lotUnits(o.symbol);
+  await log("trade", `Pending ${pendingName(o)} filled: opened ${p.isLong ? "long" : "short"} ${displayName(o.symbol)}, ${lotText(o.symbol, lots)}, `
+    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${m.risk.risk_per_trade_pct} % of the account`
+    + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${px(p.entry)}, stop ${px(p.stop)}, target ${px(p.takeProfit)} (paper).`);
+  await afterAccountChange(acc, settings, true, now);
+  return "opened";
+}
+
+// A limit order from you. With 'stopRule' and no stop, the bot sets the stop at
+// its first look.
+export async function addPending(input: { symbol: string; long: boolean; entry: number; stop: number; takeProfit: number;
+  interval?: string; stopRule?: StopRule; expiresAt?: number; note?: string }): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const src = sourceFor(settings.source);
+    const symbol = String(input.symbol || "");
+    if (!src.markets().includes(symbol)) return `${displayName(symbol) || "That market"} is not offered by ${src.label}.`;
+    const long = !!input.long;
+    const entry = Number(input.entry), stop = Number(input.stop) || 0, takeProfit = Number(input.takeProfit);
+    if (!(stop > 0) && !input.stopRule) return "Give the order a stop.";
+    const levels = levelsError(long, entry, stop, takeProfit);
+    if (levels) return levels;
+    const side = sideError(long, entry, await priceNow(settings, symbol).catch(() => 0));
+    if (side) return side;
+    const orders = await pendingOrders();
+    if (orders.some((o) => o.symbol === symbol)) return `There is already a pending order on ${displayName(symbol)}; cancel it first.`;
+    const now = Date.now();
+    const interval = input.interval && isTimeframe(input.interval) ? input.interval : settings.interval;
+    const order: PendingOrder = {
+      id: Math.max(now, ...orders.map((o) => o.id + 1)), symbol, long, entry, stop, takeProfit, interval, createdAt: now,
+      expiresAt: Number(input.expiresAt) > now ? Number(input.expiresAt) : 0, note: String(input.note ?? "").slice(0, 200),
+      ...(input.stopRule && !(stop > 0) ? { stopRule: input.stopRule } : {}),
+    };
+    await setJson(PENDING_KEY, [...orders, order]);
+    await log("trade", `Pending ${pendingName(order)} placed by you: stop ${stop > 0 ? px(stop) : `set by the bot at its next look, ${stopRuleText(long, order.stopRule!)}`}, target ${px(takeProfit)}.`);
+    return "";
+  });
+  return result ?? "The bot is busy; try again in a moment.";
+}
+
+export async function cancelPending(id: number): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const orders = await pendingOrders();
+    const o = orders.find((x) => x.id === id);
+    if (!o) return "No such pending order.";
+    await setJson(PENDING_KEY, orders.filter((x) => x.id !== id));
+    await log("trade", `Pending ${pendingName(o)} cancelled by you.`);
+    return "";
+  });
+  return result ?? "The bot is busy; try again in a moment.";
 }
 
 // ---- the view the browser gets ---------------------------------------------------

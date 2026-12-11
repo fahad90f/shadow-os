@@ -210,6 +210,18 @@ as before.)
   the stop, and the chart draws a moved stop green ("SL (BE)", "SL (trail
   +1R)"). A trade closed so is listed as *break-even* or *trailing stop*, and
   its R is counted from its first stop.
+- **Pending limit orders** (*Live Trading → Pending orders*; `lib/pending.ts`).
+  You place a sell limit above the price or a buy limit below it, on the
+  chart's market, with an entry, a stop and a target. The bot looks at each
+  order on one-minute candles on every run. It opens the order on the paper
+  account at the first minute that reaches the entry: at the entry, or at the
+  open of a minute that opened past it. It is sized by the risk per trade like
+  every trade, and break-even and the trailing stop apply. An order that the
+  risk rules refuse when the price reaches it is cancelled (one position per
+  market, among others), and the log says why. One pending order per market;
+  Cancel takes it off. An order may also leave its stop to the bot: beyond the
+  highest high (sell) or lowest low (buy) between two times, plus a buffer in
+  ATRs, set and logged at the bot's next look.
 - **No trades around news:** from an hour before a medium or high impact
   release of the economic calendar to an hour after it, no SBT model opens a
   trade on a market the release concerns (*Settings → News*: on by default;

@@ -4,6 +4,9 @@
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
 import type { TimerView } from "./timer";
+import type { PendingOrderView } from "./pending";
+
+export type { PendingOrderView };
 
 export interface PointView { price: number; time: number }
 
@@ -227,6 +230,7 @@ export interface AppState {
   news: { read: number; error: string; held: { until: number; event: NewsView } | null; coming: NewsView[] };
   account: AccountView;
   positions: PositionView[];
+  orders: PendingOrderView[]; // your pending limit orders (lib/pending.ts)
   trades: TradeView[];
   activity: { id: number; time: number; kind: string; text: string }[];
   equityCurve: { t: number; v: number }[];
