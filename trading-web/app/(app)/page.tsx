@@ -9,7 +9,6 @@ import { NewsPanel } from "@/components/NewsPanel";
 import { SetupExplain } from "@/components/SetupExplain";
 import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
 import { useApp } from "@/components/StateProvider";
-import { PendingOrders } from "@/components/Orders";
 import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { TradingViewWidget } from "@/components/TradingViewWidget";
@@ -80,9 +79,6 @@ export default function LivePage() {
                 })()}
                 <Card title={`Open positions (${state.positions.length})`}>
                   <PositionsTable positions={state.positions} onPick={setPicked} />
-                </Card>
-                <Card title={`Pending orders (${(state.orders ?? []).length})`}>
-                  <PendingOrders state={state} />
                 </Card>
                 <Card title="Recent trades" right={<Link className="btn small ghost" href="/history">View all</Link>}>
                   <TradesTable trades={state.trades} onPick={setPicked} limit={8} />

@@ -4,8 +4,7 @@ import { lockedOf } from "./trail";
 import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
-import { forDevice, loadAccount, marketKey, marketState, onMarket, pendingOrders, reviewOf, riskSettings, tickers, viewOf } from "./bot";
-import { stopRuleText, type PendingOrder, type PendingOrderView } from "./pending";
+import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { modelOfReasoning } from "./report";
@@ -25,15 +24,6 @@ export function usdRateOfStory(setup: string | undefined): number {
   } catch {
     return 1;
   }
-}
-
-/** A pending limit order as the browser lists it. */
-export function orderViewOf(o: PendingOrder): PendingOrderView {
-  return {
-    id: o.id, symbol: o.symbol, name: displayName(o.symbol), side: o.long ? "buy" : "sell", entry: o.entry, stop: o.stop > 0 ? o.stop : 0,
-    stopNote: o.stop > 0 || !o.stopRule ? "" : `set by the bot at its next look: ${stopRuleText(o.long, o.stopRule)}`,
-    takeProfit: o.takeProfit, interval: o.interval, createdAt: o.createdAt, expiresAt: o.expiresAt, note: o.note,
-  };
 }
 
 /** A closed trade as the browser lists it. */
@@ -59,9 +49,9 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
-  const [view, state, acc, prices, log, curve, calendar, timer, pending] = await Promise.all([
+  const [view, state, acc, prices, log, curve, calendar, timer] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
-    equityPoints(600), keptCalendar(), timerSeen(), pendingOrders(),
+    equityPoints(600), keptCalendar(), timerSeen(),
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;
@@ -150,7 +140,6 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       drawdownPct: drawdownPct(account.equity(), account.peakEquity()), halted: acc.halted,
     },
     positions,
-    orders: pending.map(orderViewOf),
     trades,
     activity: log,
     equityCurve: curve.map((r) => ({ t: Number(r.time), v: Number(r.value) })).reverse(),
