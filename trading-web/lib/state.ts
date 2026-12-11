@@ -120,7 +120,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     },
     dataError: viewError,
     bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError, timer: timerView(timer, now) },
-    sbt: view?.sbt ?? null,
+    sbt: withTradeTarget(view?.sbt ?? null, [...account.positions(), ...account.trades().slice(-200).reverse()], settings.symbol, settings.interval),
     inTrade,
     setups: view?.setups ?? [],
     validation: view?.validation ?? null,
@@ -144,6 +144,28 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     activity: log,
     equityCurve: curve.map((r) => ({ t: Number(r.time), v: Number(r.value) })).reverse(),
   };
+}
+
+// The trade taken on a setup (open or closed) whose take profit you moved: the
+// chart and "Why this setup" show that take profit instead of Level 3's body,
+// which stays in 'targetMovedFrom'. Matched by market, timeframe, model,
+// direction and entry time (the setup kept with a trade has no id).
+export function withTradeTarget(s: SetupView | null, trades: Pick<Position, "symbol" | "interval" | "setup" | "takeProfit">[],
+                                symbol: string, interval: string): SetupView | null {
+  if (!s || !(s.entryTime > 0)) return s;
+  for (const t of trades) {
+    if (t.symbol !== symbol || t.interval !== interval || !(t.takeProfit > 0)) continue;
+    let o: Partial<SetupView> | null = null;
+    try {
+      o = JSON.parse(t.setup || "null") as Partial<SetupView> | null;
+    } catch {
+      continue;
+    }
+    if (!o || o.entryTime !== s.entryTime || o.label !== s.label || o.direction !== s.direction) continue;
+    if (Math.abs(t.takeProfit - s.target) <= Math.abs(s.target) * 1e-12) return s;
+    return { ...s, target: t.takeProfit, targetMovedFrom: s.target };
+  }
+  return s;
 }
 
 // The setup an open position was opened on (kept with it as JSON when the

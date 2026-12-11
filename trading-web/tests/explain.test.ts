@@ -171,3 +171,22 @@ describe("why this setup: a setup saved before the previous PD array was kept", 
     expect(text).not.toContain("There is no previous PD array");
   });
 });
+
+describe("a take profit you moved", () => {
+  it("draws and explains the trade's own take profit instead of Level 3's body", async () => {
+    const { withTradeTarget } = await import("@/lib/state");
+    const s = setup({ model: 71, label: "7A", direction: "bearish", status: "entered", entry: 25873.4, entryTime: min(50), stop: 26061.84,
+      target: 25723.6, level3Body: 25723.6 });
+    const kept = JSON.stringify({ label: "7A", direction: "bearish", entryTime: min(50), target: 25723.6 });
+    const trade = { symbol: "NAS100", interval: "5m", setup: kept, takeProfit: 25737.55 };
+    const moved = withTradeTarget(s, [trade], "NAS100", "5m")!;
+    expect(moved.target).toBe(25737.55);
+    expect(moved.targetMovedFrom).toBe(25723.6);
+    expect(step(explainSetup(moved, ctx()), "Take profit").text)
+      .toContain(`${price(25737.55)}: your take profit for this trade, moved from Level 3's body (${price(25723.6)})`);
+    // Another timeframe, another setup or the same take profit: as it was.
+    expect(withTradeTarget(s, [trade], "NAS100", "15m")).toBe(s);
+    expect(withTradeTarget(s, [{ ...trade, setup: JSON.stringify({ label: "7A", direction: "bearish", entryTime: min(55) }) }], "NAS100", "5m")).toBe(s);
+    expect(withTradeTarget(s, [{ ...trade, takeProfit: 25723.6 }], "NAS100", "5m")).toBe(s);
+  });
+});

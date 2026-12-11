@@ -201,7 +201,8 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     why += `. If the entry came from the sweep, it is beyond the sweep (${price(s.mitigation.sweep)}), the area of 2 and Level 2`;
   add("Stop loss", `${stop > 0 ? price(stop) : "Set at the retest"}: ${why}.`, stop > 0 ? "done" : open ? "waiting" : "info");
   const rr = entry > 0 && stop > 0 && target > 0 && Math.abs(entry - stop) > 0 ? Math.abs(target - entry) / Math.abs(entry - stop) : 0;
-  add("Take profit", `${target > 0 ? price(target) : "—"}: ${sbt.tp_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.tp_pips} pips)`
+  add("Take profit", `${target > 0 ? price(target) : "—"}: ${s.targetMovedFrom ? `your take profit for this trade, moved from Level 3's body (${price(s.targetMovedFrom)})`
+    : sbt.tp_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.tp_pips} pips)`
     : `Level 3's body, the ${bull ? "top" : "bottom"} of the Level 3 candle's body (not its wick)`}.`
     + `${rr > 0 ? ` Reward to risk ${rr.toFixed(2)}.` : ""} There is no reward-to-risk minimum.`, target > 0 ? "done" : "waiting");
 

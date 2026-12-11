@@ -307,7 +307,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         const body = Math.abs(setup.target - setup.level3Body) < 1e-12;
         boxes.push({
           from: snap(setup.level3.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
-          label: `TP ${setup.target.toFixed(precision(setup.target))}${body ? " · Level 3 body" : ""}`, labelAbove: !bull,
+          label: `TP ${setup.target.toFixed(precision(setup.target))}${body ? " · Level 3 body"
+            : setup.targetMovedFrom ? ` · your TP (Level 3 body ${setup.targetMovedFrom.toFixed(precision(setup.targetMovedFrom))})` : ""}`, labelAbove: !bull,
         });
       }
       if (setup.inducement) segment(setup.inducement.time, Math.max(end, setup.inducement.time + step), setup.inducement.price, "#ffc35c", LineStyle.Dashed);

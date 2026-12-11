@@ -43,6 +43,9 @@ export interface SetupView {
   traded: boolean;
   outcome: string;
   updated: number;
+  // The trade taken on it has a take profit you moved: 'target' is that one, this
+  // the Level 3 body it replaced (lib/state.ts, withTradeTarget). Absent otherwise.
+  targetMovedFrom?: number;
 }
 
 export interface ValidationView {
