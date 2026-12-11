@@ -856,7 +856,7 @@ async function fillPending(src: MarketSource, acc: { account: PaperAccount; halt
         const r = o.stopRule;
         const minutes = await src.candles(o.symbol, "1m", Math.min(1000, Math.max(5, Math.ceil((now - r.since) / 60000) + 2)));
         const bars = (await src.candles(o.symbol, r.interval, 200)).filter((c) => c.openTime < r.until);
-        const got = ruleStop(o.long, minutes, r, atrOf(bars));
+        const got = ruleStop(o.long, minutes, r, atrOf(bars), o.entry);
         if (!(got.stop > 0)) { left.push(o); continue; } // no prices for that span yet: the next run
         changed = true;
         const error = levelsError(o.long, o.entry, got.stop, o.takeProfit);
@@ -867,6 +867,7 @@ async function fillPending(src: MarketSource, acc: { account: PaperAccount; halt
         o.stop = got.stop;
         await log("trade", `Pending ${pendingName(o)}: stop set at ${px(o.stop)}, ${o.long ? "the lowest low" : "the highest high"} `
           + `${px(got.extreme)} (the minute of ${utcClock(got.extremeAt)} UTC, from ${utcClock(r.since)} to ${utcClock(r.until)} UTC) `
+          + `${got.atEntry ? `${o.long ? "above" : "below"} the entry, so from the entry ${px(o.entry)}, ` : ""}`
           + `${o.long ? "minus" : "plus"} ${r.bufferAtr} ATR of the ${r.interval} candles (${px(got.buffer)}). Target ${px(o.takeProfit)}; `
           + `reward/risk ${(Math.abs(o.takeProfit - o.entry) / Math.abs(o.entry - o.stop)).toFixed(2)}. It waits for the price to reach ${px(o.entry)}.`);
       }

@@ -87,9 +87,12 @@ export function atrOf(candles: readonly Candle[], period = 14): number {
 }
 
 // The stop from a rule: the extreme of the minutes that began in
-// [since, until), plus the buffer. 0 when no candle is in that span.
-export function ruleStop(long: boolean, minutes: readonly Candle[], rule: StopRule, atr: number):
-  { stop: number; extreme: number; extremeAt: number; buffer: number } {
+// [since, until), plus the buffer. 0 when no candle is in that span. With
+// 'entry': the price has reached the entry by the time the order fills, so a
+// sell's high is at least its entry (a buy's low at most): the stop is then
+// beyond the entry when the extreme was short of it ('atEntry').
+export function ruleStop(long: boolean, minutes: readonly Candle[], rule: StopRule, atr: number, entry = 0):
+  { stop: number; extreme: number; extremeAt: number; buffer: number; atEntry?: boolean } {
   let extreme = 0;
   let extremeAt = 0;
   for (const c of minutes) {
@@ -101,7 +104,9 @@ export function ruleStop(long: boolean, minutes: readonly Candle[], rule: StopRu
   }
   if (!(extreme > 0)) return { stop: 0, extreme: 0, extremeAt: 0, buffer: 0 };
   const buffer = Math.max(0, rule.bufferAtr) * (atr > 0 ? atr : 0);
-  return { stop: long ? extreme - buffer : extreme + buffer, extreme, extremeAt, buffer };
+  const atEntry = entry > 0 && (long ? extreme > entry : extreme < entry);
+  const from = atEntry ? entry : extreme;
+  return { stop: long ? from - buffer : from + buffer, extreme, extremeAt, buffer, ...(atEntry ? { atEntry } : {}) };
 }
 
 // The first minute that reached the entry, and the price it fills at. The

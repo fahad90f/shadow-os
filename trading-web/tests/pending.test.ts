@@ -49,6 +49,13 @@ describe("the stop from a rule", () => {
     expect(ruleStop(true, m, rule, 4)).toEqual({ stop: 6, extreme: 7, extremeAt: 120_000, buffer: 1 });
     expect(ruleStop(false, m, { ...rule, since: 600_000, until: 700_000 }, 4).stop).toBe(0); // no minute in the span
   });
+  it("is beyond the entry when the extreme was short of it (the price reaches the entry to fill)", () => {
+    const m = [bar(60_000, 10, 20, 8, 10), bar(120_000, 10, 25, 7, 10)];
+    const rule = { since: 60_000, until: 180_000, bufferAtr: 0.25, interval: "15m" };
+    expect(ruleStop(false, m, rule, 4, 24)).toEqual({ stop: 26, extreme: 25, extremeAt: 120_000, buffer: 1 }); // the high above the entry
+    expect(ruleStop(false, m, rule, 4, 30)).toEqual({ stop: 31, extreme: 25, extremeAt: 120_000, buffer: 1, atEntry: true });
+    expect(ruleStop(true, m, rule, 4, 5)).toEqual({ stop: 4, extreme: 7, extremeAt: 120_000, buffer: 1, atEntry: true });
+  });
 });
 
 describe("the fill of a limit order", () => {
