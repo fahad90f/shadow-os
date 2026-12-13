@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
+import { DEFAULT_TIMEFRAMES, displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
@@ -128,7 +128,8 @@ export default function SettingsPage() {
                      ? `The bot trades every market of the watchlist on ${state.settings.timeframes.join(" and ")}, each timeframe on its own, whatever browser is open (the scheduler runs them all). One paper account and one position per market at a time. Turn all off to go back to each browser's own timeframe.`
                      : "None chosen: the bot trades the strategy timeframe of each browser (below), 5m or 15m. Choose one or more here to have this account's bot trade exactly those, on every market of the watchlist, whatever browser is open."}>
             <div className="row wrap">
-              {TIMEFRAMES.map((i) => {
+              {/* 3m only on an account that trades it (the 3m account): never offered on the others. */}
+              {TIMEFRAMES.filter((i) => (DEFAULT_TIMEFRAMES as readonly string[]).includes(i) || state.settings.timeframes.includes(i)).map((i) => {
                 const on = state.settings.timeframes.includes(i);
                 return (
                   <button key={i} className={`btn small ${on ? "primary" : ""}`} aria-pressed={on}
