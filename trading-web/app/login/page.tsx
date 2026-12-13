@@ -17,7 +17,7 @@ export default function LoginPage() {
     <main className="login">
       <section className="login-hero">
         <span className="login-kicker"><span className="dot" /> Paper trading on live prices</span>
-        <h1 className="login-title">Shadow<span className="gradient-text">Trading</span></h1>
+        <h1 className="login-title">Apex Forex <span className="gradient-text">Trading</span></h1>
         <p className="login-lead">
           The SBT strategy reads live prices, marks every setup on the chart and explains it, and trades a paper
           account sized by your risk per trade, with an AI desk beside it.
@@ -51,7 +51,7 @@ export default function LoginPage() {
               <Cube size={40} />
               <div>
                 <h2>Sign in</h2>
-                <div className="tiny muted">Shadow Trading</div>
+                <div className="tiny muted">Apex Forex Trading</div>
               </div>
             </div>
             <p className="small muted">Sign in with your account. Accounts are created by the admin; ask the admin for yours.</p>

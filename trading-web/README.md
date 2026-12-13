@@ -1,6 +1,6 @@
-# Shadow Trading on the web
+# Apex Forex Trading
 
-The Shadow Trading assistant of Shadow OS as a website: **Next.js (React +
+Apex Forex Trading, the trading assistant of Shadow OS as a website: **Next.js (React +
 TypeScript)** with **Supabase** (Postgres) as its database, ready to host on
 **Vercel**, and **accounts**: everyone signs in with a username and a
 password, and each account has its own settings, paper account, trades, log
@@ -118,6 +118,14 @@ as before.)
   one laptop or browser profile are kept in that browser's cookie
   (`st_chart`), never in the database, so the other devices with the site
   open keep theirs.
+- **Each account can have its own bot timeframes** (*Settings → Bot
+  timeframes*: 3m, 5m, 15m, any of them). The scheduler then runs every one of
+  them on every market of the account's watchlist, whatever browser is open,
+  each timeframe with its own history and state, on the account's one paper
+  account (one position per market at a time). The chart and the strategy
+  timeframe of a browser offer only those. 3m candles are built from
+  one-minute candles (OANDA has none of its own). An account without bot
+  timeframes offers 5m and 15m and works as below.
 - **Each browser has its own strategy timeframe:** *Settings → Strategy
   timeframe* is kept in that browser's cookie (`st_strategy`) and changes no
   other device. The bot reads the markets on the timeframe of each browser
@@ -377,6 +385,17 @@ there.
    to be set in Vercel for it. Whoever has the address can make the bot look
    at the market now, and nothing else; running the script again replaces
    the key (the old address stops working).
+
+   **The database's own timer (in use).** Supabase runs it: the `pg_cron`
+   job `apex-forex-tick` opens
+   `https://shadow-os-trading-web.vercel.app/trading/api/tick?key=<key>` every
+   minute through `pg_net`. The key was made inside the database and is kept
+   in its Vault as `apex_tick_key`; only its SHA-256 is in
+   `lib/timer-keys.ts`. To see its calls: `select * from cron.job_run_details
+   order by start_time desc limit 5;` and `select status_code, created from
+   net._http_response order by created desc limit 5;`. To stop it:
+   `select cron.unschedule('apex-forex-tick');`. When the site moves to a new
+   address, change the job's address with `cron.schedule` under the same name.
 
    **cron-job.org** (free, every minute): create an account, choose *Create
    cronjob*, give it a title, paste the address as the URL, set the schedule

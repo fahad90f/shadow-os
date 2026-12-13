@@ -106,9 +106,9 @@ function Deck() {
   const live = state && !state.dataError;
   return (
     <header className="deck">
-      <Link href="/" className="deck-brand" aria-label="Shadow Trading: Live Trading">
+      <Link href="/" className="deck-brand" aria-label="Apex Forex Trading: Live Trading">
         <Cube />
-        <span className="deck-word">SHADOW<b>TRADING</b></span>
+        <span className="deck-word">APEX<b>FOREX</b></span>
       </Link>
       <nav className="rail" ref={rail} aria-label="Pages">
         <span className="rail-light" aria-hidden />

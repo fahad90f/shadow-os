@@ -48,11 +48,22 @@ export class MarketError extends Error {
 
 export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type Interval = (typeof INTERVALS)[number];
-// The timeframes you can choose, for the chart and the strategy: only these
-// two. (The others above stay for what the site reads itself: one-minute
-// candles to follow open trades, a higher timeframe for the AI review.)
-export const TIMEFRAMES = ["5m", "15m"] as const;
+// The timeframes the site offers, for the chart and the strategy. (The others
+// above stay for what the site reads itself: one-minute candles to follow
+// open trades, a higher timeframe for the AI review.)
+export const TIMEFRAMES = ["3m", "5m", "15m"] as const;
 export const isTimeframe = (interval: unknown): boolean => (TIMEFRAMES as readonly string[]).includes(String(interval));
+// An account that has not chosen its own bot timeframes (Settings → Bot
+// timeframes) offers these, and its bot trades the ones its browsers chose.
+export const DEFAULT_TIMEFRAMES = ["5m", "15m"] as const;
+
+// The timeframes an account offers: the ones its bot trades when it has
+// chosen them, else the default two. In the site's order.
+export function offeredTimeframes(s: { timeframes?: readonly string[] } | null | undefined): string[] {
+  const own = (s?.timeframes ?? []).filter((i) => isTimeframe(i));
+  const list: readonly string[] = own.length ? own : DEFAULT_TIMEFRAMES;
+  return (TIMEFRAMES as readonly string[]).filter((i) => list.includes(i));
+}
 
 export function intervalMs(interval: string): number {
   switch (interval) {

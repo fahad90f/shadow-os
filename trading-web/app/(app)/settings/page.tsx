@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
-import { displayName, dollarPair, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
+import { displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
 
@@ -123,10 +123,26 @@ export default function SettingsPage() {
           </form>
         </Card>
         <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
+          <Setting title="Bot timeframes (this account)"
+                   sub={state.settings.timeframes.length
+                     ? `The bot trades every market of the watchlist on ${state.settings.timeframes.join(" and ")}, each timeframe on its own, whatever browser is open (the scheduler runs them all). One paper account and one position per market at a time. Turn all off to go back to each browser's own timeframe.`
+                     : "None chosen: the bot trades the strategy timeframe of each browser (below), 5m or 15m. Choose one or more here to have this account's bot trade exactly those, on every market of the watchlist, whatever browser is open."}>
+            <div className="row wrap">
+              {TIMEFRAMES.map((i) => {
+                const on = state.settings.timeframes.includes(i);
+                return (
+                  <button key={i} className={`btn small ${on ? "primary" : ""}`} aria-pressed={on}
+                          onClick={() => void setSetting("market", "timeframes", on ? state.settings.timeframes.filter((x) => x !== i) : [...state.settings.timeframes, i])}>
+                    {i}
+                  </button>
+                );
+              })}
+            </div>
+          </Setting>
           <Setting title="Strategy timeframe"
-                   sub="The timeframe the bot reads every market of the watchlist on and trades, for this browser only: every laptop, phone or browser profile sets its own, and changing it here changes no other device. The bot trades the timeframe of each device while its page is open, and every device's timeframe when a scheduler calls /trading/api/tick. The paper account and the other settings are shared; one position per market at a time. The timeframe buttons above the chart change only your chart.">
+                   sub="The timeframe whose setups this browser shows and trades while its page is open, for this browser only: every laptop, phone or browser profile sets its own. Without bot timeframes for the account, the scheduler (/trading/api/tick) trades every device's timeframe. The paper account and the other settings are shared; one position per market at a time. The timeframe buttons above the chart change only your chart.">
             <select className="select" aria-label="Strategy timeframe" value={state.settings.interval} onChange={(e) => void setStrategy(e.target.value)}>
-              {TIMEFRAMES.map((i) => <option key={i} value={i}>{i}</option>)}
+              {offeredTimeframes(state.settings).map((i) => <option key={i} value={i}>{i}</option>)}
             </select>
           </Setting>
           {MODELS.map((m) => <Setting key={m.key} title={m.title} sub={m.sub}>{sw(m.key as keyof typeof sbt, m.title)}</Setting>)}

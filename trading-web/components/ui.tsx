@@ -3,7 +3,7 @@
 // Small building blocks shared by the pages.
 import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "./StateProvider";
-import { TIMEFRAMES } from "@/lib/market/types";
+import { offeredTimeframes, TIMEFRAMES } from "@/lib/market/types";
 import { displayName } from "@/lib/market/types";
 import { price, signedPct, stamp } from "@/lib/format";
 import { CountUp, useTilt } from "./fx";
@@ -104,7 +104,7 @@ export function TopBar({ title, children }: { title: string; children?: ReactNod
   return (
     <header className="topbar">
       <div className="topbar-title">
-        <span className="crumb">Shadow // {title}</span>
+        <span className="crumb">Apex Forex // {title}</span>
         <h1>{title}</h1>
       </div>
       <span className="spacer" />
@@ -115,7 +115,7 @@ export function TopBar({ title, children }: { title: string; children?: ReactNod
             {state.markets.map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
           </select>
           <div className="tabs" role="tablist" aria-label="Interval">
-            {TIMEFRAMES.map((i) => (
+            {offeredTimeframes(state.settings).map((i) => (
               <button key={i} role="tab" aria-selected={state.chart.interval === i} className={state.chart.interval === i ? "on" : ""}
                       title={i === state.settings.interval ? "The strategy's timeframe" : undefined}
                       onClick={() => void setChart({ interval: i })}>{i}</button>

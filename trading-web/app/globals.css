@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Shadow Trading: a trading terminal of HUD panels over a 3D backdrop
+/* Apex Forex Trading: a trading terminal of HUD panels over a 3D backdrop
    (components/Backdrop.tsx), under a command deck (components/Shell.tsx). */
 :root {
   --bg: #04060c;

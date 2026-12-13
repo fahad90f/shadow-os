@@ -2,7 +2,7 @@
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
 import { getJson, saveNow, setJson } from "./db";
-import { availableSources, defaultSource, INTERVALS, isTimeframe, sourceFor, type SourceName } from "./market";
+import { availableSources, defaultSource, INTERVALS, isTimeframe, offeredTimeframes, sourceFor, TIMEFRAMES, type SourceName } from "./market";
 
 export interface Member {
   model: string;
@@ -82,6 +82,9 @@ export interface Settings {
   source: SourceName;
   symbol: string;
   interval: string;
+  // The timeframes this account's bot trades, every one of them (3m, 5m,
+  // 15m). Empty: the ones its browsers chose (Strategy timeframe), as before.
+  timeframes: string[];
   watchlist: Partial<Record<SourceName, string[]>>;
   news: NewsSettings;
   autoTrade: boolean;
@@ -157,6 +160,7 @@ export function defaults(): Settings {
     source,
     symbol: defaultWatchlist(source)[0],
     interval: "15m",
+    timeframes: [],
     watchlist: {},
     news: { ...NEWS_DEFAULTS },
     autoTrade: false, // off until the user turns it on
@@ -170,6 +174,12 @@ export function defaults(): Settings {
     costsVersion: COSTS_VERSION,
     entryVersion: ENTRY_VERSION,
   };
+}
+
+// The bot timeframes kept: offered ones only, once each, in the site's order.
+function cleanTimeframes(v: unknown): string[] {
+  const given = Array.isArray(v) ? v.map(String) : [];
+  return (TIMEFRAMES as readonly string[]).filter((i) => given.includes(i) && isTimeframe(i));
 }
 
 function clamp(v: unknown, [low, high, whole]: [number, number, boolean], fallback: number): number {
@@ -194,6 +204,9 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   s.watchlist = watch;
   if (!offered.includes(s.symbol)) s.symbol = watch[s.source]![0];
   if (!(INTERVALS as readonly string[]).includes(s.interval)) s.interval = "15m";
+  s.timeframes = cleanTimeframes(raw?.timeframes);
+  // The strategy's own timeframe is one the account trades.
+  if (s.timeframes.length && !s.timeframes.includes(s.interval)) s.interval = s.timeframes[0];
   // Lot sizes per market are gone: every trade is sized by the risk per trade.
   delete (s as unknown as Record<string, unknown>).lots;
   const rn = (raw?.news ?? {}) as Partial<NewsSettings>;
@@ -311,8 +324,15 @@ export async function changeSetting(group: string, name: string, value: unknown)
       const list = s.watchlist[s.source] ?? [];
       if (!list.includes(s.symbol)) s.watchlist[s.source] = [...list, s.symbol].slice(0, 12);
     } else if (name === "interval") {
-      if (!isTimeframe(value)) return "Only the 5m and 15m timeframes are offered.";
+      const offered = offeredTimeframes(s);
+      if (!offered.includes(String(value))) return `This account offers the ${offered.join(" and ")} timeframe${offered.length === 1 ? "" : "s"} only.`;
       s.interval = String(value);
+    } else if (name === "timeframes") {
+      const list = cleanTimeframes(value);
+      if (Array.isArray(value) && value.length && list.length !== new Set(value.map(String)).size)
+        return `Only the ${TIMEFRAMES.join(", ")} timeframes are offered.`;
+      s.timeframes = list;
+      if (list.length && !list.includes(s.interval)) s.interval = list[0];
     } else if (name === "add" || name === "remove") {
       const symbol = String(value).toUpperCase().replace("/", "");
       const list = [...(s.watchlist[s.source] ?? defaultWatchlist(s.source))];

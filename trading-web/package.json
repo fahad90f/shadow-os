@@ -2,7 +2,7 @@
   "name": "shadow-trading-web",
   "version": "0.1.0",
   "private": true,
-  "description": "Shadow Trading as a website: the SBT strategy, a paper account and the AI desk.",
+  "description": "Apex Forex Trading: the SBT strategy, a paper account and the AI desk.",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "next dev",

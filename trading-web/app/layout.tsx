@@ -7,7 +7,7 @@ import { Backdrop } from "@/components/Backdrop";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Shadow Trading",
+  title: "Apex Forex Trading",
   description: "The SBT strategy on live forex prices, with a paper account and an AI desk.",
 };
 

@@ -128,10 +128,38 @@ describe("two browsers on the site", () => {
     // A scheduler runs every browser's timeframe.
     const all = new Set(["5m", site]);
     expect(await strategyIntervals(await loadSettings())).toEqual(TIMEFRAMES.filter((i) => all.has(i)));
-    // The site's own timeframe: 5m or 15m only.
+    // An account without its own bot timeframes: 5m or 15m only.
     const { changeSetting } = await import("@/lib/settings");
     for (const other of ["1m", "3m", "30m", "1h", "4h", "1d"])
-      expect(await changeSetting("market", "interval", other)).toBe("Only the 5m and 15m timeframes are offered.");
+      expect(await changeSetting("market", "interval", other)).toBe("This account offers the 5m and 15m timeframes only.");
     expect((await loadSettings()).interval).toBe(site);
+  });
+
+  it("an account with its own bot timeframes trades exactly those, whatever browser is open", async () => {
+    const { GET } = await import("@/app/api/state/route");
+    const { changeSetting, loadSettings } = await import("@/lib/settings");
+    const { strategyIntervals } = await import("@/lib/bot");
+    // 3m only: the scheduler runs 3m; a browser that chose 5m is on 3m here.
+    expect(await changeSetting("market", "timeframes", ["3m"])).toBe("");
+    let s = await loadSettings();
+    expect(s.timeframes).toEqual(["3m"]);
+    expect(s.interval).toBe("3m");
+    expect(await strategyIntervals(s)).toEqual(["3m"]);
+    const laptop = await (await GET(request("st_chart=NAS100:5m; st_strategy=laptop0001.5m"))).json();
+    expect(laptop.settings.interval).toBe("3m");
+    expect(laptop.chart).toEqual({ symbol: "NAS100", interval: "3m" }); // 5m is not offered by this account
+    expect(await changeSetting("market", "interval", "5m")).toBe("This account offers the 3m timeframe only.");
+    // 5m and 15m, both: the scheduler runs each; the browser picks which setups it shows.
+    expect(await changeSetting("market", "timeframes", ["15m", "5m"])).toBe("");
+    s = await loadSettings();
+    expect(s.timeframes).toEqual(["5m", "15m"]);
+    expect(s.interval).toBe("5m");
+    expect(await strategyIntervals(s)).toEqual(["5m", "15m"]);
+    expect((await (await GET(request("st_strategy=laptop0001.15m"))).json()).settings.interval).toBe("15m");
+    expect(await changeSetting("market", "timeframes", ["5m", "1h"])).toBe("Only the 3m, 5m, 15m timeframes are offered.");
+    // None: back to each browser's own timeframe.
+    expect(await changeSetting("market", "timeframes", [])).toBe("");
+    expect((await loadSettings()).timeframes).toEqual([]);
+    expect(await changeSetting("market", "interval", "15m")).toBe("");
   });
 });

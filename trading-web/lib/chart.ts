@@ -84,10 +84,11 @@ export function chartOfRequest(req: Request): BrowserChoice {
 // The choice made good: a market of the watchlist (the markets the bot reads)
 // and a timeframe it offers; otherwise the site's default market and the
 // strategy's timeframe.
-export function resolveChart(watchlist: string[], fallback: ChartChoice, wanted: Partial<ChartChoice> = {}): ChartChoice {
+// 'offered': the account's timeframes (lib/market/types.ts offeredTimeframes).
+export function resolveChart(watchlist: string[], fallback: ChartChoice, wanted: Partial<ChartChoice> = {}, offered?: readonly string[]): ChartChoice {
   const symbol = wanted.symbol && watchlist.includes(wanted.symbol) ? wanted.symbol
     : watchlist.includes(fallback.symbol) ? fallback.symbol : (watchlist[0] ?? fallback.symbol);
-  const interval = wanted.interval && isTimeframe(wanted.interval) ? wanted.interval : fallback.interval;
+  const interval = wanted.interval && isTimeframe(wanted.interval) && (!offered || offered.includes(wanted.interval)) ? wanted.interval : fallback.interval;
   return { symbol, interval };
 }
 

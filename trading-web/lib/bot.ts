@@ -30,7 +30,7 @@ import {
 import { lotText } from "./lots";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
-  displayName, dollarPair, higherInterval, intervalMs, isTimeframe, TIMEFRAMES, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
+  displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
@@ -416,9 +416,10 @@ export function scanList(settings: Settings): string[] {
 export const onMarket = (settings: Settings, symbol: string): Settings => ({ ...settings, symbol });
 
 // The settings as seen from one browser: its own strategy timeframe (Settings
-// → Strategy timeframe, kept in its cookie), else the site's default.
+// → Strategy timeframe, kept in its cookie) when the account offers it, else
+// the account's default.
 export function forDevice(settings: Settings, strategy?: string): Settings {
-  return strategy && strategy !== settings.interval && isTimeframe(strategy)
+  return strategy && strategy !== settings.interval && offeredTimeframes(settings).includes(strategy)
     ? { ...settings, interval: strategy } : settings;
 }
 
@@ -437,24 +438,30 @@ export async function noteDevice(device: string | undefined, interval: string, n
   await setJson("bot:devices", all);
 }
 
-// The timeframes a scheduler runs: those of the browsers seen in the last 30
-// days; the site's default when none was seen.
+// The timeframes a scheduler runs: every one the account's bot trades (Settings
+// → Bot timeframes); without its own, those of the browsers seen in the last
+// 30 days, else the account's default.
 export async function strategyIntervals(settings: Settings, now = Date.now()): Promise<string[]> {
+  if (settings.timeframes.length) return offeredTimeframes(settings);
   const all = await getJson<Record<string, DeviceSeen>>("bot:devices", {});
-  const chosen = Object.values(all).filter((d) => now - d.seen <= DEVICE_DAYS * 86_400_000).map((d) => d.interval)
-    .filter((i) => isTimeframe(i));
-  return chosen.length ? (TIMEFRAMES as readonly string[]).filter((i) => chosen.includes(i)) : [settings.interval];
+  const chosen = Object.values(all).filter((d) => now - d.seen <= DEVICE_DAYS * 86_400_000).map((d) => d.interval);
+  const offered = offeredTimeframes(settings).filter((i) => chosen.includes(i));
+  return offered.length ? offered : [settings.interval];
 }
 
-// For a scheduler (/api/tick): every account in turn, each on its own data,
-// one run on every timeframe its browsers trade on.
+// Accounts run at the same time by one scheduler call (each on its own data
+// and lock; the price service is asked by at most this many at once).
+const ACCOUNTS_AT_ONCE = 3;
+
+// For a scheduler (/api/tick): every account, each on its own data, one run
+// on every timeframe it trades.
 export async function tickScheduled(): Promise<TickResult & { intervals: string[]; accounts: string[] }> {
   const accounts = await botAccounts();
   const all = new Set<string>();
   let ran = false;
   let error = "";
-  for (const user of accounts) {
-    await asUser(user, async () => {
+  await pool(accounts, ACCOUNTS_AT_ONCE, (user) => asUser(user, async () => {
+    try {
       const intervals = await strategyIntervals(await loadSettings());
       for (const interval of intervals) {
         all.add(interval);
@@ -462,8 +469,10 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
         ran ||= r.ran;
         if (r.error && !error) error = accounts.length > 1 ? `${user}: ${r.error}` : r.error;
       }
-    });
-  }
+    } catch (e) {
+      if (!error) error = `${user}: ${(e as Error).message}`; // the other accounts still run
+    }
+  }));
   return { ran, error, intervals: [...all], accounts };
 }
 

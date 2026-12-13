@@ -5,7 +5,7 @@ import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
 import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
-import { availableSources, displayName, oandaToken, sourceFor } from "./market";
+import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
@@ -45,7 +45,7 @@ export function hasNvidiaKey(): boolean {
 export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> {
   const now = Date.now();
   const shared = forDevice(await loadSettings(), wanted.strategy);
-  const chart = resolveChart(shared.watchlist[shared.source] ?? [], { symbol: shared.symbol, interval: shared.interval }, wanted);
+  const chart = resolveChart(shared.watchlist[shared.source] ?? [], { symbol: shared.symbol, interval: shared.interval }, wanted, offeredTimeframes(shared));
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
