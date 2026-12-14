@@ -218,6 +218,16 @@ as before.)
   the stop, and the chart draws a moved stop green ("SL (BE)", "SL (trail
   +1R)"). A trade closed so is listed as *break-even* or *trailing stop*, and
   its R is counted from its first stop.
+- **No trade at an opposite QML** (*Settings → Strategy*, on by default;
+  `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
+  entry comes, the bot looks for a Quasimodo level on the strategy's own
+  candles (swings of the SBT swing strength). Bearish QM: a high, a low, a
+  higher high, a lower low; its QML is the first high (a sell level). Bullish
+  QM: a low, a high, a lower low, a higher high; its QML is the first low (a buy
+  level). A BUY is not traded when a bearish QML lies inside its zone, a SELL
+  when a bullish QML does; a QML on the same side is left alone. A QML counts
+  once its last swing is known and until a candle closes beyond its head. The
+  log and the setup's outcome name the QML ("Not traded: a bearish QML …").
 - **No trades around news:** from an hour before a medium or high impact
   release of the economic calendar to an hour after it, no SBT model opens a
   trade on a market the release concerns (*Settings → News*: on by default;

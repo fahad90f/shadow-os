@@ -154,6 +154,10 @@ export default function SettingsPage() {
           <Setting title="Strict impulse (1 + 1, 2 + 2)" sub="Used only while the shared validation is on. On: the impulse after the correction has as many candles as the correction (1 + 1, 2 + 2), one closing beyond it. Off: the impulse may take more candles, until one closes beyond the correction by the break of structure. Models 7A, 7B and 10 test the area of 2 before the break, so with this on they rarely pass.">
             {sw("strict_impulse", "Strict impulse")}
           </Setting>
+          <Setting title="No trade at an opposite QML (every model)"
+                   sub="On (the default): when an SBT setup's entry comes, the bot looks for a Quasimodo level on the same candles. Bearish QM: a high, a low, a higher high, a lower low; its QML is the first high, a sell level. Bullish QM: a low, a high, a lower low, a higher high; its QML is the first low, a buy level. A BUY is not traded when a bearish QML lies inside its zone, a SELL when a bullish QML does (a QML on the same side is left alone). A QML stands until a candle closes beyond its head. The log and the setup say which QML stopped it.">
+            {sw("qml_filter", "No trade at an opposite QML")}
+          </Setting>
           <Setting title="When Models 1–5 do not apply" sub="Your four conditions: 1) the PD array is already mitigated; 2) there is no PD array; 3) the market comes back to the level a second time (only the first test counts); 4) the old area of 1 became the new area of 2. Such a setup is shown as invalidated with the reason; Models 7A–10 are the ones for these markets.">
             {sw("conditions", "When Models 1 to 5 do not apply")}
           </Setting>

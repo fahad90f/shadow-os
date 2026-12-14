@@ -45,6 +45,7 @@ export interface SbtSettings {
   model_order: boolean; // in line, 1 to 10, one trade at a time; a stop hands the structure on
   validation: boolean;
   strict_impulse: boolean;
+  qml_filter: boolean; // no trade when an opposite QML lies inside the setup's zone (lib/qml.ts)
   sl_pips: number; // 0: the stop at the previous demand (supply)
   tp_pips: number; // 0: the take profit at Level 3's body
 }
@@ -107,6 +108,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   model7a: true, model7b: true, model8a: true, model8b: true, model9: true, model10: true,
   // The shared validation is off: every model trades on its own rules alone.
   conditions: true, model_order: true, validation: false, strict_impulse: true, sl_pips: 0, tp_pips: 0,
+  // An opposite QML inside the zone: the setup is not traded (the website's own rule).
+  qml_filter: true,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -147,7 +150,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

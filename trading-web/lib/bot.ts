@@ -33,6 +33,7 @@ import {
   displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
+import { blockingQml, qmlText } from "./qml";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
@@ -629,7 +630,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
     // The candle forming now (when the newest one has closed, the next one).
     const forming = newest.closed ? newest.openTime + step : newest.openTime;
     state.usdRate = await usdRateOf(m, symbol, fetched);
-    await handleEvents(handled, engine, m, state, acc, price, now, forming, news);
+    await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
     const view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
     state.lastTick = now;
     state.logged = keep(state.logged, 3000);
@@ -660,7 +661,7 @@ async function noteCalendar(calendar: Calendar): Promise<void> {
 
 async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settings, state: MarketState,
                             acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number,
-                            forming: number, news: NewsEvent[]) {
+                            forming: number, news: NewsEvent[], candles: Candle[] = []) {
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (e: SbtEvent, kind: string, text: string) => {
@@ -702,7 +703,9 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       const inTime = s.entryTime >= forming
         || (state.lastTick >= s.entryTime && state.lastTick < s.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
       const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
+      const qml = inTime && !release ? qmlAgainst(s, settings, candles) : "";
       if (release) await heldByNews(s, settings, state, release);
+      else if (qml) await heldByQml(s, settings, state, qml);
       else if (inTime) await executeSbt(engine, s, settings, state, acc, price, now);
       else await missedEntry(s, settings, state, price);
     } else if (e.kind === "invalidated") {
@@ -719,6 +722,25 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);
     }
   }
+}
+
+// Why a setup is not traded for a QML (lib/qml.ts): an opposite QML inside its
+// zone, on the strategy's own candles before its entry. "" when none, or the
+// rule is off.
+export function qmlAgainst(s: Setup, settings: Settings, candles: readonly Candle[]): string {
+  if (!settings.sbt.qml_filter || !candles.length) return "";
+  const q = blockingQml(candles, settings.sbt.swing_strength, s);
+  if (!q) return "";
+  const clock = (ms: number) => `${new Date(ms).toISOString().slice(5, 16).replace("T", " ")} UTC`;
+  return qmlText(q, s.direction === "bullish", (x) => String(+x.toPrecision(8)), clock);
+}
+
+// An entry with an opposite QML inside its zone: recorded, not traded.
+async function heldByQml(s: Setup, settings: Settings, state: MarketState, why: string) {
+  state.traded.push(s.id);
+  const outcome = `Not traded: ${why}.`;
+  await log("risk", `${modelName(s)} ${s.direction === "bullish" ? "BUY" : "SELL"} on ${displayName(settings.symbol)} ${settings.interval}: ${outcome}`);
+  state.outcomes[s.id] = outcome;
 }
 
 // An entry the bot did not see in time: recorded, never traded late.
@@ -1019,6 +1041,8 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     if (now - setup.entryTime > 2 * intervalMs(settings.interval)) return "The signal is out of date.";
     const release = settings.news.enabled ? newsNear((await loadCalendar(now)).events, settings.symbol, settings.news, now) : null;
     if (release) return heldText(release, settings.symbol, settings.news);
+    const qml = qmlAgainst(setup, settings, candles);
+    if (qml) return `Not placed: ${qml}.`;
     const signal = { ...last.signal, entry: candles[candles.length - 1].close };
     signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
     state.usdRate = await usdRateOf(settings, settings.symbol);
