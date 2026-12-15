@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
-import { lockedOf } from "./trail";
+import { lockedOf, trailLine, type Trail } from "./trail";
 import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
@@ -80,6 +80,8 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;
+  // The trailing stop's record of each open trade (lib/bot.ts: the best price so far).
+  const trails = account.positions().length ? await getJson<Record<string, Trail>>("bot:trail", {}) : {};
   const stats = account.stats();
   const accView = accountViewOf(account, settings.symbol, now, { halted: acc.halted });
   const positions: PositionView[] = account.positions().map((p) => {
@@ -90,6 +92,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
       price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
       model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p), qml: qmlOfStory(p.setup),
+      trail: trailLine(p, trails[p.id], settings.risk.trail_r),
     };
   });
   // An open trade on this market made on another strategy timeframe (each

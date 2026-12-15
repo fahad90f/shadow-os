@@ -8,7 +8,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
 import { PaperAccount, makePaperSettings } from "@/lib/core";
-import { lockedOf, moveStop, relabel, startTrail, trailStop } from "@/lib/trail";
+import { lockedOf, moveStop, relabel, startTrail, trailStop, trailLine } from "@/lib/trail";
 import { stopCheckPrice } from "@/lib/bot";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-trail-"));
@@ -165,5 +165,33 @@ describe("the bot", () => {
     const open = (await account()).account.positions().find((x) => x.id === p.id)!;
     expect(open.stop).toBe(98);
     expect(await settings.changeSetting("risk", "trail_r", 1)).toBe("");
+  });
+});
+
+// The chart's trailing line of an open trade (lib/trail.ts trailLine).
+describe("trailLine", () => {
+  const buy = { isLong: true, entry: 100, stop: 90, takeProfit: 130, setup: "" };
+  const sell = { isLong: false, entry: 100, stop: 110, takeProfit: 70, setup: "" };
+
+  it("before it starts: at +rR, where the stop will jump", () => {
+    expect(trailLine(buy, null, 1)).toEqual({ at: 110, active: false, r: 1 });
+    expect(trailLine(sell, null, 1)).toEqual({ at: 90, active: false, r: 1 });
+    expect(trailLine(buy, null, 1.5)).toEqual({ at: 115, active: false, r: 1.5 });
+  });
+
+  it("once started: at the best price so far", () => {
+    expect(trailLine({ ...buy, stop: 115 }, { first: 90, risk: 10, best: 125, locked: 1 }, 1)).toEqual({ at: 125, active: true, r: 1 });
+    expect(trailLine({ ...sell, stop: 88 }, { first: 110, risk: 10, best: 78, locked: 1 }, 1)).toEqual({ at: 78, active: true, r: 1 });
+  });
+
+  it("measures R from the first stop, also when the bot has no record yet", () => {
+    const moved = { ...buy, stop: 110, setup: JSON.stringify({ firstStop: 90 }) };
+    expect(trailLine(moved, null, 1)?.at).toBe(110);
+  });
+
+  it("is not drawn when the trailing stop is off or the target comes first", () => {
+    expect(trailLine(buy, null, 0)).toBeNull();
+    expect(trailLine({ ...buy, takeProfit: 105 }, null, 1)).toBeNull();
+    expect(trailLine({ ...buy, stop: 100 }, null, 1)).toBeNull(); // no risk to measure R by
   });
 });

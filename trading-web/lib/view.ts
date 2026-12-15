@@ -4,6 +4,7 @@
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
 import type { TimerView } from "./timer";
+import type { TrailLine } from "./trail";
 
 export interface PointView { price: number; time: number }
 
@@ -151,6 +152,7 @@ export interface PositionView {
   interval: string;
   reasoning: string;
   locked: number | null; // the stop moved: 0 at break-even, else the R it locks (lib/trail.ts); null: where it opened
+  trail?: TrailLine | null; // where the trailing stop next moves the stop (lib/trail.ts trailLine)
   qml?: QmlDraw | null; // a QML model trade: its structure, for the chart
 }
 
