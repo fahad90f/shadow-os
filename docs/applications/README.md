@@ -271,7 +271,7 @@ described here until they have a README and a package.
 | `applications/editor` | text editor |
 | `applications/archive-manager` | archive manager |
 | `applications/disk-manager` | disk manager |
-| `applications/screenshot` | screenshot tool (`shadow-screenshot`) |
+| `applications/screenshot` | screenshot and screen-recording tool (`shadow-screenshot`) |
 | `applications/security-center` | Security Center (front-end to `shadow-security-status`) |
 | `system/recovery` | recovery tool (`shadow-recovery`) |
 | `applications/control-center` pages: Appearance, Accessibility, Startup, Language, Date & Time, Storage, Users, Privacy, Firewall, Security, Updates | further Control Center pages |

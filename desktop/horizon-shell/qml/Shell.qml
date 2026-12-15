@@ -75,6 +75,8 @@ QtObject {
         case "task-manager": session.run("shadow-monitor", ["--page", "processes"]); break
         case "screenshot": session.run("shadow-screenshot"); break
         case "screenshot-region": session.run("shadow-screenshot", ["--region"]); break
+        case "record-region": session.run("shadow-screenshot", ["--record", "--region"]); break
+        case "record-screen": session.run("shadow-screenshot", ["--record", "--full"]); break
         // Cut every network connection, lock, clear the clipboard (src/panic.h).
         // The banner that shows the outcome is the status module's.
         case "panic": panic.engage(); break

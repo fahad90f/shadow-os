@@ -130,6 +130,8 @@ KDE's global-shortcut service, your binding is kept.
 | **Ctrl+Shift+Escape** | Open the task manager | starts `shadow-monitor --page processes` |
 | **Print** | Take a screenshot | starts `shadow-screenshot` |
 | **Meta+Shift+S** | Take a screenshot of a region | starts `shadow-screenshot --region` |
+| **Meta+Shift+R** | Record a region of the screen | starts `shadow-screenshot --record --region`; pressed again while it records, stops and saves the video |
+| **Meta+Alt+R** | Record the whole screen | starts `shadow-screenshot --record --full`; pressed again, stops it |
 | **Volume Up** / **Volume Down** / **Mute** keys | Increase / decrease volume, mute | handled by the status module, with an on-screen display |
 | **Microphone Mute** key | Mute the microphone | status module |
 | **Brightness Up** / **Brightness Down** keys | Screen brightness | status module |

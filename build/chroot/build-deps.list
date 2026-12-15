@@ -91,3 +91,8 @@ libkf6i18n-dev
 libkf6crash-dev
 libkf6statusnotifieritem-dev
 libkf6guiaddons-dev
+# Screen recording (shadow-screenshot's Record mode): KPipeWire encodes the
+# compositor's PipeWire stream to a video file.
+libkpipewire-dev
+# tests only: the PipeWire test source of shadow-screenshot (tests/fakescreencast.c)
+libpipewire-0.3-dev

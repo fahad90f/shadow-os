@@ -6,7 +6,10 @@
 //
 //   shadow-screenshot-cliptest read  <out.png>   exit 0 if an image was pasted
 //   shadow-screenshot-cliptest text  <string>    take the clipboard over with text
+//   shadow-screenshot-cliptest urls  <out.txt>   exit 0 if file URLs were pasted (written one per line)
 #include <QClipboard>
+#include <QFile>
+#include <QUrl>
 #include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
@@ -19,7 +22,7 @@ int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s read <out.png> | text <string>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s read <out.png> | text <string> | urls <out.txt>\n", argv[0]);
         return 2;
     }
     const QString command = QString::fromLocal8Bit(argv[1]);
@@ -56,6 +59,23 @@ int main(int argc, char **argv)
             return;
         }
         const QMimeData *mime = clipboard->mimeData();
+        if (command == QLatin1String("urls")) {
+            if (mime && mime->hasUrls()) {
+                QFile out(argument);
+                if (out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                    for (const QUrl &url : mime->urls())
+                        out.write(url.toString().toUtf8() + '\n');
+                }
+                std::printf("cliptest: pasted %d URL(s), offered formats: %s\n", int(mime->urls().size()),
+                            qPrintable(mime->formats().join(QLatin1Char(' '))));
+                QCoreApplication::exit(0);
+            } else if (attempts >= 60) {
+                std::fprintf(stderr, "cliptest: no URLs on the clipboard (formats: %s)\n",
+                             mime ? qPrintable(mime->formats().join(QLatin1Char(' '))) : "-");
+                QCoreApplication::exit(1);
+            }
+            return;
+        }
         if (mime && mime->hasImage()) {
             const QImage image = qvariant_cast<QImage>(mime->imageData());
             if (!image.isNull() && image.save(argument)) {

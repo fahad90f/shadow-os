@@ -66,7 +66,8 @@ Build-Depends-Arch:
  libkf6i18n-dev,
  libkf6crash-dev,
  libkf6statusnotifieritem-dev,
- libkf6guiaddons-dev
+ libkf6guiaddons-dev,
+ libkpipewire-dev
 
 Package: shadow-base-files
 Architecture: all
@@ -950,12 +951,13 @@ Package: shadow-screenshot
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, shadow-ui (= ${binary:Version}),
  kwin-wayland, qt6-image-formats-plugins
-Recommends: xdg-desktop-portal, shadow-files
+Recommends: xdg-desktop-portal, shadow-files, pipewire, wireplumber
 Description: SHADOW Screenshot
  Captures the whole screen, one monitor, a window or a selected region, with
  optional delay, then offers saving, copying to the clipboard and simple
- annotations (crop, arrow, rectangle, text, pixelate). Also usable from the
- command line.
+ annotations (crop, arrow, rectangle, text, pixelate). Also records the same
+ choices as a video (WebM, MP4 or GIF) until it is stopped from the
+ panel or with the same shortcut. Also usable from the command line.
 
 Package: shadow-disk-manager
 Architecture: any

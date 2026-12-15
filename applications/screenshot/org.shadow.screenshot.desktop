@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Screenshot
-GenericName=Screen Capture
-Comment=Capture the screen, a window or a region, then annotate, save or copy it
+GenericName=Screen Capture and Recording
+Comment=Capture or record the screen, a window or a region, then annotate, save or copy it
 Exec=/usr/bin/shadow-screenshot
 Icon=org.shadow.screenshot
 Terminal=false
 Categories=Utility;Graphics;
-Keywords=screenshot;capture;print screen;snip;region;annotate;
+Keywords=screenshot;capture;print screen;snip;region;annotate;record;recorder;screencast;video;
 StartupNotify=false
 StartupWMClass=org.shadow.screenshot
 X-SHADOW-Component=screenshot
@@ -16,9 +16,11 @@ X-SHADOW-Component=screenshot
 # Exec= must be an absolute path: a bare "shadow-screenshot" never matches and
 # every capture (and --clipboard) is refused.
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
-# Clipboard access without a focused window (shadow-screenshot --clipboard).
-X-KDE-Wayland-Interfaces=zwlr_data_control_manager_v1,ext_data_control_manager_v1
-Actions=Region;Window;
+# Clipboard access without a focused window (shadow-screenshot --clipboard), and
+# screen recording: KWin offers its screencast interface (a PipeWire stream of a
+# monitor, a window or a region) only to applications that list it here.
+X-KDE-Wayland-Interfaces=zwlr_data_control_manager_v1,ext_data_control_manager_v1,zkde_screencast_unstable_v1
+Actions=Region;Window;RecordRegion;RecordScreen;
 
 [Desktop Action Region]
 Name=Capture a Region
@@ -27,3 +29,11 @@ Exec=/usr/bin/shadow-screenshot --region
 [Desktop Action Window]
 Name=Capture the Active Window
 Exec=/usr/bin/shadow-screenshot --window --delay 3
+
+[Desktop Action RecordRegion]
+Name=Record a Region
+Exec=/usr/bin/shadow-screenshot --record --region
+
+[Desktop Action RecordScreen]
+Name=Record the Screen
+Exec=/usr/bin/shadow-screenshot --record --full

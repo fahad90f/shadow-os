@@ -2,6 +2,7 @@
 #pragma once
 
 #include "document.h"
+#include "recorder.h"
 #include "screengrabber.h"
 
 #include <QImage>
@@ -22,6 +23,7 @@ enum {
     Cancelled = 3,          // the user cancelled the region / window selection
     WriteFailed = 4,        // the output file could not be written
     ClipboardFailed = 5,    // the clipboard could not be set
+    NotRecording = 6,       // --stop: no recording is running
 };
 }
 
@@ -31,11 +33,14 @@ struct CliOptions
     QString output;
     bool clipboard = false;
     int statusFd = -1;              // --clipboard: where the waiting parent process gets the exit code
+    int duration = 0;               // --record --duration: stop after this many seconds (0: when asked to)
 };
 
 // Drives a capture from request to result: hiding the window, the delay, the
 // frozen-screen region selection, and what happens with the picture
 // afterwards (result window, or file / clipboard in non-interactive mode).
+// The same for a screen recording (kind "record"): what to record is chosen
+// the same way, then Recorder writes the video until it is stopped.
 class Controller : public QObject
 {
     Q_OBJECT
@@ -45,7 +50,9 @@ class Controller : public QObject
     Q_PROPERTY(bool selectingRegion READ selectingRegion NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(QString backend READ backend NOTIFY stateChanged)
-    // "full" | "monitor" | "window" | "pick" | "region"
+    // "shot" (a picture) | "record" (a video)
+    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY settingsChanged)
+    // "full" | "monitor" | "window" | "pick" | "region" (a recording: "window" is "pick")
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY settingsChanged)
     Q_PROPERTY(int delay READ delay WRITE setDelay NOTIFY settingsChanged)
     Q_PROPERTY(bool includePointer READ includePointer WRITE setIncludePointer NOTIFY settingsChanged)
@@ -56,6 +63,17 @@ class Controller : public QObject
     Q_PROPERTY(QString savedPath READ savedPath NOTIFY savedChanged)
     Q_PROPERTY(QString saveDirectory READ saveDirectory CONSTANT)
     Q_PROPERTY(bool holdsClipboard READ holdsClipboard NOTIFY clipboardChanged)
+    // The region selection shows a frozen picture of the screen (else the
+    // live screen through a transparent overlay).
+    Q_PROPERTY(bool frozenShown READ frozenShown NOTIFY stateChanged)
+    // ---- recording
+    Q_PROPERTY(Recorder *recorder READ recorder CONSTANT)
+    Q_PROPERTY(QString videoFormat READ videoFormat WRITE setVideoFormat NOTIFY settingsChanged)
+    Q_PROPERTY(QString videoDirectory READ videoDirectory CONSTANT)
+    Q_PROPERTY(QString videoPath READ videoPath NOTIFY videoChanged)       // the last recording
+    Q_PROPERTY(int videoSeconds READ videoSeconds NOTIFY videoChanged)
+    Q_PROPERTY(qint64 videoBytes READ videoBytes NOTIFY videoChanged)
+    Q_PROPERTY(QString videoError READ videoError NOTIFY stateChanged)     // why the last recording failed
 public:
     explicit Controller(QObject *parent = nullptr);
     static Controller *instance() { return s_instance; }
@@ -66,6 +84,8 @@ public:
     bool selectingRegion() const { return m_selecting; }
     QString error() const { return m_error; }
     QString backend() const { return m_backend; }
+    QString kind() const { return m_kind; }
+    void setKind(const QString &kind);
     QString mode() const { return m_mode; }
     void setMode(const QString &mode);
     int delay() const { return m_delay; }
@@ -82,6 +102,15 @@ public:
     QString saveDirectory() const;
     bool holdsClipboard() const { return m_holdsClipboard; }
     const QImage &frozen() const { return m_frozen; }
+    bool frozenShown() const { return !m_frozen.isNull(); }
+    Recorder *recorder() { return &m_recorder; }
+    QString videoFormat() const { return m_videoFormat; }
+    void setVideoFormat(const QString &format);
+    QString videoDirectory() const;
+    QString videoPath() const { return m_videoPath; }
+    int videoSeconds() const { return m_videoSeconds; }
+    qint64 videoBytes() const { return m_videoBytes; }
+    QString videoError() const { return m_videoError; }
 
     void setCli(const CliOptions &cli) { m_cli = cli; }
     // First capture of this process. In interactive mode the window appears
@@ -109,35 +138,62 @@ public:
     // Put a (not yet shown) selection window on the monitor with this name.
     Q_INVOKABLE void assignScreen(QObject *window, const QString &screenName);
 
+    // ---- recording
+    // Starts a recording of what 'mode' names (after the selection and the
+    // delay); while one runs, stops it.
+    Q_INVOKABLE void record();
+    // Ends the running recording, or abandons one that has not begun yet.
+    Q_INVOKABLE void stopRecording();
+    // A fresh "<Videos>/Screencasts/Screencast_<date>_<time>.<format>".
+    Q_INVOKABLE QString suggestedVideoPath() const;
+    Q_INVOKABLE void playVideo();
+    // Moves the recording to 'path' (same format: a video is not converted).
+    Q_INVOKABLE bool saveVideoAs(const QString &path);
+    Q_INVOKABLE bool copyVideo();
+    Q_INVOKABLE bool trashVideo();
+
 Q_SIGNALS:
     void stateChanged();
     void settingsChanged();
     void screensChanged();
     void savedChanged();
     void clipboardChanged();
+    void videoChanged();
     // For the toaster: kind is "success" | "danger" | "info".
     void message(const QString &text, const QString &kind);
 
 private:
     void grabNow();
     void grabFinished(const QImage &image, const QString &error, bool cancelled, const QString &backend);
+    void recordGrabFinished(const QImage &image, const QString &backend);
     void deliver(const QImage &image);
     void fail(const QString &error, int exitCode);
     void exitCli(int code);
     bool setClipboard(const QImage &image);
+    void setClipboardData(QMimeData *mime);
     void clipboardLost();
+    void prepareRecording();
+    void scheduleRecording(int milliseconds);
+    void beginRecording();
+    void recordingStarted();
+    void recordingFinished(const QString &path, const QString &error);
+    void windowPicked(const QString &uuid, const QString &error, bool cancelled);
 
     static Controller *s_instance;
     Document m_document;
     ScreenGrabber m_grabber;
+    Recorder m_recorder;
+    RecordControl m_control;
     CliOptions m_cli;
     QImage m_frozen;
     bool m_busy = false;
     bool m_windowVisible = false;
     bool m_selecting = false;
     bool m_windowClosed = false;
+    bool m_windowShown = false;     // the result window has been on screen in this process
     QString m_error;
     QString m_backend;
+    QString m_kind = QStringLiteral("shot");
     QString m_mode = QStringLiteral("full");
     int m_delay = 0;
     bool m_pointer = false;
@@ -147,6 +203,18 @@ private:
     QString m_savedPath;
     const QMimeData *m_clipboardData = nullptr;    // only compared, never dereferenced
     bool m_holdsClipboard = false;
+    // recording
+    bool m_recordFlow = false;      // a recording is being prepared, runs or is being finished
+    bool m_recordStarted = false;
+    bool m_recordCancelled = false;
+    QRect m_recordRegion;
+    QString m_recordWindow;
+    QTimer *m_recordDelay = nullptr;
+    QString m_videoFormat;
+    QString m_videoPath;
+    int m_videoSeconds = 0;
+    qint64 m_videoBytes = 0;
+    QString m_videoError;
 };
 
 // One screen's part of the frozen capture, shown full-screen while the user

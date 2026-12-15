@@ -23,7 +23,9 @@ Window {
     width: screenInfo.width
     height: screenInfo.height
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-    color: Theme.bgBase
+    // Without a frozen picture (a recording, when no screenshot can be taken)
+    // the live screen shows through.
+    color: shot.frozenShown ? Theme.bgBase : "transparent"
     visible: false
 
     Component.onCompleted: {
@@ -89,7 +91,8 @@ Window {
         Text {
             id: hint
             anchors.centerIn: parent
-            text: qsTr("Drag to select the region to capture · Esc cancels")
+            text: shot.kind === "record" ? qsTr("Drag to select the region to record · Esc cancels")
+                                         : qsTr("Drag to select the region to capture · Esc cancels")
             color: Theme.textPrimary
             font.family: Theme.fontUi
             font.pixelSize: Theme.fontSizeBodyLarge

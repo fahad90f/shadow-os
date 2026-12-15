@@ -5,6 +5,8 @@
 #include <shadowapp.h>
 
 #include <QCommandLineParser>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -72,13 +74,18 @@ int main(int argc, char **argv)
         QStringLiteral("org.shadow.screenshot"),
         QStringLiteral("Screenshot"),
         QStringLiteral("org.shadow.screenshot"),
-        QStringLiteral("Capture the screen, a monitor, a window or a region.\n\n"
+        QStringLiteral("Capture the screen, a monitor, a window or a region — as a picture, or with\n"
+                       "--record as a video.\n\n"
                        "Without --output or --clipboard the picture opens in a window where it can be\n"
                        "annotated, saved and copied. With either option nothing is shown (except the\n"
                        "region selection) and the exit code tells the result:\n"
                        "  0  success                 3  selection cancelled by the user\n"
                        "  1  capture failed          4  output file could not be written\n"
-                       "  2  invalid command line    5  clipboard could not be set"),
+                       "  2  invalid command line    5  clipboard could not be set\n"
+                       "                             6  --stop: no recording is running\n\n"
+                       "A recording runs until it is stopped: with the red icon in the panel, by running\n"
+                       "the same --record command again (or --stop), or after --duration seconds. It is\n"
+                       "saved in ~/Videos/Screencasts unless --output names the file."),
     });
     app.setDumpTopics({QStringLiteral("backends")});
 
@@ -92,10 +99,28 @@ int main(int argc, char **argv)
     const QCommandLineOption outputOption(u"output"_s, u"Write the picture to <file> (.png, .jpg, .webp) and exit."_s, u"file"_s);
     const QCommandLineOption clipboardOption(u"clipboard"_s, u"Copy the picture to the clipboard and return; a background process keeps it available until the clipboard is replaced."_s);
     const QCommandLineOption listOption(u"list-monitors"_s, u"Print the monitor names, one per line, and exit."_s);
-    parser.addOptions({listOption, fullOption, monitorOption, windowOption, regionOption, delayOption, pointerOption, outputOption, clipboardOption});
+    const QCommandLineOption recordOption(u"record"_s, u"Record a video instead (--window: click the window to record). While a recording runs, stop it instead."_s);
+    const QCommandLineOption durationOption(u"duration"_s, u"With --record: stop after <seconds> (1–86400)."_s, u"seconds"_s);
+    const QCommandLineOption stopOption(u"stop"_s, u"Stop the running recording and exit."_s);
+    parser.addOptions({listOption, fullOption, monitorOption, windowOption, regionOption, delayOption, pointerOption, outputOption, clipboardOption,
+                       recordOption, durationOption, stopOption});
 
     if (!app.processArguments())
         return 0;
+
+    // The same shortcut starts and stops a recording: a second --record (or
+    // --stop) asks the process that records to finish its video.
+    if (parser.isSet(stopOption) || (parser.isSet(recordOption) && app.dumpTopic().isEmpty() && !parser.isSet(listOption))) {
+        QString output;
+        if (RecordControl::stopRunning(&output)) {
+            std::printf("stopped%s%s\n", output.isEmpty() ? "" : ": ", qPrintable(output));
+            return 0;
+        }
+        if (parser.isSet(stopOption)) {
+            std::fprintf(stderr, "shadow-screenshot: no recording is running\n");
+            return ExitCode::NotRecording;
+        }
+    }
 
     // The controller must outlive the QML engine (which Shadow::App destroys
     // before the application object), so it belongs to the application.
@@ -108,6 +133,9 @@ int main(int argc, char **argv)
         QJsonObject o = ScreenGrabber::probe();
         o["writableFormats"_L1] = QJsonArray::fromStringList(controller.formats());
         o["saveDirectory"_L1] = controller.saveDirectory();
+        QJsonObject recording = controller.recorder()->probe();
+        recording["saveDirectory"_L1] = controller.videoDirectory();
+        o["recording"_L1] = recording;
 #ifdef SHADOW_HAVE_KGUIADDONS
         o["clipboard"_L1] = u"KSystemClipboard (data-control protocol on Wayland)"_s;
 #else
@@ -135,6 +163,11 @@ int main(int argc, char **argv)
         return usage(u"--full, --monitor, --window and --region exclude each other"_s);
     if (!parser.positionalArguments().isEmpty())
         return usage(u"unexpected argument '%1'"_s.arg(parser.positionalArguments().constFirst()));
+    const bool record = parser.isSet(recordOption);
+    if (record && parser.isSet(clipboardOption))
+        return usage(u"--record writes a file; it cannot be combined with --clipboard"_s);
+    if (parser.isSet(durationOption) && !record)
+        return usage(u"--duration needs --record"_s);
 
     if (parser.isSet(delayOption)) {
         bool ok = false;
@@ -154,7 +187,7 @@ int main(int argc, char **argv)
         controller.setMode(u"monitor"_s);
         controller.setMonitor(name);
     } else if (parser.isSet(windowOption)) {
-        controller.setMode(u"window"_s);
+        controller.setMode(record ? u"pick"_s : u"window"_s);
     } else if (parser.isSet(regionOption)) {
         controller.setMode(u"region"_s);
     }
@@ -165,7 +198,35 @@ int main(int argc, char **argv)
     cli.clipboard = parser.isSet(clipboardOption);
     cli.nonInteractive = parser.isSet(outputOption) || cli.clipboard;
     cli.statusFd = statusFd;
-    if (parser.isSet(outputOption)) {
+    if (record) {
+        controller.setKind(u"record"_s);
+        if (parser.isSet(durationOption)) {
+            bool ok = false;
+            cli.duration = parser.value(durationOption).toInt(&ok);
+            if (!ok || cli.duration < 1 || cli.duration > 86400)
+                return usage(u"--duration expects a number of seconds from 1 to 86400"_s);
+        }
+        if (parser.isSet(outputOption)) {
+            const QString format = Recorder::formatForPath(cli.output);
+            if (cli.output.isEmpty() || format.isEmpty())
+                return usage(u"--output: unsupported video type, use .webm, .mp4 or .gif"_s);
+            if (controller.recorder()->available() && !controller.recorder()->formats().contains(format))
+                return usage(u"--output: this system cannot write %1 videos"_s.arg(format));
+            controller.setVideoFormat(format);
+        }
+        if (!controller.recorder()->available()) {
+            std::fprintf(stderr, "shadow-screenshot: %s\n", qPrintable(controller.recorder()->unavailableReason()));
+            return ExitCode::CaptureFailed;
+        }
+        if (parser.isSet(outputOption)) {
+            // The video is written while it is recorded: the folder must be usable now.
+            const QString dir = QFileInfo(cli.output).absolutePath();
+            if (!QDir().mkpath(dir) || !QFileInfo(dir).isWritable()) {
+                std::fprintf(stderr, "shadow-screenshot: the folder '%s' cannot be written\n", qPrintable(dir));
+                return ExitCode::WriteFailed;
+            }
+        }
+    } else if (parser.isSet(outputOption)) {
         if (cli.output.isEmpty())
             return usage(u"--output needs a file name"_s);
         // Reject an unusable target before anything is captured.

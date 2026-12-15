@@ -24,6 +24,14 @@
 #ifdef SHADOW_HAVE_KGUIADDONS
 #include <KSystemClipboard>
 #endif
+#ifdef SHADOW_HAVE_RECORDING
+#include <KApplicationTrader>
+#include <KIO/ApplicationLauncherJob>
+#endif
+
+#include <QFile>
+#include <QMimeDatabase>
+#include <QtMath>
 
 #include <cstdio>
 #include <fcntl.h>
@@ -67,6 +75,11 @@ Controller::Controller(QObject *parent)
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Controller::screensChanged);
     if (const QScreen *primary = QGuiApplication::primaryScreen())
         m_monitor = primary->name();
+    m_videoFormat = m_recorder.formats().value(0, u"webm"_s);
+    connect(&m_recorder, &Recorder::started, this, &Controller::recordingStarted);
+    connect(&m_recorder, &Recorder::finished, this, &Controller::recordingFinished);
+    connect(&m_recorder, &Recorder::windowPicked, this, &Controller::windowPicked);
+    connect(&m_control, &RecordControl::stopRequested, this, &Controller::stopRecording);
 
     // Notice when another application takes the clipboard over: from then on
     // this process no longer has to stay around to serve the picture.
@@ -117,6 +130,22 @@ QStringList Controller::writableFormats()
             formats << QString::fromLatin1(f);
     }
     return formats;
+}
+
+void Controller::setKind(const QString &kind)
+{
+    if (m_kind == kind || (kind != "shot"_L1 && kind != "record"_L1))
+        return;
+    m_kind = kind;
+    Q_EMIT settingsChanged();
+}
+
+void Controller::setVideoFormat(const QString &format)
+{
+    if (m_videoFormat == format || !m_recorder.formats().contains(format))
+        return;
+    m_videoFormat = format;
+    Q_EMIT settingsChanged();
 }
 
 void Controller::setMode(const QString &mode)
@@ -205,6 +234,15 @@ void Controller::start()
 {
     m_busy = true;
     Q_EMIT stateChanged();
+    if (m_kind == "record"_L1) {
+        if (!m_recorder.available()) {
+            m_recordFlow = true;        // reported as the recording's failure
+            fail(m_recorder.unavailableReason(), ExitCode::CaptureFailed);
+            return;
+        }
+        QTimer::singleShot(200, this, &Controller::prepareRecording);
+        return;
+    }
     // A short pause lets the launcher or menu that started us disappear.
     QTimer::singleShot(qMax(m_delay * 1000, 200), this, &Controller::grabNow);
 }
@@ -256,11 +294,32 @@ void Controller::grabFinished(const QImage &image, const QString &error, bool ca
     deliver(image);
 }
 
+// A region to record is selected on a frozen picture of the screen when one
+// can be taken; otherwise the overlays are transparent over the live screen.
+void Controller::recordGrabFinished(const QImage &image, const QString &backend)
+{
+    if (!backend.isEmpty())
+        m_backend = backend;
+    m_frozen = image;
+    m_selecting = true;
+    Q_EMIT stateChanged();
+}
+
 void Controller::finishRegion(qreal x, qreal y, qreal width, qreal height)
 {
     if (!m_selecting)
         return;
     m_selecting = false;
+    if (m_recordFlow) {
+        // Whole pixels inside the selection, so its outline stays outside the video.
+        const int left = qCeil(x), top = qCeil(y);
+        m_recordRegion = QRect(left, top, qMax(1, qFloor(x + width) - left), qMax(1, qFloor(y + height) - top));
+        m_frozen = {};
+        Q_EMIT stateChanged();
+        // The overlays must have left the screen before the first frame.
+        scheduleRecording(m_delay * 1000);
+        return;
+    }
     const QRect all = virtualGeometry();
     const qreal f = all.width() > 0 ? qreal(m_frozen.width()) / all.width() : 1.0;
     const QRect px = QRectF((x - all.x()) * f, (y - all.y()) * f, width * f, height * f).toAlignedRect().intersected(m_frozen.rect());
@@ -287,13 +346,18 @@ void Controller::cancelRegion()
 void Controller::fail(const QString &error, int exitCode)
 {
     m_busy = false;
+    const bool video = m_recordFlow;      // a recording failed, not a picture
+    if (m_recordFlow) {
+        m_recordFlow = false;
+        m_control.release();
+    }
     if (m_cli.nonInteractive) {
         std::fprintf(stderr, "shadow-screenshot: %s\n", qPrintable(error));
         exitCli(exitCode);
         return;
     }
     if (exitCode == ExitCode::Cancelled) {
-        if (m_document.isEmpty() && m_error.isEmpty()) {
+        if (!m_windowShown) {
             // Started for a selection (e.g. Meta+Shift+S) that was abandoned:
             // there is nothing to show.
             QCoreApplication::exit(ExitCode::Cancelled);
@@ -301,10 +365,13 @@ void Controller::fail(const QString &error, int exitCode)
         }
         // Otherwise keep showing what was there; cancelling is not an error.
         Q_EMIT message(error, u"info"_s);
+    } else if (video) {
+        m_videoError = error;
     } else {
         m_error = error;
     }
     m_windowVisible = true;
+    m_windowShown = true;
     Q_EMIT stateChanged();
 }
 
@@ -335,6 +402,7 @@ void Controller::deliver(const QImage &image)
     m_savedPath.clear();
     Q_EMIT savedChanged();
     m_windowVisible = true;
+    m_windowShown = true;
     m_windowClosed = false;
     Q_EMIT stateChanged();
 }
@@ -413,6 +481,20 @@ bool Controller::save()
     return saveAs(suggestedPath());
 }
 
+void Controller::setClipboardData(QMimeData *mime)
+{
+#ifdef SHADOW_HAVE_KGUIADDONS
+    // Uses the compositor's data-control protocol, so it also works while no
+    // window of ours has keyboard focus (non-interactive mode).
+    KSystemClipboard::instance()->setMimeData(mime, QClipboard::Clipboard);
+#else
+    QGuiApplication::clipboard()->setMimeData(mime);
+#endif
+    m_clipboardData = mime;
+    m_holdsClipboard = true;
+    Q_EMIT clipboardChanged();
+}
+
 bool Controller::setClipboard(const QImage &image)
 {
     QByteArray png;
@@ -424,16 +506,7 @@ bool Controller::setClipboard(const QImage &image)
         return false;
     auto *mime = new QMimeData;
     mime->setData(u"image/png"_s, png);
-#ifdef SHADOW_HAVE_KGUIADDONS
-    // Uses the compositor's data-control protocol, so it also works while no
-    // window of ours has keyboard focus (non-interactive mode).
-    KSystemClipboard::instance()->setMimeData(mime, QClipboard::Clipboard);
-#else
-    QGuiApplication::clipboard()->setMimeData(mime);
-#endif
-    m_clipboardData = mime;
-    m_holdsClipboard = true;
-    Q_EMIT clipboardChanged();
+    setClipboardData(mime);
     return true;
 }
 
@@ -451,7 +524,9 @@ bool Controller::copyToClipboard()
 
 void Controller::openFolder()
 {
-    const QString dir = m_savedPath.isEmpty() ? saveDirectory() : QFileInfo(m_savedPath).absolutePath();
+    const QString dir = m_kind == "record"_L1 ? (m_videoPath.isEmpty() ? videoDirectory() : QFileInfo(m_videoPath).absolutePath())
+        : m_savedPath.isEmpty()             ? saveDirectory()
+                                            : QFileInfo(m_savedPath).absolutePath();
     if (!QDir(dir).exists()) {
         Q_EMIT message(tr("%1 does not exist yet — nothing has been saved there.").arg(dir), u"info"_s);
         return;
@@ -469,12 +544,298 @@ void Controller::windowClosed()
     m_windowClosed = true;
     m_windowVisible = false;
     Q_EMIT stateChanged();
-    if (m_busy || m_selecting)
+    if (m_busy || m_selecting || m_recordFlow)
         return;
     // On Wayland the clipboard content lives in the application that copied
     // it. Stay (without a window) until someone else takes the clipboard.
     if (!holdsClipboard())
         QCoreApplication::quit();
+}
+
+// ---- recording -----------------------------------------------------------------
+
+QString Controller::videoDirectory() const
+{
+    QString videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    if (videos.isEmpty())
+        videos = QDir::homePath() + u"/Videos"_s;
+    return videos + u"/Screencasts"_s;
+}
+
+QString Controller::suggestedVideoPath() const
+{
+    const QString ext = Recorder::extensionFor(m_videoFormat);
+    const QString base = videoDirectory() + u"/Screencast_"_s
+        + QDateTime::currentDateTime().toString(u"yyyy-MM-dd_HH-mm-ss"_s);
+    QString path = base + u'.' + ext;
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = base + u'_' + QString::number(n) + u'.' + ext;
+    return path;
+}
+
+void Controller::record()
+{
+    if (m_recordFlow) {
+        stopRecording();
+        return;
+    }
+    if (m_busy)
+        return;
+    if (!m_recorder.available()) {
+        Q_EMIT message(m_recorder.unavailableReason(), u"danger"_s);
+        return;
+    }
+    m_busy = true;
+    m_videoError.clear();
+    // Our own window must not be in the video.
+    m_windowVisible = false;
+    Q_EMIT stateChanged();
+    QTimer::singleShot(600, this, &Controller::prepareRecording);
+}
+
+void Controller::prepareRecording()
+{
+    // One recording at a time; the name also lets "shadow-screenshot --stop"
+    // (or the same shortcut pressed again) find this process.
+    if (!m_control.claim()) {
+        m_recordFlow = true;        // so that fail() reports it as a recording's failure
+        fail(tr("Another recording is already running. Stop it with the red icon in the panel, or with “shadow-screenshot --stop”."),
+             ExitCode::CaptureFailed);
+        return;
+    }
+    m_recordFlow = true;
+    m_recordStarted = false;
+    m_recordCancelled = false;
+    m_recordRegion = {};
+    m_recordWindow.clear();
+    if (m_mode == "region"_L1) {
+        ScreenGrabber::Request request;
+        request.target = ScreenGrabber::Workspace;
+        // A one-off connection: the picture is only the selection's background.
+        auto *grabber = new ScreenGrabber(this);
+        connect(grabber, &ScreenGrabber::finished, this, [this, grabber](const QImage &image, const QString &, bool, const QString &backend) {
+            grabber->deleteLater();
+            if (m_recordFlow && !m_recordCancelled)
+                recordGrabFinished(image, backend);
+        });
+        grabber->grab(request);
+        return;
+    }
+    if (m_mode == "window"_L1 || m_mode == "pick"_L1) {
+        m_recorder.pickWindow();
+        return;
+    }
+    scheduleRecording(m_delay * 1000);
+}
+
+void Controller::windowPicked(const QString &uuid, const QString &error, bool cancelled)
+{
+    if (!m_recordFlow || m_recordCancelled)
+        return;
+    if (uuid.isEmpty()) {
+        fail(error, cancelled ? ExitCode::Cancelled : ExitCode::CaptureFailed);
+        return;
+    }
+    m_recordWindow = uuid;
+    scheduleRecording(m_delay * 1000);
+}
+
+void Controller::scheduleRecording(int milliseconds)
+{
+    if (!m_recordDelay) {
+        m_recordDelay = new QTimer(this);
+        m_recordDelay->setSingleShot(true);
+        connect(m_recordDelay, &QTimer::timeout, this, &Controller::beginRecording);
+    }
+    m_recordDelay->start(qMax(milliseconds, 400));
+}
+
+void Controller::beginRecording()
+{
+    if (!m_recordFlow || m_recordCancelled)
+        return;
+    Recorder::Request request;
+    request.pointer = m_pointer;
+    if (m_mode == "monitor"_L1) {
+        request.target = Recorder::Screen;
+        request.screenName = m_monitor;
+    } else if (m_mode == "region"_L1) {
+        request.target = Recorder::Region;
+        request.region = m_recordRegion;
+    } else if (m_mode == "window"_L1 || m_mode == "pick"_L1) {
+        request.target = Recorder::Window;
+        request.windowUuid = m_recordWindow;
+    } else {
+        request.target = Recorder::Workspace;
+    }
+    request.output = m_cli.output.isEmpty() ? suggestedVideoPath() : QFileInfo(m_cli.output).absoluteFilePath();
+    m_control.setOutput(request.output);
+    m_recorder.start(request);
+}
+
+void Controller::recordingStarted()
+{
+    m_recordStarted = true;
+    m_busy = false;
+    Q_EMIT stateChanged();
+    if (m_cli.duration > 0)
+        QTimer::singleShot(m_cli.duration * 1000, &m_recorder, &Recorder::stop);
+}
+
+void Controller::stopRecording()
+{
+    if (!m_recordFlow)
+        return;
+    if (m_recorder.recording()) {
+        if (!m_recordStarted)
+            m_recordCancelled = true;
+        m_recorder.stop();      // recordingFinished() follows
+        return;
+    }
+    // Not begun yet: the selection, KWin's window choice or the delay.
+    m_recordCancelled = true;
+    if (m_recordDelay)
+        m_recordDelay->stop();
+    m_selecting = false;
+    m_frozen = {};
+    Q_EMIT stateChanged();
+    fail(tr("The recording was cancelled."), ExitCode::Cancelled);
+}
+
+void Controller::recordingFinished(const QString &path, const QString &error)
+{
+    const bool cancelled = m_recordCancelled;
+    m_recordStarted = false;
+    m_busy = false;
+    if (path.isEmpty()) {
+        // fail() ends the recording flow (and knows it is a video that failed).
+        fail(cancelled ? tr("The recording was cancelled.") : error, cancelled ? ExitCode::Cancelled : ExitCode::CaptureFailed);
+        return;
+    }
+    m_recordFlow = false;
+    m_control.release();
+    if (m_cli.nonInteractive) {
+        if (!error.isEmpty())
+            std::fprintf(stderr, "shadow-screenshot: %s\n", qPrintable(error));
+        std::printf("%s\n", qPrintable(path));
+        std::fflush(stdout);
+        exitCli(ExitCode::Ok);
+        return;
+    }
+    m_videoPath = path;
+    m_videoSeconds = m_recorder.seconds();
+    m_videoBytes = QFileInfo(path).size();
+    Q_EMIT videoChanged();
+    m_kind = u"record"_s;
+    Q_EMIT settingsChanged();
+    m_videoError.clear();
+    m_windowVisible = true;
+    m_windowShown = true;
+    m_windowClosed = false;
+    Q_EMIT stateChanged();
+    if (!error.isEmpty())
+        Q_EMIT message(error, u"danger"_s);
+    else
+        Q_EMIT message(tr("Saved to %1").arg(path), u"success"_s);
+}
+
+void Controller::playVideo()
+{
+    if (m_videoPath.isEmpty() || !QFileInfo::exists(m_videoPath))
+        return;
+#ifdef SHADOW_HAVE_RECORDING
+    const QString mimeType = QMimeDatabase().mimeTypeForFile(m_videoPath).name();
+    const KService::Ptr service = KApplicationTrader::preferredService(mimeType);
+    if (!service) {
+        Q_EMIT message(tr("No video player is installed for %1 files. The recording is in %2.")
+                           .arg(QFileInfo(m_videoPath).suffix().toUpper(), QFileInfo(m_videoPath).absolutePath()),
+                       u"danger"_s);
+        return;
+    }
+    auto *job = new KIO::ApplicationLauncherJob(service);
+    job->setUrls({QUrl::fromLocalFile(m_videoPath)});
+    connect(job, &KJob::result, this, [this, name = service->name()](KJob *j) {
+        if (j->error() != KJob::NoError && j->error() != KJob::KilledJobError)
+            Q_EMIT message(tr("%1 could not be started: %2").arg(name, j->errorString()), u"danger"_s);
+    });
+    job->start();
+#endif
+}
+
+bool Controller::saveVideoAs(const QString &path)
+{
+    if (m_videoPath.isEmpty() || !QFileInfo::exists(m_videoPath)) {
+        Q_EMIT message(tr("The recording no longer exists."), u"danger"_s);
+        return false;
+    }
+    QString target = path.trimmed();
+    if (target.startsWith("~/"_L1))
+        target = QDir::homePath() + target.mid(1);
+    if (QFileInfo(target).isRelative())
+        target = videoDirectory() + u'/' + target;
+    const QString ext = QFileInfo(m_videoPath).suffix().toLower();
+    if (QFileInfo(target).suffix().isEmpty())
+        target += u'.' + ext;
+    if (QFileInfo(target).suffix().toLower() != ext) {
+        Q_EMIT message(tr("The recording is a %1 video; keep the .%2 ending (a video is not converted).").arg(ext.toUpper(), ext), u"danger"_s);
+        return false;
+    }
+    target = QFileInfo(target).absoluteFilePath();
+    if (target == QFileInfo(m_videoPath).absoluteFilePath())
+        return true;
+    if (QFileInfo::exists(target)) {
+        Q_EMIT message(tr("“%1” already exists.").arg(target), u"danger"_s);
+        return false;
+    }
+    if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
+        Q_EMIT message(tr("The folder “%1” could not be created.").arg(QFileInfo(target).absolutePath()), u"danger"_s);
+        return false;
+    }
+    // rename() fails across file systems: copy, then remove the original.
+    if (!QFile::rename(m_videoPath, target)) {
+        if (!QFile::copy(m_videoPath, target)) {
+            Q_EMIT message(tr("“%1” could not be written.").arg(target), u"danger"_s);
+            return false;
+        }
+        QFile::remove(m_videoPath);
+    }
+    m_videoPath = target;
+    Q_EMIT videoChanged();
+    Q_EMIT message(tr("Moved to %1").arg(target), u"success"_s);
+    return true;
+}
+
+bool Controller::copyVideo()
+{
+    if (m_videoPath.isEmpty() || !QFileInfo::exists(m_videoPath))
+        return false;
+    // The file itself (to paste into the file manager, a chat or a mail), as
+    // file managers exchange files.
+    const QUrl url = QUrl::fromLocalFile(m_videoPath);
+    auto *mime = new QMimeData;
+    mime->setUrls({url});
+    mime->setData(u"x-special/gnome-copied-files"_s, "copy\n" + url.toEncoded());
+    mime->setText(m_videoPath);
+    setClipboardData(mime);
+    Q_EMIT message(tr("The video file was copied — paste it into a folder, a chat or a mail"), u"success"_s);
+    return true;
+}
+
+bool Controller::trashVideo()
+{
+    if (m_videoPath.isEmpty())
+        return false;
+    if (QFileInfo::exists(m_videoPath) && !QFile::moveToTrash(m_videoPath)) {
+        Q_EMIT message(tr("“%1” could not be moved to the trash.").arg(m_videoPath), u"danger"_s);
+        return false;
+    }
+    const QString name = QFileInfo(m_videoPath).fileName();
+    m_videoPath.clear();
+    m_videoSeconds = 0;
+    m_videoBytes = 0;
+    Q_EMIT videoChanged();
+    Q_EMIT message(tr("%1 was moved to the trash").arg(name), u"info"_s);
+    return true;
 }
 
 // ---- FrozenView ----------------------------------------------------------------

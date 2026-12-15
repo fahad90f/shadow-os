@@ -95,3 +95,8 @@ sddm
 grub-common
 libkf6statusnotifieritem-dev
 libnotify-bin
+# Screen recording tests: a PipeWire test video source and a check of the files written.
+gstreamer1.0-tools
+gstreamer1.0-plugins-base
+gstreamer1.0-pipewire
+ffmpeg

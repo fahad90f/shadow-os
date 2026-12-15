@@ -15,14 +15,32 @@ NxWindow {
     minimumHeight: 560
     visible: shot.windowVisible
 
-    readonly property var modeKeys: ["full", "monitor", "window", "pick", "region"]
-    readonly property var modeLabels: [qsTr("Full screen"), qsTr("Monitor"), qsTr("Active window"), qsTr("Pick window"), qsTr("Region")]
+    readonly property bool recordKind: shot.kind === "record"
+    // A recording follows a window KWin names by its id: the window is
+    // chosen by clicking it ("pick"); there is no "active window" choice.
+    readonly property var modeKeys: recordKind ? ["full", "monitor", "pick", "region"] : ["full", "monitor", "window", "pick", "region"]
+    readonly property var modeLabels: recordKind ? [qsTr("Full screen"), qsTr("Monitor"), qsTr("Pick window"), qsTr("Region")]
+                                                 : [qsTr("Full screen"), qsTr("Monitor"), qsTr("Active window"), qsTr("Pick window"), qsTr("Region")]
     readonly property var toolKeys: ["crop", "arrow", "rect", "text", "blur"]
     readonly property var toolLabels: [qsTr("Crop"), qsTr("Arrow"), qsTr("Rectangle"), qsTr("Text"), qsTr("Pixelate")]
     readonly property var inkColors: [Theme.danger, Theme.warning, Theme.success, Theme.accentBlue, Theme.accentViolet]
     readonly property var inkNames: [qsTr("Red"), qsTr("Amber"), qsTr("Green"), qsTr("Blue"), qsTr("Violet")]
     property int inkIndex: 0
     readonly property var formatLabels: ({ "png": "PNG", "jpeg": "JPEG", "webp": "WebP" })
+    readonly property var videoFormatLabels: ({ "webm": "WebM", "mp4": "MP4", "gif": "GIF" })
+    readonly property var videoFormatNames: ({ "webm": qsTr("WebM video"), "mp4": qsTr("MP4 video"), "gif": qsTr("GIF animation") })
+
+    function clock(seconds) {
+        const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60
+        const two = (n) => (n < 10 ? "0" : "") + n
+        return h > 0 ? h + ":" + two(m) + ":" + two(s) : m + ":" + two(s)
+    }
+    function fileSize(bytes) {
+        if (bytes >= 1024 * 1024 * 1024) return qsTr("%1 GB").arg((bytes / 1024 / 1024 / 1024).toFixed(2))
+        if (bytes >= 1024 * 1024) return qsTr("%1 MB").arg((bytes / 1024 / 1024).toFixed(1))
+        return qsTr("%1 KB").arg(Math.max(1, Math.round(bytes / 1024)))
+    }
+    function fileName(path) { return path.substring(path.lastIndexOf("/") + 1) }
 
     onClosing: shot.windowClosed()
     onVisibleChanged: if (visible) { raise(); requestActivate() }
@@ -50,10 +68,11 @@ NxWindow {
         }
     }
 
-    Shortcut { sequences: [StandardKey.Undo]; enabled: shot.document.canUndo; onActivated: shot.document.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: shot.document.canRedo; onActivated: shot.document.redo() }
-    Shortcut { sequences: [StandardKey.Save]; enabled: !shot.document.empty; onActivated: shot.save() }
-    Shortcut { sequences: [StandardKey.Copy]; enabled: !shot.document.empty && !textPopup.opened; onActivated: shot.copyToClipboard() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !window.recordKind && shot.document.canUndo; onActivated: shot.document.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !window.recordKind && shot.document.canRedo; onActivated: shot.document.redo() }
+    Shortcut { sequences: [StandardKey.Save]; enabled: !window.recordKind && !shot.document.empty; onActivated: shot.save() }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: !textPopup.opened && (window.recordKind ? shot.videoPath !== "" : !shot.document.empty)
+               onActivated: window.recordKind ? shot.copyVideo() : shot.copyToClipboard() }
     Shortcut { sequence: "Escape"; enabled: view.tool !== "" && !textPopup.opened; onActivated: view.tool = "" }
 
     ColumnLayout {
@@ -67,8 +86,20 @@ NxWindow {
             spacing: Theme.spaceMd
 
             NxSegmented {
+                id: kindSwitch
+                model: [qsTr("Screenshot"), qsTr("Recording")]
+                currentIndex: window.recordKind ? 1 : 0
+                enabled: !shot.busy && !shot.recorder.recording
+                Accessible.name: qsTr("Take a picture or record a video")
+                onActivated: (index) => {
+                    shot.kind = index === 1 ? "record" : "shot"
+                    // "Active window" cannot be recorded: the window is clicked instead.
+                    if (shot.kind === "record" && shot.mode === "window") shot.mode = "pick"
+                }
+            }
+            NxSegmented {
                 model: window.modeLabels
-                currentIndex: Math.max(0, window.modeKeys.indexOf(shot.mode))
+                currentIndex: Math.max(0, window.modeKeys.indexOf(shot.mode === "window" && window.recordKind ? "pick" : shot.mode))
                 onActivated: (index) => shot.mode = window.modeKeys[index]
             }
             ComboBox {
@@ -103,23 +134,47 @@ NxWindow {
                 text: qsTr("Pointer")
                 checked: shot.includePointer
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Include the mouse pointer in the picture")
+                ToolTip.text: window.recordKind ? qsTr("Show the mouse pointer in the video") : qsTr("Include the mouse pointer in the picture")
                 onToggled: shot.includePointer = checked
             }
+            ComboBox {
+                id: videoFormatBox
+                visible: window.recordKind
+                enabled: shot.recorder.available && !shot.recorder.recording
+                Layout.preferredWidth: 110
+                model: shot.recorder.formats.map(f => ({ "value": f, "text": window.videoFormatLabels[f] }))
+                textRole: "text"
+                valueRole: "value"
+                Accessible.name: qsTr("Video format")
+                Component.onCompleted: currentIndex = Math.max(0, indexOfValue(shot.videoFormat))
+                onActivated: shot.videoFormat = currentValue
+            }
             NxButton {
+                visible: !window.recordKind
                 kind: "primary"
                 iconName: "camera"
                 text: qsTr("Capture")
                 busy: shot.busy
                 onClicked: shot.capture()
             }
+            NxButton {
+                visible: window.recordKind
+                kind: shot.recorder.recording ? "danger" : "primary"
+                iconName: shot.recorder.recording ? "stop" : "video"
+                text: shot.recorder.recording ? qsTr("Stop · %1").arg(window.clock(shot.recorder.seconds)) : qsTr("Record")
+                busy: shot.busy && !shot.recorder.recording
+                enabled: shot.recorder.available
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("While recording, the red icon in the panel stops it (or the same shortcut again)")
+                onClicked: shot.record()
+            }
         }
 
         NxBanner {
-            visible: shot.error !== "" && !shot.document.empty
+            visible: window.recordKind ? shot.videoError !== "" && shot.videoPath !== "" : shot.error !== "" && !shot.document.empty
             kind: "danger"
-            title: qsTr("The last capture failed")
-            message: shot.error
+            title: window.recordKind ? qsTr("The last recording failed") : qsTr("The last capture failed")
+            message: window.recordKind ? shot.videoError : shot.error
         }
 
         // ---- picture -----------------------------------------------------------
@@ -136,7 +191,7 @@ NxWindow {
                 id: view
                 anchors.fill: parent
                 anchors.margins: Theme.spaceMd
-                visible: !shot.document.empty
+                visible: !window.recordKind && !shot.document.empty
                 document: shot.document
                 color: window.inkColors[window.inkIndex]
                 frameColor: Theme.border
@@ -181,7 +236,7 @@ NxWindow {
 
             NxEmptyState {
                 anchors.fill: parent
-                visible: shot.document.empty && shot.error !== ""
+                visible: !window.recordKind && shot.document.empty && shot.error !== ""
                 icon: "screenshot"
                 tone: "danger"
                 title: qsTr("The screen could not be captured")
@@ -191,10 +246,88 @@ NxWindow {
             }
             NxEmptyState {
                 anchors.fill: parent
-                visible: shot.document.empty && shot.error === ""
+                visible: !window.recordKind && shot.document.empty && shot.error === ""
                 icon: "screenshot"
                 title: shot.busy ? qsTr("Capturing…") : qsTr("No picture yet")
                 message: shot.busy ? "" : qsTr("Choose what to capture above, then press Capture.")
+            }
+
+            // ---- recording ------------------------------------------------------
+            NxEmptyState {
+                anchors.fill: parent
+                visible: window.recordKind && !shot.recorder.available
+                icon: "video"
+                tone: "danger"
+                title: qsTr("Screen recording is not available")
+                message: shot.recorder.unavailableReason
+            }
+            NxEmptyState {
+                anchors.fill: parent
+                visible: window.recordKind && shot.recorder.available && shot.videoPath === ""
+                icon: "video"
+                tone: shot.videoError !== "" ? "danger" : "neutral"
+                title: shot.recorder.recording ? qsTr("Recording · %1").arg(window.clock(shot.recorder.seconds))
+                     : shot.videoError !== "" ? qsTr("The screen could not be recorded")
+                     : qsTr("No recording yet")
+                message: shot.recorder.recording ? qsTr("Stop it with the red icon in the panel.")
+                       : shot.videoError !== "" ? shot.videoError
+                       : qsTr("Choose what to record above, then press Record. While it records, a red icon in the panel shows the time; click it to stop and save the video in %1.").arg(shot.videoDirectory)
+            }
+            ColumnLayout {
+                id: videoCard
+                anchors.centerIn: parent
+                width: Math.min(parent.width - Theme.spaceXxl * 2, 560)
+                visible: window.recordKind && shot.recorder.available && shot.videoPath !== ""
+                spacing: Theme.spaceMd
+
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 96
+                    implicitHeight: 96
+                    radius: Theme.radiusMd
+                    color: Theme.bgBase
+                    border.width: Theme.borderWidth
+                    border.color: Theme.borderSubtle
+                    NxIcon {
+                        anchors.centerIn: parent
+                        name: "video"
+                        size: Theme.iconXL
+                        color: Theme.accent
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideMiddle
+                    text: window.fileName(shot.videoPath)
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.fontSizeTitle
+                    Accessible.name: qsTr("Recording %1").arg(text)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("%1 · %2 · %3").arg(window.clock(shot.videoSeconds)).arg(window.fileSize(shot.videoBytes))
+                              .arg(window.videoFormatNames[shot.videoPath.substring(shot.videoPath.lastIndexOf(".") + 1).toLowerCase()] || "")
+                    color: Theme.textSecondary
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideMiddle
+                    text: shot.videoPath.substring(0, shot.videoPath.lastIndexOf("/"))
+                    color: Theme.textMuted
+                    font.family: Theme.fontMono
+                    font.pixelSize: Theme.fontSizeSmall
+                }
+                NxButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: Theme.spaceSm
+                    kind: "primary"
+                    iconName: "play"
+                    text: qsTr("Play")
+                    onClicked: shot.playVideo()
+                }
             }
         }
 
@@ -202,6 +335,7 @@ NxWindow {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceSm
+            visible: !window.recordKind
             enabled: !shot.document.empty
 
             Repeater {
@@ -269,13 +403,58 @@ NxWindow {
             }
         }
 
-        // ---- keep --------------------------------------------------------------
+        // ---- keep: a recording ------------------------------------------------------
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceSm
+            visible: window.recordKind
 
             Label {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0        // only the room the buttons leave; long paths are shortened
+                elide: Text.ElideMiddle
+                color: window.statusText !== "" ? Theme.success : Theme.textSecondary
+                font.pixelSize: Theme.fontSizeSmall
+                Accessible.name: text
+                text: window.statusText !== "" ? window.statusText
+                    : shot.videoPath !== "" ? qsTr("Saved: %1").arg(shot.videoPath)
+                    : qsTr("Recordings are saved in %1").arg(shot.videoDirectory)
+            }
+            NxButton {
+                text: qsTr("Open folder")
+                iconName: "folder-open"
+                onClicked: shot.openFolder()
+            }
+            NxButton {
+                text: qsTr("Save as…")
+                enabled: shot.videoPath !== ""
+                onClicked: { saveAsDialog.video = true; pathField.text = shot.videoPath; saveAsDialog.open() }
+            }
+            NxButton {
+                text: qsTr("Copy")
+                iconName: "copy"
+                enabled: shot.videoPath !== ""
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Copy the video file, to paste it into a folder, a chat or a mail")
+                onClicked: shot.copyVideo()
+            }
+            NxButton {
+                text: qsTr("Move to Trash")
+                iconName: "trash"
+                enabled: shot.videoPath !== ""
+                onClicked: trashDialog.open()
+            }
+        }
+
+        // ---- keep: a picture --------------------------------------------------------
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spaceSm
+            visible: !window.recordKind
+
+            Label {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0        // only the room the buttons leave; long paths are shortened
                 elide: Text.ElideMiddle
                 color: window.statusText !== "" ? Theme.success : Theme.textSecondary
                 font.pixelSize: Theme.fontSizeSmall
@@ -302,7 +481,7 @@ NxWindow {
             NxButton {
                 text: qsTr("Save as…")
                 enabled: !shot.document.empty
-                onClicked: { pathField.text = shot.suggestedPath(); saveAsDialog.open() }
+                onClicked: { saveAsDialog.video = false; pathField.text = shot.suggestedPath(); saveAsDialog.open() }
             }
             NxButton {
                 text: qsTr("Copy")
@@ -320,9 +499,19 @@ NxWindow {
         }
     }
 
+    NxConfirmDialog {
+        id: trashDialog
+        title: qsTr("Move the recording to the trash?")
+        message: qsTr("%1 is moved to the trash; it can be restored from there.").arg(window.fileName(shot.videoPath))
+        confirmText: qsTr("Move to Trash")
+        destructive: true
+        onConfirmed: shot.trashVideo()
+    }
+
     Dialog {
         id: saveAsDialog
-        title: qsTr("Save screenshot as")
+        property bool video: false
+        title: video ? qsTr("Save recording as") : qsTr("Save screenshot as")
         anchors.centerIn: parent
         width: Math.min(620, window.width - Theme.spaceXxl)
         modal: true
@@ -334,7 +523,8 @@ NxWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textSecondary
-                text: qsTr("File name with folder. The ending decides the format: .png, .jpg or .webp.")
+                text: saveAsDialog.video ? qsTr("File name with folder. The recording is moved there and keeps its format (.%1).").arg(shot.videoPath.substring(shot.videoPath.lastIndexOf(".") + 1))
+                                         : qsTr("File name with folder. The ending decides the format: .png, .jpg or .webp.")
             }
             TextField {
                 id: pathField
@@ -353,7 +543,7 @@ NxWindow {
                     kind: "primary"
                     text: qsTr("Save")
                     enabled: pathField.text.trim() !== ""
-                    onClicked: if (shot.saveAs(pathField.text)) saveAsDialog.close()
+                    onClicked: if (saveAsDialog.video ? shot.saveVideoAs(pathField.text) : shot.saveAs(pathField.text)) saveAsDialog.close()
                 }
             }
         }

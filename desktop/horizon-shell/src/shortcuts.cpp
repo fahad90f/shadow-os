@@ -32,6 +32,10 @@ Shortcuts::Shortcuts(QObject *parent)
     add("task-manager", tr("Open the task manager"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_Escape)});
     add("screenshot", tr("Take a screenshot"), {K(Qt::Key_Print)});
     add("screenshot-region", tr("Take a screenshot of a region"), {K(Qt::META | Qt::SHIFT | Qt::Key_S)});
+    // Pressed again while the recording runs, the same keys stop it (a second
+    // "shadow-screenshot --record" asks the recording process to finish).
+    add("record-region", tr("Record a region of the screen (press again to stop)"), {K(Qt::META | Qt::SHIFT | Qt::Key_R)});
+    add("record-screen", tr("Record the whole screen (press again to stop)"), {K(Qt::META | Qt::ALT | Qt::Key_R)});
     add("volume-up", tr("Increase volume"), {K(Qt::Key_VolumeUp)});
     add("volume-down", tr("Decrease volume"), {K(Qt::Key_VolumeDown)});
     add("volume-mute", tr("Mute"), {K(Qt::Key_VolumeMute)});

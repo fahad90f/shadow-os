@@ -26,8 +26,12 @@ cat "$OUT/none.err"
 
 DISPLAY="$SHADOW_NESTED_X" QT_QPA_PLATFORM=xcb shadow-screenshot-fakekwin >"$OUT/fakekwin.log" 2>&1 &
 export SHADOW_SCREENSHOT_KWIN_SERVICE=org.shadow.test.FakeKWin
-shadow-sysinfo >/dev/null 2>&1 &
+shadow-sysinfo >/dev/null 2>&1 & sysinfo=$!
 sleep 6
+# The System Information window re-renders every 30 s (its uptime); when that
+# falls between a reference shot and a capture, the pixel comparisons below
+# fail although the capture is exact. Paused, it keeps its last picture.
+kill -STOP $sysinfo
 shadow-screenshot --dump backends | grep -E "kwin|clipboard"
 shadow-screenshot --list-monitors
 SCREEN="$(shadow-screenshot --list-monitors | cut -f1 | head -n1)"
@@ -84,4 +88,5 @@ if pgrep -af "shadow-screenshot --full --clipboard"; then bad "holder still runn
 
 
 if [ -n "${GUI_STEPS:-}" ]; then . "$GUI_STEPS"; fi
+kill -CONT $sysinfo 2>/dev/null
 echo "screenshot tests: $pass passed, $fail failed"

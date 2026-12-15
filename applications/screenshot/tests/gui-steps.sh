@@ -56,7 +56,7 @@ shot disks-gui-6-copied.png
 shadow-screenshot-cliptest read "$OUT/gui-pasted.png"; expect_rc "Copy: another client pastes the picture" $? 0
 same "pasted picture equals the saved, cropped file" "$OUT/gui-pasted.png" "$OUT/gui-cropped.png"
 
-xdo mousemove 857 138 click 1; sleep 0.5        # Region mode
+xdo mousemove 1052 138 click 1; sleep 0.5       # Region mode (right of the Screenshot | Recording switch)
 xdo mousemove 1453 138 click 1; sleep 3.5       # Capture: window hides, overlay appears
 shot disks-gui-7-region-overlay.png
 xdo mousemove 420 190 mousedown 1 mousemove 600 300 mousemove 1180 470 mouseup 1; sleep 2.5
