@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IconAbout, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings, BrandMark } from "./Icons";
+import { IconAbout, IconAlerts, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings, BrandMark } from "./Icons";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedPct } from "@/lib/format";
@@ -18,6 +18,7 @@ const PAGES = [
   { href: "/history", title: "History", long: "Trade History", icon: IconHistory },
   { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio },
   { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk },
+  { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts },
   { href: "/models", title: "Models", long: "Model Panel", icon: IconModels },
   { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings },
   { href: "/about", title: "About", long: "About", icon: IconAbout },

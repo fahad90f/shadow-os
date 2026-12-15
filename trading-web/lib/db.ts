@@ -80,9 +80,9 @@ export function currentUser(): string {
   return scope.getStore() ?? DEFAULT_USER;
 }
 
-// The keys every account shares: the economic calendar (one copy for all) and
-// the scheduler's last call.
-const SHARED = new Set(["news:calendar", "bot:timer"]);
+// The keys every account shares: the economic calendar (one copy for all), the
+// scheduler's last call, and which account each MT5 bridge key is for.
+const SHARED = new Set(["news:calendar", "bot:timer", "alerts:keys"]);
 const ownerOf = (key: string) => (SHARED.has(key) ? "" : currentUser());
 
 const emptyUser = (): UserStore => ({ kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0 });

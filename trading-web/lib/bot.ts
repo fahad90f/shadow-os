@@ -34,6 +34,7 @@ import {
 } from "./market";
 import { history } from "./history";
 import { blockingQml, qmlText } from "./qml";
+import { pushAlert, usdRateOfSetup } from "./alerts";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
@@ -115,6 +116,14 @@ export async function recordClosed(closed: Trade[]): Promise<void> {
       : t.reason === "break_even" ? "stopped at break-even" : t.reason === "trailing_stop" ? "trailing stop reached"
       : t.reason === "signal_flip" ? "signal reversed" : t.reason === "risk_halt" ? "risk halt" : "closed by you";
     await log("trade", `Closed ${t.isLong ? "long" : "short"} ${displayName(t.symbol)} at ${+t.exit.toPrecision(8)} (${reason}): ${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(2)} USD`);
+    // The alert: the MT5 bridge closes its copy of the trade (lib/alerts.ts).
+    const units = t.quantity / usdRateOfSetup(t.setup);
+    const model = modelOfReasoning(t.reasoning);
+    await pushAlert({
+      time: t.closedAt || Date.now(), type: "close", ref: t.id, symbol: t.symbol, side: t.isLong ? "buy" : "sell",
+      lots: units / lotUnits(t.symbol), units, entry: t.entry, sl: t.stop, tp: t.takeProfit, riskUsd: 0, riskPct: 0, trailR: 0,
+      model: model ? `SBT Model ${model}` : "", interval: t.interval, exit: t.exit, reason: t.reason, pnl: t.pnl,
+    }).catch(() => {});
   }
 }
 
@@ -845,6 +854,12 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
   // The size in lots (the real units, also on a market priced in another
   // currency), and what its stop loses: the risk per trade.
   const lots = p.quantity / usdRate / lotUnits(symbol);
+  // The alert: the MT5 bridge places the same trade (lib/alerts.ts).
+  await pushAlert({
+    time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
+    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+    trailR: settings.risk.trail_r, model: modelName(s), interval: settings.interval,
+  }).catch(() => {});
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);

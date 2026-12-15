@@ -586,3 +586,7 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radi
   .tilt, .login-card { transform: none !important; }
   .ticker-track { animation: none !important; }
 }
+
+/* A plain text link (Alerts page). */
+.link { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; }
+.link:hover { color: #fff; }

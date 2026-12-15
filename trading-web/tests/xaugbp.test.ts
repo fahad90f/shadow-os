@@ -90,6 +90,13 @@ describe("gold in pounds on a dollar account", () => {
     const log = (await (await import("@/lib/db")).activity()).map((a) => a.text);
     const { lotText } = await import("@/lib/lots");
     expect(log.some((t) => t.startsWith(`Opened long XAU/GBP: ${lotText("XAUGBP", oz / 100)}, 100.00 at risk at the stop (1 % of the account), at `))).toBe(true);
+    // The alert for the MT5 bridge: the real ounces, in lots of 100 oz, with the stop and target.
+    const { alertBox } = await import("@/lib/alerts");
+    const alert = (await alertBox()).list.find((a) => a.type === "open" && a.ref === p.id)!;
+    expect(alert).toMatchObject({ symbol: "XAUGBP", side: "buy", entry: p.entry, sl: p.stop, tp: p.takeProfit, riskPct: 1, trailR: 1 });
+    expect(alert.units).toBeCloseTo(oz, 9);
+    expect(alert.lots).toBeCloseTo(oz / 100, 9);
+    expect(alert.riskUsd).toBeCloseTo(100, 6);
     // The closed trade and the report show the ounces too.
     expect(usdRateOfStory(p.setup)).toBe(RATE);
     expect(usdRateOfStory("")).toBe(1);

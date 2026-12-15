@@ -218,6 +218,22 @@ as before.)
   the stop, and the chart draws a moved stop green ("SL (BE)", "SL (trail
   +1R)"). A trade closed so is listed as *break-even* or *trailing stop*, and
   its R is counted from its first stop.
+- **Alerts and the MT5 bridge** (*Alerts* page; `lib/alerts.ts`,
+  `public/mt5/ApexForexBridge.mq5`). Every trade the bot opens or closes on
+  an account is kept as an alert: the pair, buy or sell, the lots (and the
+  real units), the entry, the stop loss, the take profit, the risk and the
+  break-even setting. The MT5 Expert Advisor reads them every few seconds
+  from `/trading/api/mt5?key=<bridge key>` (plain text; the key is made on the
+  Alerts page, shown once, and kept only as its SHA-256). It places the same
+  trade on MT5, sized like the website (the units over the broker's contract
+  size), by a risk % of the MT5 account, or in fixed lots. It closes it when
+  the website closes the trade, and moves its stop by the website's rule:
+  break-even at 1R, then 1R behind the best price. A new EA starts from the
+  newest alert (it never places old trades), and an alert older than
+  `MaxAlertAgeSec` (120 s) is not traded late. The broker's market names are
+  found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
+  `SymbolSuffix`. In MT5 the site's address has to be allowed under
+  *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own
