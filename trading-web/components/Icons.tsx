@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The site's own line icons (drawn for it; 24 x 24, stroke = currentColor).
-import { useId, type SVGProps } from "react";
+import type { SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement>;
 const base = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -15,23 +15,3 @@ export const IconModels = (p: P) => (<svg {...base} {...p}><rect x="7" y="7" wid
 export const IconSettings = (p: P) => (<svg {...base} {...p}><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>);
 export const IconAlerts = (p: P) => (<svg {...base} {...p}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></svg>);
 export const IconAbout = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8v.2" /></svg>);
-
-// The mark: two candles and a rising line inside a rounded square.
-export function BrandMark(p: P) {
-  const g = useId();
-  return (
-    <svg viewBox="0 0 32 32" {...p}>
-      <defs>
-        <linearGradient id={g} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8b7cff" />
-          <stop offset="1" stopColor="#2ee6a8" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="30" height="30" rx="8" fill="#0f1320" stroke={`url(#${g})`} strokeWidth="1.5" />
-      <path d="M10 9v14M22 7v12" stroke="#8a93ab" strokeWidth="1.2" />
-      <rect x="8" y="12" width="4" height="7" rx="1" fill="#ff5a7e" />
-      <rect x="20" y="10" width="4" height="6" rx="1" fill="#2ee6a8" />
-      <path d="M6 24l7-6 5 3 8-9" fill="none" stroke={`url(#${g})`} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}

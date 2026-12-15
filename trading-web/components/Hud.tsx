@@ -92,7 +92,7 @@ export function WinRing({ pct, wins, losses }: { pct: number | null; wins: numbe
       <span className="gyro-orbit o1" aria-hidden /><span className="gyro-orbit o2" aria-hidden />
       <svg viewBox="0 0 100 100" className="gyro-ring" aria-hidden>
         <defs>
-          <linearGradient id="gyro-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2ee6a8" /><stop offset="1" stopColor="#3ccaff" /></linearGradient>
+          <linearGradient id="gyro-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2ee6a8" /><stop offset="1" stopColor="#f0d080" /></linearGradient>
         </defs>
         <circle cx="50" cy="50" r={r} className="gyro-track" />
         <circle ref={ring} cx="50" cy="50" r={r} className="gyro-fill" strokeDasharray={c} strokeDashoffset={c} stroke="url(#gyro-g)" />

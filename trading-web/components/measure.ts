@@ -54,7 +54,7 @@ export function measureLines(m: Measurement): [string, string] {
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
-const UP = "60, 202, 255"; // the chart's cyan: the end is higher
+const UP = "240, 208, 128"; // gold: the end is higher
 const DOWN = "255, 90, 126"; // its red: the end is lower
 
 export class MeasureBox implements ISeriesPrimitive<Time> {
@@ -131,7 +131,7 @@ export class MeasureBox implements ISeriesPrimitive<Time> {
       ctx.beginPath();
       ctx.roundRect(lx, ly, w, h, 4);
       ctx.fill();
-      ctx.fillStyle = "#06101f";
+      ctx.fillStyle = "#020a28";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(this.lines[0], lx + w / 2, ly + 11);

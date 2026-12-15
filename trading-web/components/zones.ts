@@ -90,7 +90,7 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
         const w = ctx.measureText(b.label).width + 10, h = 17;
         const lx = Math.min(x1 + 4, Math.max(0, x2 - w - 4));
         const ly = b.labelAbove ? y1 - h - 3 : y2 + 3;
-        ctx.fillStyle = "rgba(17, 21, 29, 0.88)";
+        ctx.fillStyle = "rgba(3, 13, 48, 0.88)";
         ctx.fillRect(lx, ly, w, h);
         ctx.strokeStyle = rgba(b.color, 0.9);
         ctx.lineWidth = 1;

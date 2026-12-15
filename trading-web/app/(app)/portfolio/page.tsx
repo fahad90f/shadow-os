@@ -20,7 +20,7 @@ function EquityChart({ points }: { points: { t: number; v: number }[] }) {
       timeScale: { timeVisible: true, borderColor: "rgba(255, 255, 255, 0.08)" },
       rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
     });
-    const s = chart.addSeries(AreaSeries, { lineColor: "#8b7cff", topColor: "rgba(139,124,255,0.42)", bottomColor: "rgba(60,202,255,0.02)", lineWidth: 2 });
+    const s = chart.addSeries(AreaSeries, { lineColor: "#d4a84c", topColor: "rgba(212,168,76,0.38)", bottomColor: "rgba(212,168,76,0.02)", lineWidth: 2 });
     const seen = new Set<number>();
     s.setData(points.filter((p) => (seen.has(Math.floor(p.t / 1000)) ? false : (seen.add(Math.floor(p.t / 1000)), true)))
       .map((p) => ({ time: Math.floor(p.t / 1000) as UTCTimestamp, value: p.v })));

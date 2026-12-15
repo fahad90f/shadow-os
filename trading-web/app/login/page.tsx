@@ -4,7 +4,7 @@
 // admin creates the accounts (admin dashboard).
 import { useState } from "react";
 import { useTilt } from "@/components/fx";
-import { Cube } from "@/components/Shell";
+import { Logo } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
 
 export default function LoginPage() {
@@ -48,7 +48,7 @@ export default function LoginPage() {
             setBusy(false);
           }}>
             <div className="login-brand">
-              <Cube size={40} />
+              <Logo height={56} />
               <div>
                 <h2>Sign in</h2>
                 <div className="tiny muted">Apex Forex Trading</div>

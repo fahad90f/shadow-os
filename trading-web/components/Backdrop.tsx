@@ -232,8 +232,9 @@ export function Backdrop() {
 
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 120);
-      const up = new THREE.Color("#2ee6a8"), down = new THREE.Color("#ff4f74");
-      const violet = new THREE.Color("#8b7cff"), cyan = new THREE.Color("#3ccaff");
+      // The academy's colours: gold and silver candles, royal blue and gold light.
+      const up = new THREE.Color("#d4a84c"), down = new THREE.Color("#8fa3d9");
+      const royal = new THREE.Color("#3f63d6"), gold = new THREE.Color("#f0d080");
       const scroll = { value: 0 }, time = { value: 0 };
 
       // ---- candles: bodies and wicks, one instanced draw each ----
@@ -260,7 +261,7 @@ export function Backdrop() {
         new THREE.PlaneGeometry(220, 140),
         new THREE.ShaderMaterial({
           vertexShader: FLOOR_VERTEX, fragmentShader: FLOOR_FRAGMENT, transparent: true, depthWrite: false,
-          uniforms: { uScroll: scroll, uTime: time, uColor: { value: violet }, uColor2: { value: cyan } },
+          uniforms: { uScroll: scroll, uTime: time, uColor: { value: royal }, uColor2: { value: gold } },
         }),
       );
       floor.rotation.x = -Math.PI / 2;
@@ -284,7 +285,7 @@ export function Backdrop() {
       const line = new THREE.Mesh(lineGeo, new THREE.ShaderMaterial({
         vertexShader: LINE_VERTEX, fragmentShader: LINE_FRAGMENT, transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-        uniforms: { uScroll: scroll, uColor: { value: violet }, uColor2: { value: cyan } },
+        uniforms: { uScroll: scroll, uColor: { value: royal }, uColor2: { value: gold } },
       }));
       line.frustumCulled = false;
       scene.add(line);
@@ -303,7 +304,7 @@ export function Backdrop() {
       dustGeo.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 4));
       const dust = new THREE.Points(dustGeo, new THREE.ShaderMaterial({
         vertexShader: DUST_VERTEX, fragmentShader: DUST_FRAGMENT, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        uniforms: { uTime: time, uPixel: { value: 9 * dpr }, uColor: { value: violet }, uColor2: { value: cyan } },
+        uniforms: { uTime: time, uPixel: { value: 9 * dpr }, uColor: { value: royal }, uColor2: { value: gold } },
       }));
       dust.frustumCulled = false;
       scene.add(dust);

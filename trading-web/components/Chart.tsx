@@ -146,8 +146,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       grid: { vertLines: { color: "rgba(255, 255, 255, 0.045)" }, horzLines: { color: "rgba(255, 255, 255, 0.045)" } },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "rgba(139, 124, 255, 0.55)", labelBackgroundColor: ACCENT },
-        horzLine: { color: "rgba(139, 124, 255, 0.55)", labelBackgroundColor: ACCENT },
+        vertLine: { color: "rgba(212, 168, 76, 0.55)", labelBackgroundColor: "#a8832e" },
+        horzLine: { color: "rgba(212, 168, 76, 0.55)", labelBackgroundColor: "#a8832e" },
       },
       rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
       timeScale: { borderColor: "rgba(255, 255, 255, 0.08)", timeVisible: true, secondsVisible: false, rightOffset: 6 },

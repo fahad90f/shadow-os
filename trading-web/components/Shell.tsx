@@ -6,7 +6,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IconAbout, IconAlerts, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings, BrandMark } from "./Icons";
+import { IconAbout, IconAlerts, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
+import logo from "./apex-logo.png";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedPct } from "@/lib/format";
@@ -24,15 +25,11 @@ const PAGES = [
   { href: "/about", title: "About", long: "About", icon: IconAbout },
 ];
 
-// The mark on a turning glass cube.
-export function Cube({ size = 30 }: { size?: number }) {
+// The Apex Forex Academy logo, as on the academy site (apexacademypk.com). It is
+// a static import, so it is served under /_next/, which the sign-in check skips.
+export function Logo({ height = 44 }: { height?: number }) {
   return (
-    <span className="cube-stage" style={{ width: size, height: size, ["--s" as string]: `${size}px` }} aria-hidden>
-      <span className="cube">
-        <i className="f1"><BrandMark /></i><i className="f2" /><i className="f3"><BrandMark /></i>
-        <i className="f4" /><i className="f5" /><i className="f6" />
-      </span>
-    </span>
+    <img className="logo" src={logo.src} width={Math.round((height * logo.width) / logo.height)} height={height} alt="" aria-hidden draggable={false} />
   );
 }
 
@@ -108,7 +105,7 @@ function Deck() {
   return (
     <header className="deck">
       <Link href="/" className="deck-brand" aria-label="Apex Forex Trading: Live Trading">
-        <Cube />
+        <Logo />
         <span className="deck-word">APEX<b>FOREX</b></span>
       </Link>
       <nav className="rail" ref={rail} aria-label="Pages">
