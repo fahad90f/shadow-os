@@ -35,6 +35,7 @@ import {
 import { history } from "./history";
 import { blockingQml, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
+import { alignedName, findQmlSetups, type QmlSetup } from "./qmlmodel";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
@@ -639,8 +640,16 @@ async function runTick(settings: Settings): Promise<TickResult> {
     // The candle forming now (when the newest one has closed, the next one).
     const forming = newest.closed ? newest.openTime + step : newest.openTime;
     state.usdRate = await usdRateOf(m, symbol, fetched);
-    await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
-    const view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
+    // The account's strategy: the SBT models, or the QML model alone (lib/qmlmodel.ts).
+    const qmlNote = m.strategy === "qml" ? await handleQml(got.candles, m, state, acc, price, now, forming, news) : null;
+    if (qmlNote === null) await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
+    let view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
+    if (qmlNote !== null) {
+      // No SBT setup is shown or traded on a QML account: the panel says where the QML model stands.
+      view = { ...view, sbt: null, setups: [], validation: null, pdArrays: [],
+        signal: { ...view.signal, state: "ready", action: "hold", leaning: "hold", entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0,
+          reasoning: "", note: qmlNote, checks: [], allowed: false, placeable: false, traded: false, outcome: "", quantity: 0, riskReason: "" } };
+    }
     state.lastTick = now;
     state.logged = keep(state.logged, 3000);
     state.traded = keep(state.traded, 2000);
@@ -863,6 +872,134 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
+  await afterAccountChange(acc, settings, true, now);
+  return "";
+}
+
+// ---- the QML model (lib/qmlmodel.ts): an account's own strategy -------------------
+
+const p8 = (x: number) => +x.toPrecision(8);
+const qmlName = (q: QmlSetup) => `QML model ${q.bullish ? "BUY" : "SELL"}`;
+const zoneLabel = { breaker: "breaker block", qml: "QML", double: "double top/bottom" } as const;
+
+// The QML model on one market: its setups on the candles, those made on live
+// prices only (a shift that closed before the bot was live is history), each
+// entry traded once, at the candle after the correction candle. Returns what
+// the panel says.
+async function handleQml(candles: Candle[], settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
+                         price: number, now: number, forming: number, news: NewsEvent[]): Promise<string> {
+  const step = intervalMs(settings.interval);
+  const setups = findQmlSetups(candles, { k: settings.sbt.swing_strength, bufferAtr: settings.sbt.stop_buffer_atr, maxWait: settings.sbt.max_wait_candles, step });
+  const name = `${displayName(settings.symbol)} ${settings.interval}`;
+  const logged = new Set(state.logged);
+  const once = async (key: string, kind: string, text: string) => {
+    if (logged.has(key)) return;
+    logged.add(key);
+    state.logged.push(key);
+    await log(kind, text);
+  };
+  let note = "QML model: no momentum structure shift in play; waiting for one.";
+  for (const q of setups) {
+    if (q.shiftTime + step <= state.liveSince) continue; // history: never acted on or listed
+    const dir = q.bullish ? "bullish" : "bearish";
+    const zones = q.zones.map((z) => `${zoneLabel[z.kind]} ${p8(z.bottom)} – ${p8(z.top)}`).join(", ");
+    await once(`${q.id}|shift`, "signal", `QML model, ${name} ${dir}: momentum structure shift, a close ${q.bullish ? "above the lower high" : "below the higher low"} `
+      + `${p8(q.shiftLevel)} after the ${q.bullish ? "bottom" : "top"} ${p8(q.head)}. Zones: ${zones}. Waiting for the pullback into the Fib golden zone (0.5 – 0.618) where it meets one of them.`);
+    if (q.status === "waiting") {
+      note = `QML model ${dir}: shift at ${p8(q.shiftLevel)} after the ${q.bullish ? "bottom" : "top"} ${p8(q.head)}; `
+        + (q.aligned ? `aligned zone ${p8(q.aligned.bottom)} – ${p8(q.aligned.top)} (${alignedName(q.aligned.kinds)} + Fib golden zone): waiting for a ${q.bullish ? "down" : "up"} correction candle to close in it.`
+          : q.golden ? `the Fib golden zone ${p8(q.golden.bottom)} – ${p8(q.golden.top)} meets none of the zones yet.` : "waiting for the pullback.");
+    } else if (q.status === "invalidated" || q.status === "expired") {
+      await once(`${q.id}|end`, "info", `QML model, ${name} ${dir}: ended, ${q.note}.`);
+    } else if (q.status === "entered") {
+      if (state.traded.includes(q.id) || state.outcomes[q.id]) { note = `QML model ${dir}: ${state.outcomes[q.id] ?? "handled"}`; continue; }
+      await once(`${q.id}|trigger`, "signal", `QML model, ${name} ${dir}: a correction candle closed in the aligned zone ${p8(q.aligned!.bottom)} – ${p8(q.aligned!.top)} `
+        + `(${alignedName(q.aligned!.kinds)} + Fib golden zone). Entry at the next candle's open; stop ${p8(q.stop)}, target ${p8(q.target)} (the ${q.bullish ? "higher high" : "lower low"}).`);
+      const inTime = q.entryTime >= forming || (state.lastTick >= q.entryTime && state.lastTick < q.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
+      const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
+      if (release) {
+        state.traded.push(q.id);
+        state.outcomes[q.id] = heldText(release, settings.symbol, settings.news);
+        await log("risk", `${qmlName(q)} on ${name}: ${state.outcomes[q.id]}`);
+      } else if (inTime) {
+        await executeQml(q, settings, state, acc, price, now);
+      } else {
+        state.traded.push(q.id);
+        state.outcomes[q.id] = "Missed: the entry came in a candle that closed before the bot looked again; not traded late.";
+        await log("risk", `${qmlName(q)} on ${name}: ${state.outcomes[q.id]}`);
+      }
+      note = `QML model ${dir}: ${state.outcomes[q.id] ?? ""}`;
+    }
+  }
+  return note;
+}
+
+async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
+                          price: number, now: number): Promise<void> {
+  state.traded.push(q.id);
+  const symbol = settings.symbol;
+  const name = `${displayName(symbol)} ${settings.interval}`;
+  const action = q.bullish ? Action.Buy : Action.Sell;
+  const signal = makeSignal({ action, leaning: action });
+  signal.entry = price; // the next candle's open: the price now
+  signal.stop = q.stop;
+  signal.takeProfit = q.target;
+  signal.rewardRisk = rewardRisk(action, price, q.stop, q.target);
+  signal.confidence = 100;
+  signal.voters = 1;
+  signal.agreeing = 1;
+  signal.lead = "qml";
+  signal.reasoning = `[QML] QML model, ${q.bullish ? "bullish" : "bearish"}: a momentum structure shift ${q.bullish ? "above" : "below"} ${p8(q.shiftLevel)} after the `
+    + `${q.bullish ? "bottom" : "top"} ${p8(q.head)}, the pullback into the ${alignedName(q.aligned!.kinds)} aligned with the Fib golden zone (0.5 – 0.618), `
+    + `a correction candle closed there. Stop beyond the zone, target the ${q.bullish ? "higher high" : "lower low"}.`;
+  await log("signal", `${qmlName(q)} on ${name}: entry ${p8(price)}, stop ${p8(q.stop)}, target ${p8(q.target)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
+  let outcome: string;
+  const usdRate = state.usdRate ?? 1;
+  if (q.bullish ? !(q.stop < price && q.target > price) : !(q.stop > price && q.target < price)) outcome = "Not traded: the price is already beyond the stop or the target.";
+  else if (!(usdRate > 0)) outcome = `Not traded: ${rateMissing(symbol)}.`;
+  else {
+    const decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse: inverseOf(symbol) }), settings, now);
+    if (!decision.allowed) outcome = `Not traded. ${decision.reason}`;
+    else if (!settings.autoTrade) outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
+    else {
+      const error = await openQml(q, signal, decision, settings, state, acc, now);
+      outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
+    }
+  }
+  if (outcome !== "Placed on the paper account.") await log("risk", `${qmlName(q)} on ${name}: ${outcome}`);
+  state.outcomes[q.id] = outcome;
+}
+
+async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, settings: Settings, state: MarketState,
+                       acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
+  const symbol = settings.symbol;
+  const result = acc.account.open(symbol, q.bullish, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
+  if (!result.ok) {
+    await log("error", `Order refused: ${result.error}`);
+    return result.error;
+  }
+  const p = result.position;
+  const usdRate = dollarPair(symbol) && (state.usdRate ?? 0) > 0 ? state.usdRate! : 1;
+  // The trade's story: the QML model's structure (no SBT levels: the chart draws the trade, not a setup).
+  const story: Record<string, unknown> = {
+    strategy: "QML model", modelName: "QML model", direction: q.bullish ? "bullish" : "bearish", head: q.head, headTime: q.headTime,
+    shiftLevel: q.shiftLevel, shiftTime: q.shiftTime, zones: q.zones, golden: q.golden, aligned: q.aligned, signalTime: now,
+  };
+  if (usdRate !== 1) {
+    story.usdRate = usdRate;
+    story.quoteCurrency = quoteCurrency(symbol);
+  }
+  acc.account.describe(p.id, settings.interval, JSON.stringify(story));
+  const lots = p.quantity / usdRate / lotUnits(symbol);
+  await pushAlert({
+    time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
+    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+    trailR: settings.risk.trail_r, model: "QML model", interval: settings.interval,
+  }).catch(() => {});
+  await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
+    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
+    + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${p8(p.entry)}, stop ${p8(p.stop)}, target ${p8(p.takeProfit)} (paper, QML model).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
 }

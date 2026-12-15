@@ -84,6 +84,7 @@ interface Pt { price: number; time: number }
 
 // "7A" from a trade's reasoning "[SBT Model 7A] …"; empty when it has none.
 export function modelOfReasoning(reasoning: string): string {
+  if (reasoning.startsWith("[QML]")) return "QML"; // the QML model (lib/qmlmodel.ts)
   const tag = "[SBT Model ";
   const end = reasoning.indexOf("]");
   if (!reasoning.startsWith(tag) || end < 0 || end <= tag.length) return "";

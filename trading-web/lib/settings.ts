@@ -90,6 +90,8 @@ export interface Settings {
   watchlist: Partial<Record<SourceName, string[]>>;
   news: NewsSettings;
   autoTrade: boolean;
+  // The account's strategy: the SBT models, or the QML model (lib/qmlmodel.ts) alone.
+  strategy: "sbt" | "qml";
   teamReview: boolean;
   modelTimeout: number; // seconds a model gets to answer
   panel: Member[];
@@ -170,6 +172,7 @@ export function defaults(): Settings {
     watchlist: {},
     news: { ...NEWS_DEFAULTS },
     autoTrade: false, // off until the user turns it on
+    strategy: "sbt",
     teamReview: true,
     modelTimeout: 180,
     panel: BUILTIN_PANEL.map((m) => ({ ...m })),
@@ -223,6 +226,7 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
     impact: rn.impact === "high" ? "high" : "medium",
   };
   s.autoTrade = raw?.autoTrade === true;
+  s.strategy = raw?.strategy === "qml" ? "qml" : "sbt";
   s.teamReview = raw?.teamReview !== false;
   s.modelTimeout = clamp(raw?.modelTimeout, [2, 600, true], 180);
   s.panel = Array.isArray(raw?.panel) && raw!.panel.length
@@ -309,7 +313,10 @@ export async function changeSetting(group: string, name: string, value: unknown)
       s.news[name] = Math.floor(n);
     } else return "Unknown setting.";
   } else if (group === "engine") {
-    if (name === "autoTrade" || name === "teamReview") {
+    if (name === "strategy") {
+      if (value !== "sbt" && value !== "qml") return "The strategy is the SBT models or the QML model.";
+      s.strategy = value;
+    } else if (name === "autoTrade" || name === "teamReview") {
       if (typeof value !== "boolean") return "Expected on or off.";
       s[name] = value;
     } else if (name === "modelTimeout") {

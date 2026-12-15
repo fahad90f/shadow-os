@@ -123,6 +123,15 @@ export default function SettingsPage() {
           </form>
         </Card>
         <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
+          <Setting title="Strategy (this account)"
+                   sub={state.settings.strategy === "qml"
+                     ? "The QML model alone, without the SBT models or their conditions: after a momentum structure shift, the pullback into a breaker block, QML or double top/bottom that meets the Fib golden zone (0.5 – 0.618); a correction candle closes there and the trade opens at the next candle. Stop beyond that zone (plus the stop buffer), target the nearest lower low (a buy: higher high). The risk rules, break-even and the trailing stop apply as on every trade."
+                     : "The SBT models (Models 1–5, 7A, 7B, 8A, 8B, 9 and 10) with their conditions, below. Choose the QML model for an account that trades it alone."}>
+            <select className="select" aria-label="Strategy" value={state.settings.strategy} onChange={(e) => void setSetting("engine", "strategy", e.target.value)}>
+              <option value="sbt">SBT models</option>
+              <option value="qml">QML model</option>
+            </select>
+          </Setting>
           <Setting title="Bot timeframes (this account)"
                    sub={state.settings.timeframes.length
                      ? `The bot trades every market of the watchlist on ${state.settings.timeframes.join(" and ")}, each timeframe on its own, whatever browser is open (the scheduler runs them all). One paper account and one position per market at a time. Turn all off to go back to each browser's own timeframe.`
