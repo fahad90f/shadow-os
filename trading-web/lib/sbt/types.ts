@@ -146,6 +146,10 @@ export interface Settings {
   swingStrength: number; // candles on each side of a recorded (internal) swing point: context only (int, clamped 1..10)
   zoneBody: boolean; // zone = low..open of the bearish candle instead of its whole range
   stopBufferAtr: number; // the stop beyond the zone, in ATRs
+  // The website's option (not in the C++, which keeps the stop just inside the
+  // previous PD array's near edge): the stop beyond the far edge of the
+  // previous PD array and of the zone. Unset or false: the C++ rule.
+  stopFarEdge?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

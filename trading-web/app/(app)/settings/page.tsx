@@ -154,6 +154,10 @@ export default function SettingsPage() {
           <Setting title="Strict impulse (1 + 1, 2 + 2)" sub="Used only while the shared validation is on. On: the impulse after the correction has as many candles as the correction (1 + 1, 2 + 2), one closing beyond it. Off: the impulse may take more candles, until one closes beyond the correction by the break of structure. Models 7A, 7B and 10 test the area of 2 before the break, so with this on they rarely pass.">
             {sw("strict_impulse", "Strict impulse")}
           </Setting>
+          <Setting title="Stop loss beyond the whole previous PD array (every model)"
+                   sub="On (the default): a BUY's stop goes below the bottom of the previous demand and of the zone, a SELL's above the top of the previous supply and of the zone, plus the stop buffer (0.25 ATR): the price has to break through the whole PD array to stop the trade. Off: just inside the previous PD array's near edge (a BUY below its top, a SELL above its bottom), as the desktop app does; that stop can sit very close to the entry. The lot size follows the stop, so the risk per trade stays the same either way.">
+            {sw("sl_far_edge", "Stop loss beyond the whole previous PD array")}
+          </Setting>
           <Setting title="No trade at an opposite QML (every model)"
                    sub="On (the default): when an SBT setup's entry comes, the bot looks for a Quasimodo level on the same candles. Bearish QM: a high, a low, a higher high, a lower low; its QML is the first high, a sell level. Bullish QM: a low, a high, a lower low, a higher high; its QML is the first low, a buy level. A BUY is not traded when a bearish QML lies inside its zone, a SELL when a bullish QML does (a QML on the same side is left alone). A QML stands until a candle closes beyond its head. The log and the setup say which QML stopped it.">
             {sw("qml_filter", "No trade at an opposite QML")}

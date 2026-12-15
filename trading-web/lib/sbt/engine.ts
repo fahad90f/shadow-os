@@ -183,8 +183,13 @@ function bodyEdge(c: Candle, bull: boolean): number {
 // PD array (bearish: just above its bottom) by 'buffer'; without one, beyond
 // its zone and, for Models 1, 4, 7A, 7B and 10, Level 2, for Model 2 the
 // demand (supply) candle, by 'buffer'.
-export function plannedStop(s: Setup, buffer: number): number {
+export function plannedStop(s: Setup, buffer: number, farEdge = false): number {
   const bull = s.direction === Direction.Bullish;
+  // The website's option (Settings.stopFarEdge): beyond the whole previous PD
+  // array and the zone, below both bottoms (bearish: above both tops), so the
+  // price has to break through all of the PD array to stop the trade.
+  if (farEdge && s.previousTop > s.previousBottom)
+    return bull ? min(s.previousBottom, s.zoneBottom) - buffer : max(s.previousTop, s.zoneTop) + buffer;
   // Every model: just below the previous PD array's top (bearish: just above
   // its bottom), when there is one.
   if (s.previousTop > s.previousBottom)
@@ -1699,7 +1704,7 @@ export class Engine {
           s.retest = makePoint(c.openTime, c.close, n);
           s.confirmations = this.confirmationsFor(s, c);
           s.target = level3Target(s);
-          s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+          s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr, this.m_settings.stopFarEdge === true);
           if (!byPd) { // the sweep: beyond it, the area of 2 and Level 2
             const buffer = this.m_settings.stopBufferAtr * this.m_atr;
             s.stop = bull ? Math.min(s.zoneBottom, s.level2.price, s.sweepExtreme) - buffer
@@ -1769,7 +1774,7 @@ export class Engine {
       s.confirmations = this.confirmationsFor(s, c);
       s.target = level3Target(s);
       // Past the zone and Level 2 (a wick below the zone candle is part of the structure).
-      s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+      s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr, this.m_settings.stopFarEdge === true);
       // Model 1 without a previous PD array: also past the testing candle's
       // own wick (the trader's pictures put the stop beyond the whole retest).
       if (s.model === 1 && !(s.previousTop > s.previousBottom))
@@ -1832,7 +1837,7 @@ export class Engine {
     s.retest = makePoint(c.openTime, price, n);
     s.confirmations = this.confirmationsFor(s, c);
     s.target = level3Target(s);
-    s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr);
+    s.stop = plannedStop(s, this.m_settings.stopBufferAtr * this.m_atr, this.m_settings.stopFarEdge === true);
     if (this.m_settings.requirePdArray && s.confirmations.length === 0)
       return end(Status.Skipped, bull ? "no PD array (FVG, order block, demand) at or below Level 2 confirms the retest"
                                       : "no PD array (FVG, order block, supply) at or above Level 2 confirms the retest");

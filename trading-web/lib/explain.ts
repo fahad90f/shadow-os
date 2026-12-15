@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr">;
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -189,8 +189,13 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     : m === 5 || m === 81 || m === 82 ? "the zone" : `the ${s.zoneName} and Level 2`);
   if (sbt.sl_pips > 0) why = `a fixed distance from the entry, set in Settings (${sbt.sl_pips} pips)`;
   // A setup saved before the previous PD array was kept with it: the rule, not a claim.
-  else if (s.previous === undefined) why = `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${bull ? "below" : "above"} `
+  else if (s.previous === undefined) why = sbt.sl_far_edge
+    ? `${bull ? "below the bottom" : "above the top"} of the previous PD array ${bull ? "below" : "above"} the zone (and of the zone), by ${buffer}; without one, ${bull ? "below" : "above"} ${beyondOf()}`
+    : `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${bull ? "below" : "above"} `
     + `the zone, by ${buffer}; without one, ${bull ? "below" : "above"} ${beyondOf()}`;
+  else if (prev && sbt.sl_far_edge) why = `${bull ? "below the bottom" : "above the top"} of the previous PD array ${range(prev.bottom, prev.top)} `
+    + `(${stamp(prev.time)}) and of the ${s.zoneName}, by ${buffer}: beyond the far side of both, so the price has to break through the whole PD array to stop the trade`
+    + `${nine ? "" : ` (the nearest unbroken one ${bull ? "below" : "above"} the zone)`}`;
   else if (prev) why = `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${range(prev.bottom, prev.top)} `
     + `(${stamp(prev.time)}), by ${buffer}${nine ? "" : `: the nearest unbroken one ${bull ? "below" : "above"} the zone`}`;
   else {

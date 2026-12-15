@@ -58,7 +58,12 @@ describe("why this setup", () => {
     expect(step(steps, "Entry")).toMatchObject({ state: "waiting" });
     const sl = step(steps, "Stop loss");
     expect(sl.text).toContain(price(1.0983)); // the planned stop, before the retest
-    expect(sl.text).toContain(`just below the top of the previous PD array ${price(1.097)} – ${price(1.0985)}`);
+    // The website's default: beyond the far side of the previous PD array and the zone.
+    expect(sl.text).toContain(`below the bottom of the previous PD array ${price(1.097)} – ${price(1.0985)}`);
+    expect(sl.text).toContain("has to break through the whole PD array");
+    // Off: the desktop's rule, just inside its near edge.
+    const desk = step(explainSetup(setup(), ctx({ sl_far_edge: false })), "Stop loss");
+    expect(desk.text).toContain(`just below the top of the previous PD array ${price(1.097)} – ${price(1.0985)}`);
     const tp = step(steps, "Take profit");
     expect(tp.text).toContain("Level 3's body");
     expect(tp.text).toMatch(/Reward to risk \d+\.\d\d/);
@@ -166,9 +171,11 @@ describe("why this setup: a setup saved before the previous PD array was kept", 
     const old = setup({ model: 5, label: "5", modelName: "SBT Model 5", zoneName: "SCOB zone" });
     delete old.previous;
     const text = step(explainSetup(old, ctx()), "Stop loss").text;
-    expect(text).toContain("just below the top of the previous PD array below the zone");
+    expect(text).toContain("below the bottom of the previous PD array below the zone (and of the zone)");
     expect(text).toContain("without one, below the zone");
     expect(text).not.toContain("There is no previous PD array");
+    const desk = step(explainSetup(old, ctx({ sl_far_edge: false })), "Stop loss").text;
+    expect(desk).toContain("just below the top of the previous PD array below the zone");
   });
 });
 

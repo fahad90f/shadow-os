@@ -191,7 +191,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
@@ -218,7 +218,7 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   // Before the retest the levels are the plan: entry at the zone, the stop
   // beyond it, the target at Level 3's body as it stands (not its wick).
   const buffer = rules.stopBufferAtr * engine.atr();
-  sig.stop = s.stop > 0 ? s.stop : plannedStop(s, buffer);
+  sig.stop = s.stop > 0 ? s.stop : plannedStop(s, buffer, rules.stopFarEdge === true);
   sig.takeProfit = s.target > 0 ? s.target : level3Target(s);
   sig.entry = s.entry > 0 ? s.entry : s.retest.index >= 0 ? s.retest.price : bull ? s.zoneTop : s.zoneBottom;
   if (s.stop <= 0 && rules.fixedStop > 0) sig.stop = bull ? sig.entry - rules.fixedStop : sig.entry + rules.fixedStop;

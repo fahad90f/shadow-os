@@ -234,6 +234,15 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
+- **Stop loss beyond the whole previous PD array** (*Settings → Strategy*, on
+  by default; `plannedStop` with `stopFarEdge`, the website's own option). A
+  BUY's stop goes below the bottom of the previous demand and of the zone, a
+  SELL's above the top of the previous supply and of the zone, plus the stop
+  buffer (0.25 ATR): the price has to break through the whole PD array to stop
+  the trade. Off: the desktop's rule, just inside the previous PD array's near
+  edge (a BUY below its top, a SELL above its bottom), which can be right next
+  to the entry. The lot size follows the stop, so the risk per trade is the
+  same either way.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own
