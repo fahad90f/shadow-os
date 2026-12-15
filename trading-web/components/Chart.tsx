@@ -12,7 +12,7 @@ import {
 } from "lightweight-charts";
 import type { Candle } from "@/lib/market/types";
 import { displayName, intervalMs } from "@/lib/market/types";
-import type { PositionView, SetupView, TradeView } from "@/lib/view";
+import type { PositionView, QmlDraw, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
@@ -28,6 +28,7 @@ interface Props {
   positions: PositionView[];
   touchEntry?: boolean; // Settings: enter on the first touch of the zone
   onPick?: (trade: { kind: "trade" | "position"; id: number }) => void;
+  qml?: QmlDraw | null; // the QML setup the bot is watching (a QML account)
 }
 
 const DONE: Record<string, string> = {
@@ -83,7 +84,7 @@ function Countdown({ interval, newest, series, chart }: {
   );
 }
 
-export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, onPick }: Props) {
+export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, onPick, qml = null }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -355,13 +356,59 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         title: !moved ? "SL" : p.locked === 0 ? "SL (BE)" : `SL (trail +${p.locked}R)` }));
       if (p.takeProfit > 0) priceLines.push(s.createPriceLine({ price: p.takeProfit, color: UP, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "TP" }));
     }
+    // The QML model's structure: the live setup and the setups of the QML
+    // trades on this market and timeframe (open, and the last closed ones,
+    // whose boxes end at their exit). The breaker box, the Fib 50 – 61.8 %
+    // zone, the MSS line and the QML level, and a trade's entry, SL and TP.
+    const GOLD = "#f2c94c";
+    // 'id': a trade's (or open position's) number; 'trade': a closed trade, whose
+    // entry, SL and TP are drawn from its entry to its exit (an open one's are price lines).
+    const drawQml = (q: QmlDraw, end: number, id: number | null, trade?: TradeView) => {
+      if (!data.current.length || end < data.current[0].openTime) return;
+      const live = id === null;
+      const tone = q.bullish ? UP : DOWN;
+      const tag = live ? "" : ` #${id}`;
+      if (q.breaker && q.breaker.top > q.breaker.bottom)
+        boxes.push({ from: snap(q.breaker.time), to: live ? undefined : end, top: q.breaker.top, bottom: q.breaker.bottom, color: MUTED,
+                     strength: live ? 0.14 : 0.07, label: `QML breaker${tag}`, labelAbove: !q.bullish });
+      if (q.golden && q.golden.top > q.golden.bottom)
+        boxes.push({ from: snap(q.shiftTime || q.headTime), to: live ? undefined : end, top: q.golden.top, bottom: q.golden.bottom, color: GOLD,
+                     strength: live ? 0.12 : 0.06, dashed: true, label: live ? `Fib 50 – 61.8 % · ${q.bullish ? "BUY" : "SELL"} after a ${q.bullish ? "bullish" : "bearish"} close out of the zone` : `Fib 50 – 61.8 %${tag}`,
+                     labelAbove: q.bullish });
+      if (q.shiftLevel > 0 && q.shiftLevelTime > 0) {
+        segment(bar(q.shiftLevelTime), Math.max(bar(q.shiftTime), bar(q.shiftLevelTime) + step), q.shiftLevel, ACCENT, LineStyle.Dashed);
+        if (onChart(bar(q.shiftTime)))
+          marks.push({ time: sec(bar(q.shiftTime)), position: q.bullish ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: "MSS" });
+      }
+      if (q.qml > 0 && q.qmlTime > 0) {
+        segment(bar(q.qmlTime), Math.max(live ? lastTime : end, bar(q.qmlTime) + step), q.qml, "#d29cff", LineStyle.Dotted);
+        if (onChart(bar(q.qmlTime)))
+          marks.push({ time: sec(bar(q.qmlTime)), position: q.bullish ? "belowBar" : "aboveBar", color: "#d29cff", shape: "circle", text: "QML" });
+      }
+      if (q.headTime > 0 && onChart(bar(q.headTime)))
+        marks.push({ time: sec(bar(q.headTime)), position: q.bullish ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "head" });
+      if (trade) {
+        const from = bar(trade.openedAt);
+        segment(from, Math.max(end, from + step), trade.entry, ACCENT, LineStyle.Dotted);
+        segment(from, Math.max(end, from + step), trade.stop, DOWN, LineStyle.Dashed);
+        segment(from, Math.max(end, from + step), trade.takeProfit, UP, LineStyle.Dashed);
+      } else if (live && q.target > 0 && q.shiftTime > 0) {
+        segment(bar(q.shiftTime), Math.max(lastTime, bar(q.shiftTime) + step), q.target, UP, LineStyle.Dashed);
+      }
+    };
+    const same = (a: QmlDraw, b: QmlDraw) => a.headTime === b.headTime && a.shiftTime === b.shiftTime;
+    const qmlPositions = positions.filter((x) => x.symbol === symbol && x.interval === interval && x.qml);
+    const qmlTrades = trades.filter((x) => x.symbol === symbol && x.interval === interval && x.qml).slice(0, 10);
+    for (const t of qmlTrades) drawQml(t.qml!, bar(t.closedAt), t.id, t);
+    for (const p of qmlPositions) drawQml(p.qml!, lastTime, p.id);
+    if (qml && ![...qmlPositions, ...qmlTrades].some((x) => same(x.qml!, qml))) drawQml(qml, lastTime, null);
     marks.sort((a, b) => (a.time as number) - (b.time as number));
     markers.current?.setMarkers(marks);
     zones.current?.set(boxes);
     return () => {
       for (const l of priceLines) s.removePriceLine(l);
     };
-  }, [setup, trades, positions, symbol, interval, count, touchEntry, precision]);
+  }, [setup, trades, positions, qml, symbol, interval, count, touchEntry, precision]);
 
   // ---- a click on a trade's marker opens its story ----
   useEffect(() => {

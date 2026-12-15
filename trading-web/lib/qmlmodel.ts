@@ -29,6 +29,7 @@
 // structure) are never a higher low, a shoulder, a head or a swing high.
 import type { Candle } from "./market";
 import type { Swing } from "./qml";
+import type { QmlDraw } from "./view";
 
 export interface QmlZone { kind: "breaker" | "qml" | "double"; top: number; bottom: number; time: number }
 
@@ -228,6 +229,17 @@ export function findQmlSetups(c: readonly Candle[], o: QmlOptions): QmlSetup[] {
     out.push(q);
   }
   return out.sort((a, b) => a.shiftTime - b.shiftTime);
+}
+
+// A setup as the chart draws it.
+export function qmlDraw(q: QmlSetup): QmlDraw {
+  const breaker = q.zones.find((z) => z.kind === "breaker") ?? null;
+  const shoulder = q.zones.find((z) => z.kind === "qml");
+  return {
+    bullish: q.bullish, head: q.head, headTime: q.headTime, shiftLevel: q.shiftLevel, shiftLevelTime: q.shiftLevelTime, shiftTime: q.shiftTime,
+    qml: q.qml, qmlTime: shoulder?.time ?? q.headTime, breaker: breaker ? { top: breaker.top, bottom: breaker.bottom, time: breaker.time } : null,
+    golden: q.golden, target: q.target > 0 ? q.target : q.extreme, status: q.status,
+  };
 }
 
 // The setup's name for the log: "breaker block".

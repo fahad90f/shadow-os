@@ -35,13 +35,13 @@ import {
 import { history } from "./history";
 import { blockingQml, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
-import { alignedName, findQmlSetups, type QmlSetup } from "./qmlmodel";
+import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { loadSettings, type Settings } from "./settings";
-import type { ReviewView, SetupView, SignalView, ValidationView } from "./view";
+import type { QmlDraw, ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
 const TICK_EVERY_MS = 8_000; // the browser asks every 5 s; the bot runs at most this often
 // An entry is bought while its candle is the one forming, or when the bot's
@@ -79,6 +79,7 @@ interface BotView {
   pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];
   signal: SignalView;
   error: string;
+  qml?: QmlDraw | null; // a QML account: the setup the bot is watching, for the chart
 }
 
 interface AccountBlob { account: unknown; halted: boolean; lastCurve: number }
@@ -641,12 +642,13 @@ async function runTick(settings: Settings): Promise<TickResult> {
     const forming = newest.closed ? newest.openTime + step : newest.openTime;
     state.usdRate = await usdRateOf(m, symbol, fetched);
     // The account's strategy: the SBT models, or the QML model alone (lib/qmlmodel.ts).
-    const qmlNote = m.strategy === "qml" ? await handleQml(got.candles, m, state, acc, price, now, forming, news) : null;
-    if (qmlNote === null) await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
+    const qml = m.strategy === "qml" ? await handleQml(got.candles, m, state, acc, price, now, forming, news) : null;
+    if (qml === null) await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
     let view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
-    if (qmlNote !== null) {
-      // No SBT setup is shown or traded on a QML account: the panel says where the QML model stands.
-      view = { ...view, sbt: null, setups: [], validation: null, pdArrays: [],
+    if (qml !== null) {
+      const qmlNote = qml.note;
+      // No SBT setup is shown or traded on a QML account: the panel says where the QML model stands, the chart draws its setup.
+      view = { ...view, sbt: null, setups: [], validation: null, pdArrays: [], qml: qml.draw,
         signal: { ...view.signal, state: "ready", action: "hold", leaning: "hold", entry: 0, stop: 0, takeProfit: 0, rewardRisk: 0, confidence: 0,
           reasoning: "", note: qmlNote, checks: [], allowed: false, placeable: false, traded: false, outcome: "", quantity: 0, riskReason: "" } };
     }
@@ -887,7 +889,7 @@ const zoneLabel = { breaker: "breaker block", qml: "QML", double: "double top/bo
 // entry traded once, at the candle after the correction candle. Returns what
 // the panel says.
 async function handleQml(candles: Candle[], settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
-                         price: number, now: number, forming: number, news: NewsEvent[]): Promise<string> {
+                         price: number, now: number, forming: number, news: NewsEvent[]): Promise<{ note: string; draw: QmlDraw | null }> {
   const step = intervalMs(settings.interval);
   const setups = findQmlSetups(candles, { k: settings.sbt.swing_strength, depthAtr: settings.sbt.min_correction_atr, bufferAtr: settings.sbt.stop_buffer_atr, maxWait: settings.sbt.max_wait_candles, step });
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
@@ -899,8 +901,10 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
     await log(kind, text);
   };
   let note = "QML model: no momentum structure shift in play; waiting for one.";
+  let draw: QmlDraw | null = null; // the newest setup still in play, for the chart
   for (const q of setups) {
     if (q.shiftTime + step <= state.liveSince) continue; // history: never acted on or listed
+    if (q.status === "waiting" || q.status === "entered") draw = qmlDraw(q);
     const dir = q.bullish ? "bullish" : "bearish";
     const zones = q.zones.map((z) => `${zoneLabel[z.kind]} ${p8(z.bottom)} – ${p8(z.top)}`).join(", ");
     await once(`${q.id}|shift`, "signal", `QML model, ${name} ${dir}: ${q.bullish ? "a down-trend" : "an up-trend"} confirmed by a break of structure, then the MSS: a close `
@@ -933,7 +937,7 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
       note = `QML model ${dir}: ${state.outcomes[q.id] ?? ""}`;
     }
   }
-  return note;
+  return { note, draw };
 }
 
 async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
@@ -987,7 +991,8 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
   // The trade's story: the QML model's structure (no SBT levels: the chart draws the trade, not a setup).
   const story: Record<string, unknown> = {
     strategy: "QML model", modelName: "QML model", direction: q.bullish ? "bullish" : "bearish", head: q.head, headTime: q.headTime,
-    shiftLevel: q.shiftLevel, shiftTime: q.shiftTime, qml: q.qml, zones: q.zones, golden: q.golden, aligned: q.aligned, target: q.target, signalTime: now,
+    shiftLevel: q.shiftLevel, shiftLevelTime: q.shiftLevelTime, shiftTime: q.shiftTime, qml: q.qml, zones: q.zones, golden: q.golden, aligned: q.aligned,
+    target: q.target, signalTime: now,
   };
   if (usdRate !== 1) {
     story.usdRate = usdRate;

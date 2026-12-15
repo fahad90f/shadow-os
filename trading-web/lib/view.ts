@@ -116,6 +116,23 @@ export interface SignalView {
   outcome: string;
 }
 
+// A QML model setup as the chart draws it (lib/qmlmodel.ts): from a trade's
+// story, or the setup the bot is watching on the chart's market.
+export interface QmlDraw {
+  bullish: boolean;
+  head: number; // the highest high (a buy: lowest low): the stop is beyond it
+  headTime: number;
+  shiftLevel: number; // the higher low (lower high) the MSS closed beyond
+  shiftLevelTime: number;
+  shiftTime: number; // the MSS candle
+  qml: number; // the Quasimodo level (the left shoulder)
+  qmlTime: number;
+  breaker: { top: number; bottom: number; time: number } | null;
+  golden: { top: number; bottom: number } | null; // the 50 – 61.8 % retracement
+  target: number;
+  status: string; // the live setup: waiting / entered …; a trade's: "traded"
+}
+
 export interface PositionView {
   id: number;
   symbol: string;
@@ -134,6 +151,7 @@ export interface PositionView {
   interval: string;
   reasoning: string;
   locked: number | null; // the stop moved: 0 at break-even, else the R it locks (lib/trail.ts); null: where it opened
+  qml?: QmlDraw | null; // a QML model trade: its structure, for the chart
 }
 
 export interface TradeView {
@@ -154,6 +172,7 @@ export interface TradeView {
   reason: string;
   model: string;
   interval: string;
+  qml?: QmlDraw | null; // a QML model trade: its structure, for the chart
 }
 
 export interface AccountView {
@@ -227,6 +246,7 @@ export interface AppState {
   news: { read: number; error: string; held: { until: number; event: NewsView } | null; coming: NewsView[] };
   account: AccountView;
   positions: PositionView[];
+  qml: QmlDraw | null; // the QML setup the bot is watching on the chart's market (a QML account)
   trades: TradeView[];
   activity: { id: number; time: number; kind: string; text: string }[];
   equityCurve: { t: number; v: number }[];

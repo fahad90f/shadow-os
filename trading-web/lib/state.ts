@@ -12,7 +12,7 @@ import { loadSettings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
 import type { Position, Trade } from "./core/paper";
-import type { AppState, PositionView, SetupView, SignalView, TradeView } from "./view";
+import type { AppState, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
 
 // A market priced in another currency (XAU/GBP): the account holds the units
 // times the dollar rate the trade opened at (kept with its story); the real
@@ -26,12 +26,37 @@ export function usdRateOfStory(setup: string | undefined): number {
   }
 }
 
+// A QML model trade's structure, from the story kept with it (lib/bot.ts
+// openQml), as the chart draws it; null for any other trade.
+export function qmlOfStory(setup: string | undefined): QmlDraw | null {
+  let o: Record<string, unknown> | null = null;
+  try {
+    o = JSON.parse(setup || "null") as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+  if (!o || o.strategy !== "QML model") return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const zones = Array.isArray(o.zones) ? (o.zones as { kind?: string; top?: number; bottom?: number; time?: number }[]) : [];
+  const b = zones.find((z) => z.kind === "breaker");
+  const shoulder = zones.find((z) => z.kind === "qml");
+  const bullish = o.direction === "bullish";
+  const g = o.golden as { top?: number; bottom?: number } | null | undefined;
+  const breaker = b ? { top: num(b.top), bottom: num(b.bottom), time: num(b.time) } : null;
+  return {
+    bullish, head: num(o.head), headTime: num(o.headTime), shiftLevel: num(o.shiftLevel),
+    shiftLevelTime: num(o.shiftLevelTime) || breaker?.time || num(o.headTime), shiftTime: num(o.shiftTime),
+    qml: num(o.qml) || (shoulder ? num(bullish ? shoulder.bottom : shoulder.top) : 0), qmlTime: num(shoulder?.time),
+    breaker, golden: g && num(g.top) > 0 ? { top: num(g.top), bottom: num(g.bottom) } : null, target: num(o.target), status: "traded",
+  };
+}
+
 /** A closed trade as the browser lists it. */
 export function tradeViewOf(t: Trade): TradeView {
   return {
     id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity / usdRateOfStory(t.setup), entry: t.entry,
     exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
-    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval,
+    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval, qml: qmlOfStory(t.setup),
   };
 }
 
@@ -64,7 +89,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     return {
       id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
       price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
-      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p),
+      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p), qml: qmlOfStory(p.setup),
     };
   });
   // An open trade on this market made on another strategy timeframe (each
@@ -140,6 +165,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       drawdownPct: drawdownPct(account.equity(), account.peakEquity()), halted: acc.halted,
     },
     positions,
+    qml: (view as { qml?: QmlDraw | null } | null)?.qml ?? null,
     trades,
     activity: log,
     equityCurve: curve.map((r) => ({ t: Number(r.time), v: Number(r.value) })).reverse(),

@@ -18,6 +18,7 @@ export interface ZoneBox {
   label: string;
   labelAbove: boolean; // the label above the box (else below it)
   edge?: "top" | "bottom"; // the line the price has to touch: drawn thicker
+  to?: number; // ms: where the box ends (a trade's exit); none: the right edge
 }
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -61,7 +62,8 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
         if (yTop === null || yBottom === null) continue;
         const fromX = at.chart.timeScale().timeToCoordinate(Math.floor(b.from / 1000) as UTCTimestamp);
         const x1 = Math.max(0, fromX ?? 0);
-        const x2 = mediaSize.width;
+        const toX = b.to ? at.chart.timeScale().timeToCoordinate(Math.floor(b.to / 1000) as UTCTimestamp) : null;
+        const x2 = toX === null ? mediaSize.width : Math.min(mediaSize.width, toX);
         if (x2 <= x1) continue;
         const y1 = Math.min(yTop, yBottom), y2 = Math.max(yTop, yBottom, y1 + 2); // never thinner than 2 px
         if (!text) {
