@@ -244,7 +244,9 @@ as before.)
   the move from the top to the lowest low since the shift. When the pullback
   reaches a zone that meets the golden zone and an up candle (the correction)
   closes inside that overlap, the trade opens at the next candle's open. Stop:
-  beyond the overlap's far edge plus the stop buffer (0.25 ATR). Target: the
+  beyond the far edge of the zone(s) that met the golden zone (a sell: above
+  the highest top of those breaker blocks / QMLs / double tops; not the
+  overlap's edge, which is only a Fib level), plus the stop buffer (0.25 ATR). Target: the
   lowest low since the shift (the nearest lower low). A close above the top
   ends it. Only setups made on live prices are traded; the log names each
   step, and the alerts reach the MT5 bridge as for any trade.

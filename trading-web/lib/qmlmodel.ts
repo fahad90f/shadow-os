@@ -15,9 +15,11 @@
 //  4. aligned: the golden zone overlaps at least one of the three zones;
 //  5. the entry: a correction candle (an up candle) closes inside the aligned
 //     zone; the trade opens at the very next candle's open;
-//  6. the stop: beyond the aligned zone's far edge (above its top), plus the
-//     stop buffer in ATRs; the target: the lowest low since the shift (the
-//     nearest lower low);
+//  6. the stop: beyond the far edge of the zone(s) that met the golden zone
+//     (a sell: above the highest top of those breaker blocks / QMLs / double
+//     tops, not of the overlap, whose edge is only a Fib level), plus the stop
+//     buffer in ATRs; the target: the lowest low since the shift (the nearest
+//     lower low);
 //  7. a close above the top ends it; so does waiting longer than the limit.
 // Only closed candles decide. Swings are those of lib/qml.ts (a candle beyond
 // the 'k' candles on each side), highs and lows in turn.
@@ -161,8 +163,10 @@ export function findQmlSetups(c: readonly Candle[], o: QmlOptions): QmlSetup[] {
       const correction = bull ? x.close < x.open : x.close > x.open;
       if (!q.aligned || !correction || x.close < q.aligned.bottom || x.close > q.aligned.top) continue;
       // The correction candle closed in the aligned zone: the next candle is the entry.
+      // The stop beyond the far edge of the zones themselves (the overlap's edge is a Fib level).
       const buffer = o.bufferAtr * atr[i];
-      q.stop = bull ? q.aligned.bottom - buffer : q.aligned.top + buffer;
+      const used = parts.map((p) => p.z);
+      q.stop = bull ? Math.min(...used.map((z) => z.bottom)) - buffer : Math.max(...used.map((z) => z.top)) + buffer;
       q.target = extreme;
       q.triggerTime = x.openTime;
       q.entryTime = i + 1 < n ? c[i + 1].openTime : x.openTime + o.step;

@@ -46,8 +46,10 @@ describe("the QML model", () => {
     expect(trigger.close).toBeGreaterThan(trigger.open);
     expect(q.entryTime).toBe(q.triggerTime + STEP);
     expect(q.entry).toBeCloseTo(2887.5, 6);
-    // The stop beyond the aligned zone's top, the target the lower low.
-    expect(q.stop).toBeGreaterThan(q.aligned!.top);
+    // The stop beyond the top of the zone that met the golden zone (the breaker block's high, not the
+    // overlap's edge, a Fib level), plus the buffer; the target the lower low.
+    const breaker = q.zones.find((z) => z.kind === "breaker")!;
+    expect(q.stop).toBeGreaterThan(breaker.top);
     expect(q.stop).toBeLessThan(q.head);
     expect(q.target).toBeCloseTo(2881.5, 6);
   });
@@ -59,6 +61,7 @@ describe("the QML model", () => {
     expect(q.head).toBeCloseTo(5000 - 2892.7, 6);
     expect(q.target).toBeCloseTo(5000 - 2881.5, 6);
     expect(q.stop).toBeLessThan(q.aligned!.bottom);
+    expect(q.stop).toBeLessThan(Math.min(...q.zones.filter((z) => q.aligned!.kinds.includes(z.kind)).map((z) => z.bottom)));
   });
 
   it("does not trade a pullback that stops short of the golden zone", () => {
