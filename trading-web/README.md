@@ -201,34 +201,34 @@ as before.)
   your own any more: settings saved with them are read without them. The
   other limits stay: one position per market, the number of open positions,
   the daily loss limit, the drawdown halt.
-- **Break-even at 1:1, then a trailing stop** (*Risk Manager → Break-even
-  and trailing stop*, 1R by default; 0 switches it off; `lib/trail.ts`). R is
-  the distance from the entry to the stop a trade opened with. When the price
-  has gone 1R the trade's way, its stop moves to break-even (the entry, plus
-  what the fees and slippage of a stop fill cost, so a trade stopped there
-  ends at about nothing). From then on the stop follows the best price 1R
-  behind and never moves back: +0.5R locked at 1.5R, +1R at 2R, +2R at 3R.
-  The target stays: the trade ends at the target or the stop, whichever comes
-  first. Open trades are followed minute by minute on one-minute candles;
-  each minute is checked against the stop as it stood before its high or low
-  may move it (a minute that reaches 1R and the old stop is a stop), and a
-  stop fills at the stop, or at the minute's open when the price opened past
-  it. Each move is logged ("Break-even: …", "Trailing stop: … +1R locked") and
-  kept in the trade's story; the open positions show **BE** or **+1.2R** by
-  the stop, and the chart draws a moved stop green ("SL (BE)", "SL (trail
-  +1R)"). A trade closed so is listed as *break-even* or *trailing stop*, and
-  its R is counted from its first stop.
+- **Lock 1:1, then a trailing stop** (*Risk Manager → Lock 1:1, then trailing
+  stop*, 1R by default; 0 switches it off; `lib/trail.ts`). R is the distance
+  from the entry to the stop a trade opened with. When the price has gone 1R
+  the trade's way, its stop moves straight to +1R (the full 1:1, the price at
+  that moment), not to the entry: a pullback then closes the trade with that
+  profit. From then on the stop follows the best price 1R behind and never
+  moves back: still +1R at 2R, +2R at 3R. The target stays: the trade ends at
+  the target or the stop, whichever comes first. Open trades are followed
+  minute by minute on one-minute candles; each minute is checked against the
+  stop as it stood before its high or low may move it, and a stop fills at the
+  stop, or at the minute's open when the price opened past it. Each move is
+  logged ("Trailing stop: … +1R locked (the full 1:1 …)") and kept in the
+  trade's story; the open positions show **+1R** by the stop, and the chart
+  draws a moved stop green. A trade closed so is listed as *trailing stop*,
+  and its R is counted from its first stop. The MT5 EA does the same; a stop
+  its broker cannot take yet (too near the price) it keeps itself and closes
+  the trade at market when the price reaches it.
 - **Alerts and the MT5 bridge** (*Alerts* page; `lib/alerts.ts`,
   `public/mt5/ApexForexBridge.mq5`). Every trade the bot opens or closes on
   an account is kept as an alert: the pair, buy or sell, the lots (and the
   real units), the entry, the stop loss, the take profit, the risk and the
-  break-even setting. The MT5 Expert Advisor reads them every few seconds
+  1:1 lock / trailing setting. The MT5 Expert Advisor reads them every few seconds
   from `/trading/api/mt5?key=<bridge key>` (plain text; the key is made on the
   Alerts page, shown once, and kept only as its SHA-256). It places the same
   trade on MT5, sized like the website (the units over the broker's contract
   size), by a risk % of the MT5 account, or in fixed lots. It closes it when
   the website closes the trade, and moves its stop by the website's rule:
-  break-even at 1R, then 1R behind the best price. A new EA starts from the
+  at 1R the stop to +1R (the full 1:1), then 1R behind the best price. A new EA starts from the
   newest alert (it never places old trades), and an alert older than
   `MaxAlertAgeSec` (120 s) is not traded late. The broker's market names are
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and

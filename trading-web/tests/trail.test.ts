@@ -28,23 +28,23 @@ const source: MarketSource = {
 };
 
 describe("trailStop", () => {
-  it("does nothing before 1R, then break-even, then 1R behind the best price, never back", () => {
+  it("does nothing before 1R, then locks the full 1:1 (not the entry), then 1R behind the best price, never back", () => {
     const t = startTrail({ entry: 100, stop: 98 })!; // a buy, R = 2
     expect(trailStop(true, 100, 98, t, 101.9, 99.5, 1, 0)).toEqual({ stop: 98, event: "" });
-    expect(trailStop(true, 100, 98, t, 102, 101, 1, 0)).toEqual({ stop: 100, event: "break-even" });
-    expect(trailStop(true, 100, 100, t, 103, 102, 1, 0)).toEqual({ stop: 101, event: "" }); // +0.5R
-    expect(trailStop(true, 100, 101, t, 104, 103, 1, 0)).toEqual({ stop: 102, event: "locked" }); // +1R
+    expect(trailStop(true, 100, 98, t, 102, 101, 1, 0)).toEqual({ stop: 102, event: "locked" }); // 1R: the stop to +1R
     expect(t.locked).toBe(1);
+    expect(trailStop(true, 100, 102, t, 103, 102, 1, 0)).toEqual({ stop: 102, event: "" }); // 1.5R: still +1R
+    expect(trailStop(true, 100, 102, t, 104, 103, 1, 0)).toEqual({ stop: 102, event: "" }); // 2R: 1R behind is +1R
     expect(trailStop(true, 100, 102, t, 103.5, 102.5, 1, 0)).toEqual({ stop: 102, event: "" }); // a pullback: it stays
-    expect(trailStop(true, 100, 102, t, 106.2, 105, 1, 0)).toEqual({ stop: 104.2, event: "locked" }); // +2.1R
+    expect(trailStop(true, 100, 102, t, 106.2, 105, 1, 0)).toEqual({ stop: 104.2, event: "locked" }); // 3.1R: +2.1R
   });
 
-  it("mirrors a sell, and covers the costs at break-even", () => {
+  it("mirrors a sell: the full 1:1 at 1R", () => {
     const t = startTrail({ entry: 100, stop: 103 })!; // a sell, R = 3
-    const be = trailStop(false, 100, 103, t, 99, 97, 1, 0.1); // 1R: 97
-    expect(be.event).toBe("break-even");
-    expect(be.stop).toBeCloseTo(99.9, 9); // the entry less 0.1 % for the fees and slippage
-    expect(trailStop(false, 100, be.stop, t, 96, 95.5, 1, 0.1).stop).toBeCloseTo(98.5, 9); // 1R above the best, 95.5
+    const first = trailStop(false, 100, 103, t, 99, 97, 1, 0.1); // 1R: 97
+    expect(first).toEqual({ stop: 97, event: "locked" });
+    expect(trailStop(false, 100, 97, t, 96, 95.5, 1, 0.1).stop).toBe(97); // 1.5R: 1R above the best is 98.5, never back
+    expect(trailStop(false, 100, 97, t, 93, 92, 1, 0.1).stop).toBe(95); // 2.67R: 1R above the best, 92
     const off = startTrail({ entry: 100, stop: 103 })!;
     expect(trailStop(false, 100, 103, off, 99, 90, 0, 0)).toEqual({ stop: 103, event: "" }); // 0: off
   });
@@ -90,7 +90,7 @@ describe("the bot", () => {
     settings = await import("@/lib/settings");
     db = await import("@/lib/db");
     report = await import("@/lib/report");
-    expect((await settings.loadSettings()).risk.trail_r).toBe(1); // on by default: break-even at 1:1
+    expect((await settings.loadSettings()).risk.trail_r).toBe(1); // on by default: the full 1:1 locked at 1R
   });
 
   const account = async () => bot.loadAccount(await settings.loadSettings());
@@ -110,9 +110,9 @@ describe("the bot", () => {
     });
   }
 
-  it("moves the stop to break-even at 1R, trails it 1R behind, and closes there as a trailing stop", async () => {
+  it("locks the full 1:1 at 1R, trails it 1R behind, and closes there as a trailing stop", async () => {
     const p = await buy("EURUSD");
-    const up = { 4: [100.5, 102.1, 100.4, 101.9], 5: [101.9, 103.5, 101.8, 103.2], 6: [103.2, 104.1, 103, 104],
+    const up = { 4: [100.5, 102.1, 100.4, 102.05], 5: [102.05, 103.5, 102.02, 103.2], 6: [103.2, 104.1, 103, 104],
       7: [104, 104, 103.6, 103.8], 8: [103.8, 103.9, 103.5, 103.7], 9: [103.7, 103.9, 103.6, 103.8] } as Record<number, [number, number, number, number]>;
     feeds["EURUSD@1m"] = minutes(10, up);
     await bot.tick(true);
@@ -120,8 +120,8 @@ describe("the bot", () => {
     expect(a.positions()[0].stop).toBeCloseTo(102.1, 9); // the best, 104.1, less 1R
     expect(lockedOf(a.positions()[0])).toBe(1.05);
     const said = (await db.activity(50)).map((r) => r.text);
-    expect(said.some((t) => t.startsWith("Break-even: BUY on EUR/USD went 1R its way") && t.includes("its stop moved from 98 to 100.1 (the entry was 100): from here the trade cannot lose."))).toBe(true);
-    expect(said.some((t) => t.startsWith("Trailing stop: BUY on EUR/USD reached 2R") && t.includes("its stop is now 102.1, +1R locked."))).toBe(true);
+    expect(said.some((t) => t.startsWith("Trailing stop: BUY on EUR/USD went 1.05R its way (best 102.1)") && t.includes("its stop moved from 98 to 102, +1R locked (the full 1:1; the entry was 100)"))).toBe(true);
+    expect(said.some((t) => t.startsWith("Break-even"))).toBe(false); // no break-even step any more
     // The price comes back: the trailing stop closes it, in profit.
     feeds["EURUSD@1m"] = minutes(12, { ...up, 9: [103.7, 103.9, 103.6, 103.8], 10: [103.5, 103.6, 101.9, 102] });
     await bot.tick(true);
@@ -134,18 +134,18 @@ describe("the bot", () => {
     const story = report.storyOf(t, "EUR/USD", false);
     expect(story.r).toBeCloseTo(1.05, 9); // from the first stop, 98
     expect(story.reasonText).toBe("trailing stop reached");
-    expect(story.events.filter((e) => e.kind === "stop").map((e) => e.price)).toEqual([100.1, 102.1]); // at 1R the best was 102.1
+    expect(story.events.filter((e) => e.kind === "stop").map((e) => e.price)).toEqual([102]); // at 1R: the stop to +1R, 102
     expect((await db.activity(5)).map((r) => r.text).some((x) => x.includes("(trailing stop reached): +2.10 USD"))).toBe(true);
   });
 
-  it("closes at break-even when the price comes back after 1R", async () => {
+  it("closes at the full 1:1 (not at the entry) when the price comes back after 1R", async () => {
     const p = await buy("GBPUSD");
-    feeds["GBPUSD@1m"] = minutes(8, { 4: [100.4, 102.2, 100.3, 101.5], 6: [101, 101.1, 99.5, 99.8] });
+    feeds["GBPUSD@1m"] = minutes(8, { 4: [100.4, 102.2, 100.3, 102.1], 5: [102.1, 102.15, 101.5, 101.6], 6: [101.6, 101.7, 99.5, 99.8] });
     await bot.tick(true);
     const t = (await account()).account.trades().find((x) => x.id === p.id)!;
-    expect(t.reason).toBe("break_even");
-    expect(t.exit).toBeCloseTo(100, 9);
-    expect(t.pnl).toBeCloseTo(0, 9);
+    expect(t.reason).toBe("trailing_stop");
+    expect(t.exit).toBeCloseTo(102, 9); // +1R: the stop moved to 102 at 1R
+    expect(t.pnl).toBeCloseTo(2, 9);
   });
 
   it("checks a minute against the stop as it stood: 1R and the old stop in one minute is a stop", async () => {

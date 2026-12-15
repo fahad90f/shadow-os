@@ -57,7 +57,7 @@ export default function AlertsPage() {
             <p className="small muted" style={{ lineHeight: 1.6 }}>
               The Expert Advisor reads this account&apos;s alerts every few seconds and places the same trades on your MT5 account, with the
               same stop loss and take profit. It closes its copy when the website closes the trade, and moves the stop by the website&apos;s
-              rule: break-even at 1R, then 1R behind the best price (Risk Manager).
+              rule: at 1R the stop goes to +1R (the full 1:1), then 1R behind the best price (Risk Manager).
             </p>
             {bridge && (
               <p className="small" style={{ marginTop: 8 }}>
@@ -97,7 +97,7 @@ export default function AlertsPage() {
             <ul className="small" style={{ lineHeight: 1.8, paddingLeft: 18 }}>
               <li><b>LotMode</b>: <i>same size as the website</i> (default: the website&apos;s position in units, turned into your broker&apos;s lots by its contract size), <i>risk % of this MT5 account</i> (sized from the stop loss), or <i>fixed lots</i>. <b>LotMultiplier</b> scales the first.</li>
               <li><b>StopsMode</b>: the website&apos;s SL and TP prices (default), or the same distances from your fill. Broker prices differ a little from the website&apos;s (OANDA).</li>
-              <li><b>ManageBreakEven</b>: break-even and the trailing stop as on the website (on). <b>CloseWithSite</b>: close when the website closes the trade (on).</li>
+              <li><b>ManageBreakEven</b>: the 1:1 lock and the trailing stop as on the website (on). <b>CloseWithSite</b>: close when the website closes the trade (on).</li>
               <li><b>MaxAlertAgeSec</b>: an alert older than this (120 s) is not traded late. A new EA starts from the newest alert: it never places old trades.</li>
               <li><b>SymbolSuffix</b> / <b>SymbolMap</b>: when your broker names a market differently, e.g. suffix <code className="mono">.m</code>, or <code className="mono">NAS100=USTEC,US30=DJ30</code>. Common names are found by themselves.</li>
             </ul>

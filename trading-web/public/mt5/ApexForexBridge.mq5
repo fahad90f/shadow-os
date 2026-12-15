@@ -13,8 +13,10 @@
 //  4. every trade it placed: moves the stop by the website's rule
 //     (ManageBreakEven): when the price has gone R (R = the distance from the
 //     entry to the first stop, times the website's setting, 1 by default) the
-//     trade's way, the stop goes to break-even; from then on it follows the
-//     best price R behind and never moves back. The target stays.
+//     trade's way, the stop goes straight to +R (the full 1:1), not to the
+//     entry; from then on it follows the best price R behind and never moves
+//     back. The target stays. A stop the broker cannot take yet (too near the
+//     price) is kept by the EA, which closes the trade when the price reaches it.
 //
 // Setup (also on the website's Alerts page):
 //  - Tools -> Options -> Expert Advisors: tick "Allow algorithmic trading"
@@ -28,7 +30,7 @@
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
 #property version   "1.00"
-#property description "Places the trades of an Apex Forex Trading account on MT5, with break-even and the trailing stop."
+#property description "Places the trades of an Apex Forex Trading account on MT5, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
@@ -54,9 +56,8 @@ input double         RiskPercent          = 1.0;       // Risk % of equity (risk
 input double         FixedLots            = 0.01;      // Lots (fixed mode)
 input ENUM_APX_STOPS StopsMode            = APX_STOPS_PRICES; // Stop loss and take profit
 input bool           CloseWithSite        = true;      // Close when the website closes the trade
-input bool           ManageBreakEven      = true;      // Break-even and trailing stop like the website
-input double         TrailROverride       = 0;         // R for break-even/trailing (0: the website's setting)
-input int            BreakEvenExtraPoints = 0;         // Points beyond the entry for break-even (costs)
+input bool           ManageBreakEven      = true;      // Lock 1:1 at 1R, then trailing stop, like the website
+input double         TrailROverride       = 0;         // R for the lock and the trailing (0: the website's setting)
 input int            MaxAlertAgeSec       = 120;       // Do not trade an alert older than this
 input int            MaxSlippagePoints    = 50;        // Slippage allowed, in points
 input string         SymbolSuffix         = "";        // Broker's suffix, e.g. .m or .r
@@ -514,6 +515,7 @@ void Forget(const long ref, const ulong ticket)
    GlobalVariableDel("APX_FS_" + t);
    GlobalVariableDel("APX_R_" + t);
    GlobalVariableDel("APX_B_" + t);
+   GlobalVariableDel("APX_V_" + t);
   }
 
 void CloseRef(const long ref, const string reason)
@@ -533,7 +535,7 @@ void CloseRef(const long ref, const string reason)
   }
 
 //+------------------------------------------------------------------+
-//| Break-even and the trailing stop (the website's rule)            |
+//| The 1:1 lock and the trailing stop (the website's rule)          |
 //+------------------------------------------------------------------+
 void ManagePositions()
   {
@@ -571,17 +573,26 @@ void ManagePositions()
       if(nb != best)
          GlobalVariableSet("APX_B_" + t, nb);
       best = nb;
+      // A stop kept by the EA (the broker could not take it yet) that the price has reached: close now.
+      double virt = GV("APX_V_" + t, 0);
+      if(virt > 0 && (buy ? bid <= virt : ask >= virt))
+        {
+         if(trade.PositionClose(ticket))
+           {
+            Print("Apex bridge: ", sym, " closed at its trailing stop ", DoubleToString(virt, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (kept by the EA).");
+            GlobalVariableDel("APX_V_" + t);
+           }
+         continue;
+        }
       double gain = buy ? best - open : open - best;
       if(gain < r * risk - point * 0.5)
          continue;
-      // Break-even: the entry (plus the extra points), once the price has gone r R;
-      // then r R behind the best price, never back.
-      double extra = BreakEvenExtraPoints * point;
-      double be = buy ? open + extra : open - extra;
-      if(buy ? be >= best : be <= best)
-         be = open;
+      // At r R: the stop to +r R (the full 1:1 at r = 1), then r R behind the best price, never back.
+      double lock = buy ? open + r * risk : open - r * risk;
       double behind = buy ? best - r * risk : best + r * risk;
-      double next = RoundToTick(sym, buy ? MathMax(be, behind) : MathMin(be, behind));
+      double next = RoundToTick(sym, buy ? MathMax(lock, behind) : MathMin(lock, behind));
+      if(virt > 0)
+         next = buy ? MathMax(next, virt) : MathMin(next, virt);
       bool better = buy ? (sl <= 0 || next > sl + point * 0.5) : (sl <= 0 || next < sl - point * 0.5);
       if(!better)
          continue;
@@ -589,10 +600,21 @@ void ManagePositions()
       long freezeLevel = SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
       double gap = (double)(stopsLevel > freezeLevel ? stopsLevel : freezeLevel) * point;
       if(buy ? next > bid - gap : next < ask + gap)
-         continue; // too near the price now: at a later look
+        {
+         // Too near the price for the broker: the EA keeps it and closes the trade there.
+         if(virt <= 0 || (buy ? next > virt : next < virt))
+           {
+            GlobalVariableSet("APX_V_" + t, next);
+            Print("Apex bridge: ", sym, " trailing stop ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " kept by the EA (too near the price for the broker).");
+           }
+         continue;
+        }
       if(trade.PositionModify(ticket, next, tp))
+        {
+         GlobalVariableDel("APX_V_" + t);
          Print("Apex bridge: ", sym, " stop moved to ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)),
-               (MathAbs(next - open) <= extra + point ? " (break-even)" : " (trailing)"), ".");
+               " (+", DoubleToString((buy ? next - open : open - next) / risk, 2), "R locked).");
+        }
      }
   }
 
@@ -611,6 +633,7 @@ void Cleanup()
             GlobalVariableDel("APX_FS_" + t);
             GlobalVariableDel("APX_R_" + t);
             GlobalVariableDel("APX_B_" + t);
+            GlobalVariableDel("APX_V_" + t);
            }
         }
       else

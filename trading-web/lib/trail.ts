@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Break-even and the trailing stop of an open trade (the website's own; the
-// desktop app does not have it). R is the distance from the entry to the stop
-// the trade opened with. Once the price has gone 'r' R the trade's way
-// (Risk Manager → Break-even and trailing stop; 1 by default), the stop moves
-// to break-even: the entry, plus what a stop fill costs in fees and slippage,
-// so a trade stopped there ends at about nothing. From then on it follows the
-// best price at r R behind it and never moves back: at r = 1 it sits at
-// break-even at 1R, locks +0.5R at 1.5R, +1R at 2R, +2R at 3R. The target
-// stays where it was: the trade ends at the target or at the stop, whichever
-// the price reaches first. 0 switches it off.
+// The trailing stop of an open trade (the website's own; the desktop app does
+// not have it). R is the distance from the entry to the stop the trade opened
+// with. Once the price has gone 'r' R the trade's way (Risk Manager → Lock 1:1
+// and trailing stop; 1 by default), the stop moves straight to +r R: at r = 1
+// the full 1:1, the price at that moment, so a pullback closes the trade with
+// that profit (not to the entry: there is no break-even step). From then on it
+// follows the best price r R behind and never moves back: at r = 1 it locks
+// +1R at 1R, still +1R at 2R, +2R at 3R. The target stays where it was: the
+// trade ends at the target or at the stop, whichever the price reaches first.
+// 0 switches it off.
 //
 // The bot follows each open trade on one-minute candles (lib/bot.ts): each
 // minute is checked against the stop as it stood, and only then may that
@@ -28,25 +28,23 @@ export function startTrail(p: { entry: number; stop: number }): Trail | null {
   return { first: p.stop, risk, best: p.entry, locked: -1 };
 }
 
-export type TrailEvent = "" | "break-even" | "locked";
+export type TrailEvent = "" | "break-even" | "locked"; // "break-even": no longer made (the first move locks r R)
 
-// The stop after a minute that reached 'high' and 'low'. 'costPct' is what a
-// round trip costs in percent of the price (both fees and the stop's slippage).
-// Updates t.best and t.locked; returns the stop (the same when not moved).
-export function trailStop(isLong: boolean, entry: number, stop: number, t: Trail, high: number, low: number, r: number, costPct: number):
+// The stop after a minute that reached 'high' and 'low'. Updates t.best and
+// t.locked; returns the stop (the same when not moved). '_costPct' is no longer
+// used (it was what a break-even stop fill cost).
+export function trailStop(isLong: boolean, entry: number, stop: number, t: Trail, high: number, low: number, r: number, _costPct: number):
   { stop: number; event: TrailEvent } {
   t.best = isLong ? Math.max(t.best, high) : Math.min(t.best, low);
   const gain = isLong ? t.best - entry : entry - t.best;
   if (!(r > 0) || gain < r * t.risk - 1e-12) return { stop, event: "" };
-  const cost = (entry * Math.max(0, costPct)) / 100;
-  let be = isLong ? entry + cost : entry - cost;
-  // Costs larger than the move so far: break-even is the entry itself.
-  if (isLong ? be >= t.best : be <= t.best) be = entry;
+  // At r R: the stop to +r R (the full 1:1 at r = 1), then r R behind the best price.
+  const lock = isLong ? entry + r * t.risk : entry - r * t.risk;
   const behind = isLong ? t.best - r * t.risk : t.best + r * t.risk;
-  let next = isLong ? Math.max(be, behind) : Math.min(be, behind);
+  let next = isLong ? Math.max(lock, behind) : Math.min(lock, behind);
   next = isLong ? Math.max(stop, next) : Math.min(stop, next); // never back
-  const locked = Math.max(0, Math.floor(gain / t.risk - r + 1e-9));
-  const event: TrailEvent = t.locked < 0 ? "break-even" : locked > t.locked ? "locked" : "";
+  const locked = Math.max(0, Math.floor((isLong ? next - entry : entry - next) / t.risk + 1e-9));
+  const event: TrailEvent = locked > t.locked ? "locked" : "";
   t.locked = Math.max(t.locked, locked);
   return { stop: next, event };
 }

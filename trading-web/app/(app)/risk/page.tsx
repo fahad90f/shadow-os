@@ -53,11 +53,11 @@ export default function RiskPage() {
             <Setting title="Open positions" sub="At most this many at once, one per market. Each one is sized for the full risk per trade; only the free margin at the account's leverage can make it smaller.">
               <NumberField label="Open positions" value={r.max_open_positions} onSave={set("max_open_positions")} min={1} max={10} />
             </Setting>
-            <Setting title="Break-even and trailing stop"
+            <Setting title="Lock 1:1, then trailing stop"
                      sub={r.trail_r > 0
-                       ? `When a trade has gone ${r.trail_r}R its way (R: the distance from the entry to its first stop), its stop moves to break-even (the entry, plus what fees and slippage cost, so it ends at about nothing). From then on the stop follows the best price ${r.trail_r}R behind and never moves back: at ${r.trail_r === 1 ? "1.5R it locks +0.5R, at 2R +1R, at 3R +2R" : `${r.trail_r + 1}R it locks +1R`}. The target stays: the trade ends at the target or the stop, whichever comes first. Checked on one-minute prices. 0: off.`
-                       : "Off: every trade keeps the stop it opened with. Set 1 for break-even at 1:1, then a stop 1R behind the best price."}>
-              <NumberField label="Break-even and trailing stop" value={r.trail_r} onSave={set("trail_r")} step={0.5} min={0} max={10} unit="R" />
+                       ? `When a trade has gone ${r.trail_r}R its way (R: the distance from the entry to its first stop), its stop moves straight to +${r.trail_r}R (${r.trail_r === 1 ? "the full 1:1, " : ""}the price at that moment), not to the entry: a pullback then closes it with that profit. From then on the stop follows the best price ${r.trail_r}R behind and never moves back: ${r.trail_r === 1 ? "at 2R it is still +1R, at 3R +2R, at 4R +3R" : `at ${2 * r.trail_r}R it is still +${r.trail_r}R`}. The target stays: the trade ends at the target or the stop, whichever comes first. Checked on one-minute prices. 0: off.`
+                       : "Off: every trade keeps the stop it opened with. Set 1 to lock the full 1:1 at 1R, then a stop 1R behind the best price."}>
+              <NumberField label="Lock 1:1, then trailing stop" value={r.trail_r} onSave={set("trail_r")} step={0.5} min={0} max={10} unit="R" />
             </Setting>
           </Card>
           <div className="col" style={{ gap: 16 }}>

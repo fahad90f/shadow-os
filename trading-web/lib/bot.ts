@@ -581,15 +581,15 @@ async function runTick(settings: Settings): Promise<TickResult> {
         const step = trailStop(p.isLong, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
         if (step.stop === stop) continue;
         const name = `${p.isLong ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)}`;
-        const note = step.event === "break-even" ? `Break-even: ${trailR}R reached; from here the trade cannot lose`
-          : step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+        const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
         if (!moveStop(acc.account, p.id, step.stop, trail.first, now, note)) { trail.locked = was; continue; }
         stop = step.stop;
         closedAny = true; // saved with the account
-        if (step.event === "break-even")
-          await log("trade", `Break-even: ${name} went ${trailR}R its way (best ${+trail.best.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to ${+stop.toPrecision(8)} (the entry was ${+p.entry.toPrecision(8)}): from here the trade cannot lose. The stop now follows the best price ${trailR}R behind; the target stays at ${+p.takeProfit.toPrecision(8)}.`);
-        else if (step.event === "locked")
-          await log("trade", `Trailing stop: ${name} reached ${+(trail.locked + trailR).toFixed(2)}R (best ${+trail.best.toPrecision(8)}); its stop is now ${+stop.toPrecision(8)}, +${trail.locked}R locked.`);
+        const reached = ((p.isLong ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2);
+        if (step.event === "locked")
+          await log("trade", was < 0
+            ? `Trailing stop: ${name} went ${reached}R its way (best ${+trail.best.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to ${+stop.toPrecision(8)}, +${trail.locked}R locked (the full ${trailR}:1; the entry was ${+p.entry.toPrecision(8)}). It now follows the best price ${trailR}R behind; the target stays at ${+p.takeProfit.toPrecision(8)}.`
+            : `Trailing stop: ${name} reached ${reached}R (best ${+trail.best.toPrecision(8)}); its stop is now ${+stop.toPrecision(8)}, +${trail.locked}R locked.`);
       }
     } catch {
       /* a market this service does not offer keeps its last price */

@@ -60,8 +60,8 @@ export interface RiskValues {
   min_agreeing: number;
   max_open_positions: number;
   cooldown_minutes: number;
-  // Break-even and the trailing stop (lib/trail.ts): at this many R the stop
-  // moves to break-even, then follows the best price this many R behind. 0: off.
+  // The trailing stop (lib/trail.ts): at this many R the stop moves to +that
+  // many R (the full 1:1 at 1), then follows the best price this many R behind. 0: off.
   trail_r: number;
 }
 

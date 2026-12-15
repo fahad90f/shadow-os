@@ -27,7 +27,7 @@ export interface Alert {
   tp: number;
   riskUsd: number; // what the stop loses on the website's paper account
   riskPct: number; // the risk per trade, percent of the account
-  trailR: number; // break-even at this many R, then a stop this many R behind the best price; 0: off
+  trailR: number; // at this many R the stop to +this many R (the 1:1 lock), then this many R behind the best price; 0: off
   model: string; // "SBT Model 7A" …
   interval: string;
   exit?: number; // a close: its price, why, and what it made
