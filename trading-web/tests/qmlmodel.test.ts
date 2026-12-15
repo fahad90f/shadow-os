@@ -4,7 +4,8 @@
 // candle that closes there, and the entry at the next candle.
 import { describe, expect, it } from "vitest";
 import type { Candle } from "@/lib/market/types";
-import { findQmlSetups } from "@/lib/qmlmodel";
+import { atrSeries, externalSwings, findQmlSetups } from "@/lib/qmlmodel";
+import { swings } from "@/lib/qml";
 
 const STEP = 300_000;
 // Candles that walk from point to point, about 'step' a candle: each opens at the last close.
@@ -95,5 +96,23 @@ describe("the QML model", () => {
     const upTo = c.findIndex((x) => x.openTime === q.triggerTime);
     const forming = c.slice(0, upTo + 1).map((x, i) => (i === upTo ? { ...x, closed: false } : x));
     expect(findQmlSetups(forming, opts).some((s) => s.id === q.id && s.status === "entered")).toBe(false);
+  });
+});
+
+describe("the external structure", () => {
+  it("takes a leg's high only after a real pullback; a dip inside the leg is internal and not a point", () => {
+    // Up 100 → 110, a shallow dip to 109.1 that never closes below the 110 candle's low (internal), on up to 119,
+    // a real pullback to 113 (a close below the 119 candle's low, more than 1 ATR deep), then up again.
+    const closes = [100, 102, 104, 106, 108, 110, 109.7, 109.4, 109.1, 111, 113, 115, 117, 119, 117, 115, 113, 115, 117, 119, 121, 123];
+    const c: Candle[] = closes.slice(1).map((close, i) => {
+      const open = closes[i];
+      return { openTime: i * STEP, open, close, high: Math.max(open, close), low: Math.min(open, close), volume: 1, closed: true };
+    });
+    const ext = externalSwings(c, c.length, 1, atrSeries(c)).map((s) => `${s.high ? "H" : "L"}${s.price}`);
+    expect(ext).toEqual(["L100", "H119", "L113"]);
+    // The 2-candle swings (internal structure) would have taken the dip.
+    const internal = swings(c, 2).map((s) => `${s.high ? "H" : "L"}${s.price}`);
+    expect(internal).toContain("H110");
+    expect(internal).toContain("L109.1");
   });
 });

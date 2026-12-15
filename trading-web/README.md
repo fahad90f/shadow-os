@@ -246,7 +246,11 @@ as before.)
   it, then a bearish candle closes below it: sell at the next open; 5) stop
   above the highest high, plus the stop buffer (0.25 ATR); target the impulse
   low. A close above the highest high ends it. The QML (Quasimodo level, the
-  left shoulder) is named in the log. Only setups made on live prices are
+  left shoulder) is named in the log. All of it on the external structure, as
+  the SBT engine reads it: a leg's high (low) is a point only once a real
+  pullback followed it (a candle closes beyond the far side of the candle that
+  made it, at least the minimum correction, 1 ATR, deep); the swings inside a
+  leg (internal structure) are ignored. Only setups made on live prices are
   traded; each step is logged, the trade is sized by the risk per trade, and
   its alert reaches the MT5 bridge.
 - **Stop loss beyond the whole previous PD array** (*Settings → Strategy*, on

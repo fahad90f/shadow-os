@@ -889,7 +889,7 @@ const zoneLabel = { breaker: "breaker block", qml: "QML", double: "double top/bo
 async function handleQml(candles: Candle[], settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
                          price: number, now: number, forming: number, news: NewsEvent[]): Promise<string> {
   const step = intervalMs(settings.interval);
-  const setups = findQmlSetups(candles, { k: settings.sbt.swing_strength, bufferAtr: settings.sbt.stop_buffer_atr, maxWait: settings.sbt.max_wait_candles, step });
+  const setups = findQmlSetups(candles, { k: settings.sbt.swing_strength, depthAtr: settings.sbt.min_correction_atr, bufferAtr: settings.sbt.stop_buffer_atr, maxWait: settings.sbt.max_wait_candles, step });
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (key: string, kind: string, text: string) => {

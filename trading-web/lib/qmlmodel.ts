@@ -19,11 +19,16 @@
 //     target the impulse low.
 // A close above the head ends the setup, as does waiting longer than the
 // limit. The QML (Quasimodo level, the left shoulder) is kept with the setup
-// and named in the log. Only closed candles decide. Swings are those of
-// lib/qml.ts (a candle beyond the 'k' candles on each side), highs and lows in
-// turn.
+// and named in the log. Only closed candles decide.
+//
+// All of it on the EXTERNAL structure, as the SBT engine reads it: a leg's
+// high is a point only once a real pullback followed it (a candle closes below
+// the low of the candle that made the high, and the pullback reaches
+// 'depthAtr' ATRs, Settings → minimum correction); a new high before that
+// moves the point on (the leg goes on). The swings inside a leg (internal
+// structure) are never a higher low, a shoulder, a head or a swing high.
 import type { Candle } from "./market";
-import { alternate, swings } from "./qml";
+import type { Swing } from "./qml";
 
 export interface QmlZone { kind: "breaker" | "qml" | "double"; top: number; bottom: number; time: number }
 
@@ -51,7 +56,8 @@ export interface QmlSetup {
 }
 
 export interface QmlOptions {
-  k: number; // swing strength
+  k: number; // swing strength (no longer used: the points are the external structure)
+  depthAtr?: number; // a real pullback reaches this many ATRs (1: the SBT minimum correction)
   bufferAtr: number; // the stop beyond the head, in ATRs
   maxWait: number; // candles the setup waits after the shift
   golden?: [number, number]; // the Fib zone (0.5, 0.618)
@@ -71,6 +77,45 @@ export function atrSeries(c: readonly Candle[], period = 14): number[] {
   return out;
 }
 
+// The external structure: the top (bottom) of each leg, once a real pullback
+// followed it: a candle closes beyond the far side of the candle that made the
+// extreme (a high: below its low) and the pullback reaches 'depthAtr' ATRs (at
+// the extreme). Highs and lows in turn; a new extreme before the next point is
+// real moves the point on. Only candles before 'upTo'.
+export function externalSwings(c: readonly Candle[], upTo: number, depthAtr: number, atr: readonly number[]): Swing[] {
+  const out: Swing[] = [];
+  const n = Math.min(upTo, c.length);
+  const point = (i: number, high: boolean): Swing => ({ index: i, time: c[i].openTime, price: high ? c[i].high : c[i].low, high });
+  let last: "high" | "low" | null = null;
+  let hi = 0, lo = 0; // the leg's highest high and lowest low
+  let loAfterHi = -1, hiAfterLo = -1; // the lowest low after 'hi', the highest high after 'lo'
+  const lowestAfter = (from: number, to: number) => { let k = -1; for (let i = from; i <= to; i++) if (k < 0 || c[i].low < c[k].low) k = i; return k; };
+  const highestAfter = (from: number, to: number) => { let k = -1; for (let i = from; i <= to; i++) if (k < 0 || c[i].high > c[k].high) k = i; return k; };
+  for (let i = 1; i < n; i++) {
+    const x = c[i];
+    const top = out[out.length - 1];
+    // The leg goes on beyond its last point: the point moves with it.
+    if (last === "high" && x.high > top.price) { out[out.length - 1] = point(i, true); hi = i; lo = i; loAfterHi = -1; hiAfterLo = -1; continue; }
+    if (last === "low" && x.low < top.price) { out[out.length - 1] = point(i, false); lo = i; hi = i; loAfterHi = -1; hiAfterLo = -1; continue; }
+    if (x.high > c[hi].high) { hi = i; loAfterHi = -1; } else if (loAfterHi < 0 || x.low < c[loAfterHi].low) loAfterHi = i;
+    if (x.low < c[lo].low) { lo = i; hiAfterLo = -1; } else if (hiAfterLo < 0 || x.high > c[hiAfterLo].high) hiAfterLo = i;
+    const highOk = last !== "high" && loAfterHi >= 0 && x.close < c[hi].low && c[hi].high - c[loAfterHi].low >= depthAtr * atr[hi];
+    const lowOk = last !== "low" && hiAfterLo >= 0 && x.close > c[lo].high && c[hiAfterLo].high - c[lo].low >= depthAtr * atr[lo];
+    if (highOk && (!lowOk || hi < lo)) {
+      out.push(point(hi, true));
+      last = "high";
+      lo = loAfterHi; // the leg down so far
+      hiAfterLo = lo < i ? highestAfter(lo + 1, i) : -1;
+    } else if (lowOk) {
+      out.push(point(lo, false));
+      last = "low";
+      hi = hiAfterLo; // the leg up so far
+      loAfterHi = hi < i ? lowestAfter(hi + 1, i) : -1;
+    }
+  }
+  return out;
+}
+
 function overlap(z: { top: number; bottom: number }, g: { top: number; bottom: number }): { top: number; bottom: number } | null {
   const bottom = Math.max(z.bottom, g.bottom), top = Math.min(z.top, g.top);
   return bottom <= top ? { top, bottom } : null;
@@ -81,8 +126,8 @@ export function findQmlSetups(c: readonly Candle[], o: QmlOptions): QmlSetup[] {
   const n = c.length;
   const closedN = n && c[n - 1].closed === false ? n - 1 : n; // the forming candle decides nothing
   if (closedN < 2 * o.k + 4) return [];
-  const alt = alternate(swings(c, o.k, closedN));
   const atr = atrSeries(c);
+  const alt = externalSwings(c, closedN, o.depthAtr ?? 1, atr);
   const [gLow, gHigh] = o.golden ?? [0.5, 0.618];
   const out: QmlSetup[] = [];
   const seen = new Set<string>();
