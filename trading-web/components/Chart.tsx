@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { createPortal } from "react-dom";
 import {
   CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, LineSeries, LineStyle,
-  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
+  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type Logical, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle } from "@/lib/market/types";
 import { displayName, intervalMs } from "@/lib/market/types";
@@ -16,9 +16,35 @@ import type { PositionView, QmlDraw, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
+import { MeasureBox, measure, measureLines, type MeasurePoint } from "./measure";
 
 const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+
+// A time's position among the loaded candles (the chart's logical index):
+// a candle's own index, and beyond the oldest or the newest one, counted on in
+// candle lengths. Null without candles.
+function indexOfTime(list: Candle[], step: number, t: number): number | null {
+  if (!list.length) return null;
+  const last = list.length - 1;
+  if (t >= list[last].openTime) return last + (t - list[last].openTime) / step;
+  if (t <= list[0].openTime) return (t - list[0].openTime) / step;
+  let lo = 0, hi = last;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].openTime < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// The time of a (whole) logical index: a loaded candle's, or counted on from the ends.
+function timeOfIndex(list: Candle[], step: number, i: number): number {
+  const last = list.length - 1;
+  if (i > last) return list[last].openTime + (i - last) * step;
+  if (i < 0) return list[0].openTime + i * step;
+  return list[i].openTime;
+}
 
 interface Props {
   symbol: string;
@@ -91,6 +117,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const overlay = useRef<ISeriesApi<"Line">[]>([]);
   const zones = useRef<ZoneBoxes | null>(null);
+  const ruler = useRef<MeasureBox | null>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const data = useRef<Candle[]>([]);
   const loadingOlder = useRef(false);
   const noOlder = useRef(false);
@@ -99,6 +127,14 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
   const [count, setCount] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
   const hovering = useRef(false);
+  // The measure tool: on for one measurement from the button (Shift + drag needs no button).
+  const [measuring, setMeasuring] = useState(false);
+  const measuringRef = useRef(false);
+  measuringRef.current = measuring;
+  const stepRef = useRef(intervalMs(interval));
+  stepRef.current = intervalMs(interval);
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
 
   // ---- the chart itself ----
   useEffect(() => {
@@ -125,6 +161,11 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     markers.current = createSeriesMarkers(s, []);
     zones.current = new ZoneBoxes();
     s.attachPrimitive(zones.current);
+    ruler.current = new MeasureBox((t) => {
+      const i = indexOfTime(data.current, stepRef.current, t);
+      return i === null ? null : c.timeScale().logicalToCoordinate(i as Logical);
+    });
+    s.attachPrimitive(ruler.current);
     c.subscribeCrosshairMove((p) => {
       const bar = p.time !== undefined ? data.current.find((x) => sec(x.openTime) === p.time) : undefined;
       setHover(bar ?? null);
@@ -135,6 +176,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       candles.current = null;
       markers.current = null;
       zones.current = null;
+      ruler.current = null;
       overlay.current = [];
     };
   }, []);
@@ -410,6 +452,106 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     };
   }, [setup, trades, positions, qml, symbol, interval, count, touchEntry, precision]);
 
+  // ---- the measure tool (as on TradingView) ----
+  // Shift + drag, or drag after "Measure": a box from the first point to the
+  // second with the change in price, per cent and pips, and the bars and time
+  // between them. It stays until the next click on the chart or Escape; the
+  // chart does not pan or zoom while it is drawn.
+  const clearMeasure = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const el = canvas.current, c = chart.current, s = candles.current;
+    if (!el || !c || !s) return;
+    let from: MeasurePoint | null = null;
+    let dragging = false, shown = false;
+    const pointAt = (clientX: number, clientY: number): MeasurePoint | null => {
+      const r = el.getBoundingClientRect();
+      const logical = c.timeScale().coordinateToLogical(clientX - r.left);
+      const p = s.coordinateToPrice(clientY - r.top);
+      if (logical === null || p === null || !data.current.length) return null;
+      return { time: timeOfIndex(data.current, stepRef.current, Math.round(logical)), price: p };
+    };
+    const draw = (to: MeasurePoint) => {
+      if (!from) return;
+      const i1 = indexOfTime(data.current, stepRef.current, from.time) ?? 0;
+      const i2 = indexOfTime(data.current, stepRef.current, to.time) ?? 0;
+      ruler.current?.set(from, to, measureLines(measure(symbolRef.current, from, to, i2 - i1)));
+    };
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      c.applyOptions({ handleScroll: true, handleScale: true });
+      setMeasuring(false);
+    };
+    const clear = () => {
+      end();
+      from = null;
+      shown = false;
+      ruler.current?.set(null, null);
+    };
+    clearMeasure.current = clear;
+    const begin = (clientX: number, clientY: number) => {
+      const p = pointAt(clientX, clientY);
+      if (!p) return;
+      from = p;
+      dragging = shown = true;
+      c.applyOptions({ handleScroll: false, handleScale: false });
+      draw(p);
+    };
+    const move = (clientX: number, clientY: number) => {
+      if (!dragging) return;
+      const p = pointAt(clientX, clientY);
+      if (p) draw(p);
+    };
+    const mouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (e.shiftKey || measuringRef.current) {
+        // Not to the chart: it would pan.
+        e.preventDefault();
+        e.stopPropagation();
+        begin(e.clientX, e.clientY);
+      } else if (shown) clear();
+    };
+    const mouseMove = (e: MouseEvent) => move(e.clientX, e.clientY);
+    const touchStart = (e: TouchEvent) => {
+      if (measuringRef.current && e.touches.length === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        begin(e.touches[0].clientX, e.touches[0].clientY);
+      } else if (shown && !dragging) clear();
+    };
+    const touchMove = (e: TouchEvent) => {
+      if (!dragging) return;
+      e.preventDefault();
+      e.stopPropagation();
+      move(e.touches[0].clientX, e.touches[0].clientY);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (shown) clear();
+      setMeasuring(false);
+    };
+    el.addEventListener("mousedown", mouseDown, true);
+    el.addEventListener("touchstart", touchStart, { capture: true, passive: false });
+    el.addEventListener("touchmove", touchMove, { capture: true, passive: false });
+    window.addEventListener("mousemove", mouseMove);
+    window.addEventListener("mouseup", end);
+    window.addEventListener("touchend", end);
+    window.addEventListener("touchcancel", end);
+    window.addEventListener("keydown", key);
+    return () => {
+      el.removeEventListener("mousedown", mouseDown, true);
+      el.removeEventListener("touchstart", touchStart, true);
+      el.removeEventListener("touchmove", touchMove, true);
+      window.removeEventListener("mousemove", mouseMove);
+      window.removeEventListener("mouseup", end);
+      window.removeEventListener("touchend", end);
+      window.removeEventListener("touchcancel", end);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  // Another market or timeframe: the measurement belongs to the old one.
+  useEffect(() => { clearMeasure.current(); }, [symbol, interval]);
+
   // ---- a click on a trade's marker opens its story ----
   useEffect(() => {
     const c = chart.current;
@@ -474,12 +616,17 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         </span>
         <span className="spacer" />
         {count > 0 && <Countdown key={`${symbol}-${interval}`} interval={interval} newest={newest} series={candles} chart={chart} />}
+        <button className={`chart-reset${measuring ? " on" : ""}`} aria-pressed={measuring} onClick={() => setMeasuring((m) => !m)}
+                title="Measure price, pips, bars and time: drag on the chart (or hold Shift and drag, without this button). Esc removes it.">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><path d="M2.5 11.5 11.5 2.5l2 2-9 9zM5 9l1.2 1.2M7 7l1.2 1.2M9 5l1.2 1.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span>Measure</span>
+        </button>
         <button className="chart-reset" onClick={resetView} title="Reset the chart's view (Alt+R; also on the right-click menu)">
           <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.3h2.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
           Reset view
         </button>
       </div>
-      <div className="chart-canvas">
+      <div ref={canvas} className={`chart-canvas${measuring ? " measuring" : ""}`}>
         {error && <div className="notice error" style={{ position: "absolute", top: 8, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
         <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
       </div>
@@ -491,6 +638,9 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
           </button>
           <button role="menuitem" className="ctx-item" onClick={() => { chart.current?.timeScale().scrollToRealTime(); setMenu(null); }}>
             <span>Go to the newest candle</span>
+          </button>
+          <button role="menuitem" className="ctx-item" onClick={() => { setMeasuring(true); setMenu(null); }}>
+            <span>Measure</span><kbd>Shift+drag</kbd>
           </button>
           {menu.price !== null && (
             <button role="menuitem" className="ctx-item" onClick={() => {
