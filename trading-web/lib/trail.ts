@@ -85,12 +85,15 @@ export function lockedOf(p: { isLong: boolean; entry: number; stop: number; setu
 // The open trade's next stop move, for the chart. Before the trailing stop has
 // started: the price at r R, where the stop moves (to that same price). After
 // it: the best price so far, past which each new high (a sell: low) pulls the
-// stop along r R behind. Null when the trailing stop is off, the trade has no
-// risk to measure R by, or its target comes first.
+// stop along r R behind. Null when the trailing stop is off or the trade has no
+// risk to measure R by. A target closer than r R comes first: then the line is
+// still given, marked beyondTarget (the trade closes at its target before the
+// trailing stop could start).
 export interface TrailLine {
   at: number;
   active: boolean; // the trailing stop has started
   r: number;
+  beyondTarget: boolean; // the target comes first: it never applies to this trade
 }
 
 export function trailLine(p: { isLong: boolean; entry: number; stop: number; takeProfit: number; setup: string }, t: Trail | null | undefined, r: number): TrailLine | null {
@@ -102,8 +105,8 @@ export function trailLine(p: { isLong: boolean; entry: number; stop: number; tak
   const best = t?.best ?? p.entry;
   const active = p.isLong ? best >= start - 1e-12 : best <= start + 1e-12;
   const at = active ? best : start;
-  if (p.takeProfit > 0 && (p.isLong ? at >= p.takeProfit : at <= p.takeProfit)) return null;
-  return { at, active, r };
+  const beyondTarget = !active && p.takeProfit > 0 && (p.isLong ? start >= p.takeProfit : start <= p.takeProfit);
+  return { at, active, r, beyondTarget };
 }
 
 // Moves an open position's stop, and keeps its first stop and the move with

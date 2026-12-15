@@ -174,14 +174,14 @@ describe("trailLine", () => {
   const sell = { isLong: false, entry: 100, stop: 110, takeProfit: 70, setup: "" };
 
   it("before it starts: at +rR, where the stop will jump", () => {
-    expect(trailLine(buy, null, 1)).toEqual({ at: 110, active: false, r: 1 });
-    expect(trailLine(sell, null, 1)).toEqual({ at: 90, active: false, r: 1 });
-    expect(trailLine(buy, null, 1.5)).toEqual({ at: 115, active: false, r: 1.5 });
+    expect(trailLine(buy, null, 1)).toEqual({ at: 110, active: false, r: 1, beyondTarget: false });
+    expect(trailLine(sell, null, 1)).toEqual({ at: 90, active: false, r: 1, beyondTarget: false });
+    expect(trailLine(buy, null, 1.5)).toEqual({ at: 115, active: false, r: 1.5, beyondTarget: false });
   });
 
   it("once started: at the best price so far", () => {
-    expect(trailLine({ ...buy, stop: 115 }, { first: 90, risk: 10, best: 125, locked: 1 }, 1)).toEqual({ at: 125, active: true, r: 1 });
-    expect(trailLine({ ...sell, stop: 88 }, { first: 110, risk: 10, best: 78, locked: 1 }, 1)).toEqual({ at: 78, active: true, r: 1 });
+    expect(trailLine({ ...buy, stop: 115 }, { first: 90, risk: 10, best: 125, locked: 1 }, 1)).toEqual({ at: 125, active: true, r: 1, beyondTarget: false });
+    expect(trailLine({ ...sell, stop: 88 }, { first: 110, risk: 10, best: 78, locked: 1 }, 1)).toEqual({ at: 78, active: true, r: 1, beyondTarget: false });
   });
 
   it("measures R from the first stop, also when the bot has no record yet", () => {
@@ -189,9 +189,15 @@ describe("trailLine", () => {
     expect(trailLine(moved, null, 1)?.at).toBe(110);
   });
 
-  it("is not drawn when the trailing stop is off or the target comes first", () => {
+  it("is marked when the target comes first (it never applies to the trade)", () => {
+    expect(trailLine({ ...buy, takeProfit: 105 }, null, 1)).toEqual({ at: 110, active: false, r: 1, beyondTarget: true });
+    // the USD/JPY sell of 15 Dec: the target 0.975R away, before +1R
+    expect(trailLine({ isLong: false, entry: 161.764, stop: 161.84399227279553, takeProfit: 161.686, setup: "" }, null, 1)?.beyondTarget).toBe(true);
+    expect(trailLine({ ...buy, takeProfit: 110 }, null, 1)?.beyondTarget).toBe(true); // at the target itself
+  });
+
+  it("is not drawn when the trailing stop is off or there is no risk to measure R by", () => {
     expect(trailLine(buy, null, 0)).toBeNull();
-    expect(trailLine({ ...buy, takeProfit: 105 }, null, 1)).toBeNull();
-    expect(trailLine({ ...buy, stop: 100 }, null, 1)).toBeNull(); // no risk to measure R by
+    expect(trailLine({ ...buy, stop: 100 }, null, 1)).toBeNull();
   });
 });

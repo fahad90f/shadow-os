@@ -18,7 +18,7 @@ import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
 import { MeasureBox, measure, measureLines, type MeasurePoint } from "./measure";
 
-const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c";
+const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c", TRAIL_DIM = "#8a7a52";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 
 // A time's position among the loaded candles (the chart's logical index):
@@ -400,11 +400,13 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       // Where the trailing stop moves the stop next (Risk Manager → Lock 1:1 and
       // trailing stop): before it starts, at +rR (the stop jumps to that price);
       // after, at the best price so far, past which the stop follows rR behind.
+      // A target closer than that comes first: the line is dimmed and says so.
       if (p.trail) {
         const r = `${+p.trail.r.toFixed(2)}R`;
         priceLines.push(s.createPriceLine({
-          price: p.trail.at, color: TRAIL, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true,
-          title: p.trail.active ? `Trail: SL follows new ${buy ? "highs" : "lows"} (${r} behind)` : `Trail at +${r}: SL moves here`,
+          price: p.trail.at, color: p.trail.beyondTarget ? TRAIL_DIM : TRAIL, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true,
+          title: p.trail.active ? `Trail: SL follows new ${buy ? "highs" : "lows"} (${r} behind)`
+            : p.trail.beyondTarget ? `Trail at +${r} (after the TP, won't apply)` : `Trail at +${r}: SL moves here`,
         }));
       }
     }
