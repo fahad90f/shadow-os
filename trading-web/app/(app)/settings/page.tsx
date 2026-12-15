@@ -125,7 +125,7 @@ export default function SettingsPage() {
         <Card title="Strategy: SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10">
           <Setting title="Strategy (this account)"
                    sub={state.settings.strategy === "qml"
-                     ? "The QML model alone, without the SBT models or their conditions: after a momentum structure shift, the pullback into a breaker block, QML or double top/bottom that meets the Fib golden zone (0.5 – 0.618); a correction candle closes there and the trade opens at the next candle. Stop beyond the far edge of the breaker block / QML / double top that met the golden zone (plus the stop buffer), target the nearest lower low (a buy: higher high). The risk rules, the 1:1 lock and the trailing stop apply as on every trade."
+                     ? "The QML model alone (breaker block and Fibonacci retest), without the SBT models or their conditions. A sell (a buy is the mirror image): 1) an up-trend confirmed by a break above a swing high; 2) a close below the last higher low (MSS); 3) the breaker block inside the 50 – 61.8 % retracement; 4) the pullback reaches it, then a bearish candle closes below it: sell at the next open; 5) stop above the highest high, target the impulse low. The risk rules, the 1:1 lock and the trailing stop apply as on every trade."
                      : "The SBT models (Models 1–5, 7A, 7B, 8A, 8B, 9 and 10) with their conditions, below. Choose the QML model for an account that trades it alone."}>
             <select className="select" aria-label="Strategy" value={state.settings.strategy} onChange={(e) => void setSetting("engine", "strategy", e.target.value)}>
               <option value="sbt">SBT models</option>

@@ -903,18 +903,20 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
     if (q.shiftTime + step <= state.liveSince) continue; // history: never acted on or listed
     const dir = q.bullish ? "bullish" : "bearish";
     const zones = q.zones.map((z) => `${zoneLabel[z.kind]} ${p8(z.bottom)} – ${p8(z.top)}`).join(", ");
-    await once(`${q.id}|shift`, "signal", `QML model, ${name} ${dir}: momentum structure shift, a close ${q.bullish ? "above the lower high" : "below the higher low"} `
-      + `${p8(q.shiftLevel)} after the ${q.bullish ? "bottom" : "top"} ${p8(q.head)}. Zones: ${zones}. Waiting for the pullback into the Fib golden zone (0.5 – 0.618) where it meets one of them.`);
+    await once(`${q.id}|shift`, "signal", `QML model, ${name} ${dir}: ${q.bullish ? "a down-trend" : "an up-trend"} confirmed by a break of structure, then the MSS: a close `
+      + `${q.bullish ? "above the last lower high" : "below the last higher low"} ${p8(q.shiftLevel)} after the ${q.bullish ? "lowest low" : "highest high"} ${p8(q.head)} (QML ${p8(q.qml)}). `
+      + `${zones}. Waiting for the pullback into the breaker inside the 50 – 61.8 % retracement, then a ${q.bullish ? "bullish close above" : "bearish close below"} it.`);
     if (q.status === "waiting") {
-      note = `QML model ${dir}: shift at ${p8(q.shiftLevel)} after the ${q.bullish ? "bottom" : "top"} ${p8(q.head)}; `
-        + (q.aligned ? `aligned zone ${p8(q.aligned.bottom)} – ${p8(q.aligned.top)} (${alignedName(q.aligned.kinds)} + Fib golden zone): waiting for a ${q.bullish ? "down" : "up"} correction candle to close in it.`
-          : q.golden ? `the Fib golden zone ${p8(q.golden.bottom)} – ${p8(q.golden.top)} meets none of the zones yet.` : "waiting for the pullback.");
+      note = `QML model ${dir}: MSS at ${p8(q.shiftLevel)} after the ${q.bullish ? "lowest low" : "highest high"} ${p8(q.head)}; `
+        + (q.touched && q.aligned ? `the pullback reached the breaker / Fib zone ${p8(q.aligned.bottom)} – ${p8(q.aligned.top)}: waiting for a ${q.bullish ? "bullish close above" : "bearish close below"} it.`
+          : q.aligned ? `the breaker is inside the Fib zone at ${p8(q.aligned.bottom)} – ${p8(q.aligned.top)}: waiting for the pullback to reach it.`
+          : q.golden ? `the breaker is not inside the 50 – 61.8 % retracement (${p8(q.golden.bottom)} – ${p8(q.golden.top)}) yet.` : "waiting for the pullback.");
     } else if (q.status === "invalidated" || q.status === "expired") {
       await once(`${q.id}|end`, "info", `QML model, ${name} ${dir}: ended, ${q.note}.`);
     } else if (q.status === "entered") {
       if (state.traded.includes(q.id) || state.outcomes[q.id]) { note = `QML model ${dir}: ${state.outcomes[q.id] ?? "handled"}`; continue; }
-      await once(`${q.id}|trigger`, "signal", `QML model, ${name} ${dir}: a correction candle closed in the aligned zone ${p8(q.aligned!.bottom)} – ${p8(q.aligned!.top)} `
-        + `(${alignedName(q.aligned!.kinds)} + Fib golden zone). Entry at the next candle's open; stop ${p8(q.stop)}, target ${p8(q.target)} (the ${q.bullish ? "higher high" : "lower low"}).`);
+      await once(`${q.id}|trigger`, "signal", `QML model, ${name} ${dir}: the pullback reached the breaker inside the Fib zone ${p8(q.aligned!.bottom)} – ${p8(q.aligned!.top)} `
+        + `and a ${q.bullish ? "bullish candle closed above" : "bearish candle closed below"} it. Entry at the next candle's open; stop ${p8(q.stop)} (${q.bullish ? "below the lowest low" : "above the highest high"} ${p8(q.head)}), target ${p8(q.target)} (the impulse ${q.bullish ? "high" : "low"}).`);
       const inTime = q.entryTime >= forming || (state.lastTick >= q.entryTime && state.lastTick < q.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
       const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
       if (release) {
@@ -949,9 +951,10 @@ async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, a
   signal.voters = 1;
   signal.agreeing = 1;
   signal.lead = "qml";
-  signal.reasoning = `[QML] QML model, ${q.bullish ? "bullish" : "bearish"}: a momentum structure shift ${q.bullish ? "above" : "below"} ${p8(q.shiftLevel)} after the `
-    + `${q.bullish ? "bottom" : "top"} ${p8(q.head)}, the pullback into the ${alignedName(q.aligned!.kinds)} aligned with the Fib golden zone (0.5 – 0.618), `
-    + `a correction candle closed there. Stop beyond the zone, target the ${q.bullish ? "higher high" : "lower low"}.`;
+  signal.reasoning = `[QML] QML model, ${q.bullish ? "bullish" : "bearish"}: ${q.bullish ? "a down-trend" : "an up-trend"} confirmed by a break of structure, the MSS `
+    + `(a close ${q.bullish ? "above the last lower high" : "below the last higher low"} ${p8(q.shiftLevel)}) after the ${q.bullish ? "lowest low" : "highest high"} ${p8(q.head)}, `
+    + `the pullback into the ${alignedName(q.aligned!.kinds)} inside the 50 – 61.8 % retracement and a ${q.bullish ? "bullish close above" : "bearish close below"} it. `
+    + `Stop ${q.bullish ? "below the lowest low" : "above the highest high"}, target the impulse ${q.bullish ? "high" : "low"}.`;
   await log("signal", `${qmlName(q)} on ${name}: entry ${p8(price)}, stop ${p8(q.stop)}, target ${p8(q.target)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
   const usdRate = state.usdRate ?? 1;
@@ -984,7 +987,7 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
   // The trade's story: the QML model's structure (no SBT levels: the chart draws the trade, not a setup).
   const story: Record<string, unknown> = {
     strategy: "QML model", modelName: "QML model", direction: q.bullish ? "bullish" : "bearish", head: q.head, headTime: q.headTime,
-    shiftLevel: q.shiftLevel, shiftTime: q.shiftTime, zones: q.zones, golden: q.golden, aligned: q.aligned, signalTime: now,
+    shiftLevel: q.shiftLevel, shiftTime: q.shiftTime, qml: q.qml, zones: q.zones, golden: q.golden, aligned: q.aligned, target: q.target, signalTime: now,
   };
   if (usdRate !== 1) {
     story.usdRate = usdRate;

@@ -62,12 +62,12 @@ beforeAll(async () => {
 });
 
 describe("an account on the QML model", () => {
-  it("sells at the candle after the correction candle, with the stop beyond the zone and the target at the lower low", async () => {
+  it("sells at the next open after a bearish close below the breaker inside the Fib zone, stop above the highest high, target the impulse low", async () => {
     const realNow = Date.now;
     const base = Math.floor((realNow() - 3 * 3600_000) / MIN) * MIN;
     try {
-      // The bot looks every minute: from candle 20 (the history before it) to the entry candle 35.
-      for (let i = 20; i <= 35; i++) {
+      // The bot looks every minute: from candle 20 (the history before it) to the entry candle 36.
+      for (let i = 20; i <= 36; i++) {
         Date.now = () => base + i * MIN + 5_000;
         feeds.XAUUSD = chart(base, i - 1);
         await bot.tick(true);
@@ -81,19 +81,19 @@ describe("an account on the QML model", () => {
     const p = open[0];
     expect(p.symbol).toBe("XAUUSD");
     expect(p.isLong).toBe(false);
-    expect(p.entry).toBeCloseTo(2887.5, 6); // the open of the candle after the correction candle
-    expect(p.takeProfit).toBeCloseTo(2881.5, 6); // the lower low
-    expect(p.stop).toBeGreaterThan(2887.5);
-    expect(p.stop).toBeLessThan(2892.7); // beyond the aligned zone, below the top
-    expect(p.reasoning.startsWith("[QML] QML model, bearish")).toBe(true);
+    expect(p.entry).toBeCloseTo(2885.375, 6); // the open after the bearish close below the zone
+    expect(p.takeProfit).toBeCloseTo(2881.5, 6); // the impulse low
+    expect(p.stop).toBeGreaterThan(2892.7); // above the highest high
+    expect(p.stop).toBeLessThan(2894);
+    expect(p.reasoning.startsWith("[QML] QML model, bearish: an up-trend confirmed by a break of structure")).toBe(true);
     expect(p.quantity * (p.stop - p.entry)).toBeCloseTo(100, 6); // 1 % of 10,000 at the stop
     const { modelOfReasoning } = await import("@/lib/report");
     expect(modelOfReasoning(p.reasoning)).toBe("QML");
     const { alertBox } = await import("@/lib/alerts");
     expect((await alertBox()).list.find((a) => a.type === "open" && a.ref === p.id)).toMatchObject({ symbol: "XAUUSD", side: "sell", model: "QML model" });
     const log = (await (await import("@/lib/db")).activity()).map((a) => a.text);
-    expect(log.some((t) => t.startsWith("QML model, XAU/USD 1m bearish: momentum structure shift, a close below the higher low 2885.8 after the top 2892.7"))).toBe(true);
-    expect(log.some((t) => t.includes("a correction candle closed in the aligned zone"))).toBe(true);
+    expect(log.some((t) => t.startsWith("QML model, XAU/USD 1m bearish: an up-trend confirmed by a break of structure, then the MSS: a close below the last higher low 2885.8 after the highest high 2892.7 (QML 2890.5)"))).toBe(true);
+    expect(log.some((t) => t.includes("the pullback reached the breaker inside the Fib zone") && t.includes("a bearish candle closed below it"))).toBe(true);
     expect(log.some((t) => /^SBT Model \S+ (BUY|SELL) on/.test(t))).toBe(false); // no SBT trade on this account
   });
 });

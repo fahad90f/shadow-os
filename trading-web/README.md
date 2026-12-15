@@ -235,21 +235,20 @@ as before.)
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
 - **The QML model** (*Settings → Strategy: QML model*, per account;
-  `lib/qmlmodel.ts`), traded alone, without the SBT models or their
-  conditions. A sell (a buy is the mirror image): in an up-trend, a candle
-  closes below the higher low the top was made from (the momentum structure
-  shift). Its zones: the breaker block (the last down-close candle at that low),
-  the QML (the left shoulder, the swing high before that low) and a double top
-  (two swing highs within half an ATR). The Fib golden zone is 0.5 – 0.618 of
-  the move from the top to the lowest low since the shift. When the pullback
-  reaches a zone that meets the golden zone and an up candle (the correction)
-  closes inside that overlap, the trade opens at the next candle's open. Stop:
-  beyond the far edge of the zone(s) that met the golden zone (a sell: above
-  the highest top of those breaker blocks / QMLs / double tops; not the
-  overlap's edge, which is only a Fib level), plus the stop buffer (0.25 ATR). Target: the
-  lowest low since the shift (the nearest lower low). A close above the top
-  ends it. Only setups made on live prices are traded; the log names each
-  step, and the alerts reach the MT5 bridge as for any trade.
+  `lib/qmlmodel.ts`): Structure Base Trading's breaker block and Fibonacci
+  retest, traded alone, without the SBT models or their conditions. Bearish
+  rules (the bullish ones are the mirror image): 1) an up-trend confirmed by a
+  break above a swing high (a close above the swing high before the left
+  shoulder, or above the shoulder); 2) a close below the last higher low, the
+  low the highest high was made from (the MSS); 3) the breaker block (the last
+  down-close candle at that higher low) inside the 50 – 61.8 % retracement of
+  the move from the highest high to the impulse low; 4) the pullback reaches
+  it, then a bearish candle closes below it: sell at the next open; 5) stop
+  above the highest high, plus the stop buffer (0.25 ATR); target the impulse
+  low. A close above the highest high ends it. The QML (Quasimodo level, the
+  left shoulder) is named in the log. Only setups made on live prices are
+  traded; each step is logged, the trade is sized by the risk per trade, and
+  its alert reaches the MT5 bridge.
 - **Stop loss beyond the whole previous PD array** (*Settings → Strategy*, on
   by default; `plannedStop` with `stopFarEdge`, the website's own option). A
   BUY's stop goes below the bottom of the previous demand and of the zone, a

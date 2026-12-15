@@ -28,48 +28,57 @@ const SELL = [2866, 2878, 2872, 2890.5, 2885.8, 2892.7, 2891.5, 2889.9, 2891, 28
 const opts = { k: 2, bufferAtr: 0.25, maxWait: 200, step: STEP };
 
 describe("the QML model", () => {
-  it("sells at the candle after the correction candle closes where the golden zone meets the breaker block", () => {
+  it("sells at the next open after a bearish close below the breaker inside the Fib zone", () => {
     const c = walk(SELL);
-    const sells = findQmlSetups(c, opts).filter((q) => !q.bullish);
-    const q = sells.find((s) => s.status === "entered")!;
+    const q = findQmlSetups(c, opts).find((s) => !s.bullish && s.status === "entered")!;
     expect(q).toBeTruthy();
+    // 1–2: the up-trend (the shoulder 2890.5 closed above the swing high 2878), the MSS below the higher low 2885.8.
     expect(q.head).toBeCloseTo(2892.7, 6);
     expect(q.shiftLevel).toBeCloseTo(2885.8, 6);
-    expect(q.zones.map((z) => z.kind).sort()).toEqual(["breaker", "double", "qml"]);
-    // The golden zone 0.5 – 0.618 of 2892.7 → 2881.5: 2887.1 – 2888.42.
+    expect(q.qml).toBeCloseTo(2890.5, 6); // the Quasimodo level: the left shoulder
+    // 3: the breaker (the last down candle at the higher low) inside the 50 – 61.8 % retracement of 2892.7 → 2881.5.
     expect(q.golden!.bottom).toBeCloseTo(2887.1, 6);
     expect(q.golden!.top).toBeCloseTo(2881.5 + 0.618 * 11.2, 6);
-    expect(q.aligned!.kinds).toContain("breaker");
-    // The correction candle closed at 2887.5, in the aligned zone; the entry is the next candle's open.
-    const trigger = c.find((x) => x.openTime === q.triggerTime)!;
-    expect(trigger.close).toBeCloseTo(2887.5, 6);
-    expect(trigger.close).toBeGreaterThan(trigger.open);
-    expect(q.entryTime).toBe(q.triggerTime + STEP);
-    expect(q.entry).toBeCloseTo(2887.5, 6);
-    // The stop beyond the top of the zone that met the golden zone (the breaker block's high, not the
-    // overlap's edge, a Fib level), plus the buffer; the target the lower low.
     const breaker = q.zones.find((z) => z.kind === "breaker")!;
-    expect(q.stop).toBeGreaterThan(breaker.top);
-    expect(q.stop).toBeLessThan(q.head);
+    expect(breaker.bottom).toBeCloseTo(2885.8, 6);
+    expect(q.aligned).toMatchObject({ kinds: ["breaker"], bottom: q.golden!.bottom, top: breaker.top });
+    // 4: the pullback reached it (2887.5), then a bearish candle closed below it: the entry is the next open.
+    expect(q.touched).toBe(true);
+    const trigger = c.find((x) => x.openTime === q.triggerTime)!;
+    expect(trigger.close).toBeLessThan(trigger.open);
+    expect(trigger.close).toBeLessThan(q.aligned!.bottom);
+    expect(trigger.close).toBeCloseTo(2885.375, 6);
+    expect(q.entryTime).toBe(q.triggerTime + STEP);
+    expect(q.entry).toBeCloseTo(2885.375, 6);
+    // 5: the stop above the highest high (plus the buffer), the target the impulse low.
+    expect(q.stop).toBeGreaterThan(2892.7);
+    expect(q.stop).toBeLessThan(2894);
     expect(q.target).toBeCloseTo(2881.5, 6);
   });
 
-  it("buys in the mirror image", () => {
+  it("buys in the mirror image: stop below the lowest low, target the impulse high", () => {
     const c = walk(SELL.map((p) => 5000 - p));
     const q = findQmlSetups(c, opts).find((s) => s.bullish && s.status === "entered")!;
     expect(q).toBeTruthy();
     expect(q.head).toBeCloseTo(5000 - 2892.7, 6);
+    expect(q.stop).toBeLessThan(q.head);
     expect(q.target).toBeCloseTo(5000 - 2881.5, 6);
-    expect(q.stop).toBeLessThan(q.aligned!.bottom);
-    expect(q.stop).toBeLessThan(Math.min(...q.zones.filter((z) => q.aligned!.kinds.includes(z.kind)).map((z) => z.bottom)));
+    expect(c.find((x) => x.openTime === q.triggerTime)!.close).toBeGreaterThan(q.aligned!.top); // a bullish close above the zone
   });
 
-  it("does not trade a pullback that stops short of the golden zone", () => {
-    const c = walk([2866, 2878, 2872, 2890.5, 2885.8, 2892.7, 2889.9, 2892.4, 2884, 2881.5, 2885, 2879]);
+  it("does not trade a pullback that does not reach the breaker / Fib zone", () => {
+    const c = walk([2866, 2878, 2872, 2890.5, 2885.8, 2892.7, 2891.5, 2889.9, 2891, 2892.4, 2884, 2881.5, 2885, 2879]);
     expect(findQmlSetups(c, opts).filter((q) => !q.bullish && q.status === "entered")).toEqual([]);
   });
 
-  it("ends when a candle closes above the top", () => {
+  it("does not sell while the pullback is still in the zone: it waits for the close below it", () => {
+    const c = walk(SELL.slice(0, 13)); // ends at the touch, 2887.5 (a bullish candle)
+    const q = findQmlSetups(c, opts).find((s) => !s.bullish && s.head > 2892)!;
+    expect(q.status).toBe("waiting");
+    expect(q.touched).toBe(true);
+  });
+
+  it("ends when a candle closes above the highest high", () => {
     // From the low, one candle straight up to a close above the top (2892.7).
     const c = walk(SELL.slice(0, 12));
     const last = c[c.length - 1];
