@@ -150,6 +150,11 @@ export interface Settings {
   // previous PD array's near edge): the stop beyond the far edge of the
   // previous PD array and of the zone. Unset or false: the C++ rule.
   stopFarEdge?: boolean;
+  // The website's option (not in the C++, whose area of 1 is the Level 1
+  // candle alone, from its extreme to its body): the area of 1 reaches out
+  // to the furthest wick beyond Level 1 before the BOS (a sweep beyond Level
+  // 1 that did not close beyond it), the whole wick. Unset or false: the C++ rule.
+  areaFullWick?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

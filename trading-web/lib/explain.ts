@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -63,7 +63,9 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   }
 
   // ---- the model's own rules ---------------------------------------------
-  const area1 = `the Level 1 candle, from its ${bull ? "high down to its body" : "low up to its body"}`;
+  const area1 = sbt.area_full_wick
+    ? `from the Level 1 candle's body ${bull ? "up" : "down"} to the furthest wick beyond Level 1 before the BOS: the whole wick, a sweep beyond Level 1 that did not close beyond it included`
+    : `the Level 1 candle, from its ${bull ? "high down to its body" : "low up to its body"}`;
   const demand = s.demand && s.demand.time ? `${range(s.demand.low, s.demand.high)} (${stamp(s.demand.time)})` : "";
   switch (m) {
     case 1:

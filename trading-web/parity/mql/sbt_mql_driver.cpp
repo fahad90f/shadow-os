@@ -16,6 +16,8 @@
 //                           was used for something else first, then filled by
 //                           CopyFrom(old); no step and no digest (the output
 //                           must not change)
+//   set areaFullWick 0|1    the website's option (the area of 1 to the whole
+//                           wick); printed in the settings only when on
 //   set stopFarEdge 0|1     the website's option; "stopFarEdge" is printed in
 //                           the settings only when it is on (the TypeScript
 //                           harness prints it only when it was given)
@@ -242,6 +244,8 @@ void settings(std::string &o, const SbtSettings &s)
     integer(j.key("keepFinished"), s.keepFinished);
     if (s.stopFarEdge)
         boolean(j.key("stopFarEdge"), s.stopFarEdge);
+    if (s.areaFullWick)
+        boolean(j.key("areaFullWick"), s.areaFullWick);
     j.close();
 }
 
@@ -254,6 +258,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "zoneBody") s.zoneBody = b;
     else if (key == "stopBufferAtr") s.stopBufferAtr = d;
     else if (key == "stopFarEdge") s.stopFarEdge = b;
+    else if (key == "areaFullWick") s.areaFullWick = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -342,6 +347,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.zoneBody = true;
     other.stopBufferAtr = 0.7;
     other.stopFarEdge = true;
+    other.areaFullWick = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;

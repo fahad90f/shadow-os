@@ -265,6 +265,13 @@ as before.)
   edge (a BUY below its top, a SELL above its bottom), which can be right next
   to the entry. The lot size follows the stop, so the risk per trade is the
   same either way.
+- **The area of 1 to the whole wick** (*Settings → Strategy*, on by default;
+  the website's own, `areaFullWick` in `lib/sbt`): Models 2, 3, 5, 8A, 8B and 9
+  take the area of 1 from the Level 1 candle's body out to the furthest wick
+  beyond Level 1 before the break of structure, so a candle that swept beyond
+  Level 1 without closing beyond it is part of it. Off: the Level 1 candle
+  alone, from its extreme to its body, as the desktop app (`npm run parity`
+  compares with it off).
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

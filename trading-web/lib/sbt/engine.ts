@@ -1105,8 +1105,7 @@ export class Engine {
         this.emit("wait", wait, events);
         // The structure is still the external one: Model 1-5's condition 4
         // compares the next one with this area of 1.
-        const oc = this.at(one.index);
-        const area: Area = { top: bull ? oc.high : min(oc.open, oc.close), bottom: bull ? max(oc.open, oc.close) : oc.low, valid: true };
+        const area: Area = this.areaOfOne(one.index, n, bull);
         if (bull) this.m_previousOneBull = area; else this.m_previousOneBear = area;
         continue;
       }
@@ -1129,8 +1128,9 @@ export class Engine {
       // its high down to the top of its body; bearish, from its low up to
       // the bottom of its body. A candle is on it when its range touches it.
       const oneCandle = this.at(one.index);
-      const oneTop = bull ? oneCandle.high : min(oneCandle.open, oneCandle.close);
-      const oneBottom = bull ? max(oneCandle.open, oneCandle.close) : oneCandle.low;
+      const oneArea = this.areaOfOne(one.index, n, bull);
+      const oneTop = oneArea.top;
+      const oneBottom = oneArea.bottom;
       const onArea = (x: Candle): boolean => x.high >= oneBottom && x.low <= oneTop;
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
@@ -1191,8 +1191,8 @@ export class Engine {
         // The area of 1: bullish, the Level 1 candle from its high down to
         // the top of its body; bearish, from its low up to the bottom of its body.
         const oc = this.at(one.index);
-        const areaTop = bull ? oc.high : min(oc.open, oc.close);
-        const areaBottom = bull ? max(oc.open, oc.close) : oc.low;
+        const areaTop = oneTop;
+        const areaBottom = oneBottom;
         let dc = -1;
         for (let i = n - 1; i > l2; --i) {
           const x = this.at(i);
@@ -1228,8 +1228,8 @@ export class Engine {
         m.model = 3;
         m.id = this.m_prefix + "m3:" + directionName(d) + ":" + toString(one.time);
         m.zoneTime = oc.openTime;
-        m.zoneTop = bull ? oc.high : min(oc.open, oc.close);
-        m.zoneBottom = bull ? max(oc.open, oc.close) : oc.low;
+        m.zoneTop = oneTop;
+        m.zoneBottom = oneBottom;
         notApplied(m, overlap);
         if (!known(m.id) && !this.armModel3(m, max(this.m_first + 2, l2 + 2), n, events))
           this.m_waitingGap.push(copySetup(m));
@@ -1492,6 +1492,26 @@ export class Engine {
 
   // A setup found at a BOS: armed, or, when one of the trader's conditions
   // says the model does not apply, recorded as invalidated with the reason.
+  // The area of 1 of a structure: its Level 1 candle 'one' and its BOS candle
+  // 'bos' (engine indexes). Bullish, the Level 1 candle from its high down to
+  // the top of its body; bearish, from its low up to the bottom of its body.
+  // The website's option (Settings.areaFullWick): the whole wick, out to the
+  // furthest wick beyond Level 1 before the BOS (a sweep beyond Level 1 that
+  // did not close beyond it). Unset or false: the C++ rule.
+  private areaOfOne(one: number, bos: number, bull: boolean): Area {
+    const oc = this.at(one);
+    let top = bull ? oc.high : min(oc.open, oc.close);
+    let bottom = bull ? max(oc.open, oc.close) : oc.low;
+    if (this.m_settings.areaFullWick === true) {
+      for (let i = one + 1; i < bos; ++i) {
+        const x = this.at(i);
+        if (bull) top = max(top, x.high);
+        else bottom = min(bottom, x.low);
+      }
+    }
+    return { top, bottom, valid: true };
+  }
+
   private add(input: Setup, events: Event[]): void {
     const m = copySetup(input);
     if (m.status !== Status.Invalidated)

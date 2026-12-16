@@ -167,6 +167,10 @@ export default function SettingsPage() {
                    sub="On (the default): a BUY's stop goes below the bottom of the previous demand and of the zone, a SELL's above the top of the previous supply and of the zone, plus the stop buffer (0.25 ATR): the price has to break through the whole PD array to stop the trade. Off: just inside the previous PD array's near edge (a BUY below its top, a SELL above its bottom), as the desktop app does; that stop can sit very close to the entry. The lot size follows the stop, so the risk per trade stays the same either way.">
             {sw("sl_far_edge", "Stop loss beyond the whole previous PD array")}
           </Setting>
+          <Setting title="Area of 1 to the whole wick (Models 2, 3, 5, 8A, 8B, 9)"
+                   sub="On (the default): the area of 1 runs from the Level 1 candle's body out to the furthest wick beyond Level 1 before the break of structure, so a candle that swept beyond Level 1 without closing beyond it is part of it (the whole wick). Off: the Level 1 candle alone, from its extreme to its body, as the desktop app does.">
+            {sw("area_full_wick", "Area of 1 to the whole wick")}
+          </Setting>
           <Setting title="No trade at an opposite QML (every model)"
                    sub="On (the default): when an SBT setup's entry comes, the bot looks for a Quasimodo level on the same candles. Bearish QM: a high, a low, a higher high, a lower low; its QML is the first high, a sell level. Bullish QM: a low, a high, a lower low, a higher high; its QML is the first low, a buy level. A BUY is not traded when a bearish QML lies inside its zone, a SELL when a bullish QML does (a QML on the same side is left alone). A QML stands until a candle closes beyond its head. The log and the setup say which QML stopped it.">
             {sw("qml_filter", "No trade at an opposite QML")}

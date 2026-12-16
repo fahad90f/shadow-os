@@ -575,6 +575,11 @@ struct SbtSettings
    // the previous PD array's near edge): the stop beyond the far edge of the
    // previous PD array and of the zone. False: the C++ rule.
    bool              stopFarEdge;
+   // The website's option (not in the C++, whose area of 1 is the Level 1
+   // candle alone, from its extreme to its body): the area of 1 reaches out
+   // to the furthest wick beyond Level 1 before the BOS (a sweep beyond
+   // Level 1 that did not close beyond it), the whole wick. False: the C++ rule.
+   bool              areaFullWick;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -613,6 +618,7 @@ struct SbtSettings
       zoneBody = o.zoneBody;
       stopBufferAtr = o.stopBufferAtr;
       stopFarEdge = o.stopFarEdge;
+      areaFullWick = o.areaFullWick;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -645,6 +651,7 @@ struct SbtSettings
       zoneBody = false;
       stopBufferAtr = 0.25;
       stopFarEdge = false;
+      areaFullWick = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -1492,6 +1499,7 @@ public:
 
 private:
    bool              InWindow(int index);
+   void              AreaOfOne(int one, int bos, bool bull, SbtArea &result);
    void              UpdateAtr(const SbtCandle &c);
    void              ConfirmSwing(void);
    void              UpdateLegs(const SbtCandle &c);
@@ -1656,6 +1664,33 @@ long CSbtEngine::LastTime(void)
 bool CSbtEngine::InWindow(int index)
   {
    return index >= m_first && index < m_first + ArraySize(m_window);
+  }
+
+// The area of 1 of a structure: its Level 1 candle 'one' and its BOS candle
+// 'bos' (engine indexes). Bullish, the Level 1 candle from its high down to
+// the top of its body; bearish, from its low up to the bottom of its body.
+// The website's option (SbtSettings::areaFullWick): the whole wick, out to
+// the furthest wick beyond Level 1 before the BOS (a sweep beyond Level 1
+// that did not close beyond it). False: the C++ rule.
+void CSbtEngine::AreaOfOne(int one, int bos, bool bull, SbtArea &result)
+  {
+   SbtCandle oc;
+   oc = m_window[one - m_first];
+   double top = bull ? oc.high : SbtMin(oc.open, oc.close);
+   double bottom = bull ? SbtMax(oc.open, oc.close) : oc.low;
+   if(m_settings.areaFullWick)
+     {
+      for(int i = one + 1; i < bos; ++i)
+        {
+         if(bull)
+            top = SbtMax(top, m_window[i - m_first].high);
+         else
+            bottom = SbtMin(bottom, m_window[i - m_first].low);
+        }
+     }
+   result.top = top;
+   result.bottom = bottom;
+   result.valid = true;
   }
 
 void CSbtEngine::UpdateAtr(const SbtCandle &c)
@@ -2488,9 +2523,7 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          // The structure is still the external one: Model 1-5's condition 4
          // compares the next one with this area of 1.
          SbtArea waitArea;
-         waitArea.top = bull ? oneCandle.high : SbtMin(oneCandle.open, oneCandle.close);
-         waitArea.bottom = bull ? SbtMax(oneCandle.open, oneCandle.close) : oneCandle.low;
-         waitArea.valid = true;
+         AreaOfOne(one.index, n, bull, waitArea);
          if(bull)
             m_previousOneBull = waitArea;
          else
@@ -2510,8 +2543,10 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
       // The area of 1 (Models 2, 3 and 5): bullish, the Level 1 candle from
       // its high down to the top of its body; bearish, from its low up to
       // the bottom of its body. A candle is on it when its range touches it.
-      double oneTop = bull ? oneCandle.high : SbtMin(oneCandle.open, oneCandle.close);
-      double oneBottom = bull ? SbtMax(oneCandle.open, oneCandle.close) : oneCandle.low;
+      SbtArea oneArea;
+      AreaOfOne(one.index, n, bull, oneArea);
+      double oneTop = oneArea.top;
+      double oneBottom = oneArea.bottom;
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
       // (bearish setup) between Level 1 and the BOS.
@@ -2568,8 +2603,8 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
         {
          // The area of 1: bullish, the Level 1 candle from its high down to
          // the top of its body; bearish, from its low up to the bottom of its body.
-         double areaTop = bull ? oneCandle.high : SbtMin(oneCandle.open, oneCandle.close);
-         double areaBottom = bull ? SbtMax(oneCandle.open, oneCandle.close) : oneCandle.low;
+         double areaTop = oneTop;
+         double areaBottom = oneBottom;
          int dc = -1;
          for(int i = n - 1; i > l2; --i)
            {
@@ -2611,8 +2646,8 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          m.model = 3;
          m.id = m_prefix + "m3:" + dirName + ":" + time1;
          m.zoneTime = oneCandle.openTime;
-         m.zoneTop = bull ? oneCandle.high : SbtMin(oneCandle.open, oneCandle.close);
-         m.zoneBottom = bull ? SbtMax(oneCandle.open, oneCandle.close) : oneCandle.low;
+         m.zoneTop = oneTop;
+         m.zoneBottom = oneBottom;
          SbtNotApplied(m, overlap);
          if(!Known(m.id) && !ArmModel3(m, SbtMaxInt(m_first + 2, l2 + 2), n, events))
             SbtPushSetup(m_waitingGap, m);
