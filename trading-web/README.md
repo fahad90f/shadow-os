@@ -409,6 +409,7 @@ there.
    | `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) | The project's **secret** key (Supabase → Project Settings → API Keys: a `sb_secret_…` key, or the legacy `service_role` key). Server only, never `NEXT_PUBLIC_`. With both set, the site uses Supabase and imports the Blob data once |
    | `APP_PASSWORD` | The first account's password: **fahad** signs in with it (and gets the data from before accounts) |
    | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where the accounts are made and closed trades are taken off an account's history; without it the dashboard stays shut |
+   | `TURNSTILE_SECRET`, `TURNSTILE_HOSTNAMES` | Cloudflare Turnstile on the sign-in (`lib/turnstile.ts`; the widget of apexacademypk.com, site key in `components/useTurnstile.ts`): the secret from the widget's settings in Cloudflare, and the hostnames the sign-in is served on (`trading.apexacademypk.com`). With the secret set, every sign-in must pass the check; without it the sign-in works as before |
    | `SESSION_SECRET` | Optional: signs the sign-in cookies (by default a secret derived from the keys and passwords above) |
    | `CRON_SECRET` | For a scheduler that sends a secret of your own, see step 5 (a timer with a key needs none) |
    | `BLOB_READ_WRITE_TOKEN` | Set by Vercel when you connect a Blob store (step 2): the permanent database |

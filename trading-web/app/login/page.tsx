@@ -4,6 +4,7 @@
 // admin creates the accounts (admin dashboard).
 import { useState } from "react";
 import { useTilt } from "@/components/fx";
+import { useTurnstile } from "@/components/useTurnstile";
 import { Logo } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
 
@@ -13,6 +14,7 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const tilt = useTilt<HTMLDivElement>(6);
+  const turnstile = useTurnstile("login");
   return (
     <main className="login">
       <section className="login-hero">
@@ -36,7 +38,7 @@ export default function LoginPage() {
             setBusy(true);
             setError("");
             try {
-              const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+              const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password, turnstile: turnstile.token }) });
               if (r.ok) {
                 window.location.href = `${BASE_PATH}/`;
                 return;
@@ -45,6 +47,7 @@ export default function LoginPage() {
             } catch {
               setError("The server did not answer; try again.");
             }
+            turnstile.reset(); // a token is good for one check only
             setBusy(false);
           }}>
             <div className="login-brand">
@@ -65,6 +68,7 @@ export default function LoginPage() {
               <input id="login-password" className="input" type="password" autoComplete="current-password" placeholder="Password"
                      value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
+            <div ref={turnstile.containerRef} className="turnstile" />
             {error && <p className="small down" role="alert">{error}</p>}
             <button className="btn primary" type="submit" disabled={busy || !username.trim() || !password}>{busy ? <span className="spin" /> : "Sign in"}</button>
           </form>
