@@ -17,7 +17,7 @@
     "parity:mql-ea": "tsx parity/mql/check-ea.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "5.3.0",
