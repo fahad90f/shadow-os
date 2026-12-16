@@ -7,7 +7,7 @@ The website's trading bot (trading.apexacademypk.com), whole, inside MT5. It nee
 | `ApexForexBot.mq5` | The Expert Advisor: markets and timeframes, entries, orders, the trailing stop, the panel and the chart drawings |
 | `Sbt.mqh` | The SBT engine (Models 1-5, 7A, 7B, 8A, 8B, 9, 10), a line-by-line port of the website's engine |
 | `Qml.mqh` | The QML filter ("no trade at an opposite QML") and the QML model |
-| `Risk.mqh` | The risk rules: one position per market, max open positions, daily loss limit, drawdown halt, size by risk per trade |
+| `Risk.mqh` | The risk rules: one position per market and timeframe, max open positions, daily loss limit, drawdown halt, size by risk per trade |
 | `Trail.mqh` | The 1:1 lock and the trailing stop |
 | `News.mqh` | No trades around economic news (the same Forex Factory calendar the website reads) |
 
@@ -28,7 +28,7 @@ The website's trading bot (trading.apexacademypk.com), whole, inside MT5. It nee
 - **The defaults are your website accounts' settings.** The shared validation is on (the momentum shift, the break of structure, the impulse-correction, HH/HL), entry waits for the test candle to close, the stop sits beyond the far edge of the previous PD array, and the QML filter is on. If the bot was already on a chart, MT5 keeps that chart's old inputs: remove it and add it again, or set them under *Inputs*.
 - **Risk:**
   - 1 % of equity at the stop;
-  - at most 10 open positions, one per market;
+  - at most 10 open positions, one per market and timeframe (a setup on 5m and one on 15m are both traded; on a netting account, where MT5 merges a market's trades, one per market). Each timeframe's trades carry their own magic number: the bot's, plus 3, 5 or 15;
   - a 3 % daily loss limit (UTC day);
   - a 20 % drawdown halt, until you press **Resume trading**.
 

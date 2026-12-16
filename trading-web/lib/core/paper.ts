@@ -395,6 +395,10 @@ export class PaperAccount {
    * not positive, the levels are on the wrong side of the fill price, a
    * position on the symbol exists, or the balance does not cover the order
    * value (its margin, with leverage) plus its fee.
+   *
+   * 'allowSameSymbol' is the website's own (the C++ has one position per
+   * symbol): the bot trades one position per market AND timeframe, so a
+   * 15m trade may open beside a 5m one on the same market (lib/bot.ts).
    */
   open(
     symbol: string,
@@ -408,13 +412,14 @@ export class PaperAccount {
     lead = "",
     reasoning = "",
     inverse = false,
+    allowSameSymbol = false,
   ): OpenResult {
     const result: OpenResult = { ok: false, error: "", position: makePosition() };
     if (symbol === "" || !usable(quantity) || !usable(marketPrice)) {
       result.error = "The order has no usable symbol, quantity or price.";
       return result;
     }
-    if (this.mPositions.some((p) => p.symbol === symbol)) {
+    if (!allowSameSymbol && this.mPositions.some((p) => p.symbol === symbol)) {
       result.error = "There is already a position on " + symbol + ".";
       return result;
     }
@@ -562,6 +567,47 @@ export class PaperAccount {
         closed.push(this.settle(i, p.takeProfit, nowMs, "take_profit"));
       }
       break; // one position per symbol
+    }
+    this.mark(nowMs);
+    return closed;
+  }
+
+  /**
+   * The website's own (not in the C++): onPrice() for one position, by id.
+   * Two positions can share a market (one per timeframe, see open()); each is
+   * followed from its own entry, so a minute from before one of them opened
+   * never reaches it, and onPrice()'s one-position-per-symbol stop does not
+   * leave the second unchecked. The same rules as onPrice().
+   */
+  onPriceFor(positionId: number, last: number, high: number, low: number, nowMs: number): Trade[] {
+    const closed: Trade[] = [];
+    if (!usable(last)) return closed;
+    if (!usable(high) || high < last) high = last;
+    if (!usable(low) || low > last) low = last;
+
+    const slip = this.mSettings.slippagePct / 100.0;
+    for (let i = 0; i < this.mPositions.length; ++i) {
+      const p = this.mPositions[i];
+      if (p.id !== positionId) continue;
+      p.lastPrice = last;
+      if (p.high <= 0 || high > p.high) {
+        p.high = high;
+        p.highAt = nowMs;
+      }
+      if (p.low <= 0 || low < p.low) {
+        p.low = low;
+        p.lowAt = nowMs;
+      }
+      const stopHit = p.isLong ? low <= p.stop : high >= p.stop;
+      const targetHit = p.isLong ? high >= p.takeProfit : low <= p.takeProfit;
+      if (stopHit) {
+        const trigger = p.isLong ? stdMin(p.stop, last) : stdMax(p.stop, last);
+        const fill = trigger * (p.isLong ? 1.0 - slip : 1.0 + slip);
+        closed.push(this.settle(i, fill, nowMs, "stop_loss"));
+      } else if (targetHit) {
+        closed.push(this.settle(i, p.takeProfit, nowMs, "take_profit"));
+      }
+      break;
     }
     this.mark(nowMs);
     return closed;

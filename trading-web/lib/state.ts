@@ -12,7 +12,7 @@ import { loadSettings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
 import type { Position, Trade } from "./core/paper";
-import type { AppState, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
+import type { AppState, ChartFrame, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
 
 // A market priced in another currency (XAU/GBP): the account holds the units
 // times the dollar rate the trade opened at (kept with its story); the real
@@ -102,6 +102,24 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   const inTrade = open && !(open.interval === settings.interval && view?.sbt?.status === "entered")
     ? { positionId: open.id, interval: open.interval, setup: setupOfPosition(open) } : null;
   const trades: TradeView[] = account.trades().slice().reverse().slice(0, 500).map(tradeViewOf);
+  // Several strategy timeframes: a Strategy chart for each, the first on top,
+  // each with only its own setup and its own trade (no other timeframe's).
+  const frameIntervals = (shared.timeframes ?? []).length > 1 ? offeredTimeframes(shared) : [];
+  const frameViews = await Promise.all(frameIntervals.map((interval) =>
+    interval === settings.interval ? Promise.resolve(view) : viewOf({ ...settings, interval })));
+  const recent = [...account.positions(), ...account.trades().slice(-200).reverse()];
+  const frames: ChartFrame[] = frameIntervals.map((interval, i) => {
+    const v = frameViews[i];
+    const own = account.positions().find((p) => p.symbol === settings.symbol && p.interval === interval) ?? null;
+    return {
+      interval,
+      sbt: withTradeTarget(v?.sbt ?? null, recent, settings.symbol, interval),
+      inTrade: own && v?.sbt?.status !== "entered" ? { positionId: own.id, interval, setup: setupOfPosition(own) } : null,
+      qml: (v as { qml?: QmlDraw | null } | null)?.qml ?? null,
+      signal: v?.signal ?? null,
+      validation: v?.validation ?? null,
+    };
+  });
   // What the open stops lose; a stop moved to break-even or beyond loses nothing.
   const openRisk = account.positions().reduce((sum, p) => sum + Math.max(0, -moveValue(p.inverse, p.entry, p.stop || p.entry, p.quantity) * (p.isLong ? 1 : -1)), 0);
   const unrealized = positions.reduce((sum, p) => sum + p.pnl, 0);
@@ -150,6 +168,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     bot: { lastTick: state?.lastTick ?? 0, liveSince: state?.liveSince ?? 0, error: viewError, timer: timerView(timer, now) },
     sbt: withTradeTarget(view?.sbt ?? null, [...account.positions(), ...account.trades().slice(-200).reverse()], settings.symbol, settings.interval),
     inTrade,
+    frames,
     setups: view?.setups ?? [],
     validation: view?.validation ?? null,
     pdArrays: view?.pdArrays ?? [],

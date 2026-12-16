@@ -375,7 +375,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     }
     // The paper trades on this market, made on live prices.
     const bar = (t: number) => Math.floor(t / step) * step;
-    for (const t of trades.filter((x) => x.symbol === symbol).slice(0, 60)) {
+    // This chart's timeframe only (a trade kept from before trades had one shows on every chart).
+    for (const t of trades.filter((x) => x.symbol === symbol && (!x.interval || x.interval === interval)).slice(0, 60)) {
       const buy = t.side === "buy";
       if (onChart(bar(t.openedAt)))
         marks.push({ time: sec(bar(t.openedAt)), position: buy ? "belowBar" : "aboveBar", color: buy ? UP : DOWN, shape: buy ? "arrowUp" : "arrowDown",
@@ -385,7 +386,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
                      text: t.reason === "take_profit" ? "TP" : t.reason === "stop_loss" ? "SL" : t.reason === "break_even" ? "BE" : t.reason === "trailing_stop" ? "TS" : "exit", id: `x${t.id}` });
     }
     const priceLines: ReturnType<typeof s.createPriceLine>[] = [];
-    for (const p of positions.filter((x) => x.symbol === symbol)) {
+    for (const p of positions.filter((x) => x.symbol === symbol && (!x.interval || x.interval === interval))) {
       const buy = p.side === "buy";
       if (onChart(bar(p.openedAt)))
         marks.push({ time: sec(bar(p.openedAt)), position: buy ? "belowBar" : "aboveBar", color: ACCENT, shape: buy ? "arrowUp" : "arrowDown",

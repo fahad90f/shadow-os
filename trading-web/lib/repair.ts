@@ -171,7 +171,8 @@ async function checkClose(src: MarketSource, account: PaperAccount, t: Trade, no
   const minutes = await minutesBetween(src, t.symbol, t.openedAt - 2 * MINUTE, now + MINUTE, 6);
   const o = replayFrom(t, minutes, now);
   if (!o) return "later";
-  if (!o.reason && account.positionOn(t.symbol)) return "later"; // a newer position on that market: one at a time
+  // A newer position on that market and timeframe: one at a time (one per timeframe, lib/bot.ts).
+  if (!o.reason && account.positions().some((p) => p.symbol === t.symbol && (p.interval === "" || t.interval === "" || p.interval === t.interval))) return "later";
   if (!undoClose(account, t, o)) return "later";
   const side = t.isLong ? "buy" : "sell";
   const was = t.reason === "stop_loss" ? `stopped out at ${num(t.exit)}` : `closed at its target ${num(t.exit)}`;

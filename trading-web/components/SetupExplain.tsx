@@ -6,22 +6,26 @@
 // it stands now. The steps come from lib/explain.ts.
 import { useState } from "react";
 import { explainSetup, type StepState } from "@/lib/explain";
-import type { AppState, SetupView } from "@/lib/view";
+import type { AppState, SetupView, SignalView, ValidationView } from "@/lib/view";
 import { Card } from "./ui";
 
 const ICON: Record<StepState, string> = { done: "✓", waiting: "…", failed: "✕", info: "i" };
 const TONE: Record<StepState, string> = { done: "up", waiting: "accent-text", failed: "down", info: "muted" };
 const SAY: Record<StepState, string> = { done: "met", waiting: "waiting", failed: "failed", info: "note" };
 
-export function SetupExplain({ state, setup, interval }: { state: AppState; setup: SetupView; interval: string }) {
+// 'signal' and 'validation': the setup's own timeframe's (a stacked chart of
+// another timeframe), else the state's.
+export function SetupExplain({ state, setup, interval, signal, validation }: {
+  state: AppState; setup: SetupView; interval: string; signal?: SignalView | null; validation?: ValidationView | null;
+}) {
   const [open, setOpen] = useState(true);
   const bull = setup.direction === "bullish";
   const side = bull ? "BUY" : "SELL";
   // The signal's planned entry, stop and target while this setup waits for its retest.
-  const sig = state.signal;
+  const sig = signal ?? state.signal;
   const planned = sig.state === "ready" && sig.strategy === setup.modelName && sig.action !== "hold"
     ? { entry: sig.entry, stop: sig.stop, takeProfit: sig.takeProfit } : null;
-  const steps = explainSetup(setup, { sbt: state.settings.sbt, validation: state.validation, planned });
+  const steps = explainSetup(setup, { sbt: state.settings.sbt, validation: validation !== undefined ? validation : state.validation, planned });
   return (
     <Card
       title={<>Why this setup: {setup.modelName} <span className={`badge ${bull ? "up" : "down"}`}>{side}</span>

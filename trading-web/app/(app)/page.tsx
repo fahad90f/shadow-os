@@ -50,32 +50,53 @@ export default function LivePage() {
                             onPick={(symbol) => void setChart({ symbol })} />
             <div className="live-grid">
               <div className="col" style={{ gap: 18, minWidth: 0 }}>
-                <Card className="chart-card"
-                  title={<>{state.quote.name} · {state.chart.interval} <span className="mono dim">{price(state.quote.price)}</span>
-                    <span className={state.quote.changePct >= 0 ? "up small" : "down small"}>{signedPct(state.quote.changePct)}</span></>}
-                  right={
+                {(() => {
+                  // Several strategy timeframes: a Strategy chart for each, the first
+                  // timeframe on top and the next below it, each with only its own
+                  // setup and trades. One timeframe: the chart of this browser's.
+                  const tabs = (
                     <div className="tabs">
                       <button className={view === "strategy" ? "on" : ""} onClick={() => setView("strategy")}>Strategy chart</button>
                       <button className={view === "tradingview" ? "on" : ""} onClick={() => setView("tradingview")}>TradingView</button>
                     </div>
-                  }>
-                  {view === "strategy" ? (
-                    <Chart symbol={state.chart.symbol} interval={state.chart.interval} setup={state.inTrade?.setup ?? state.sbt}
-                           touchEntry={state.settings.sbt.touch_entry}
-                           trades={state.trades} positions={state.positions} qml={state.qml} onPick={pick} />
-                  ) : (
-                    <TradingViewWidget symbol={state.chart.symbol} interval={state.chart.interval} />
-                  )}
-                  <p className="tiny muted" style={{ marginTop: 8 }}>
-                    {view === "strategy"
-                      ? "The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Charting by TradingView."
-                      : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
-                  </p>
-                </Card>
-                {(() => {
-                  // The setup on the Strategy chart (an open trade's, else this strategy's), explained.
-                  const setup = state.inTrade?.setup ?? state.sbt;
-                  return setup ? <SetupExplain key={setup.id} state={state} setup={setup} interval={state.inTrade?.interval ?? state.settings.interval} /> : null;
+                  );
+                  const frames = state.frames.length > 1 ? state.frames
+                    : [{ interval: state.chart.interval, sbt: state.sbt, inTrade: state.inTrade, qml: state.qml, signal: null, validation: null }];
+                  const stacked = frames.length > 1;
+                  return (
+                    <>
+                      {frames.map((f, i) => (
+                        <Card key={f.interval} className="chart-card"
+                          title={<>{state.quote.name} · {f.interval} <span className="mono dim">{price(state.quote.price)}</span>
+                            <span className={state.quote.changePct >= 0 ? "up small" : "down small"}>{signedPct(state.quote.changePct)}</span>
+                            {stacked && <span className="badge">{i === 0 ? "first timeframe" : "next timeframe"}</span>}</>}
+                          right={i === 0 ? tabs : undefined}>
+                          {view === "strategy" ? (
+                            <Chart symbol={state.chart.symbol} interval={f.interval} setup={f.inTrade?.setup ?? f.sbt}
+                                   touchEntry={state.settings.sbt.touch_entry}
+                                   trades={state.trades} positions={state.positions} qml={f.qml} onPick={pick} />
+                          ) : (
+                            <TradingViewWidget symbol={state.chart.symbol} interval={f.interval} />
+                          )}
+                          {i === frames.length - 1 && (
+                            <p className="tiny muted" style={{ marginTop: 8 }}>
+                              {view === "strategy"
+                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades, and a setup on each is traded on its own. " : ""}The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Charting by TradingView.`
+                                : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
+                            </p>
+                          )}
+                        </Card>
+                      ))}
+                      {frames.map((f) => {
+                        // Each chart's setup (its open trade's, else its strategy's), explained.
+                        const setup = f.inTrade?.setup ?? f.sbt;
+                        if (!setup) return null;
+                        return stacked
+                          ? <SetupExplain key={`${f.interval}:${setup.id}`} state={state} setup={setup} interval={f.interval} signal={f.signal} validation={f.validation} />
+                          : <SetupExplain key={setup.id} state={state} setup={setup} interval={state.inTrade?.interval ?? state.settings.interval} />;
+                      })}
+                    </>
+                  );
                 })()}
                 <Card title={`Open positions (${state.positions.length})`}>
                   <PositionsTable positions={state.positions} onPick={setPicked} />

@@ -49,6 +49,18 @@ export interface SetupView {
   targetMovedFrom?: number;
 }
 
+// One timeframe's Strategy chart of an account that trades several (the Live
+// page stacks them, the first timeframe on top): its own setup, its own open
+// trade, signal and validation; no other timeframe's.
+export interface ChartFrame {
+  interval: string;
+  sbt: SetupView | null;
+  inTrade: { positionId: number; interval: string; setup: SetupView | null } | null;
+  qml: QmlDraw | null;
+  signal: SignalView | null;
+  validation: ValidationView | null;
+}
+
 export interface ValidationView {
   enabled: boolean;
   time: number;
@@ -238,6 +250,9 @@ export interface AppState {
   // chart and shown in the SBT panel. Null when there is none, or when 'sbt'
   // is that trade's setup already.
   inTrade: { positionId: number; interval: string; setup: SetupView | null } | null;
+  // An account that trades several timeframes (Settings -> Bot timeframes): a
+  // Strategy chart for each, the first (shortest) first; empty otherwise.
+  frames: ChartFrame[];
   setups: SetupView[]; // the newest few, newest first
   validation: ValidationView | null;
   pdArrays: { kind: string; bullish: boolean; top: number; bottom: number; time: number }[];

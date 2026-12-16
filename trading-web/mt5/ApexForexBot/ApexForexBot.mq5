@@ -140,7 +140,7 @@ input double            InpSlPips           = 0;     // Fixed stop, pips (0: the
 input double            InpTpPips           = 0;     // Fixed target, pips (0: Level 3's body)
 
 input group "MetaTrader"
-input long              InpMagic            = 7319001; // Magic number (one per bot)
+input long              InpMagic            = 7319001; // Magic number (one per bot; +3, +5, +15 for the timeframes)
 input int               InpSlippage         = 30;    // Max slippage, points
 input bool              InpDraw             = true;  // Draw the setup on the chart
 input bool              InpPanel            = true;  // Show the panel
@@ -411,6 +411,20 @@ bool AfbSameCandle(const SbtCandle &a, const SbtCandle &b)
 //+------------------------------------------------------------------+
 //| The account: positions of the bot, the day, the peak, the halt    |
 //+------------------------------------------------------------------+
+// The bot's magic numbers: one per timeframe (the magic number plus the
+// timeframe's minutes: 3, 5, 15), and the plain one of positions placed
+// before positions had a timeframe.
+long AfbMagicFor(const ENUM_TIMEFRAMES tf) { return InpMagic + PeriodSeconds(tf) / 60; }
+bool AfbIsBotMagic(const long magic)
+  {
+   return magic == InpMagic || magic == AfbMagicFor(PERIOD_M3) || magic == AfbMagicFor(PERIOD_M5) || magic == AfbMagicFor(PERIOD_M15);
+  }
+bool AfbNetting()
+  {
+   ENUM_ACCOUNT_MARGIN_MODE mode = (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE);
+   return mode != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
+  }
+
 int AfbBotPositions()
   {
    int n = 0;
@@ -419,22 +433,31 @@ int AfbBotPositions()
       ulong t = PositionGetTicket(i);
       if(t == 0)
          continue;
-      if(PositionGetInteger(POSITION_MAGIC) == InpMagic)
+      if(AfbIsBotMagic(PositionGetInteger(POSITION_MAGIC)))
          n++;
      }
    return n;
   }
 
-// The bot's position on a market: its ticket (0: none) and side.
-ulong AfbPositionOn(const string symbol, bool &isLong)
+// The bot's position on a market and timeframe (one per market AND timeframe,
+// as the website: a setup on 5m and one on 15m are both traded): its ticket
+// (0: none) and side. A netting account holds one position per market, so
+// there any of the bot's positions on the market counts; so does one placed
+// with the plain magic number (before positions had a timeframe).
+ulong AfbPositionOn(const string symbol, const ENUM_TIMEFRAMES tf, bool &isLong)
   {
+   bool netting = AfbNetting();
+   long mine = AfbMagicFor(tf);
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong t = PositionGetTicket(i);
       if(t == 0)
          continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_SYMBOL) != symbol)
+      long magic = PositionGetInteger(POSITION_MAGIC);
+      if(!AfbIsBotMagic(magic) || PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
+      if(!netting && magic != mine && magic != InpMagic)
+         continue; // another timeframe's
       isLong = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
       return t;
      }
@@ -486,7 +509,7 @@ void AfbMark()
       AfbSaveAccount();
   }
 
-void AfbView(const string symbol, AfbAccountView &view, const bool excludeSymbol)
+void AfbView(const string symbol, const ENUM_TIMEFRAMES tf, AfbAccountView &view, const bool excludeSymbol)
   {
    view.equity = AccountInfoDouble(ACCOUNT_EQUITY);
    view.freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
@@ -494,7 +517,7 @@ void AfbView(const string symbol, AfbAccountView &view, const bool excludeSymbol
    view.peakEquity = g_peak;
    view.openPositions = AfbBotPositions();
    bool isLong = false;
-   view.positionOnSymbol = AfbPositionOn(symbol, isLong) != 0;
+   view.positionOnSymbol = AfbPositionOn(symbol, tf, isLong) != 0;
    view.halted = g_halted;
    if(excludeSymbol && view.positionOnSymbol)
      {
@@ -567,7 +590,7 @@ void AfbManagePositions()
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
-      if(ticket == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic)
+      if(ticket == 0 || !AfbIsBotMagic(PositionGetInteger(POSITION_MAGIC)))
          continue;
       string sym = PositionGetString(POSITION_SYMBOL);
       bool isLong = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
@@ -1418,11 +1441,11 @@ public:
      {
       int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
       bool oppositeLong = false;
-      ulong opposite = AfbPositionOn(symbol, oppositeLong);
+      ulong opposite = AfbPositionOn(symbol, tf, oppositeLong);
       if(opposite != 0 && oppositeLong == buy)
          opposite = 0;
       AfbAccountView view;
-      AfbView(symbol, view, flip && opposite != 0);
+      AfbView(symbol, tf, view, flip && opposite != 0);
       AfbLotInfo info;
       AfbLots(symbol, buy, sig.entry, sig.stop, info);
       AfbRiskDecision decision;
@@ -1431,7 +1454,7 @@ public:
         {
          if(g_trade.PositionClose(opposite))
             AfbLog("trade", (oppositeLong ? "Closed long " : "Closed short ") + display + " (signal reversed).");
-         AfbView(symbol, view, false);
+         AfbView(symbol, tf, view, false);
          AfbEvaluate(true, buy, "", sig.entry, sig.stop, sig.takeProfit, view, g_risk, info, decision);
         }
       AfbLog("signal", modelName + " " + (buy ? "BUY" : "SELL") + " on " + name + ": entry " + DoubleToString(sig.entry, digits) + ", stop "
@@ -1461,6 +1484,7 @@ public:
       double sl = AfbToTick(symbol, sig.stop);
       double tp = AfbToTick(symbol, sig.takeProfit);
       g_trade.SetTypeFillingBySymbol(symbol);
+      g_trade.SetExpertMagicNumber((ulong)AfbMagicFor(tf)); // the timeframe's (one position per market and timeframe)
       string comment = "AFB " + shortName + " " + tfName;
       bool ok = buy ? g_trade.Buy(decision.lots, symbol, 0.0, sl, tp, comment) : g_trade.Sell(decision.lots, symbol, 0.0, sl, tp, comment);
       uint code = g_trade.ResultRetcode();
@@ -1472,7 +1496,7 @@ public:
         }
       // The trailing stop starts from the position's fill and its stop.
       bool isLong = false;
-      ulong ticket = AfbPositionOn(symbol, isLong);
+      ulong ticket = AfbPositionOn(symbol, tf, isLong);
       if(ticket != 0 && PositionSelectByTicket(ticket))
         {
          AfbTrail t;
@@ -1880,7 +1904,7 @@ void AfbDraw()
      }
    // The trailing stop's next move of the chart market's position.
    bool isLong = false;
-   ulong ticket = AfbPositionOn(m.symbol, isLong);
+   ulong ticket = AfbPositionOn(m.symbol, m.tf, isLong);
    AfbTrail trail;
    bool hasTrail = ticket != 0 && AfbLoadTrail(ticket, trail);
    double tAt = 0;
@@ -2178,7 +2202,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       return;
    if(!HistoryDealSelect(trans.deal))
       return;
-   if(HistoryDealGetInteger(trans.deal, DEAL_MAGIC) != InpMagic)
+   if(!AfbIsBotMagic(HistoryDealGetInteger(trans.deal, DEAL_MAGIC)))
       return;
    ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(trans.deal, DEAL_ENTRY);
    if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)

@@ -170,6 +170,29 @@ export function weigh(signal: Signal, view: AccountView, settings: Settings, now
   return evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
 }
 
+// One position per market AND timeframe (the website's own; the C++ has one
+// per market): a setup on 5m and one on 15m on the same market are both
+// traded, each on its own. A position kept from before positions had a
+// timeframe counts on every timeframe.
+const onFrame = (p: { symbol: string; interval: string }, symbol: string, interval: string) =>
+  p.symbol === symbol && (p.interval === "" || p.interval === interval);
+
+export function positionOnFrame(account: PaperAccount, symbol: string, interval: string) {
+  return account.positions().find((p) => onFrame(p, symbol, interval)) ?? null;
+}
+
+// The risk rules' view of the account for a trade on this market and timeframe.
+export function frameView(account: PaperAccount, settings: Settings, now: number, halted: boolean): AccountView {
+  const view = accountViewOf(account, settings.symbol, now, { halted, inverse: inverseOf(settings.symbol) });
+  view.positionOnSymbol = positionOnFrame(account, settings.symbol, settings.interval) !== null;
+  return view;
+}
+
+// May a position open on this market beside the ones there (all of other timeframes)?
+export function otherFramesOnly(account: PaperAccount, symbol: string, interval: string): boolean {
+  return account.positions().every((p) => p.symbol !== symbol || (p.interval !== "" && p.interval !== interval));
+}
+
 // The dollar rate of a market priced in another currency (XAU/GBP: the price
 // of GBP/USD), from the candles read this run when that pair is among them,
 // else asked for. 1: priced in dollars. 0: it could not be read (no trade).
@@ -566,7 +589,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
       let stop = p.stop;
       for (const minute of minutesSince(recent, seen, p.openedAt)) {
         // The minute against the stop as it stood, then its high or low may move the stop.
-        const closed = acc.account.onPrice(p.symbol, stopCheckPrice(p.isLong, stop, minute), minute.high, minute.low, now);
+        const closed = acc.account.onPriceFor(p.id, stopCheckPrice(p.isLong, stop, minute), minute.high, minute.low, now);
         if (closed.length) {
           closedAny = true;
           for (const t of closed) {
@@ -803,9 +826,9 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     state.outcomes[s.id] = outcome;
     return;
   }
-  let opposite = acc.account.positionOn(symbol);
+  let opposite = positionOnFrame(acc.account, symbol, settings.interval);
   if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
-  const view = accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse });
+  const view = frameView(acc.account, settings, now, acc.halted);
   if (opposite) {
     view.positionOnSymbol = false;
     view.openPositions = Math.max(0, view.openPositions - 1);
@@ -814,7 +837,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
   if (decision.allowed && opposite && settings.autoTrade) {
     const closed = acc.account.close(opposite.id, price, now, "signal_flip");
     if (closed) await recordClosed([closed]);
-    decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
+    decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
   }
   await log("signal", `${modelName(s)} ${signal.action === Action.Buy ? "BUY" : "SELL"} on ${displayName(symbol)} ${settings.interval}: entry ${+signal.entry.toPrecision(8)}, stop ${+signal.stop.toPrecision(8)}, target ${+signal.takeProfit.toPrecision(8)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
@@ -827,7 +850,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
     if (!error) {
       state.placed.push(s.id);
-      decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse }), settings, now);
+      decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
     }
   } else {
     outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
@@ -841,7 +864,8 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
                                  state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
   const symbol = settings.symbol;
   const result = acc.account.open(symbol, signal.action === Action.Buy, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
-                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol),
+                                  otherFramesOnly(acc.account, symbol, settings.interval));
   if (!result.ok) {
     await log("error", `Order refused: ${result.error}`);
     return result.error;
@@ -965,7 +989,7 @@ async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, a
   if (q.bullish ? !(q.stop < price && q.target > price) : !(q.stop > price && q.target < price)) outcome = "Not traded: the price is already beyond the stop or the target.";
   else if (!(usdRate > 0)) outcome = `Not traded: ${rateMissing(symbol)}.`;
   else {
-    const decision = weigh(signal, accountViewOf(acc.account, symbol, now, { halted: acc.halted, inverse: inverseOf(symbol) }), settings, now);
+    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
     if (!decision.allowed) outcome = `Not traded. ${decision.reason}`;
     else if (!settings.autoTrade) outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
     else {
@@ -981,7 +1005,8 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
                        acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
   const symbol = settings.symbol;
   const result = acc.account.open(symbol, q.bullish, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
-                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol),
+                                  otherFramesOnly(acc.account, symbol, settings.interval));
   if (!result.ok) {
     await log("error", `Order refused: ${result.error}`);
     return result.error;
@@ -1029,7 +1054,7 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
     const sig = signalFor(engine, s);
     const last = state.lastDecision && state.lastDecision.id === s.id ? state.lastDecision : null;
     const decision = last ? last.decision
-      : weigh(sig, accountViewOf(account, symbol, now, { halted, inverse: inverseOf(symbol) }), settings, now);
+      : weigh(sig, frameView(account, settings, now, halted), settings, now);
     const shown = last ? { ...sig, entry: last.signal.entry, stop: last.signal.stop, takeProfit: last.signal.takeProfit, rewardRisk: last.signal.rewardRisk } : sig;
     const placed = state.placed.includes(s.id);
     signal = {
@@ -1208,7 +1233,7 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     state.usdRate = await usdRateOf(settings, settings.symbol);
     if (!(state.usdRate > 0)) return `Not placed: ${rateMissing(settings.symbol)}.`;
     const acc = await loadAccount(settings);
-    const decision = weigh(signal, accountViewOf(acc.account, settings.symbol, now, { halted: acc.halted, inverse: inverseOf(settings.symbol) }), settings, now);
+    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
     if (!decision.allowed) return decision.reason;
     signal.reasoning = `[SBT Model ${modelLabel(setup.model)}] ${signal.reasoning}`;
     const error = await placeOrder(engine, setup, signal, decision, settings, state, acc, now);
