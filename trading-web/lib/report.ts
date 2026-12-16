@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The story of one paper trade (its timeframe, model, levels and every point
 // it went through, with times) and the trade report as CSV, as the desktop
-// application's tradingengine_report.cpp builds them.
+// application's tradingengine_report.cpp builds them (the website adds the
+// size in lots to the CSV).
+import { lotUnits } from "./market/types";
 
 // What a paper position or closed trade carries (the paper account's fields).
 export interface TradeLike {
@@ -222,7 +224,7 @@ export function csvField(text: string): string {
 const HEADER = [
   "source", "trade_id", "symbol", "market", "timeframe", "model", "side", "status",
   "opened", "entry", "stop", "target", "closed", "exit", "close_reason", "duration_minutes",
-  "quantity", "fees", "pnl", "pnl_pct", "r_multiple",
+  "quantity", "lots", "fees", "pnl", "pnl_pct", "r_multiple",
   "highest_price", "highest_time", "lowest_price", "lowest_time", "max_favourable", "max_adverse",
   "direction", "level1_price", "level1_time", "level2_price", "level2_time", "bos_price", "bos_time",
   "level3_price", "level3_time", "zone", "zone_top", "zone_bottom", "zone_time", "retest_price", "retest_time",
@@ -242,7 +244,7 @@ export function reportCsv(stories: TradeStory[], offsetMinutes = 0): string {
       s.source, s.id > 0 ? String(s.id) : "", s.symbol, s.name, s.interval, s.model, s.side, s.status,
       w(s.openedAt), num(s.entry), num(s.stop), num(s.target), w(s.closedAt), s.open ? "" : num(s.exit), s.reason,
       s.durationMinutes > 0 ? s.durationMinutes.toFixed(1) : "",
-      num(s.quantity), s.fees ? (+s.fees.toFixed(4)).toString() : "", s.pnl.toFixed(2), s.pnlPct.toFixed(3),
+      num(s.quantity), (s.quantity / lotUnits(s.symbol)).toFixed(2), s.fees ? (+s.fees.toFixed(4)).toString() : "", s.pnl.toFixed(2), s.pnlPct.toFixed(3),
       s.r !== null ? s.r.toFixed(2) : "",
       range ? num(s.high) : "", w(s.highAt), range ? num(s.low) : "", w(s.lowAt),
       range ? String(+favourable.toPrecision(10)) : "", range ? String(+adverse.toPrecision(10)) : "",

@@ -187,6 +187,10 @@ describe("the bot", () => {
     const lines = csv.replace(/^﻿/, "").trim().split("\r\n");
     expect(lines.length).toBe(2);
     expect(lines[1]).toContain(",AUDUSD,AUD/USD,1m,1,buy,stop,");
+    // The size in lots beside the quantity (AUD/USD: 100,000 units a lot).
+    const header = lines[0].split(","), row = lines[1].split(",");
+    expect(header.slice(header.indexOf("quantity"), header.indexOf("quantity") + 3)).toEqual(["quantity", "lots", "fees"]);
+    expect(row[header.indexOf("lots")]).toBe((story.quantity / 100000).toFixed(2));
   });
 
   it("opens the trade the moment the price touches the zone, before the candle closes", async () => {

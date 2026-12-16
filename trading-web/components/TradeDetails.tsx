@@ -7,6 +7,8 @@ import { useApp } from "./StateProvider";
 import { SideBadge } from "./ui";
 import { duration, full, number, price, signedMoney, signedPct } from "@/lib/format";
 import type { TradeStory } from "@/lib/report";
+import { lotUnitName, lotUnits } from "@/lib/market/types";
+import { quantity } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 
 const COLOR: Record<string, string> = { entry: "var(--accent)", exit: "var(--info)", best: "var(--up)", worst: "var(--down)", bos: "var(--accent)" };
@@ -58,6 +60,8 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
               <dt>{story.open ? "Price now" : "Exit"}</dt><dd>{price(story.exit)}</dd>
               <dt>Stop</dt><dd>{story.stop > 0 ? price(story.stop) : "none"}</dd>
               <dt>Target</dt><dd>{story.target > 0 ? price(story.target) : "none"}</dd>
+              <dt>Lot size</dt><dd>{(story.quantity / lotUnits(story.symbol)).toFixed(2)} lot</dd>
+              <dt>Units</dt><dd>{quantity(story.quantity)} {lotUnitName(story.symbol)}</dd>
               <dt>Profit / loss</dt><dd className={story.pnl >= 0 ? "up" : "down"}>{signedMoney(story.pnl)} ({signedPct(story.pnlPct)})</dd>
               <dt>Result in R</dt><dd>{story.r !== null ? `${number(story.r, 2)}R` : "—"}</dd>
               <dt>Duration</dt><dd>{duration(story.durationMinutes)}</dd>

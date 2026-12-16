@@ -4,11 +4,13 @@
 import { useApp } from "./StateProvider";
 import { SideBadge } from "./ui";
 import { price, quantity, signedMoney, signedPct, stamp, duration } from "@/lib/format";
-import { lotUnits } from "@/lib/market/types";
+import { lotUnitName, lotUnits } from "@/lib/market/types";
 import type { PositionView, TradeView } from "@/lib/view";
 
 // "0.10 lot": a quantity in the market's standard lots.
 const inLots = (symbol: string, q: number) => `${(q / lotUnits(symbol)).toFixed(2)} lot`;
+// "7.6285 oz", "261,488.6 EUR": the same quantity in the market's units.
+const inUnits = (symbol: string, q: number) => `${quantity(q)} ${lotUnitName(symbol)}`;
 
 export function PositionsTable({ positions, onPick }: { positions: PositionView[]; onPick: (id: number) => void }) {
   const { act, toast } = useApp();
@@ -59,7 +61,7 @@ export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; on
     <div className="table-wrap">
       <table className="table">
         <thead>
-          <tr><th>Closed</th><th>Market</th><th>Side</th><th className="num">Entry</th><th className="num">Exit</th>
+          <tr><th>Closed</th><th>Market</th><th>Side</th><th className="num">Lot size</th><th className="num">Entry</th><th className="num">Exit</th>
             <th>Why</th><th className="num">Duration</th><th className="num">P&amp;L</th></tr>
         </thead>
         <tbody>
@@ -68,6 +70,7 @@ export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; on
               <td className="small muted">{stamp(t.closedAt)}</td>
               <td>{t.name} <span className="muted small">{t.interval}</span></td>
               <td><SideBadge side={t.side} model={t.model} /></td>
+              <td className="num">{inLots(t.symbol, t.quantity)} <span className="small muted">{inUnits(t.symbol, t.quantity)}</span></td>
               <td className="num">{price(t.entry)}</td>
               <td className="num">{price(t.exit)}</td>
               <td className="small">{REASON[t.reason] ?? t.reason}</td>
