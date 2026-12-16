@@ -20,10 +20,10 @@
 //    or just after it; one the bot did not see in time is recorded as missed,
 //    never traded late at another price;
 //  - no trade when an opposite QML lies inside the setup's zone (on by
-//    default), and none from an hour before to an hour after medium or high
-//    impact news on the market's currencies (News.mqh);
-//  - the risk rules (Risk.mqh): one position per market, at most 3 open, the
-//    daily loss limit (3 %), the drawdown halt (10 %, until you press Resume),
+//    default), and none from 15 minutes before to 15 minutes after medium or
+//    high impact news on the market's currencies (News.mqh);
+//  - the risk rules (Risk.mqh): one position per market, at most 10 open, the
+//    daily loss limit (3 %), the drawdown halt (20 %, until you press Resume),
 //    each trade sized so its stop loses the risk per trade (1 % of equity);
 //  - the 1:1 lock and the trailing stop (Trail.mqh): at 1R the stop moves to
 //    +1R, then follows the best price 1R behind; the target stays.
@@ -60,7 +60,9 @@
 #include "News.mqh"
 
 //+------------------------------------------------------------------+
-//| Inputs (the website's settings, with its defaults)                |
+//| Inputs: the website's settings, with the values of the live       |
+//| accounts (the shared validation on, 20 % drawdown, 10 positions,  |
+//| news 15 min before and after)                                     |
 //+------------------------------------------------------------------+
 enum ENUM_AFB_STRATEGY
   {
@@ -97,14 +99,14 @@ input bool              InpAutoTrade        = true;  // Auto trade (off: signals
 input group "Risk manager"
 input double            InpRiskPct          = 1.0;   // Risk per trade, % of equity
 input double            InpMaxDailyLossPct  = 3.0;   // Daily loss limit, % (no new trades today)
-input double            InpMaxDrawdownPct   = 10.0;  // Max drawdown, % (halts until you resume)
-input int               InpMaxOpenPositions = 3;     // Max open positions (one per market)
+input double            InpMaxDrawdownPct   = 20.0;  // Max drawdown, % (halts until you resume)
+input int               InpMaxOpenPositions = 10;    // Max open positions (one per market)
 input double            InpTrailR           = 1.0;   // Lock 1:1 and trailing stop at R (0: off)
 
 input group "News"
 input bool              InpNews             = true;  // No trades around economic news
-input int               InpNewsBefore       = 60;    // Minutes before a release
-input int               InpNewsAfter        = 60;    // Minutes after it
+input int               InpNewsBefore       = 15;    // Minutes before a release
+input int               InpNewsAfter        = 15;    // Minutes after it
 input ENUM_AFB_IMPACT   InpNewsImpact       = AFB_IMPACT_MEDIUM; // Which news
 input ENUM_AFB_NEWS_FEED InpNewsFeed        = AFB_NEWS_FOREX_FACTORY; // News calendar
 
@@ -130,7 +132,7 @@ input bool              InpModel9           = true;  // SBT Model 9
 input bool              InpModel10          = true;  // SBT Model 10
 input bool              InpConditions       = true;  // The trader's conditions when Models 1-5 do not apply
 input bool              InpModelOrder       = true;  // The order of the models (one trade at a time)
-input bool              InpValidation       = false; // The shared structure validation
+input bool              InpValidation       = true;  // The shared validation (momentum shift, BOS, impulse-correction, HH/HL)
 input bool              InpStrictImpulse    = true;  // Strict impulse-correction
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
@@ -1491,7 +1493,18 @@ public:
       int at = AfbCurrentSetup(scratch, price);
       if(at < 0)
         {
-         status = "No SBT setup in play: watching for a new 1-2-3 with a break of structure.";
+         // The shared validation of the newest break (the website's validation view).
+         SbtValidation check;
+         scratch.GetValidation(check);
+         string dir = SbtDirectionName(check.direction);
+         if(check.time > 0 && check.momentumShift)
+            status = "Momentum shift " + dir + " (the first break against the old trend; not traded): watching for the break of structure.";
+         else if(check.time > 0 && !check.passed && check.reason != "")
+            status = "WAIT for every SBT model (" + dir + " break of structure): " + (StringFind(check.reason, "WAIT: ") == 0 ? StringSubstr(check.reason, 6) : check.reason);
+         else if(check.time > 0 && check.passed)
+            status = "Structure validated (" + dir + ", impulse-correction pattern " + IntegerToString(check.pattern) + "): watching for the models' setups.";
+         else
+            status = "No SBT setup in play: watching for a new 1-2-3 with a break of structure.";
          return;
         }
       AfbSignal sig;

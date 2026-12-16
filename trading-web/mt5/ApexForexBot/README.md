@@ -25,16 +25,16 @@ The website's trading bot (trading.apexacademypk.com), whole, inside MT5. It nee
 
 - **History.** It reads at least 5,000 candles of each market and timeframe, always from the same first candle (kept between restarts), to find the present structure. Nothing in the history is traded; only setups made on live prices are.
 - **Entries.** An entry is traded at once by the rules alone (there is no AI step), in its own candle or just after it. An entry the bot did not see in time is recorded as missed and never traded late. A setup is traded once, also across restarts.
-- **The defaults are the website's.** Validation is off, entry waits for the test candle to close, the stop sits beyond the far edge of the previous PD array, and the QML filter is on.
+- **The defaults are your website accounts' settings.** The shared validation is on (the momentum shift, the break of structure, the impulse-correction, HH/HL), entry waits for the test candle to close, the stop sits beyond the far edge of the previous PD array, and the QML filter is on. If the bot was already on a chart, MT5 keeps that chart's old inputs: remove it and add it again, or set them under *Inputs*.
 - **Risk:**
   - 1 % of equity at the stop;
-  - at most 3 open positions, one per market;
+  - at most 10 open positions, one per market;
   - a 3 % daily loss limit (UTC day);
-  - a 10 % drawdown halt, until you press **Resume trading**.
+  - a 20 % drawdown halt, until you press **Resume trading**.
 
   With the SBT models, an opposite signal on a market closes the open trade first.
 - **The trailing stop.** At 1R the stop moves to +1R, then follows the best price 1R behind and never moves back; the target stays. If the broker refuses a stop that close to the price, the bot keeps it itself and closes the trade there.
-- **News.** No new trade from 60 minutes before to 60 minutes after medium or high impact news on the market's currencies. Gold, silver, indexes and oil follow USD.
+- **News.** No new trade from 15 minutes before to 15 minutes after medium or high impact news on the market's currencies. Gold, silver, indexes and oil follow USD.
 - **On the chart:**
   - a panel with the account, its limits, the news and every market's state;
   - an **Auto trade** switch;
