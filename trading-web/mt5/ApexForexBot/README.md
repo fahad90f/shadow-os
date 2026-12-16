@@ -1,0 +1,65 @@
+# Apex Forex Bot for MetaTrader 5
+
+The website's trading bot (trading.apexacademypk.com), whole, inside MT5. It needs no website, bridge or alerts. It reads your broker's candles, runs the same strategy and trades your MT5 account by the same rules.
+
+| File | What it is |
+|---|---|
+| `ApexForexBot.mq5` | The Expert Advisor: markets and timeframes, entries, orders, the trailing stop, the panel and the chart drawings |
+| `Sbt.mqh` | The SBT engine (Models 1-5, 7A, 7B, 8A, 8B, 9, 10), a line-by-line port of the website's engine |
+| `Qml.mqh` | The QML filter ("no trade at an opposite QML") and the QML model |
+| `Risk.mqh` | The risk rules: one position per market, max open positions, daily loss limit, drawdown halt, size by risk per trade |
+| `Trail.mqh` | The 1:1 lock and the trailing stop |
+| `News.mqh` | No trades around economic news (the same Forex Factory calendar the website reads) |
+
+## Install
+
+1. In MT5: **File → Open Data Folder → MQL5 → Experts**. Copy this whole `ApexForexBot` folder there.
+2. Open `ApexForexBot.mq5` in MetaEditor and press **Compile** (F7). Keep the default x64 target; the AVX2/FMA option can change the last bits of the ATR.
+3. **Tools → Options → Expert Advisors**:
+   - tick **Allow algorithmic trading**;
+   - for the news filter, tick **Allow WebRequest for listed URL** and add `https://nfs.faireconomy.media`. Or set *News calendar* to *MT5's own economic calendar*, which needs no URL.
+4. Drag **ApexForexBot** onto **one** chart; one chart runs every market. Under *Inputs*, set **Markets**, for example `XAUUSD,XAGUSD,EURUSD` with your broker's exact names (empty means the chart's symbol), and the timeframes. Then turn on **Algo Trading**.
+5. **Start on a demo account.** Trading involves risk, and no result is promised.
+
+## What it does, the same as the website
+
+- **History.** It reads at least 5,000 candles of each market and timeframe, always from the same first candle (kept between restarts), to find the present structure. Nothing in the history is traded; only setups made on live prices are.
+- **Entries.** An entry is traded at once by the rules alone (there is no AI step), in its own candle or just after it. An entry the bot did not see in time is recorded as missed and never traded late. A setup is traded once, also across restarts.
+- **The defaults are the website's.** Validation is off, entry waits for the test candle to close, the stop sits beyond the far edge of the previous PD array, and the QML filter is on.
+- **Risk:**
+  - 1 % of equity at the stop;
+  - at most 3 open positions, one per market;
+  - a 3 % daily loss limit (UTC day);
+  - a 10 % drawdown halt, until you press **Resume trading**.
+
+  With the SBT models, an opposite signal on a market closes the open trade first.
+- **The trailing stop.** At 1R the stop moves to +1R, then follows the best price 1R behind and never moves back; the target stays. If the broker refuses a stop that close to the price, the bot keeps it itself and closes the trade there.
+- **News.** No new trade from 60 minutes before to 60 minutes after medium or high impact news on the market's currencies. Gold, silver, indexes and oil follow USD.
+- **On the chart:**
+  - a panel with the account, its limits, the news and every market's state;
+  - an **Auto trade** switch;
+  - the chart market's setup: the zone, Levels 1-3, the BOS, the PD arrays, and the planned entry, stop and target;
+  - the trailing stop's next move.
+
+  Every decision is written to the **Experts** tab, like the website's log.
+
+## What is different from the website
+
+- **Prices come from your broker**, so a setup can differ from the website's where the broker's candles differ from the website's price service.
+- **Fills, spread and slippage are real.** The website's paper account fills at the candle price.
+- **No AI desk or AI review**: those run on the website.
+- **Stops are executed by the broker in real time.** The trailing stop moves on ticks. The website follows trades on one-minute candles.
+
+## Strategy Tester
+
+The news filter is off in the tester, because MT5 allows no WebRequest there. Use **Every tick** or **1 minute OHLC**. With *Open prices only*, the gaps between ticks are longer than the bot's late-entry window, so entries read as missed.
+
+## How it was checked
+
+There is no MQL5 compiler in the build environment, so the MQL5 code is compiled as C++, with only the syntax rewritten, and run against the website's code:
+
+- `npm run parity:mql`: the engine against the C++ reference engine, on 10,982 scenarios (real gold candles and random ones), every output identical. It also matches the website's TypeScript engine with the far-edge stop on.
+- `npm run parity:mql-modules`: the QML filter and model, the trailing stop, the news calendar and the risk rules, against the website's TypeScript on the same inputs.
+- `npm run parity:mql-ea`: the whole EA compiles against declarations of the MT5 API with MQL5's signatures.
+
+MetaEditor is the final check. If it reports an error, send it and it gets fixed.
