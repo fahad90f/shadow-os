@@ -580,6 +580,11 @@ struct SbtSettings
    // to the furthest wick beyond Level 1 before the BOS (a sweep beyond
    // Level 1 that did not close beyond it), the whole wick. False: the C++ rule.
    bool              areaFullWick;
+   // The website's option (not in the C++, whose test candle closes inside
+   // the zone): a candle that reaches the zone is its test wherever it
+   // closes, inside it or back on the trade side; a close through the zone
+   // still ends the setup. Models 9 and 10 keep their own rule. False: the C++ rule.
+   bool              wickTest;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -619,6 +624,7 @@ struct SbtSettings
       stopBufferAtr = o.stopBufferAtr;
       stopFarEdge = o.stopFarEdge;
       areaFullWick = o.areaFullWick;
+      wickTest = o.wickTest;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -652,6 +658,7 @@ struct SbtSettings
       stopBufferAtr = 0.25;
       stopFarEdge = false;
       areaFullWick = false;
+      wickTest = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -3252,7 +3259,10 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
    // candle that only touches it and closes outside is waited past (it is
    // not the test); one that closes through the zone ended it above.
    bool hasGap = s.model >= 3 && s.model <= 5 && s.gapTop > s.gapBottom;
-   bool closesIn = (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
+   // With wickTest (the website's), the touch is the test wherever the
+   // candle closes, short of through the zone (that ended it above).
+   bool closesIn = m_settings.wickTest
+                   || (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
                    || (hasGap && c.close >= s.gapBottom && c.close <= s.gapTop);
    bool tested = reached && closesIn;
    // Model 3: Level 3 is the leg after the break, a new extreme made after

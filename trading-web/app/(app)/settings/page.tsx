@@ -184,6 +184,9 @@ export default function SettingsPage() {
           <Setting title="Enter on the first touch of the zone" sub="Off (the default): no trade on the test candle. The bot waits for the test candle to close and checks it: it reached the zone and closed inside it (not through it), after Level 3 was confirmed, without a new high (a sell: low) first, the first test of the zone, and for Models 7 and 8 after the inducement. Only then does the trade open, at the next candle's open. On: the trade opens the moment the price touches the zone's near edge (a buy: the top of the demand zone; a sell: the bottom of the supply zone), at that price, without waiting for the candle to close. Models 9 and 10 keep their own rule (a close back in the area).">
             {sw("touch_entry", "Enter on the first touch of the zone")}
           </Setting>
+          <Setting title="A wick into the zone is the test" sub="On (the default, the website's own): with the first-touch entry off, a candle that reaches the zone is its test wherever it closes: inside the zone, or back on the trade side (a sell: below the supply zone; a buy: above the demand zone). The trade opens at the next candle's open. Only a candle that closes through the zone (a sell: above it; a buy: below it) ends the setup, with no trade. Off: the test candle has to close inside the zone; a candle that only wicks into it is waited past, as in the desktop app. Models 9 and 10 keep their own rule.">
+            {sw("wick_test", "A wick into the zone is the test")}
+          </Setting>
           <Setting title="Also require a PD array" sub="An extra filter, not one of the 7 rules (off by default): a fair value gap, order block or demand zone at or below Level 2 (bearish: supply above it) must also confirm the retest.">
             {sw("require_pd_array", "Also require a PD array")}
           </Setting>

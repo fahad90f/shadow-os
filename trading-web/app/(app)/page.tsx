@@ -73,7 +73,7 @@ export default function LivePage() {
                           right={i === 0 ? tabs : undefined}>
                           {view === "strategy" ? (
                             <Chart symbol={state.chart.symbol} interval={f.interval} setup={f.inTrade?.setup ?? f.sbt}
-                                   touchEntry={state.settings.sbt.touch_entry}
+                                   touchEntry={state.settings.sbt.touch_entry} wickTest={state.settings.sbt.wick_test}
                                    trades={state.trades} positions={state.positions} qml={f.qml} onPick={pick} />
                           ) : (
                             <TradingViewWidget symbol={state.chart.symbol} interval={f.interval} />

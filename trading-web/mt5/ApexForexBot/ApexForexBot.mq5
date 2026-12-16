@@ -137,6 +137,7 @@ input bool              InpStrictImpulse    = true;  // Strict impulse-correctio
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
+input bool              InpWickTest         = true;  // A wick into the zone is the test (it may close back outside, not through)
 input double            InpSlPips           = 0;     // Fixed stop, pips (0: the strategy's)
 input double            InpTpPips           = 0;     // Fixed target, pips (0: Level 3's body)
 
@@ -369,6 +370,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.stopBufferAtr = InpStopBufferAtr;
    s.stopFarEdge = InpSlFarEdge;
    s.areaFullWick = InpAreaFullWick;
+   s.wickTest = InpWickTest;
    s.model1 = InpModel1;
    s.model2 = InpModel2;
    s.model3 = InpModel3;

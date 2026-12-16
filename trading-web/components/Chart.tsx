@@ -53,6 +53,7 @@ interface Props {
   trades: TradeView[];
   positions: PositionView[];
   touchEntry?: boolean; // Settings: enter on the first touch of the zone
+  wickTest?: boolean; // Settings: a wick into the zone is the test (it may close back on the trade side)
   onPick?: (trade: { kind: "trade" | "position"; id: number }) => void;
   qml?: QmlDraw | null; // the QML setup the bot is watching (a QML account)
 }
@@ -110,7 +111,7 @@ function Countdown({ interval, newest, series, chart }: {
   );
 }
 
-export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, onPick, qml = null }: Props) {
+export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, wickTest = false, onPick, qml = null }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -314,6 +315,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
           : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
           : nine ? `${title} · step 2: ${side} when a candle closes inside this box`
           : touchEntry ? `${title} · ${side} at the first touch of the ${bull ? "top" : "bottom"} line`
+          : wickTest ? `${title} · ${side} at the next open, after a candle reaches it and does not close ${bull ? "below" : "above"} it`
           : `${title} · ${side} at the next open, after the test candle closes inside`;
         boxes.push({
           from: snap(setup.zone.time), top: setup.zone.top, bottom: setup.zone.bottom, color: tone,
@@ -463,7 +465,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     return () => {
       for (const l of priceLines) s.removePriceLine(l);
     };
-  }, [setup, trades, positions, qml, symbol, interval, count, touchEntry, precision]);
+  }, [setup, trades, positions, qml, symbol, interval, count, touchEntry, wickTest, precision]);
 
   // ---- the measure tool (as on TradingView) ----
   // Shift + drag, or drag after "Measure": a box from the first point to the

@@ -50,9 +50,11 @@ describe("why this setup", () => {
     expect(step(steps, "Level 3")).toMatchObject({ state: "done" });
     const retest = step(steps, "The retest");
     expect(retest.state).toBe("waiting");
-    // The default: no trade on the test candle; it has to close inside the zone, valid, then the next open.
+    // The default: no trade on the test candle; a wick into the zone is the test (it closes inside
+    // it or back above it, not through it), valid, then the next open.
     expect(retest.text).toContain("No trade on the test candle: the bot waits for it to close, then checks it");
-    expect(retest.text).toContain("close inside it, after Level 3 was confirmed and without a new high first, and be the zone's first test");
+    expect(retest.text).toContain("close inside it or back above it (a wick into it is enough; only a close through it, below it, ends the setup), "
+      + "after Level 3 was confirmed and without a new high first, and be the zone's first test");
     expect(retest.text).toContain("Only then the entry, at the next candle's open");
     expect(retest.text).toContain("closes below the zone");
     expect(step(steps, "Entry")).toMatchObject({ state: "waiting" });
@@ -131,9 +133,12 @@ describe("why this setup", () => {
     const touch = explainSetup(setup(), ctx({ touch_entry: true }));
     expect(step(touch, "The retest").text).toContain(`touches the top of the Level 2 zone (${price(1.1015)})`);
     expect(step(touch, "Entry").text).toContain(`BUY at the first touch of the zone, ${price(1.1015)}`);
-    const close = explainSetup(setup({ previous: null }), ctx({ touch_entry: false }));
+    const close = explainSetup(setup({ previous: null }), ctx({ touch_entry: false, wick_test: false }));
+    expect(step(close, "The retest").text).toContain("close inside it, after Level 3 was confirmed and without a new high first");
     expect(step(close, "The retest").text).toContain("Only then the entry, at the next candle's open");
     expect(step(close, "Entry").text).toBe("BUY at the open of the candle after the one that closes in the zone.");
+    const wick = explainSetup(setup({ previous: null }), ctx({ touch_entry: false, wick_test: true }));
+    expect(step(wick, "Entry").text).toBe("BUY at the open of the candle after the test candle (the one that reaches the zone and does not close through it).");
     expect(step(close, "Stop loss").text).toContain("below the Level 2 zone and Level 2");
     expect(step(close, "Stop loss").text).toContain("beyond the testing candle's low");
     const fixed = explainSetup(setup(), ctx({ sl_pips: 30, tp_pips: 60 }));

@@ -272,6 +272,14 @@ as before.)
   Level 1 without closing beyond it is part of it. Off: the Level 1 candle
   alone, from its extreme to its body, as the desktop app (`npm run parity`
   compares with it off).
+- **A wick into the zone is the test** (*Settings → Strategy*, on by default;
+  the website's own, `wickTest` in `lib/sbt`): with the first-touch entry off,
+  a candle that reaches the zone is its test wherever it closes, inside the
+  zone or back on the trade side (a sell: below the supply zone; a buy: above
+  the demand zone), and the trade opens at the next candle's open. A candle
+  that closes through the zone still ends the setup, with no trade. Off: the
+  test candle has to close inside the zone and a wick alone is waited past, as
+  the desktop app. Models 9 and 10 keep their own close rule.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

@@ -1762,7 +1762,10 @@ export class Engine {
     // candle that only touches it and closes outside is waited past (it is
     // not the test); one that closes through the zone ended it above.
     const hasGap = s.model >= 3 && s.model <= 5 && s.gapTop > s.gapBottom;
-    const closesIn = (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
+    // With wickTest (the website's), the touch is the test wherever the
+    // candle closes, short of through the zone (that ended it above).
+    const closesIn = this.m_settings.wickTest === true
+      || (bull ? c.close <= s.zoneTop : c.close >= s.zoneBottom)
       || (hasGap && c.close >= s.gapBottom && c.close <= s.gapTop);
     const tested = reached && closesIn;
     // Model 3: Level 3 is the leg after the break, a new extreme made after

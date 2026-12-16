@@ -48,6 +48,7 @@ export interface SbtSettings {
   qml_filter: boolean; // no trade when an opposite QML lies inside the setup's zone (lib/qml.ts)
   sl_far_edge: boolean; // the stop beyond the far edge of the previous PD array and the zone (off: just inside its near edge, as the desktop)
   area_full_wick: boolean; // the area of 1 out to the furthest wick beyond Level 1 before the BOS (off: the Level 1 candle alone, as the desktop)
+  wick_test: boolean; // a wick into the zone is the test wherever the candle closes, short of through the zone (off: it closes inside, as the desktop)
   sl_pips: number; // 0: the stop at the previous demand (supply)
   tp_pips: number; // 0: the take profit at Level 3's body
 }
@@ -118,6 +119,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   sl_far_edge: true,
   // The area of 1 to the whole wick: out to the furthest wick beyond Level 1 before the BOS (the website's own).
   area_full_wick: true,
+  // A wick into the zone is the test: the candle may close inside it or back on the trade side (the website's own).
+  wick_test: true,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -158,7 +161,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

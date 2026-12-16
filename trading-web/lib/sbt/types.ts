@@ -155,6 +155,12 @@ export interface Settings {
   // to the furthest wick beyond Level 1 before the BOS (a sweep beyond Level
   // 1 that did not close beyond it), the whole wick. Unset or false: the C++ rule.
   areaFullWick?: boolean;
+  // The website's option (the C++ engine waits for a close inside the zone):
+  // a candle that reaches the zone is its test wherever it closes, inside it
+  // or back on the trade side (a buy: above it; a sell: below it). Only a
+  // close through the zone (a buy: below it; a sell: above it) ends the
+  // setup, as before. Models 9 and 10 keep their own close rule.
+  wickTest?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

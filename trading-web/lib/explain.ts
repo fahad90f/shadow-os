@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -152,12 +152,15 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     : sbt.touch_entry
       ? `The trade opens the moment the price touches the ${bull ? "top" : "bottom"} of the ${s.zoneName} (${price(edge)}), or at the open of a candle that opens inside it`
       : `No trade on the test candle: the bot waits for it to close, then checks it. It has to reach the ${s.zoneName} and close inside it`
-        + `${m >= 3 && m <= 5 && gap ? " (or inside the gap)" : ""}, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first`
+        + (sbt.wick_test ? ` or back ${bull ? "above" : "below"} it (a wick into it is enough; only a close through it, ${bull ? "below" : "above"} it, ends the setup)`
+          : `${m >= 3 && m <= 5 && gap ? " (or inside the gap)" : ""}`) + `, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first`
         + `${m >= 1 && m <= 5 && sbt.conditions ? ", and be the zone's first test" : ""}${sevenEight ? ", after the inducement" : ""}. `
         + "Only then the entry, at the next candle's open";
   if (s.retest && s.retest.time)
     add("The retest (mark test)", !nine && !sbt.touch_entry
-      ? `The test candle of ${stamp(s.retest.time)} closed at ${price(s.retest.price)}, inside the ${s.zoneName}`
+      ? `The test candle of ${stamp(s.retest.time)} closed at ${price(s.retest.price)}, `
+        + (s.retest.price >= s.zone.bottom && s.retest.price <= s.zone.top ? `inside the ${s.zoneName}`
+          : `${bull ? "above" : "below"} the ${s.zoneName} after its wick reached it`)
         + `${sevenEight ? " after the inducement" : ""}, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first: valid.`
       : `${at(s.retest)}: the price came back to the ${s.zoneName}${sevenEight ? " after the inducement" : ""}, `
         + `after Level 3 was confirmed and without making a new ${bull ? "high" : "low"} first.`);
@@ -179,7 +182,9 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const target = s.target > 0 ? s.target : plan?.takeProfit ?? 0;
   if (s.entryTime > 0) add("Entry", `${side} at ${price(s.entry)}, ${stamp(s.entryTime)}.`);
   else if (s.status === "triggered") add("Entry", `${side} at the next candle's open.`, "waiting");
-  else if (open) add("Entry", nine || !sbt.touch_entry ? `${side} at the open of the candle after the one that closes in the zone.`
+  else if (open) add("Entry", nine || !sbt.touch_entry ? (!nine && sbt.wick_test
+      ? `${side} at the open of the candle after the test candle (the one that reaches the zone and does not close through it).`
+      : `${side} at the open of the candle after the one that closes in the zone.`)
     : `${side} at the first touch of the zone, ${price(edge)} (or the open, if a candle opens inside it).`, "waiting");
   else add("Entry", "No entry was made.", "info");
 
