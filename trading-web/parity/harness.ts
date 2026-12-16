@@ -11,19 +11,23 @@
 //   relative, integers, strings and booleans exactly).
 
 import {
-  Engine, directionName, makeSetup, statusName, type Event, type PdArray, type Point, type Settings, type Setup, type Validation,
+  Engine, Status, directionName, makeSetup, statusName, type Event, type PdArray, type Point, type Settings, type Setup, type Validation,
 } from "../lib/sbt";
 
 // One engine operation:
 //   ["c", time, open, high, low, close, volume]          Engine.close
 //   ["f", time, open, high, low, close, volume, closed]  Engine.forming
 //   ["live", 0|1] setLive, ["prefix", text] setIdPrefix, ["reset"] reset
+//   ["release"] every setup entered now is released (Engine.release), at the
+//   newest closed candle's time: the website's option nextAfterClose, as when
+//   the account closes those trades early (not in the C++)
 export type Op =
   | ["c", number, number, number, number, number, number]
   | ["f", number, number, number, number, number, number, 0 | 1]
   | ["live", 0 | 1]
   | ["prefix", string]
-  | ["reset"];
+  | ["reset"]
+  | ["release"];
 
 export interface Scenario {
   name: string;
@@ -65,6 +69,9 @@ export function scenarioText(s: Scenario): string {
         break;
       case "reset":
         lines.push("reset");
+        break;
+      case "release":
+        lines.push("release");
         break;
     }
   }
@@ -206,6 +213,10 @@ export function runTs(s: Scenario): ScenarioOutput {
         break;
       case "reset":
         engine.reset();
+        break;
+      case "release":
+        for (const x of engine.setups())
+          if (x.status === Status.Entered) engine.release(x.id, engine.lastTime());
         break;
     }
     for (const ev of list)

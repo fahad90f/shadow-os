@@ -66,7 +66,7 @@ export default function RiskPage() {
               <Setting title="Smallest reward/risk"><NumberField label="Smallest reward/risk" value={r.min_reward_risk} onSave={set("min_reward_risk")} step={0.1} min={1} max={10} /></Setting>
               <Setting title="Smallest confidence"><NumberField label="Smallest confidence" value={r.min_confidence} onSave={set("min_confidence")} step={5} min={30} max={100} /></Setting>
               <Setting title="Analysts that must agree"><NumberField label="Analysts that must agree" value={r.min_agreeing} onSave={set("min_agreeing")} min={1} max={5} /></Setting>
-              <Setting title="Cooldown after a loss" sub="On the same market."><NumberField label="Cooldown" value={r.cooldown_minutes} onSave={set("cooldown_minutes")} min={0} max={1440} unit="min" /></Setting>
+              <Setting title="Cooldown after a loss" sub="On the same market. Not used by the SBT and QML models: after a trade closes they look for the next entry at once."><NumberField label="Cooldown" value={r.cooldown_minutes} onSave={set("cooldown_minutes")} min={0} max={1440} unit="min" /></Setting>
             </Card>
             <Card title="Paper account">
               <Setting title="Starting balance" sub="Used at the next reset (Portfolio page).">

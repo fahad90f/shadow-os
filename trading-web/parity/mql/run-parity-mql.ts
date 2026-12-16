@@ -19,7 +19,8 @@
 //     output line (events, digests, final state) must be the same text;
 //  3. CopyFrom: the same scenarios with the engine replaced by a copy (a used
 //     engine filled by CopyFrom) at random points: the output must not change;
-//  4. the website's options, stopFarEdge, areaFullWick, wickTest and testAfterLeave: the same scenarios with all on,
+//  4. the website's options, stopFarEdge, areaFullWick, wickTest, testAfterLeave and nextAfterClose: the same scenarios
+//     with all on (and the account's own closes: every entered trade released after every 9th candle),
 //     the MQL5 engine against the TypeScript one (lib/sbt, which has the
 //     option; the C++ has not), field by field;
 //  5. the free functions (names, labels, level3Target, plannedStop,
@@ -35,7 +36,7 @@ import { performance } from "node:perf_hooks";
 
 import { stdSort } from "../../lib/sbt/stdsort";
 import { buildDriver, BUILD, CXXFLAGS, DRIVER, PARITY, REPO } from "../cpp";
-import { compare, newComparison, runTs, scenarioText, type Comparison, type Json, type Scenario, type ScenarioOutput } from "../harness";
+import { compare, newComparison, runTs, scenarioText, type Comparison, type Json, type Op, type Scenario, type ScenarioOutput } from "../harness";
 import { chartScenarios, fixtureScenarios, goldScenarios, randomScenarios, Rng } from "../scenarios";
 import { convertFile, MQH } from "./mql2cpp";
 
@@ -200,7 +201,21 @@ function runGroup(name: string, scenarios: Scenario[], chunk: number, r: Rng): T
     const copied = run(MQL_DRIVER, copyText);
     // The website's options, as the website runs: the far-edge stop, the area of 1 to the whole wick
     // a wick into the zone as the test and the first test after the price left the zone.
-    const edgeScenarios = part.map((s) => ({ ...s, settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true } }));
+    // The next model at once after a close, with the account's own closes: after every 9th candle
+    // every trade entered then is released (Engine.release), as the bot does for a trailing stop.
+    const withReleases = (ops: Op[]): Op[] => {
+      const out: Op[] = [];
+      let candles = 0;
+      for (const op of ops) {
+        out.push(op);
+        if (op[0] === "c" && ++candles % 9 === 0) out.push(["release"]);
+      }
+      return out;
+    };
+    const edgeScenarios = part.map((s) => ({
+      ...s, ops: withReleases(s.ops),
+      settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true, nextAfterClose: true },
+    }));
     const edge = run(MQL_DRIVER, edgeScenarios.map(scenarioText).join(""));
     if (cpp.length !== part.length || mql.length !== part.length || copied.length !== part.length || edge.length !== part.length)
       throw new Error(`${name}: ${cpp.length} / ${mql.length} / ${copied.length} / ${edge.length} lines for ${part.length} scenarios`);

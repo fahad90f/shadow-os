@@ -156,7 +156,7 @@ describe("why this setup", () => {
     const missed = explainSetup(setup({ status: "entered", entry: 1.1015, entryTime: min(50), stop: 1.0983, outcome: "Missed: the entry came before the bot looked." }), ctx());
     expect(missed.at(-1)?.text).toBe("In the trade. Missed: the entry came before the bot looked.");
     const handed = explainSetup(setup({ shiftedFrom: "4", shiftedOnStop: true }), ctx());
-    expect(step(handed, "The order of the models").text).toContain("Taken over from SBT Model 4, which was stopped out");
+    expect(step(handed, "The order of the models").text).toContain("Taken over from SBT Model 4, which traded and its trade closed (the next model carries on at once)");
   });
 });
 

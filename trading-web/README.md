@@ -289,6 +289,16 @@ as before.)
   the BOS while the price makes new extremes, are not the first test; that is
   the price coming back after a whole candle was away from the zone. Off: any
   touch with a new extreme is the first test, as the desktop app.
+- **After a trade closes, the next model at once** (*Settings → Strategy*, on
+  by default; the website's own, `nextAfterClose` in `lib/sbt`): with the
+  order of the models, when the trade on a structure closes, at its target,
+  its stop, or closed by the bot itself (the trailing stop, by hand), the next
+  model in line whose setup is still valid carries on at once and can take
+  its own entry. There is no cooldown (the risk rules' cooldown is never used
+  by the SBT and QML models). Each trade keeps its setup's id (`setupId` in its
+  story), and the bot tells the engine which ones the account closed
+  (`Engine.release()`). Off: only a stop hands the structure on, as the desktop
+  app; at the target the others are closed.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

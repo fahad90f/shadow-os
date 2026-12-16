@@ -40,7 +40,7 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
             <span className={`badge ${s.status === "entered" || s.status === "triggered" ? "accent" : s.status === "target" ? "up" : s.status === "stopped" || s.status === "invalidated" ? "down" : ""}`}>
               {STATUS[s.status] ?? s.status}
             </span>
-            {s.shiftedFrom && <span className="badge accent" title={`SBT Model ${s.shiftedFrom} ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}: the structure carries on as SBT Model ${s.label}.`}>taken over from Model {s.shiftedFrom}{s.shiftedOnStop ? " (stopped out)" : ""}</span>}
+            {s.shiftedFrom && <span className="badge accent" title={`SBT Model ${s.shiftedFrom} ${s.shiftedOnStop ? "traded and its trade closed" : "was invalidated"}: the structure carries on as SBT Model ${s.label}.`}>taken over from Model {s.shiftedFrom}{s.shiftedOnStop ? " (after its trade)" : ""}</span>}
           </div>
           {sig.note && <p className="small dim">{sig.note}</p>}
           <dl className="kv">

@@ -167,6 +167,12 @@ export interface Settings {
   // the zone. The candles of the breaking move, still in the zone after the
   // BOS before any candle closed fully away from it, are not that test.
   testAfterLeave?: boolean;
+  // The website's option (the C++ hands a structure on only after a stop):
+  // with the order of the models, when the trade on a structure closes, the
+  // next model in line whose setup is still valid carries on at once: at
+  // the trade's target too (the C++ closes the others there), and when the
+  // account closed it early (its trailing stop, by hand: Engine.release()).
+  nextAfterClose?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

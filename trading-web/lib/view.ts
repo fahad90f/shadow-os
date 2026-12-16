@@ -18,7 +18,7 @@ export interface SetupView {
   status: string; // armed | triggered | entered | target | stopped | invalidated | skipped | expired | wait
   note: string;
   shiftedFrom: string; // the model ("4", "8A") whose invalidation (or stop) left the structure to this one; "" otherwise
-  shiftedOnStop: boolean; // that model's trade was stopped out (not invalidated)
+  shiftedOnStop: boolean; // that model traded and its trade closed: stopped out (with the next model at once: also its target or the bot's close), not invalidated
   level1: PointView | null;
   level2: PointView | null;
   bos: PointView | null;

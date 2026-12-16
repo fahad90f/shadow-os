@@ -139,6 +139,7 @@ input bool              InpSlFarEdge        = true;  // Stop beyond the far edge
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
 input bool              InpWickTest         = true;  // A wick into the zone is the test (it may close back outside, not through)
 input bool              InpTestAfterLeave   = true;  // The first test comes after the price leaves the zone (not the breaking move)
+input bool              InpNextAfterClose   = true;  // After a trade closes, the next model at once (no cooldown)
 input double            InpSlPips           = 0;     // Fixed stop, pips (0: the strategy's)
 input double            InpTpPips           = 0;     // Fixed target, pips (0: Level 3's body)
 
@@ -373,6 +374,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.areaFullWick = InpAreaFullWick;
    s.wickTest = InpWickTest;
    s.testAfterLeave = InpTestAfterLeave;
+   s.nextAfterClose = InpNextAfterClose;
    s.model1 = InpModel1;
    s.model2 = InpModel2;
    s.model3 = InpModel3;
@@ -1017,6 +1019,26 @@ public:
       name = display + " " + tfName;
      }
 
+   // The next model at once after a close (InpNextAfterClose): a trade the
+   // bot placed whose position is gone (its trailing stop, closed by hand)
+   // no longer holds its structure, from the candle closing now
+   // (CSbtEngine::Release; the website's bot does the same).
+   void              ReleaseClosed(const long time)
+     {
+      if(!InpNextAfterClose)
+         return;
+      bool isLong = false;
+      bool open = AfbPositionOn(symbol, tf, isLong) != 0;
+      for(int i = 0; i < ArraySize(engine.setups); i++)
+        {
+         if(engine.setups[i].status != SBT_ENTERED || Outcome(engine.setups[i].id) != "Placed on MT5.")
+            continue;
+         if(open && isLong == (engine.setups[i].direction == SBT_BULLISH))
+            continue; // still open
+         engine.Release(engine.setups[i].id, time);
+        }
+     }
+
    string            Outcome(const string id)
      {
       for(int i = ArraySize(outcomeIds) - 1; i >= 0; i--)
@@ -1202,6 +1224,7 @@ public:
          int m = ArraySize(candles);
          ArrayResize(candles, m + 1, 1024);
          AfbCandleOf(rates[i], true, candles[m]);
+         ReleaseClosed(candles[m].openTime);
          engine.SetLive(candles[m].openTime + step > liveSince);
          SbtEvent got_[];
          engine.Close(candles[m], got_);

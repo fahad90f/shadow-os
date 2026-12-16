@@ -216,7 +216,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
@@ -280,7 +280,7 @@ export function signalFor(engine: Engine, s: Setup): Signal {
     case "armed":
       sig.note = `Setup armed: waiting for the retest of the ${zone}.`
         + (s.shiftedFrom > 0
-          ? ` SBT Model ${modelLabel(s.shiftedFrom)} ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}: the structure carries on as SBT Model ${modelLabel(s.model)}.`
+          ? ` SBT Model ${modelLabel(s.shiftedFrom)} ${s.shiftedOnStop ? "traded and its trade closed" : "was invalidated"}: the structure carries on as SBT Model ${modelLabel(s.model)}.`
           : "");
       break;
     case "triggered": sig.note = "Retest confirmed: entry at the next candle's open."; break;
@@ -352,6 +352,7 @@ export function setupJson(engine: Engine, s: Setup, state: MarketState): Record<
   const o: Record<string, unknown> = { ...v };
   for (const key of ["traded", "outcome", "updated", "id"]) delete o[key];
   o.strategy = modelName(s);
+  o.setupId = s.id; // the engine's setup: a trade closed early releases its structure (closedTrades())
   o.atr = engine.atr();
   if (s.stop <= 0) {
     const planned = signalFor(engine, s);
@@ -658,7 +659,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
     }
     // History first, then live.
     const handled: SbtEvent[] = [];
-    const engine = replay(m, got.candles, state, handled);
+    const engine = replay(m, got.candles, state, handled, closedTrades(acc.account, m, got.candles[0]?.openTime ?? 0));
     const newest = got.candles[got.candles.length - 1];
     const price = newest.close;
     // The candle forming now (when the newest one has closed, the next one).
@@ -722,7 +723,7 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       // Held back while another model had the structure (Model 4 for Model 1;
       // the model that traded it first for the others): that model was
       // stopped out, or invalidated, so this one carries on.
-      const how = s.shiftedOnStop ? "was stopped out" : "was invalidated";
+      const how = handedHow(engine, s);
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: SBT Model ${modelLabel(s.shiftedFrom)} ${how}, so the structure carries on as SBT Model ${modelLabel(s.model)}${s.shiftedOnStop ? " at once" : ""}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}; target ${+level3Target(s).toPrecision(8)} (Level 3's body).`);
     } else if (e.kind === "armed") {
       await once(e, "signal", `${modelName(s)}, ${name} ${dir}: Level 1 ${+s.level1.price.toPrecision(8)}, Level 2 ${+s.level2.price.toPrecision(8)}, BOS at ${+s.bos.price.toPrecision(8)}. Waiting for the retest of the ${zoneName(s)} ${+s.zoneBottom.toPrecision(8)} – ${+s.zoneTop.toPrecision(8)}.`);
@@ -754,7 +755,11 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if (e.kind === "invalidated") {
       // Models 2 to 5 hand the structure to Model 1 when it can take it;
       // every other model is closed until the market makes a new one.
-      const after = afterInvalidation(s);
+      // With the next model at once after a close, a trade's target hands the structure on as its stop does.
+      const after = settings.sbt.next_after_close
+        ? afterInvalidation(s).replace("if its stop is hit, it carries on", "when its trade closes (target, stop or the bot's own close), it carries on at once")
+          .replace("; at its target, it is closed.", ".")
+        : afterInvalidation(s);
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup invalidated: ${s.note}.${after ? ` ${after}` : ""}`);
     } else if (e.kind === "skipped" || e.kind === "expired") {
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup ${e.kind === "skipped" ? "not taken" : "expired"}: ${s.note}.`);
@@ -765,6 +770,17 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);
     }
   }
+}
+
+// How the model ahead left the structure to 's' (it carries on from it): its
+// trade stopped out, at its target or closed by the bot (Settings → Strategy,
+// next model at once after a close), or the setup invalidated.
+function handedHow(engine: Engine, s: Setup): string {
+  const from = engine.setups().find((x) => x.model === s.shiftedFrom && x.direction === s.direction && x.level1.time === s.level1.time);
+  const status = from ? statusName(from.status) : "";
+  if (!s.shiftedOnStop) return "was invalidated";
+  return status === "stopped" ? "was stopped out" : status === "target" ? "reached its target"
+    : status === "entered" || status === "triggered" ? "had its trade closed by the bot" : "traded and its trade closed";
 }
 
 // Why a setup is not traded for a QML (lib/qml.ts): an opposite QML inside its
@@ -1165,7 +1181,28 @@ function copyEngine(engine: Engine): Engine {
 // The strategy over a market's candles: the history (candles that closed
 // before the bot watched this market, or during a gap) first, then live.
 // 'events' collects what happened on the newest candles, when given.
-function replay(settings: Settings, candles: Candle[], state: MarketState, events?: SbtEvent[]): Engine {
+// The next model at once after a close (Settings → Strategy, next_after_close):
+// the trades of this market and timeframe the account closed, as the engine's
+// setups and the candles they closed in. The engine releases the structure of
+// one it still counts as trading (closed early: the trailing stop, by hand);
+// one it ended itself (its own target or stop) changes nothing.
+export function closedTrades(account: PaperAccount, settings: Settings, since: number): { id: string; time: number }[] {
+  if (!settings.sbt.next_after_close) return [];
+  const step = intervalMs(settings.interval);
+  const out: { id: string; time: number }[] = [];
+  for (const t of account.trades()) {
+    if (t.symbol !== settings.symbol || t.interval !== settings.interval || t.closedAt < since) continue;
+    let id = "";
+    try {
+      id = String((JSON.parse(t.setup || "null") as { setupId?: unknown } | null)?.setupId ?? "");
+    } catch { /* a trade without a story */ }
+    if (id) out.push({ id, time: Math.floor(t.closedAt / step) * step });
+  }
+  return out;
+}
+
+function replay(settings: Settings, candles: Candle[], state: MarketState, events?: SbtEvent[],
+                releases: { id: string; time: number }[] = []): Engine {
   const step = intervalMs(settings.interval);
   const market = marketKey(settings);
   const rules = sbtRules(settings);
@@ -1183,6 +1220,7 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
     engine.setIdPrefix(`${market}:`);
     read = { key, engine, first: closed[0]?.openTime ?? 0, count: 0, print: 0, events: [] };
   }
+  for (const r of releases) read.engine.release(r.id, r.time); // given once; the engine ignores repeats
   for (let i = read.count; i < closed.length; i++) {
     const c = closed[i];
     read.engine.setLive(c.openTime + step > state.liveSince); // closed after the bot went live

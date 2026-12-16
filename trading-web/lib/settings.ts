@@ -50,6 +50,7 @@ export interface SbtSettings {
   area_full_wick: boolean; // the area of 1 out to the furthest wick beyond Level 1 before the BOS (off: the Level 1 candle alone, as the desktop)
   wick_test: boolean; // a wick into the zone is the test wherever the candle closes, short of through the zone (off: it closes inside, as the desktop)
   test_after_leave: boolean; // condition 3's first test comes after the price left the zone: the breaking move's candles are not it (off: as the desktop)
+  next_after_close: boolean; // with the order of the models: when a trade closes (target, stop, or the bot's own close), the next model at once (off: only a stop, as the desktop)
   sl_pips: number; // 0: the stop at the previous demand (supply)
   tp_pips: number; // 0: the take profit at Level 3's body
 }
@@ -124,6 +125,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   wick_test: true,
   // The first test is the price coming back after it left the zone: not the candles of the breaking move (the website's own).
   test_after_leave: true,
+  // After a trade closes, the next model on its structure at once, no cooldown (the website's own).
+  next_after_close: true,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -164,7 +167,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave", "next_after_close"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

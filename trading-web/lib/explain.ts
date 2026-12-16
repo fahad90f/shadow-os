@@ -134,7 +134,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     add("Conditions (Models 1 to 5)", "Checked: the zone was not tested before the BOS (not mitigated), only its first test counts, "
       + "and an area of 2 may not overlap the previous structure's area of 1. If one of these fails, the setup is invalidated with the reason.");
   if (s.shiftedFrom)
-    add("The order of the models", `Taken over from SBT Model ${s.shiftedFrom}, which ${s.shiftedOnStop ? "was stopped out" : "was invalidated"}. `
+    add("The order of the models", `Taken over from SBT Model ${s.shiftedFrom}, which ${s.shiftedOnStop ? "traded and its trade closed (the next model carries on at once)" : "was invalidated"}. `
       + `The structure carries on as ${s.modelName}.`, "info");
 
   // ---- Level 3 -------------------------------------------------------------
