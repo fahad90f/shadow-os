@@ -28,6 +28,7 @@ import {
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
 } from "./core";
 import { lotText } from "./lots";
+import { ctraderSync } from "./ctrader/sync";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
 import {
   displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
@@ -535,6 +536,8 @@ export async function tick(force = false, strategy?: string): Promise<TickResult
   const result = await withLock("tick", 55_000, () => runTick(settings));
   // Vercel Blob: saved now after a trade, otherwise every DATABASE_SAVE_MINUTES.
   await flush();
+  // The trade copier (Broker page): what this run opened, closed or moved, on cTrader.
+  if (result?.ran) await ctraderSync().catch(async (e) => log("error", `cTrader: ${(e as Error).message}`));
   return result ?? { ran: false, error: "" };
 }
 

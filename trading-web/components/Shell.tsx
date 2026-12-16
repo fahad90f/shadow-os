@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IconAbout, IconAlerts, IconAnalysis, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
+import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
 import logo from "./apex-logo.png";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
@@ -20,6 +20,7 @@ const PAGES = [
   { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio },
   { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk },
   { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts },
+  { href: "/broker", title: "Broker", long: "Broker: cTrader", icon: IconBroker },
   { href: "/models", title: "Models", long: "Model Panel", icon: IconModels },
   { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings },
   { href: "/about", title: "About", long: "About", icon: IconAbout },

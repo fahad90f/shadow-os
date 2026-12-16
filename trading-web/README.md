@@ -237,6 +237,29 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
+- **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
+  signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
+  of the trading accounts it allowed: any broker that offers cTrader, demo
+  or live. With *Copy the bot's trades* on, every trade the bot opens from
+  then on is placed there at market through the cTrader Open API (JSON over
+  WebSocket, `wss://live|demo.ctraderapi.com:5036`), with the same stop and
+  target distances; it is closed when the website closes the trade, and its
+  stop is moved to the paper trade's when the trailing stop moves it. The
+  size is the Risk per trade of the cTrader balance lost at the stop (the
+  quote currency converted to the account's through cTrader's conversion
+  symbols), or the website's own lots. The copier runs after every run of
+  the bot (its own lock), opens a session only when there is something to
+  do, marks an alert handled before its order goes (never twice), and skips
+  an open seen more than three minutes late. Broker market names are found
+  by themselves (XAUUSD → GOLD, NAS100 → US100 / USTEC, a short suffix) or
+  set on the page. The sign-in is kept encrypted (AES-256-GCM, a key made
+  from `CTRADER_CLIENT_SECRET`), refreshed before it runs out, and never sent
+  to the browser. Setup, once for the site: an application on
+  openapi.ctrader.com with the redirect URI
+  `https://<site>/trading/api/ctrader/callback`, then `CTRADER_CLIENT_ID` and
+  `CTRADER_CLIENT_SECRET` in the Vercel project (`CTRADER_REDIRECT_URI` when
+  the callback is another address). Tests: `tests/ctrader.test.ts` against a
+  stand-in for the cTrader server.
 - **The QML model** (*Settings → Strategy: QML model*, per account;
   `lib/qmlmodel.ts`): Structure Base Trading's breaker block and Fibonacci
   retest, traded alone, without the SBT models or their conditions. Bearish
@@ -333,7 +356,8 @@ as before.)
   - *Portfolio*: the equity curve and a reset button.
   - *Risk Manager*, *Model Panel*, *Settings* and *About*.
 
-It is a paper account only: no real orders go anywhere, and nothing here
+It trades a paper account; real orders go only to a broker account you
+connect yourself (the MT5 bridge, or cTrader on the Broker page). Nothing here
 promises a profit.
 
 ## Run it on your computer

@@ -25,7 +25,7 @@ export default function AboutPage() {
           </ul>
           <h3 style={{ fontSize: 15 }}>Honest limits</h3>
           <p className="dim">
-            Paper trading only: no real orders are sent anywhere. Past results, of the strategy or of the paper account, do not predict future
+            The bot trades a paper account. Real orders go only to a broker account you connect yourself (the MT5 bridge on the Alerts page, or cTrader on the Broker page). Past results, of the strategy or of the paper account, do not predict future
             ones, and nothing here is financial advice. Language models describe the snapshot they are given; agreement between models is not
             evidence that a trade will win.
           </p>
