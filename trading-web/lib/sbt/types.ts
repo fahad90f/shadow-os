@@ -159,8 +159,14 @@ export interface Settings {
   // a candle that reaches the zone is its test wherever it closes, inside it
   // or back on the trade side (a buy: above it; a sell: below it). Only a
   // close through the zone (a buy: below it; a sell: above it) ends the
-  // setup, as before. Models 9 and 10 keep their own close rule.
+  // setup, as before. Models 9 and 10: after the previous PD array (or the
+  // sweep), the close back may also be beyond the area on the trade side.
   wickTest?: boolean;
+  // The website's option (the C++ counts every touch made with a new
+  // extreme): condition 3's first test is a touch after the price has left
+  // the zone. The candles of the breaking move, still in the zone after the
+  // BOS before any candle closed fully away from it, are not that test.
+  testAfterLeave?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

@@ -216,7 +216,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,

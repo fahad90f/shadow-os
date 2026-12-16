@@ -19,7 +19,7 @@
 //     output line (events, digests, final state) must be the same text;
 //  3. CopyFrom: the same scenarios with the engine replaced by a copy (a used
 //     engine filled by CopyFrom) at random points: the output must not change;
-//  4. the website's options, stopFarEdge, areaFullWick and wickTest: the same scenarios with all on,
+//  4. the website's options, stopFarEdge, areaFullWick, wickTest and testAfterLeave: the same scenarios with all on,
 //     the MQL5 engine against the TypeScript one (lib/sbt, which has the
 //     option; the C++ has not), field by field;
 //  5. the free functions (names, labels, level3Target, plannedStop,
@@ -199,8 +199,8 @@ function runGroup(name: string, scenarios: Scenario[], chunk: number, r: Rng): T
     t.copies += (copyText.match(/^copy$/gm) ?? []).length;
     const copied = run(MQL_DRIVER, copyText);
     // The website's options, as the website runs: the far-edge stop, the area of 1 to the whole wick
-    // and a wick into the zone as the test.
-    const edgeScenarios = part.map((s) => ({ ...s, settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true } }));
+    // a wick into the zone as the test and the first test after the price left the zone.
+    const edgeScenarios = part.map((s) => ({ ...s, settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true } }));
     const edge = run(MQL_DRIVER, edgeScenarios.map(scenarioText).join(""));
     if (cpp.length !== part.length || mql.length !== part.length || copied.length !== part.length || edge.length !== part.length)
       throw new Error(`${name}: ${cpp.length} / ${mql.length} / ${copied.length} / ${edge.length} lines for ${part.length} scenarios`);

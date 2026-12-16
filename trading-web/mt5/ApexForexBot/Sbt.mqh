@@ -583,8 +583,14 @@ struct SbtSettings
    // The website's option (not in the C++, whose test candle closes inside
    // the zone): a candle that reaches the zone is its test wherever it
    // closes, inside it or back on the trade side; a close through the zone
-   // still ends the setup. Models 9 and 10 keep their own rule. False: the C++ rule.
+   // still ends the setup. Models 9 and 10: after the previous PD array (or
+   // the sweep), the close back may also be beyond the area on the trade
+   // side. False: the C++ rule.
    bool              wickTest;
+   // The website's option (not in the C++, which counts every touch made
+   // with a new extreme): condition 3's first test is a touch after the
+   // price has left the zone; the candles of the breaking move are not it.
+   bool              testAfterLeave;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -625,6 +631,7 @@ struct SbtSettings
       stopFarEdge = o.stopFarEdge;
       areaFullWick = o.areaFullWick;
       wickTest = o.wickTest;
+      testAfterLeave = o.testAfterLeave;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -659,6 +666,7 @@ struct SbtSettings
       stopFarEdge = false;
       areaFullWick = false;
       wickTest = false;
+      testAfterLeave = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -1507,6 +1515,7 @@ public:
 private:
    bool              InWindow(int index);
    void              AreaOfOne(int one, int bos, bool bull, SbtArea &result);
+   bool              LeftZone(SbtSetup &s, int n);
    void              UpdateAtr(const SbtCandle &c);
    void              ConfirmSwing(void);
    void              UpdateLegs(const SbtCandle &c);
@@ -1679,6 +1688,22 @@ bool CSbtEngine::InWindow(int index)
 // The website's option (SbtSettings::areaFullWick): the whole wick, out to
 // the furthest wick beyond Level 1 before the BOS (a sweep beyond Level 1
 // that did not close beyond it). False: the C++ rule.
+// Whether the price left the setup's zone between its BOS candle and
+// candle 'n' (not included): a candle wholly beyond it on the trade side
+// (bullish: its low above the zone; bearish: its high below it). Before
+// that, the candles still in the zone are the breaking move
+// (SbtSettings::testAfterLeave, the website's option).
+bool CSbtEngine::LeftZone(SbtSetup &s, int n)
+  {
+   bool bull = s.direction == SBT_BULLISH;
+   for(int i = SbtMaxInt(s.bos.index, m_first); i < n; ++i)
+     {
+      if(bull ? m_window[i - m_first].low > s.zoneTop : m_window[i - m_first].high < s.zoneBottom)
+         return true;
+     }
+   return false;
+  }
+
 void CSbtEngine::AreaOfOne(int one, int bos, bool bull, SbtArea &result)
   {
    SbtCandle oc;
@@ -3208,7 +3233,7 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
             s.closedOutside = true;
            }
          else
-            if(!beyond && (byPd || s.swept))
+            if((!beyond || m_settings.wickTest) && (byPd || s.swept))
               {
                // 1st condition: the wick into the PD array closed within the
                // area of 1; 2nd: a close back in the area after closing beyond it;
@@ -3274,9 +3299,11 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
       return;
      }
    // Condition 3 (Models 1 to 5): only the first test of the zone counts. A
-   // candle that reached it while still making a new extreme was that test.
+   // candle that reached it while still making a new extreme was that test
+   // (with testAfterLeave, the website's, only once the price had left the zone).
    bool upToFive = s.model >= 1 && s.model <= 5;
-   if(upToFive && m_settings.conditions && reached && newExtreme)
+   if(upToFive && m_settings.conditions && reached && newExtreme
+      && (!m_settings.testAfterLeave || LeftZone(s, n)))
       s.testedOnce = true;
    if(s.level3Confirmed && tested && !newExtreme)
      {

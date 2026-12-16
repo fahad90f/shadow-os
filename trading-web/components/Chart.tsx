@@ -313,7 +313,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         const label = setup.status === "entered" ? `${title} · ${side} entered`
           : !open ? `${title} · ${DONE[setup.status] ?? setup.status}`
           : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
-          : nine ? `${title} · step 2: ${side} when a candle closes inside this box`
+          : nine ? `${title} · step 2: ${side} when a candle closes inside ${wickTest ? `or ${bull ? "above" : "below"} ` : ""}this box`
           : touchEntry ? `${title} · ${side} at the first touch of the ${bull ? "top" : "bottom"} line`
           : wickTest ? `${title} · ${side} at the next open, after a candle reaches it and does not close ${bull ? "below" : "above"} it`
           : `${title} · ${side} at the next open, after the test candle closes inside`;

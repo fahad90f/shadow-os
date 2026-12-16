@@ -279,7 +279,16 @@ as before.)
   the demand zone), and the trade opens at the next candle's open. A candle
   that closes through the zone still ends the setup, with no trade. Off: the
   test candle has to close inside the zone and a wick alone is waited past, as
-  the desktop app. Models 9 and 10 keep their own close rule.
+  the desktop app. Models 9 and 10: after the previous PD array (Model 10: or
+  the sweep of the mitigation), the close back may be inside the area or
+  beyond it on the trade side.
+- **The first test comes after the price leaves the zone** (*Settings →
+  Strategy*, on by default; the website's own, `testAfterLeave` in
+  `lib/sbt`): for the only-the-first-test condition (Models 1 to 5, the
+  conditions on), the candles of the breaking move, still in the zone after
+  the BOS while the price makes new extremes, are not the first test; that is
+  the price coming back after a whole candle was away from the zone. Off: any
+  touch with a new extreme is the first test, as the desktop app.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

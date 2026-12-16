@@ -20,6 +20,8 @@
 //                           wick); printed in the settings only when on
 //   set wickTest 0|1        the website's option (a wick into the zone is the
 //                           test); printed in the settings only when on
+//   set testAfterLeave 0|1  the website's option (the first test after the
+//                           price left the zone); printed only when on
 //   set stopFarEdge 0|1     the website's option; "stopFarEdge" is printed in
 //                           the settings only when it is on (the TypeScript
 //                           harness prints it only when it was given)
@@ -250,6 +252,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("areaFullWick"), s.areaFullWick);
     if (s.wickTest)
         boolean(j.key("wickTest"), s.wickTest);
+    if (s.testAfterLeave)
+        boolean(j.key("testAfterLeave"), s.testAfterLeave);
     j.close();
 }
 
@@ -264,6 +268,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "stopFarEdge") s.stopFarEdge = b;
     else if (key == "areaFullWick") s.areaFullWick = b;
     else if (key == "wickTest") s.wickTest = b;
+    else if (key == "testAfterLeave") s.testAfterLeave = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -354,6 +359,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.stopFarEdge = true;
     other.areaFullWick = true;
     other.wickTest = true;
+    other.testAfterLeave = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;

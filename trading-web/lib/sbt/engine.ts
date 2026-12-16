@@ -1512,6 +1512,21 @@ export class Engine {
     return { top, bottom, valid: true };
   }
 
+  // Whether the price left the setup's zone between its BOS candle and
+  // candle 'n' (not included): a candle wholly beyond it on the trade side
+  // (bullish: its low above the zone; bearish: its high below it). Before
+  // that, the candles still in the zone are the breaking move
+  // (Settings.testAfterLeave, the website's option).
+  private leftZone(s: Setup, n: number): boolean {
+    const bull = s.direction === Direction.Bullish;
+    for (let i = max(s.bos.index, this.m_first); i < n; ++i) {
+      const x = this.at(i);
+      if (bull ? x.low > s.zoneTop : x.high < s.zoneBottom)
+        return true;
+    }
+    return false;
+  }
+
   private add(input: Setup, events: Event[]): void {
     const m = copySetup(input);
     if (m.status !== Status.Invalidated)
@@ -1717,7 +1732,7 @@ export class Engine {
         const byPd = s.pdTouched && (touch || s.closedOutside);
         if (outside) {
           s.closedOutside = true;
-        } else if (!beyond && (byPd || s.swept)) {
+        } else if ((!beyond || this.m_settings.wickTest === true) && (byPd || s.swept)) {
           // 1st condition: the wick into the PD array closed within the
           // area of 1; 2nd: a close back in the area after closing beyond it;
           // Model 10 also: a close in the area of 2 after the mitigation was swept.
@@ -1776,9 +1791,11 @@ export class Engine {
       return;
     }
     // Condition 3 (Models 1 to 5): only the first test of the zone counts. A
-    // candle that reached it while still making a new extreme was that test.
+    // candle that reached it while still making a new extreme was that test
+    // (with testAfterLeave, the website's, only once the price had left the zone).
     const upToFive = s.model >= 1 && s.model <= 5;
-    if (upToFive && this.m_settings.conditions && reached && newExtreme)
+    if (upToFive && this.m_settings.conditions && reached && newExtreme
+        && (this.m_settings.testAfterLeave !== true || this.leftZone(s, n)))
       s.testedOnce = true;
     if (s.level3Confirmed && tested && !newExtreme) {
       if (upToFive && this.m_settings.conditions && s.testedOnce) {

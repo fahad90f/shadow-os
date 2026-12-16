@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -148,13 +148,14 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   // ---- the retest and the entry -----------------------------------------------
   const edge = bull ? s.zone.top : s.zone.bottom;
   const how = nine
-    ? `First the price reaches the previous PD array. Then a candle has to close back within the ${s.zoneName}; the entry is the next candle's open`
+    ? `First the price reaches the previous PD array. Then a candle has to close back within the ${s.zoneName}`
+      + `${sbt.wick_test ? ` or ${bull ? "above" : "below"} it` : ""}; the entry is the next candle's open`
     : sbt.touch_entry
       ? `The trade opens the moment the price touches the ${bull ? "top" : "bottom"} of the ${s.zoneName} (${price(edge)}), or at the open of a candle that opens inside it`
       : `No trade on the test candle: the bot waits for it to close, then checks it. It has to reach the ${s.zoneName} and close inside it`
         + (sbt.wick_test ? ` or back ${bull ? "above" : "below"} it (a wick into it is enough; only a close through it, ${bull ? "below" : "above"} it, ends the setup)`
           : `${m >= 3 && m <= 5 && gap ? " (or inside the gap)" : ""}`) + `, after Level 3 was confirmed and without a new ${bull ? "high" : "low"} first`
-        + `${m >= 1 && m <= 5 && sbt.conditions ? ", and be the zone's first test" : ""}${sevenEight ? ", after the inducement" : ""}. `
+        + `${m >= 1 && m <= 5 && sbt.conditions ? `, and be the zone's first test${sbt.test_after_leave ? " after the price left it (the breaking move does not count)" : ""}` : ""}${sevenEight ? ", after the inducement" : ""}. `
         + "Only then the entry, at the next candle's open";
   if (s.retest && s.retest.time)
     add("The retest (mark test)", !nine && !sbt.touch_entry
