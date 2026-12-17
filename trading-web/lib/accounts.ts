@@ -99,9 +99,19 @@ export async function accountExists(username: string): Promise<boolean> {
   return !!(await accountGet(username));
 }
 
-// The accounts the scheduler runs the bot for: every account; the default
-// one while the site has none.
+// BOT_ACCOUNTS in the server's environment (usernames, comma-separated): the
+// only accounts the bot runs; the others keep their data, untouched. Unset:
+// every account.
+export function botOnly(): string[] | null {
+  const list = (process.env.BOT_ACCOUNTS ?? "").split(",").map((u) => u.trim().toLowerCase()).filter(Boolean);
+  return list.length ? list : null;
+}
+
+// The accounts the scheduler runs the bot for: every account (or those of
+// BOT_ACCOUNTS); the default one while the site has none.
 export async function botAccounts(): Promise<string[]> {
   const all = (await accountList()).map((a) => a.username);
-  return all.length ? all : [DEFAULT_USER];
+  if (!all.length) return [DEFAULT_USER];
+  const only = botOnly();
+  return only ? all.filter((u) => only.includes(u.toLowerCase())) : all;
 }

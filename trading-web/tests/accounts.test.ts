@@ -101,6 +101,16 @@ describe("the accounts the admin makes", () => {
     expect(await accounts.createAccount("bob", "bobs-password")).toBe("");
     expect((await accounts.listAccounts()).map((a) => a.username)).toEqual(["alice", "bob", "fahad"]);
     expect(await accounts.botAccounts()).toEqual(["alice", "bob", "fahad"]);
+    // BOT_ACCOUNTS: only those (the others keep their data).
+    process.env.BOT_ACCOUNTS = " Fahad, bob ,nobody";
+    try {
+      expect(accounts.botOnly()).toEqual(["fahad", "bob", "nobody"]);
+      expect(await accounts.botAccounts()).toEqual(["bob", "fahad"]);
+      expect((await accounts.listAccounts()).map((a) => a.username)).toEqual(["alice", "bob", "fahad"]);
+    } finally {
+      delete process.env.BOT_ACCOUNTS;
+    }
+    expect(accounts.botOnly()).toBeNull();
   });
 
   it("sign in with their own password, which the admin can change", async () => {

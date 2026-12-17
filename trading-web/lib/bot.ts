@@ -22,7 +22,7 @@
 // already handled (traded setups, the log) is kept in the JSON database
 // (lib/db.ts).
 import { addEquity, asUser, clearEquity, currentUser, databaseKind, flush, getJson, loadReview, log, markUrgent, saveEveryMs, setJson, withLock } from "./db";
-import { botAccounts } from "./accounts";
+import { botAccounts, botOnly } from "./accounts";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
   makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
@@ -551,6 +551,9 @@ async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<voi
 // 'strategy': the timeframe of the browser that asked (its own); the site's
 // default without one. Each timeframe has its own markets' states and runs.
 export async function tick(force = false, strategy?: string): Promise<TickResult> {
+  // An account left out of BOT_ACCOUNTS is not run, not even by its own open page.
+  const only = botOnly();
+  if (only && !only.includes(currentUser().toLowerCase())) return { ran: false, error: "" };
   const settings = forDevice(await loadSettings(), strategy);
   const lastRun = await getJson<number>(`bot:lastRun:${settings.interval}`, 0);
   if (!force && Date.now() - lastRun < TICK_EVERY_MS) return { ran: false, error: "" };
