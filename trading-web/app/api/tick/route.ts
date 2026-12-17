@@ -42,8 +42,15 @@ async function handle(req: Request) {
   const user = url.searchParams.get("user") ?? "";
   const interval = url.searchParams.get("interval") ?? "";
   if (user && interval) {
-    const { result, calls } = await counted(() => tickOne(user, interval));
-    return answer({ ok: !result.error, ran: result.ran, error: result.error, user, interval, subrequests: calls, time: now });
+    try {
+      const { result, calls } = await counted(() => tickOne(user, interval));
+      return answer({ ok: !result.error, ran: result.ran, error: result.error, user, interval, subrequests: calls, time: now });
+    } catch (e) {
+      // Said in the answer (the timer logs it), not only in the server's log.
+      const err = e as Error;
+      console.error(`tick ${user}/${interval}:`, err);
+      return answer({ ok: false, ran: false, error: `${err.name}: ${err.message}`, where: String(err.stack ?? "").split("\n").slice(1, 4).join(" | "), user, interval, time: now }, 500);
+    }
   }
   await noteTimerCall(now);
   // Every strategy timeframe the browsers chose (each browser sets its own).
