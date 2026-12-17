@@ -3,8 +3,10 @@
 -- Every row belongs to one account (username); '' holds what the accounts
 -- share (the news calendar, the scheduler's last call). Row level security is
 -- on and there are no policies: only the server, with the project's secret
--- (service role) key, reads or writes. Applied to the project with
--- `supabase db push` or the SQL editor; safe to run again.
+-- (service role) key, reads or writes. This is the declarative schema:
+-- edit it, then `npx supabase db schema declarative sync -f <name> --apply`
+-- writes the change as a migration in supabase/migrations (applied to the
+-- hosted project with `npx supabase db push`).
 
 create table if not exists public.app_users (
   username text primary key,

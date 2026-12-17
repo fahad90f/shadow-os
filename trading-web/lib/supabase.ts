@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Supabase tables (supabase/schema.sql), one account at a time. Only the
+// The Supabase tables (supabase/schemas/bot.sql), one account at a time. Only the
 // server reaches them, with the project's secret key (SUPABASE_SECRET_KEY or
 // SUPABASE_SERVICE_ROLE_KEY) and its address (SUPABASE_URL) from the
 // environment; the key never goes to a browser. Row level security is on with

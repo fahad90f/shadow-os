@@ -22,7 +22,7 @@ as before.)
   and the timer's last call are shared.
 - **Supabase.** The project *shadow-trading* (us-east-1; the site's
   functions run in Washington, iad1, next to it: `"regions"` in
-  `vercel.json`) holds the tables of `supabase/schema.sql`: `app_users`, `kv`
+  `vercel.json`) holds the tables of `supabase/schemas/bot.sql`: `app_users`, `kv`
   (settings, the paper account, the bot's state), `activity`, `equity`,
   `reviews`, `desk`, `locks` (one bot run at a time per account, across
   server instances) and `app_meta`. Row level security is on with no
@@ -604,7 +604,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
 | `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |
 | `lib/db.ts` | The database, one account at a time (`asUser`): Supabase when configured (with the one-time import from Blob), else one JSON document (a file, or Vercel Blob); settings, the paper account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation, the accounts; a lock so runs never overlap |
-| `lib/supabase.ts`, `supabase/schema.sql` | The Supabase tables and their queries (server only, the secret key) |
+| `lib/supabase.ts`, `supabase/schemas/bot.sql` | The Supabase tables and their queries (server only, the secret key) |
 | `lib/accounts.ts`, `lib/auth.ts`, `lib/session.ts` | Accounts (scrypt passwords, made by the admin), the signed session cookie, and the API running as the signed-in account |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/report.ts` | A trade's story and the CSV report |

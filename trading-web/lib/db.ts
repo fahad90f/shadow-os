@@ -11,7 +11,7 @@
 // Where it is kept:
 //  - Supabase (SUPABASE_URL and SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY
 //    in the environment): tables, one row per value (lib/supabase.ts,
-//    supabase/schema.sql); every change is saved at once. The first time a
+//    supabase/schemas/bot.sql); every change is saved at once. The first time a
 //    server reaches it, what the site kept in Vercel Blob before (or in the
 //    local file) is imported once, the old single-user data going to the
 //    account "fahad".

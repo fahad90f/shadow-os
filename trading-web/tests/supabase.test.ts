@@ -3,7 +3,7 @@
 // in memory in place of the project: the one-time import of what the site kept
 // before (the old single-user document becomes the account "fahad", its
 // shared keys everyone's), every value in its account's rows, the lock, and
-// the accounts. The SQL itself (supabase/schema.sql) is applied to the project.
+// the accounts. The SQL itself (supabase/schemas/bot.sql) is applied to the project.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
