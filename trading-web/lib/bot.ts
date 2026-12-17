@@ -513,6 +513,27 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
   return { ran, error, intervals: [...all], accounts };
 }
 
+// For a timer that runs the work in small pieces (on Cloudflare's Free plan a
+// request may make only 50 outside calls, and all accounts at once make far
+// more): which account runs which timeframes.
+export async function tickPlan(): Promise<{ user: string; intervals: string[] }[]> {
+  const plan: { user: string; intervals: string[] }[] = [];
+  for (const user of await botAccounts()) {
+    await asUser(user, async () => {
+      try {
+        plan.push({ user, intervals: await strategyIntervals(await loadSettings()) });
+      } catch { /* an account whose settings cannot be read: left out this time */ }
+    });
+  }
+  return plan;
+}
+
+// One piece of the plan: one account, one timeframe.
+export async function tickOne(user: string, interval: string): Promise<TickResult> {
+  if (!(await botAccounts()).includes(user)) return { ran: false, error: `${user}: no such account` };
+  return asUser(user, () => tick(true, interval));
+}
+
 // The settings as seen from a browser's chart: its market when it is one of
 // the watchlist, else the site's default market.
 export function onChart(settings: Settings, symbol?: string): Settings {

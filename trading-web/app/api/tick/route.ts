@@ -3,7 +3,7 @@
 // open, on every timeframe the browsers chose. Who may call it, and with
 // what: lib/timer.ts.
 import { NextResponse } from "next/server";
-import { tickScheduled } from "@/lib/bot";
+import { tickOne, tickPlan, tickScheduled } from "@/lib/bot";
 import { noteTimerCall, timerCaller } from "@/lib/timer";
 
 export const runtime = "nodejs";
@@ -12,10 +12,39 @@ export const maxDuration = 60;
 
 const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+// The outside calls (fetch) a run makes: a Worker on Cloudflare's Free plan
+// may make 50 per request.
+async function counted<T>(work: () => Promise<T>): Promise<{ result: T; calls: number }> {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    calls++;
+    return original(...args);
+  }) as typeof fetch;
+  try {
+    return { result: await work(), calls };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
 async function handle(req: Request) {
   const caller = timerCaller(req);
   if (!caller.allowed) return answer({ error: caller.why }, 401);
   const now = Date.now();
+  const url = new URL(req.url);
+  // In pieces (a timer on Cloudflare's Free plan): ?plan=1 says which account
+  // runs which timeframes; ?user=…&interval=… runs one of them.
+  if (url.searchParams.get("plan")) {
+    await noteTimerCall(now);
+    return answer({ ok: true, plan: await tickPlan(), time: now });
+  }
+  const user = url.searchParams.get("user") ?? "";
+  const interval = url.searchParams.get("interval") ?? "";
+  if (user && interval) {
+    const { result, calls } = await counted(() => tickOne(user, interval));
+    return answer({ ok: !result.error, ran: result.ran, error: result.error, user, interval, subrequests: calls, time: now });
+  }
   await noteTimerCall(now);
   // Every strategy timeframe the browsers chose (each browser sets its own).
   const result = await tickScheduled();

@@ -24,7 +24,11 @@ function sb(): SupabaseClient {
   const s = supabaseSettings();
   if (!s) throw new Error("Supabase is not configured (SUPABASE_URL and SUPABASE_SECRET_KEY).");
   if (!client || clientFor !== `${s.url}|${s.key}`) {
-    client = createClient(s.url, s.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    client = createClient(s.url, s.key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      // The global fetch, looked up at each call (so that the timer can count a run's outside calls: app/api/tick).
+      global: { fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args) },
+    });
     clientFor = `${s.url}|${s.key}`;
   }
   return client;
