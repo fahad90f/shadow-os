@@ -2,6 +2,7 @@
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
 import { getJson, saveNow, setJson } from "./db";
+import { HOURS_DEFAULTS, hhmmOf, minutesOf, type HoursSettings } from "./hours";
 import { availableSources, defaultSource, INTERVALS, isTimeframe, offeredTimeframes, sourceFor, TIMEFRAMES, type SourceName } from "./market";
 
 export interface Member {
@@ -93,6 +94,9 @@ export interface Settings {
   timeframes: string[];
   watchlist: Partial<Record<SourceName, string[]>>;
   news: NewsSettings;
+  // Trading hours, Pakistan time: no new trade on a currency pair from 22:00,
+  // none on any market from 00:00, until 05:00 (lib/hours.ts).
+  hours: HoursSettings;
   autoTrade: boolean;
   // The account's strategy: the SBT models, or the QML model (lib/qmlmodel.ts) alone.
   strategy: "sbt" | "qml";
@@ -183,6 +187,7 @@ export function defaults(): Settings {
     timeframes: [],
     watchlist: {},
     news: { ...NEWS_DEFAULTS },
+    hours: { ...HOURS_DEFAULTS },
     autoTrade: false, // off until the user turns it on
     strategy: "sbt",
     teamReview: true,
@@ -236,6 +241,14 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
     before_minutes: clamp(rn.before_minutes, NEWS_RANGES.before_minutes, NEWS_DEFAULTS.before_minutes),
     after_minutes: clamp(rn.after_minutes, NEWS_RANGES.after_minutes, NEWS_DEFAULTS.after_minutes),
     impact: rn.impact === "high" ? "high" : "medium",
+  };
+  const rh = (raw?.hours ?? {}) as Partial<HoursSettings>;
+  const time = (v: unknown, fallback: string) => { const m = typeof v === "string" ? minutesOf(v) : null; return m === null ? fallback : hhmmOf(m); };
+  s.hours = {
+    enabled: rh.enabled !== false,
+    currencies_from: time(rh.currencies_from, HOURS_DEFAULTS.currencies_from),
+    all_from: time(rh.all_from, HOURS_DEFAULTS.all_from),
+    until: time(rh.until, HOURS_DEFAULTS.until),
   };
   s.autoTrade = raw?.autoTrade === true;
   s.strategy = raw?.strategy === "qml" ? "qml" : "sbt";
@@ -323,6 +336,15 @@ export async function changeSetting(group: string, name: string, value: unknown)
       const n = Number(value);
       if (!Number.isFinite(n) || n < low || n > high) return `That value is outside the allowed range (${low} to ${high}).`;
       s.news[name] = Math.floor(n);
+    } else return "Unknown setting.";
+  } else if (group === "hours") {
+    if (name === "enabled") {
+      if (typeof value !== "boolean") return "Expected on or off.";
+      s.hours.enabled = value;
+    } else if (name === "currencies_from" || name === "all_from" || name === "until") {
+      const m = typeof value === "string" ? minutesOf(value) : null;
+      if (m === null) return "Expected a time of day, such as 22:00.";
+      s.hours[name] = hhmmOf(m);
     } else return "Unknown setting.";
   } else if (group === "engine") {
     if (name === "strategy") {

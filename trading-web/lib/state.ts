@@ -7,6 +7,7 @@ import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
 import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, riskSettings, tickers, viewOf } from "./bot";
 import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
+import { hoursUntil } from "./hours";
 import { modelOfReasoning } from "./report";
 import { loadSettings } from "./settings";
 import { timerSeen, timerView } from "./timer";
@@ -157,7 +158,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       const v = marketViews[i];
       return {
         symbol: sym, name: displayName(sym), price: v?.price || t?.price || 0, changePct: t?.changePct ?? 0, high: t?.high ?? 0, low: t?.low ?? 0,
-        error: t?.error ?? "", newsUntil: heldUntil(releases, sym, rules, now), setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status, shiftedFrom: v.sbt.shiftedFrom ?? "" } : null, scanned: v?.time ?? 0,
+        error: t?.error ?? "", newsUntil: heldUntil(releases, sym, rules, now), hoursUntil: hoursUntil(sym, settings.hours, now), setup: v?.sbt ? { label: v.sbt.label, direction: v.sbt.direction, status: v.sbt.status, shiftedFrom: v.sbt.shiftedFrom ?? "" } : null, scanned: v?.time ?? 0,
       };
     }),
     quote: {

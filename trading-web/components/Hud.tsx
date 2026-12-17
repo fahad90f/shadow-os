@@ -20,6 +20,7 @@ export function marketStatus(w: WatchView, positions: PositionView[]): { text: s
       tone: s.status === "entered" ? (s.direction === "bullish" ? "up" : "down") : "accent",
     };
   }
+  if (w.hoursUntil > 0) return { text: `Trading hours: no new trade until ${hourMinute(w.hoursUntil)}`, tone: "warn" };
   if (w.newsUntil > 0) return { text: `News: no trade until ${hourMinute(w.newsUntil)}`, tone: "warn" };
   return { text: w.scanned ? "Scanned: no setup in play" : "Not scanned yet", tone: "" };
 }

@@ -348,6 +348,15 @@ as before.)
   in the database. If it cannot be read, the copy is used; with no copy at
   all nothing can be held back, and every page says so until it is read.
   `NEWS_CALENDAR_URL` names another address with the same format.
+- **Trading hours (Pakistan time):** no new trade on a currency pair
+  (EUR/USD, GBP/USD, USD/CHF ...) from 22:00, and none on any market (gold,
+  silver, the indexes, oil too) from 00:00, until 05:00 Pakistan time (UTC+5
+  all year: 17:00, 19:00 and 00:00 UTC; every other country the same moments
+  in its own time). *Settings → Trading hours*: on by default; the three
+  times can be changed, and the page shows them in UTC and in the viewer's
+  own time. An entry in that time is shown and logged as *Not traded*, and
+  is never bought later; positions already open keep their stop and target.
+  The watchlist cards say until when a market is held back.
 - **Pages:** the same as the desktop app:
   - *Live Trading*: chart, watchlist, SBT signal, risk rules, positions.
   - *AI Analysis*: the team's review, the shared validation, the activity log.
@@ -603,6 +612,7 @@ drawn as two. One position per market at a time, as before.
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
 | `lib/news.ts` | The economic calendar (read hourly, kept in the database), the markets a release concerns, the window around it |
+| `lib/hours.ts` | The trading hours, Pakistan time: no new trade on a currency pair from 22:00, none on any market from 00:00, until 05:00 |
 | `lib/db.ts` | The database, one account at a time (`asUser`): Supabase when configured (with the one-time import from Blob), else one JSON document (a file, or Vercel Blob); settings, the paper account and the bot's state, the activity log, the equity curve, reviews, the desk's conversation, the accounts; a lock so runs never overlap |
 | `lib/supabase.ts`, `supabase/schemas/bot.sql` | The Supabase tables and their queries (server only, the secret key) |
 | `lib/accounts.ts`, `lib/auth.ts`, `lib/session.ts` | Accounts (scrypt passwords, made by the admin), the signed session cookie, and the API running as the signed-in account |

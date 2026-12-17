@@ -691,6 +691,63 @@ describe("the bot", () => {
     }
   });
 
+  it("opens no new trade outside the trading hours, Pakistan time, and keeps the open ones", async () => {
+    const hours = await import("@/lib/hours");
+    const { MIDDAY_PAKISTAN } = await import("./setup");
+    expect(await bot.resetAccount()).toBe("");
+    expect((await settings.loadSettings()).hours).toEqual({ enabled: true, currencies_from: "22:00", all_from: "00:00", until: "05:00" });
+    for (const m of ["EURUSD", "XAGUSD", "USOIL"]) {
+      const error = await settings.changeSetting("market", "add", m);
+      expect(error === "" || error === `${m} is already in the watchlist.`).toBe(true);
+    }
+    const pair = "Not traded: no new trade on currency pairs from 22:00 to 05:00 Pakistan time (17:00 – 00:00 UTC).";
+    const all = "Not traded: no new trade on any market from 00:00 to 05:00 Pakistan time (19:00 – 00:00 UTC).";
+    try {
+      // 22:30 Pakistan time: the currency pair is held back, silver trades.
+      hours.setTestClock(() => Date.UTC(2026, 11, 17, 17, 30));
+      clear();
+      const base = Date.now() - 34 * 60_000;
+      for (const m of ["EURUSD", "XAGUSD"]) feeds[m] = chart(33, 34, base);
+      await bot.tick(true);
+      for (const m of ["EURUSD", "XAGUSD"]) feeds[m] = chart(34, 35, base);
+      await bot.tick(true);
+      expect(await positionsOn("EURUSD")).toEqual([]);
+      expect((await positionsOn("XAGUSD")).length).toBe(1);
+      const s = await settings.loadSettings();
+      const view = await bot.viewOf(bot.onMarket(s, "EURUSD"));
+      expect(view?.sbt?.status).toBe("entered");
+      expect(view?.sbt?.traded).toBe(false);
+      expect(view?.sbt?.outcome).toBe(pair);
+      let log = (await db.activity(500)).map((a) => a.text);
+      expect(log.filter((t) => t === `SBT Model 1 BUY on EUR/USD 1m: entry 101.4. ${pair}`).length).toBe(1);
+      const { buildState } = await import("@/lib/state");
+      const app = await buildState({ symbol: "EURUSD" });
+      expect(app.watchlist.find((w) => w.symbol === "EURUSD")?.hoursUntil).toBe(Date.UTC(2026, 11, 18, 0, 0)); // 05:00 Pakistan time
+      expect(app.watchlist.find((w) => w.symbol === "XAGUSD")?.hoursUntil).toBe(0);
+      // 00:30 Pakistan time: no new trade on any market; the open one keeps running.
+      hours.setTestClock(() => Date.UTC(2026, 11, 17, 19, 30));
+      feeds.USOIL = chart(33, 34, base);
+      await bot.tick(true);
+      feeds.USOIL = chart(34, 35, base);
+      await bot.tick(true);
+      expect(await positionsOn("USOIL")).toEqual([]);
+      expect((await positionsOn("XAGUSD")).length).toBe(1);
+      log = (await db.activity(500)).map((a) => a.text);
+      expect(log.filter((t) => t === `SBT Model 1 BUY on USOIL 1m: entry 101.4. ${all}`).length).toBe(1);
+      // At 05:00 an entry held at night is still never bought late.
+      hours.setTestClock(() => Date.UTC(2026, 11, 18, 0, 0));
+      await bot.tick(true);
+      expect(await positionsOn("EURUSD")).toEqual([]);
+      expect(await positionsOn("USOIL")).toEqual([]);
+      // Switched off: no hold, at any hour.
+      expect(await settings.changeSetting("hours", "enabled", false)).toBe("");
+      expect(hours.hoursHold("EURUSD", (await settings.loadSettings()).hours, Date.UTC(2026, 11, 17, 17, 30))).toBeNull();
+      expect(await settings.changeSetting("hours", "enabled", true)).toBe("");
+    } finally {
+      hours.setTestClock(() => MIDDAY_PAKISTAN);
+    }
+  });
+
   it("says once when the news calendar cannot be read, and trades meanwhile", async () => {
     const news = await import("@/lib/news");
     expect(await bot.resetAccount()).toBe("");

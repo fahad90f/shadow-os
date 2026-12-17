@@ -3,7 +3,8 @@
 // Settings: where the prices come from, the markets, the strategy, automation.
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Switch, TimeField, TopBar } from "@/components/ui";
+import { utcOf } from "@/lib/hours";
 import { DEFAULT_TIMEFRAMES, displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
 import type { AppState } from "@/lib/view";
@@ -62,6 +63,7 @@ export default function SettingsPage() {
   const pip = pipSize(sym);
   const watch = state.settings.watchlist[state.settings.source] ?? [];
   const news = state.settings.news;
+  const hours = state.settings.hours;
   const timer = state.bot.timer;
   const riskPct = state.settings.risk.risk_per_trade_pct;
   const sw = (key: keyof typeof sbt, label: string) => (
@@ -267,6 +269,27 @@ export default function SettingsPage() {
                   : "The calendar is read at the bot's next run."}
           </p>
         </Card>
+        <Card title="Trading hours">
+          <div id="hours" />
+          <Setting title="Trading hours (Pakistan time)"
+                   sub="On (the default): no new trade on a currency pair (EUR/USD, GBP/USD, USD/CHF ...) from the first time below, and none on any market (gold, silver, the indexes, oil too) from the second, until the third. The times are Pakistan time, UTC+5 all year; every other country sees the same moments in its own time (shown below). An entry in that time is shown and logged as not traded, and is never bought later. Positions already open keep their stop and target.">
+            <Switch label="Trading hours" checked={hours.enabled} onChange={(on) => setSetting("hours", "enabled", on)} />
+          </Setting>
+          <Setting title="Currency pairs stop at" sub={`No new trade on a currency pair from then (${utcOf(hours.currencies_from)} UTC, ${yourTime(hours.currencies_from)} your time).`}>
+            <TimeField label="Currency pairs stop at (Pakistan time)" value={hours.currencies_from} onSave={(v) => setSetting("hours", "currencies_from", v)} />
+          </Setting>
+          <Setting title="Every market stops at" sub={`No new trade on any market from then (${utcOf(hours.all_from)} UTC, ${yourTime(hours.all_from)} your time).`}>
+            <TimeField label="Every market stops at (Pakistan time)" value={hours.all_from} onSave={(v) => setSetting("hours", "all_from", v)} />
+          </Setting>
+          <Setting title="Trading again from" sub={`New trades on every market again from then (${utcOf(hours.until)} UTC, ${yourTime(hours.until)} your time).`}>
+            <TimeField label="Trading again from (Pakistan time)" value={hours.until} onSave={(v) => setSetting("hours", "until", v)} />
+          </Setting>
+          <p className="small muted" style={{ lineHeight: 1.5, marginTop: 8 }}>
+            {hours.enabled
+              ? `Now: currency pairs trade from ${hours.until} to ${hours.currencies_from}, every other market from ${hours.until} to ${hours.all_from} (Pakistan time). Your time zone: ${yourZone()}.`
+              : "Off: the bot opens trades at any hour."}
+          </p>
+        </Card>
         <Card title="Database">
           <DatabaseInfo status={state.databaseStatus} onSave={async () => {
             const error = await act("save");
@@ -276,4 +299,17 @@ export default function SettingsPage() {
       </div>
     </>
   );
+}
+
+// A Pakistan time of day ("22:00", UTC+5) in the viewer's own time, today.
+function yourTime(hhmm: string): string {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!m) return hhmm;
+  const d = new Date();
+  const at = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), Number(m[1]), Number(m[2])) - 5 * 3_600_000;
+  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function yourZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "your browser's"; } catch { return "your browser's"; }
 }

@@ -41,6 +41,7 @@ import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
 import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
+import { hoursHold } from "./hours";
 import { loadSettings, type Settings } from "./settings";
 import type { QmlDraw, ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
@@ -783,8 +784,11 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       const inTime = s.entryTime >= forming
         || (state.lastTick >= s.entryTime && state.lastTick < s.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
       const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
-      const qml = inTime && !release ? qmlAgainst(s, settings, candles) : "";
+      // Outside the trading hours (Pakistan time, lib/hours.ts): recorded, not traded.
+      const closed = inTime && !release ? hoursHold(settings.symbol, settings.hours, now) : null;
+      const qml = inTime && !release && !closed ? qmlAgainst(s, settings, candles) : "";
       if (release) await heldByNews(s, settings, state, release);
+      else if (closed) await heldByHours(s, settings, state, closed);
       else if (qml) await heldByQml(s, settings, state, qml);
       else if (inTime) await executeSbt(engine, s, settings, state, acc, price, now);
       else await missedEntry(s, settings, state, price);
@@ -855,6 +859,15 @@ async function missedEntry(s: Setup, settings: Settings, state: MarketState, pri
 async function heldByNews(s: Setup, settings: Settings, state: MarketState, release: NewsEvent) {
   state.traded.push(s.id);
   const outcome = heldText(release, settings.symbol, settings.news);
+  state.outcomes[s.id] = outcome;
+  await log("risk", `${modelName(s)} ${s.direction === "bullish" ? "BUY" : "SELL"} on ${displayName(settings.symbol)} ${settings.interval}`
+    + `${s.entry > 0 ? `: entry ${+s.entry.toPrecision(8)}` : ""}. ${outcome}`);
+}
+
+// An entry outside the trading hours (Pakistan time, lib/hours.ts): recorded,
+// not traded, and never bought later; open positions are not touched.
+async function heldByHours(s: Setup, settings: Settings, state: MarketState, outcome: string) {
+  state.traded.push(s.id);
   state.outcomes[s.id] = outcome;
   await log("risk", `${modelName(s)} ${s.direction === "bullish" ? "BUY" : "SELL"} on ${displayName(settings.symbol)} ${settings.interval}`
     + `${s.entry > 0 ? `: entry ${+s.entry.toPrecision(8)}` : ""}. ${outcome}`);
@@ -999,9 +1012,10 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
         + `and a ${q.bullish ? "bullish candle closed above" : "bearish candle closed below"} it. Entry at the next candle's open; stop ${p8(q.stop)} (${q.bullish ? "below the lowest low" : "above the highest high"} ${p8(q.head)}), target ${p8(q.target)} (the impulse ${q.bullish ? "high" : "low"}).`);
       const inTime = q.entryTime >= forming || (state.lastTick >= q.entryTime && state.lastTick < q.entryTime + step && now - state.lastTick <= LATE_ENTRY_MS);
       const release = inTime ? newsNear(news, settings.symbol, settings.news, now) : null;
-      if (release) {
+      const closed = inTime && !release ? hoursHold(settings.symbol, settings.hours, now) : null;
+      if (release || closed) {
         state.traded.push(q.id);
-        state.outcomes[q.id] = heldText(release, settings.symbol, settings.news);
+        state.outcomes[q.id] = release ? heldText(release, settings.symbol, settings.news) : closed!;
         await log("risk", `${qmlName(q)} on ${name}: ${state.outcomes[q.id]}`);
       } else if (inTime) {
         await executeQml(q, settings, state, acc, price, now);
@@ -1300,6 +1314,8 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     if (now - setup.entryTime > 2 * intervalMs(settings.interval)) return "The signal is out of date.";
     const release = settings.news.enabled ? newsNear((await loadCalendar(now)).events, settings.symbol, settings.news, now) : null;
     if (release) return heldText(release, settings.symbol, settings.news);
+    const closed = hoursHold(settings.symbol, settings.hours, now);
+    if (closed) return closed;
     const qml = qmlAgainst(setup, settings, candles);
     if (qml) return `Not placed: ${qml}.`;
     const signal = { ...last.signal, entry: candles[candles.length - 1].close };

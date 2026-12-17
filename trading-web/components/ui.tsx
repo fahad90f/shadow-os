@@ -65,6 +65,20 @@ export function NumberField({ value, onSave, step = 1, min, max, unit, label }: 
   );
 }
 
+// A time of day ("22:00"), saved when the field loses focus or Enter is pressed.
+export function TimeField({ value, onSave, label }: { value: string; onSave: (v: string) => unknown; label: string }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const save = () => {
+    if (!/^\d{2}:\d{2}$/.test(text) || text === value) return setText(value);
+    void Promise.resolve(onSave(text)).then((error) => { if (error) setText(value); });
+  };
+  return (
+    <input className="input mono" type="time" step={60} value={text} aria-label={label}
+           onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+  );
+}
+
 // A readout: its label, a large number that counts to each new value, a line
 // under it; 'aside' goes on its right (a gauge), 'children' under it (a line).
 export function Stat({ label, value, tone, sub, aside, children }: {

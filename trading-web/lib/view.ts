@@ -222,6 +222,7 @@ export interface NewsView {
 export interface WatchView {
   symbol: string; name: string; price: number; changePct: number; high: number; low: number; error: string;
   newsUntil: number; // no new trade on it until then, around news (0: none now)
+  hoursUntil: number; // no new trade on it until then, outside the trading hours (Pakistan time; 0: none now)
   // What the bot found on this market (every watchlist market is scanned).
   setup: { label: string; direction: "bullish" | "bearish"; status: string; shiftedFrom: string } | null;
   scanned: number; // when the bot last read it
