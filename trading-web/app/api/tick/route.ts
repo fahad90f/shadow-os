@@ -34,17 +34,19 @@ async function handle(req: Request) {
   const now = Date.now();
   const url = new URL(req.url);
   // In pieces (a timer on Cloudflare's Free plan): ?plan=1 says which account
-  // runs which timeframes; ?user=…&interval=… runs one of them.
+  // runs which timeframes on which markets; ?user=…&interval=…[&market=…]
+  // runs one of them.
   if (url.searchParams.get("plan")) {
     await noteTimerCall(now);
     return answer({ ok: true, plan: await tickPlan(), time: now });
   }
   const user = url.searchParams.get("user") ?? "";
   const interval = url.searchParams.get("interval") ?? "";
+  const market = url.searchParams.get("market") ?? "";
   if (user && interval) {
     try {
-      const { result, calls } = await counted(() => tickOne(user, interval));
-      return answer({ ok: !result.error, ran: result.ran, error: result.error, user, interval, subrequests: calls, time: now });
+      const { result, calls } = await counted(() => tickOne(user, interval, market));
+      return answer({ ok: !result.error, ran: result.ran, error: result.error, user, interval, market, subrequests: calls, time: now });
     } catch (e) {
       // Said in the answer (the timer logs it), not only in the server's log.
       const err = e as Error;

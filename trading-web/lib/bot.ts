@@ -516,22 +516,23 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
 // For a timer that runs the work in small pieces (on Cloudflare's Free plan a
 // request may make only 50 outside calls, and all accounts at once make far
 // more): which account runs which timeframes.
-export async function tickPlan(): Promise<{ user: string; intervals: string[] }[]> {
-  const plan: { user: string; intervals: string[] }[] = [];
+export async function tickPlan(): Promise<{ user: string; intervals: string[]; markets: string[] }[]> {
+  const plan: { user: string; intervals: string[]; markets: string[] }[] = [];
   for (const user of await botAccounts()) {
     await asUser(user, async () => {
       try {
-        plan.push({ user, intervals: await strategyIntervals(await loadSettings()) });
+        const settings = await loadSettings();
+        plan.push({ user, intervals: await strategyIntervals(settings), markets: scanList(settings) });
       } catch { /* an account whose settings cannot be read: left out this time */ }
     });
   }
   return plan;
 }
 
-// One piece of the plan: one account, one timeframe.
-export async function tickOne(user: string, interval: string): Promise<TickResult> {
+// One piece of the plan: one account, one timeframe (and, given, one market of it).
+export async function tickOne(user: string, interval: string, market = ""): Promise<TickResult> {
   if (!(await botAccounts()).includes(user)) return { ran: false, error: `${user}: no such account` };
-  return asUser(user, () => tick(true, interval));
+  return asUser(user, () => tick(true, interval, market));
 }
 
 // The settings as seen from a browser's chart: its market when it is one of
@@ -550,14 +551,15 @@ async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<voi
 
 // 'strategy': the timeframe of the browser that asked (its own); the site's
 // default without one. Each timeframe has its own markets' states and runs.
-export async function tick(force = false, strategy?: string): Promise<TickResult> {
+// 'market': one market of the watchlist only (a timer in pieces, tickOne).
+export async function tick(force = false, strategy?: string, market = ""): Promise<TickResult> {
   // An account left out of BOT_ACCOUNTS is not run, not even by its own open page.
   const only = botOnly();
   if (only && !only.includes(currentUser().toLowerCase())) return { ran: false, error: "" };
   const settings = forDevice(await loadSettings(), strategy);
   const lastRun = await getJson<number>(`bot:lastRun:${settings.interval}`, 0);
   if (!force && Date.now() - lastRun < TICK_EVERY_MS) return { ran: false, error: "" };
-  const result = await withLock("tick", 55_000, () => runTick(settings));
+  const result = await withLock("tick", 55_000, () => runTick(settings, market));
   // Vercel Blob: saved now after a trade, otherwise every DATABASE_SAVE_MINUTES.
   await flush();
   // The trade copier (Broker page): what this run opened, closed or moved, on cTrader.
@@ -565,11 +567,17 @@ export async function tick(force = false, strategy?: string): Promise<TickResult
   return result ?? { ran: false, error: "" };
 }
 
-async function runTick(settings: Settings): Promise<TickResult> {
+async function runTick(settings: Settings, market = ""): Promise<TickResult> {
   const now = Date.now();
   const src = sourceFor(settings.source);
   const step = intervalMs(settings.interval);
-  const markets = scanList(settings);
+  // One market only (a timer in pieces): its own open positions; the first
+  // market's piece also takes the account's chores and the positions on markets
+  // no longer watched.
+  const watched = scanList(settings);
+  const markets = market ? watched.filter((s) => s === market) : watched;
+  const first = !market || market === watched[0];
+  const mine = (symbol: string) => !market || symbol === market || (first && !watched.includes(symbol));
   // ---- the candles of every market in the watchlist ----
   const fetched = new Map<string, { candles: Candle[]; error: string }>();
   const reading = settings.news.enabled ? loadCalendar(now).catch(() => null) : null; // meanwhile
@@ -587,9 +595,9 @@ async function runTick(settings: Settings): Promise<TickResult> {
   let closedAny = false;
 
   // ---- wrong closes from before the fix (lib/repair.ts), a few per run ----
-  if (await repairCloses(src, acc.account, now)) await afterAccountChange(acc, settings, true, now);
+  if (first && await repairCloses(src, acc.account, now)) await afterAccountChange(acc, settings, true, now);
   // ---- trades you asked to have taken off the history (once) ----
-  if (await removeListed(acc.account)) await afterAccountChange(acc, settings, true, now);
+  if (first && await removeListed(acc.account)) await afterAccountChange(acc, settings, true, now);
 
   // ---- open positions (on any market) against their stops and targets ----
   // On one-minute candles, whatever timeframe this run is for: every browser
@@ -605,6 +613,7 @@ async function runTick(settings: Settings): Promise<TickResult> {
   const trailR = settings.risk.trail_r;
   const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
   for (const p of acc.account.positions()) {
+    if (!mine(p.symbol)) continue;
     try {
       const seen = checked[p.id];
       const since = seen ? seen.time : p.openedAt;

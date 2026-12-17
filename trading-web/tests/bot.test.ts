@@ -105,6 +105,24 @@ describe("the bot", () => {
     }
   });
 
+  it("runs one market of the watchlist on its own (a timer in pieces), and plans the pieces", async () => {
+    const s = await settings.loadSettings();
+    const when = async (sym: string) => (await bot.viewOf(bot.onMarket(s, sym)))?.time ?? 0;
+    const before: Record<string, number> = {};
+    for (const sym of bot.scanList(s)) before[sym] = await when(sym);
+    await new Promise((r) => setTimeout(r, 5));
+    const r = await bot.tick(true, undefined, "EURUSD");
+    expect(r.ran).toBe(true);
+    for (const sym of bot.scanList(s)) {
+      if (sym === "EURUSD") expect(await when(sym)).toBeGreaterThan(before[sym]);
+      else expect(await when(sym)).toBe(before[sym]);
+    }
+    const plan = await bot.tickPlan();
+    expect(plan).toHaveLength(1);
+    expect(plan[0].markets).toEqual(bot.scanList(s));
+    expect(plan[0].intervals.length).toBeGreaterThan(0);
+  });
+
   it("places a live entry at once, by the rules alone", async () => {
     // Another market starts its own history: the chart on AUDUSD.
     expect(await settings.changeSetting("market", "symbol", "AUDUSD")).toBe("");
