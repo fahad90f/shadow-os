@@ -182,6 +182,14 @@ export interface Settings {
   // wait for the market to make a new one. A trade at its target, and a model
   // invalidated before any trade (Models 2 to 5 to Model 1), hand it on as before.
   stopEndsStructure?: boolean;
+  // The website's option (not in the C++): two candles in a row of the other
+  // side, both closing beyond a structure's Level 2 (a buy: two bearish
+  // candles closing below its higher low; a sell: two bullish candles
+  // closing above its lower high), end every setup still pending on that
+  // structure: armed, triggered (no trade yet) or held back, every model. A
+  // trade already open keeps its stop and target. The other side trades from
+  // its next break of structure (the momentum shift is still not traded).
+  twoCandleShift?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

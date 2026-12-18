@@ -628,6 +628,8 @@ export class Engine {
         }
       }
     }
+    if (this.m_settings.twoCandleShift === true)
+      this.twoCandleShift(c, n, events);
     this.checkBos(c, events);
     this.confirmSwing();
     this.order(c, events);
@@ -638,6 +640,43 @@ export class Engine {
     }
     this.trim();
     return events;
+  }
+
+  // The website's option (Settings.twoCandleShift): this candle and the one
+  // before it both of the other side, both closing beyond a structure's
+  // Level 2 (a buy: bearish candles closing below its higher low; a sell:
+  // bullish candles closing above its lower high). Every setup still pending
+  // on that structure ends: armed or triggered (invalidated), or held back
+  // (its claim ends). A trade already open is left to its stop and target.
+  private twoCandleShift(c: Candle, n: number, events: Event[]): void {
+    if (n < 1 || !this.inWindow(n - 1))
+      return;
+    const p = this.at(n - 1);
+    for (const s of this.m_setups) {
+      const pending = s.status === Status.Armed || s.status === Status.Triggered || s.standby;
+      if (!pending || s.model === 0 || s.level2.index < 0 || s.bos.index >= n - 1)
+        continue;
+      const bull = s.direction === Direction.Bullish;
+      const two = s.level2.price;
+      const against = (x: Candle) => (bull ? x.close < x.open && x.close < two : x.close > x.open && x.close > two);
+      if (!against(p) || !against(c))
+        continue;
+      const note = bull
+        ? "two bearish candles in a row closed below Level 2 (the higher low): the bullish structure is over, and bearish setups come from the next bearish break of structure"
+        : "two bullish candles in a row closed above Level 2 (the lower high): the bearish structure is over, and bullish setups come from the next bullish break of structure";
+      const armed = s.status === Status.Armed || s.status === Status.Triggered;
+      s.standby = false;
+      if (!armed) { // held back, recorded as invalidated already: its card says why its claim ended
+        s.note = note;
+        s.updated = c.openTime;
+        continue;
+      }
+      s.status = Status.Invalidated;
+      s.note = note;
+      s.outcomeTime = c.openTime;
+      s.updated = c.openTime;
+      this.emit("invalidated", s, events);
+    }
   }
 
   // A setup held back (Model 1 while Model 4 has its structure; with the order

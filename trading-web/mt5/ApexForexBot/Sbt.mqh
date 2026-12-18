@@ -604,6 +604,13 @@ struct SbtSettings
    // behind the trade carries it on. A target, and Models 2 to 5 invalidated
    // before any trade (to Model 1), hand it on as before.
    bool              stopEndsStructure;
+   // The website's option (not in the C++): two candles in a row of the other
+   // side, both closing beyond a structure's Level 2 (a buy: two bearish
+   // candles closing below its higher low; a sell: two bullish candles
+   // closing above its lower high), end every setup still pending on that
+   // structure: armed, triggered (no trade yet) or held back, every model. A
+   // trade already open keeps its stop and target.
+   bool              twoCandleShift;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -647,6 +654,7 @@ struct SbtSettings
       testAfterLeave = o.testAfterLeave;
       nextAfterClose = o.nextAfterClose;
       stopEndsStructure = o.stopEndsStructure;
+      twoCandleShift = o.twoCandleShift;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -684,6 +692,7 @@ struct SbtSettings
       testAfterLeave = false;
       nextAfterClose = false;
       stopEndsStructure = false;
+      twoCandleShift = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -1599,6 +1608,7 @@ private:
    void              HoldBack(SbtSetup &s, const SbtSetup &by, bool closed, const SbtCandle &c, SbtEvent &events[]);
    int               ModelOne(const SbtSetup &m);
    void              HandOver(const SbtCandle &c, SbtEvent &events[]);
+   void              TwoCandleShift(const SbtCandle &c, int n, SbtEvent &events[]);
    void              FixedExits(SbtSetup &s, double entry);
    void              Enter(SbtSetup &s, int self, const SbtCandle &e, SbtEvent &events[]);
    void              Outcome(SbtSetup &s, const SbtCandle &c, bool closed, SbtEvent &events[]);
@@ -1736,6 +1746,47 @@ long CSbtEngine::LastTime(void)
 bool CSbtEngine::InWindow(int index)
   {
    return index >= m_first && index < m_first + ArraySize(m_window);
+  }
+
+// The website's option (SbtSettings::twoCandleShift): this candle and the
+// one before it both of the other side, both closing beyond a structure's
+// Level 2 (a buy: bearish candles closing below its higher low; a sell:
+// bullish candles closing above its lower high). Every setup still pending
+// on that structure ends: armed or triggered (invalidated), or held back
+// (its claim ends). A trade already open is left to its stop and target.
+void CSbtEngine::TwoCandleShift(const SbtCandle &c, int n, SbtEvent &events[])
+  {
+   if(n < 1 || !InWindow(n - 1))
+      return;
+   SbtCandle p = m_window[n - 1 - m_first];
+   for(int k = 0; k < ArraySize(setups); ++k)
+     {
+      bool pending = setups[k].status == SBT_ARMED || setups[k].status == SBT_TRIGGERED || setups[k].standby;
+      if(!pending || setups[k].model == 0 || setups[k].level2.index < 0 || setups[k].bos.index >= n - 1)
+         continue;
+      bool bull = setups[k].direction == SBT_BULLISH;
+      double two = setups[k].level2.price;
+      bool againstP = bull ? (p.close < p.open && p.close < two) : (p.close > p.open && p.close > two);
+      bool againstC = bull ? (c.close < c.open && c.close < two) : (c.close > c.open && c.close > two);
+      if(!againstP || !againstC)
+         continue;
+      string note = bull
+                    ? "two bearish candles in a row closed below Level 2 (the higher low): the bullish structure is over, and bearish setups come from the next bearish break of structure"
+                    : "two bullish candles in a row closed above Level 2 (the lower high): the bearish structure is over, and bullish setups come from the next bullish break of structure";
+      bool armed = setups[k].status == SBT_ARMED || setups[k].status == SBT_TRIGGERED;
+      setups[k].standby = false;
+      if(!armed) // held back, recorded as invalidated already: its card says why its claim ended
+        {
+         setups[k].note = note;
+         setups[k].updated = c.openTime;
+         continue;
+        }
+      setups[k].status = SBT_INVALIDATED;
+      setups[k].note = note;
+      setups[k].outcomeTime = c.openTime;
+      setups[k].updated = c.openTime;
+      Emit("invalidated", setups[k], events);
+     }
   }
 
 // The area of 1 of a structure: its Level 1 candle 'one' and its BOS candle
@@ -2017,6 +2068,8 @@ void CSbtEngine::Close(const SbtCandle &candle, SbtEvent &events[])
            }
         }
      }
+   if(m_settings.twoCandleShift)
+      TwoCandleShift(c, n, events);
    CheckBos(c, events);
    ConfirmSwing();
    Order(c, events);

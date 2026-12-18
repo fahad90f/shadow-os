@@ -26,6 +26,8 @@
 //                           a close); printed only when on
 //   set stopEndsStructure 0|1  the website's option (a stop ends the
 //                           structure); printed only when on
+//   set twoCandleShift 0|1  the website's option (two candles through
+//                           Level 2 end the structure); printed only when on
 //   release                 every setup entered now is released
 //                           (CSbtEngine::Release) at the newest closed
 //                           candle's time, as the TypeScript harness does
@@ -267,6 +269,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("nextAfterClose"), s.nextAfterClose);
     if (s.stopEndsStructure)
         boolean(j.key("stopEndsStructure"), s.stopEndsStructure);
+    if (s.twoCandleShift)
+        boolean(j.key("twoCandleShift"), s.twoCandleShift);
     j.close();
 }
 
@@ -284,6 +288,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "testAfterLeave") s.testAfterLeave = b;
     else if (key == "nextAfterClose") s.nextAfterClose = b;
     else if (key == "stopEndsStructure") s.stopEndsStructure = b;
+    else if (key == "twoCandleShift") s.twoCandleShift = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -377,6 +382,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.testAfterLeave = true;
     other.nextAfterClose = true;
     other.stopEndsStructure = true;
+    other.twoCandleShift = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;

@@ -332,6 +332,15 @@ as before.)
   target still hands the structure to the next model at once, and Models 2
   to 5 invalidated before any trade still hand it to Model 1. Off: the next
   model in line carries on after a stop, as the desktop app.
+- **Two candles through Level 2 end the structure** (*Settings → Strategy*,
+  on by default; the website's own, `twoCandleShift` in `lib/sbt`): in a
+  bullish structure, two bearish (red) candles in a row both closing below
+  its Level 2 (the higher low) end every SBT setup still pending on it:
+  armed, waiting for its entry or held back, every model (Model 10 too). The
+  bot then works on bearish setups from the next bearish break of structure
+  (the momentum shift itself is still not traded). A bearish structure the
+  same way, with two bullish (green) candles closing above its Level 2 (the
+  lower high). A trade already open keeps its stop and target.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own
