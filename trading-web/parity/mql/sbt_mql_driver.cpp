@@ -24,9 +24,13 @@
 //                           price left the zone); printed only when on
 //   set nextAfterClose 0|1  the website's option (the next model at once after
 //                           a close); printed only when on
+//   set stopEndsStructure 0|1  the website's option (a stop ends the
+//                           structure); printed only when on
 //   release                 every setup entered now is released
 //                           (CSbtEngine::Release) at the newest closed
 //                           candle's time, as the TypeScript harness does
+//   releasestop             the same, closed at the account's stop
+//                           (stopEndsStructure: that ends the structure)
 //   set stopFarEdge 0|1     the website's option; "stopFarEdge" is printed in
 //                           the settings only when it is on (the TypeScript
 //                           harness prints it only when it was given)
@@ -261,6 +265,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("testAfterLeave"), s.testAfterLeave);
     if (s.nextAfterClose)
         boolean(j.key("nextAfterClose"), s.nextAfterClose);
+    if (s.stopEndsStructure)
+        boolean(j.key("stopEndsStructure"), s.stopEndsStructure);
     j.close();
 }
 
@@ -277,6 +283,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "wickTest") s.wickTest = b;
     else if (key == "testAfterLeave") s.testAfterLeave = b;
     else if (key == "nextAfterClose") s.nextAfterClose = b;
+    else if (key == "stopEndsStructure") s.stopEndsStructure = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -369,6 +376,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.wickTest = true;
     other.testAfterLeave = true;
     other.nextAfterClose = true;
+    other.stopEndsStructure = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;
@@ -600,10 +608,10 @@ int main()
                 engine->SetIdPrefix(p);
             } else if (cmd == "reset") {
                 engine->Reset();
-            } else if (cmd == "release") {
+            } else if (cmd == "release" || cmd == "releasestop") {
                 for (int i = 0; i < ArraySize(engine->setups); ++i)
                     if (engine->setups[i].status == SBT_ENTERED)
-                        engine->Release(engine->setups[i].id, engine->LastTime());
+                        engine->Release(engine->setups[i].id, engine->LastTime(), cmd == "releasestop");
             } else {
                 std::fprintf(stderr, "unknown command %s\n", cmd.c_str());
                 return 2;

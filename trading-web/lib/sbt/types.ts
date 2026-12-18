@@ -173,6 +173,15 @@ export interface Settings {
   // the trade's target too (the C++ closes the others there), and when the
   // account closed it early (its trailing stop, by hand: Engine.release()).
   nextAfterClose?: boolean;
+  // The website's option (the C++ hands a structure on after a stop, with the
+  // order of the models): a trade on a structure that hits its stop (the
+  // engine's own, or the account's: its stop or trailing stop given to
+  // Engine.release() as 'stopped') broke the higher low the zone held (a
+  // sell: the lower high), a market structure shift. The structure ends
+  // there: no model held back behind the trade carries it on, and the models
+  // wait for the market to make a new one. A trade at its target, and a model
+  // invalidated before any trade (Models 2 to 5 to Model 1), hand it on as before.
+  stopEndsStructure?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap

@@ -322,6 +322,16 @@ as before.)
   story), and the bot tells the engine which ones the account closed
   (`Engine.release()`). Off: only a stop hands the structure on, as the desktop
   app; at the target the others are closed.
+- **A stop ends the structure** (*Settings → Strategy*, on by default; the
+  website's own, `stopEndsStructure` in `lib/sbt`): with the order of the
+  models, a trade on a structure that hits its stop (its own stop, or the
+  bot's trailing or break-even stop) broke the higher low the zone held (a
+  sell: the lower high), a market structure shift. The structure ends there:
+  no other model takes it, not Model 1 at the Level 2 zone either, and the
+  bot waits for the market to make a new one; the log says so. A trade at its
+  target still hands the structure to the next model at once, and Models 2
+  to 5 invalidated before any trade still hand it to Model 1. Off: the next
+  model in line carries on after a stop, as the desktop app.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

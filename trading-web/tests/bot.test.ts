@@ -201,7 +201,8 @@ describe("the bot", () => {
     const loaded = await settings.loadSettings();
     const forAud = { ...loaded, symbol: "AUDUSD", interval: trades[0].interval };
     const step = 60_000 * (trades[0].interval === "1m" ? 1 : Number.parseInt(trades[0].interval, 10));
-    expect(bot.closedTrades(account, forAud, 0)).toContainEqual({ id: setupId, time: Math.floor(trades[0].closedAt / step) * step });
+    // At its stop: the release says so (a stop ends the structure).
+    expect(bot.closedTrades(account, forAud, 0)).toContainEqual({ id: setupId, time: Math.floor(trades[0].closedAt / step) * step, stopped: true });
     expect(bot.closedTrades(account, { ...forAud, sbt: { ...forAud.sbt, next_after_close: false } }, 0)).toEqual([]);
     const story = report.storyOf(trades[0], "AUD/USD", false);
     expect(story.model).toBe("1");

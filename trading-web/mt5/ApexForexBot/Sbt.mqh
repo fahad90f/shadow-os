@@ -596,6 +596,14 @@ struct SbtSettings
    // structure closes, the next model in line carries on at once: at its
    // target too, and when the account closed it early (CSbtEngine::Release).
    bool              nextAfterClose;
+   // The website's option (the C++ hands a structure on after a stop): a
+   // trade on a structure that hits its stop (the engine's own, or the
+   // account's stop or trailing stop given to CSbtEngine::Release as
+   // 'stopped') broke the higher low the zone held (a sell: the lower high),
+   // a market structure shift. The structure ends there: no model held back
+   // behind the trade carries it on. A target, and Models 2 to 5 invalidated
+   // before any trade (to Model 1), hand it on as before.
+   bool              stopEndsStructure;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -638,6 +646,7 @@ struct SbtSettings
       wickTest = o.wickTest;
       testAfterLeave = o.testAfterLeave;
       nextAfterClose = o.nextAfterClose;
+      stopEndsStructure = o.stopEndsStructure;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -674,6 +683,7 @@ struct SbtSettings
       wickTest = false;
       testAfterLeave = false;
       nextAfterClose = false;
+      stopEndsStructure = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -795,9 +805,10 @@ struct SbtRelease
    string            id;
    long              time;
    long              at;
+   bool              stopped;           // closed at the account's stop or trailing stop
 
-   void              Assign(const SbtRelease &o) { id = o.id; time = o.time; at = o.at; }
-                     SbtRelease(void) { id = ""; time = 0; at = 0; }
+   void              Assign(const SbtRelease &o) { id = o.id; time = o.time; at = o.at; stopped = o.stopped; }
+                     SbtRelease(void) { id = ""; time = 0; at = 0; stopped = false; }
                      SbtRelease(const SbtRelease &o) { Assign(o); }
    void              operator=(const SbtRelease &o) { Assign(o); }
 };
@@ -1522,8 +1533,9 @@ public:
    // candle that opened at 'time'. From that candle's close the setup no
    // longer holds its structure, and the next model in line carries on
    // (HandOver). Given once; ignored without the option or for a setup not
-   // trading then.
-   void              Release(string id, long time);
+   // trading then. 'stopped': closed at its stop or trailing stop
+   // (SbtSettings::stopEndsStructure: that ends the structure).
+   void              Release(string id, long time, bool stopped = false);
    // Put in front of every setup id ("BTCUSDT:15m:"), so ids are unique
    // across markets and the same setup read again has the same id.
    void              SetIdPrefix(string prefix) { m_prefix = prefix; }
@@ -1557,6 +1569,7 @@ private:
    void              ApplyReleases(const SbtCandle &c);
    long              ReleasedAt(int index);
    bool              Released(int index);
+   bool              ReleasedByStop(int index);
    void              UpdateAtr(const SbtCandle &c);
    void              ConfirmSwing(void);
    void              UpdateLegs(const SbtCandle &c);
@@ -1731,7 +1744,7 @@ bool CSbtEngine::InWindow(int index)
 // The website's option (SbtSettings::areaFullWick): the whole wick, out to
 // the furthest wick beyond Level 1 before the BOS (a sweep beyond Level 1
 // that did not close beyond it). False: the C++ rule.
-void CSbtEngine::Release(string id, long time)
+void CSbtEngine::Release(string id, long time, bool stopped)
   {
    for(int r = 0; r < ArraySize(m_released); ++r)
      {
@@ -1743,6 +1756,7 @@ void CSbtEngine::Release(string id, long time)
    m_released[size].id = id;
    m_released[size].time = time;
    m_released[size].at = 0;
+   m_released[size].stopped = stopped;
   }
 
 // The releases due by candle 'c' (Release()): applied to a setup trading
@@ -1788,6 +1802,19 @@ long CSbtEngine::ReleasedAt(int index)
 bool CSbtEngine::Released(int index)
   {
    return ReleasedAt(index) > 0;
+  }
+
+// The account closed the trade of setups[index] at its stop or trailing stop (Release()).
+bool CSbtEngine::ReleasedByStop(int index)
+  {
+   if(!Released(index))
+      return false;
+   for(int r = 0; r < ArraySize(m_released); ++r)
+     {
+      if(m_released[r].id == setups[index].id && m_released[r].at > 0)
+         return m_released[r].stopped;
+     }
+   return false;
   }
 
 // Whether the price left the setup's zone between its BOS candle and
@@ -2174,6 +2201,9 @@ void CSbtEngine::HandOver(const SbtCandle &c, SbtEvent &events[])
    // with a trade (its test on this candle) holds the next ones back.
    bool line = m_settings.modelOrder;
    bool next = line && m_settings.nextAfterClose;
+   // stopEndsStructure: a trade on the structure that hit its stop (a market
+   // structure shift) ends it for every model held back behind it.
+   bool stopEnds = m_settings.stopEndsStructure;
    int order[];
    InLine(order);
    for(int q = 0; q < ArraySize(order); ++q)
@@ -2193,7 +2223,7 @@ void CSbtEngine::HandOver(const SbtCandle &c, SbtEvent &events[])
       // armed, before one held back), and the one that ended its claim (one
       // that traded before one skipped as the same trade, before one that
       // ran out of time).
-      int ahead = -1, took = -1;
+      int ahead = -1, took = -1, ended = -1;
       for(int b = 0; b < ArraySize(setups); ++b)
         {
          if(setups[b].id == setups[i].id || setups[b].direction != setups[i].direction || setups[b].level1.time != setups[i].level1.time)
@@ -2205,6 +2235,13 @@ void CSbtEngine::HandOver(const SbtCandle &c, SbtEvent &events[])
          // nextAfterClose: a trade the account closed (Release()) or one at its
          // target leaves the structure as a stop does.
          long closedNow = next ? ReleasedAt(b) : 0;
+         if(stopEnds && (setups[b].status == SBT_STOPPED || (closedNow > 0 && ReleasedByStop(b))))
+           {
+            over = true;
+            if(ended < 0)
+               ended = b;
+           }
+         else
          if(closedNow == 0 && (setups[b].standby || setups[b].status == SBT_ARMED
             || (line && (setups[b].status == SBT_TRIGGERED || setups[b].status == SBT_ENTERED))))
            {
@@ -2236,8 +2273,11 @@ void CSbtEngine::HandOver(const SbtCandle &c, SbtEvent &events[])
          continue;
       setups[i].standby = false;
       // Held back by the order of the models and not carrying on: its card says why.
-      if(setups[i].leftFor != 0 && (took >= 0 || ahead >= 0))
+      if(setups[i].leftFor != 0 && (took >= 0 || ahead >= 0 || ended >= 0))
         {
+         if(ended >= 0)
+            setups[i].note = "SBT Model " + SbtModelLabel(setups[ended].model) + " was stopped out on the structure: a market structure shift ended it";
+         else
          if(took >= 0 && setups[took].status == SBT_EXPIRED)
             setups[i].note = "SBT Model " + SbtModelLabel(setups[took].model) + " had the structure until it ran out of time";
          else

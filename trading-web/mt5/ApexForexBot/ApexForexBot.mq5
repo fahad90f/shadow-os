@@ -140,6 +140,7 @@ input bool              InpAreaFullWick     = true;  // Area of 1 to the whole w
 input bool              InpWickTest         = true;  // A wick into the zone is the test (it may close back outside, not through)
 input bool              InpTestAfterLeave   = true;  // The first test comes after the price leaves the zone (not the breaking move)
 input bool              InpNextAfterClose   = true;  // After a trade closes, the next model at once (no cooldown)
+input bool              InpStopEndsStructure = true; // A stop ends the structure (MSS): no other model takes it
 input double            InpSlPips           = 0;     // Fixed stop, pips (0: the strategy's)
 input double            InpTpPips           = 0;     // Fixed target, pips (0: Level 3's body)
 
@@ -375,6 +376,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.wickTest = InpWickTest;
    s.testAfterLeave = InpTestAfterLeave;
    s.nextAfterClose = InpNextAfterClose;
+   s.stopEndsStructure = InpStopEndsStructure;
    s.model1 = InpModel1;
    s.model2 = InpModel2;
    s.model3 = InpModel3;
@@ -423,6 +425,39 @@ bool AfbSameCandle(const SbtCandle &a, const SbtCandle &b)
 // timeframe's minutes: 3, 5, 15), and the plain one of positions placed
 // before positions had a timeframe.
 long AfbMagicFor(const ENUM_TIMEFRAMES tf) { return InpMagic + PeriodSeconds(tf) / 60; }
+
+// The markets (symbol and magic) whose last trade closed at its stop, its
+// trailing stop or its break-even stop (OnTradeTransaction), until the
+// engine is told (CAfbMarket::ReleaseClosed): a stop ends the structure
+// (InpStopEndsStructure).
+string g_afbStopped[];
+void AfbNoteClose(const string sym, const long magic, const bool stopped)
+  {
+   string key = sym + "|" + IntegerToString(magic);
+   int n = ArraySize(g_afbStopped);
+   for(int i = 0; i < n; i++)
+      if(g_afbStopped[i] == key)
+        {
+         if(!stopped)
+           {
+            g_afbStopped[i] = g_afbStopped[n - 1];
+            ArrayResize(g_afbStopped, n - 1);
+           }
+         return;
+        }
+   if(!stopped)
+      return;
+   ArrayResize(g_afbStopped, n + 1, 16);
+   g_afbStopped[n] = key;
+  }
+bool AfbClosedAtStop(const string sym, const long magic)
+  {
+   string key = sym + "|" + IntegerToString(magic);
+   for(int i = 0; i < ArraySize(g_afbStopped); i++)
+      if(g_afbStopped[i] == key)
+         return true;
+   return false;
+  }
 bool AfbIsBotMagic(const long magic)
   {
    return magic == InpMagic || magic == AfbMagicFor(PERIOD_M3) || magic == AfbMagicFor(PERIOD_M5) || magic == AfbMagicFor(PERIOD_M15);
@@ -1035,8 +1070,10 @@ public:
             continue;
          if(open && isLong == (engine.setups[i].direction == SBT_BULLISH))
             continue; // still open
-         engine.Release(engine.setups[i].id, time);
+         // At its stop, trailing stop or break-even stop: a stop ends the structure (InpStopEndsStructure).
+         engine.Release(engine.setups[i].id, time, AfbClosedAtStop(symbol, AfbMagicFor(tf)));
         }
+      AfbNoteClose(symbol, AfbMagicFor(tf), false);
      }
 
    string            Outcome(const string id)
@@ -2245,6 +2282,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
                    : why == DEAL_REASON_EXPERT ? "closed by the bot"
                    : why == DEAL_REASON_SO ? "stop out (margin)" : "closed by you";
    string sym = HistoryDealGetString(trans.deal, DEAL_SYMBOL);
+   AfbNoteClose(sym, HistoryDealGetInteger(trans.deal, DEAL_MAGIC), why == DEAL_REASON_SL);
    double pnl = HistoryDealGetDouble(trans.deal, DEAL_PROFIT) + HistoryDealGetDouble(trans.deal, DEAL_SWAP) + HistoryDealGetDouble(trans.deal, DEAL_COMMISSION);
    bool wasLong = HistoryDealGetInteger(trans.deal, DEAL_TYPE) == DEAL_TYPE_SELL; // a sell deal closes a long
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);

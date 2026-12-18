@@ -52,6 +52,7 @@ export interface SbtSettings {
   wick_test: boolean; // a wick into the zone is the test wherever the candle closes, short of through the zone (off: it closes inside, as the desktop)
   test_after_leave: boolean; // condition 3's first test comes after the price left the zone: the breaking move's candles are not it (off: as the desktop)
   next_after_close: boolean; // with the order of the models: when a trade closes (target, stop, or the bot's own close), the next model at once (off: only a stop, as the desktop)
+  stop_ends_structure: boolean; // a trade on a structure stopped out (its stop or trailing stop): a market structure shift, no other model carries the structure on (off: the next one does, as the desktop)
   sl_pips: number; // 0: the stop at the previous demand (supply)
   tp_pips: number; // 0: the take profit at Level 3's body
 }
@@ -131,6 +132,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   test_after_leave: true,
   // After a trade closes, the next model on its structure at once, no cooldown (the website's own).
   next_after_close: true,
+  // A trade stopped out ends its structure (a market structure shift): no other model takes it (the website's own).
+  stop_ends_structure: true,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -171,7 +174,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave", "next_after_close"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave", "next_after_close", "stop_ends_structure"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

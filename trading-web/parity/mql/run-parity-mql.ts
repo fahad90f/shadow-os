@@ -19,7 +19,7 @@
 //     output line (events, digests, final state) must be the same text;
 //  3. CopyFrom: the same scenarios with the engine replaced by a copy (a used
 //     engine filled by CopyFrom) at random points: the output must not change;
-//  4. the website's options, stopFarEdge, areaFullWick, wickTest, testAfterLeave and nextAfterClose: the same scenarios
+//  4. the website's options, stopFarEdge, areaFullWick, wickTest, testAfterLeave, nextAfterClose and stopEndsStructure: the same scenarios
 //     with all on (and the account's own closes: every entered trade released after every 9th candle),
 //     the MQL5 engine against the TypeScript one (lib/sbt, which has the
 //     option; the C++ has not), field by field;
@@ -208,13 +208,14 @@ function runGroup(name: string, scenarios: Scenario[], chunk: number, r: Rng): T
       let candles = 0;
       for (const op of ops) {
         out.push(op);
-        if (op[0] === "c" && ++candles % 9 === 0) out.push(["release"]);
+        // Every second release closes at the account's stop (stopEndsStructure: that ends the structure).
+        if (op[0] === "c" && ++candles % 9 === 0) out.push(candles % 18 === 0 ? ["release", 1] : ["release"]);
       }
       return out;
     };
     const edgeScenarios = part.map((s) => ({
       ...s, ops: withReleases(s.ops),
-      settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true, nextAfterClose: true },
+      settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true, nextAfterClose: true, stopEndsStructure: true },
     }));
     const edge = run(MQL_DRIVER, edgeScenarios.map(scenarioText).join(""));
     if (cpp.length !== part.length || mql.length !== part.length || copied.length !== part.length || edge.length !== part.length)

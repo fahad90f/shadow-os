@@ -20,14 +20,16 @@ import {
 //   ["live", 0|1] setLive, ["prefix", text] setIdPrefix, ["reset"] reset
 //   ["release"] every setup entered now is released (Engine.release), at the
 //   newest closed candle's time: the website's option nextAfterClose, as when
-//   the account closes those trades early (not in the C++)
+//   the account closes those trades early (not in the C++); ["release", 1]:
+//   closed at the account's stop (stopEndsStructure: that ends the structure)
 export type Op =
   | ["c", number, number, number, number, number, number]
   | ["f", number, number, number, number, number, number, 0 | 1]
   | ["live", 0 | 1]
   | ["prefix", string]
   | ["reset"]
-  | ["release"];
+  | ["release"]
+  | ["release", 1];
 
 export interface Scenario {
   name: string;
@@ -71,7 +73,7 @@ export function scenarioText(s: Scenario): string {
         lines.push("reset");
         break;
       case "release":
-        lines.push("release");
+        lines.push(op[1] === 1 ? "releasestop" : "release");
         break;
     }
   }
@@ -216,7 +218,7 @@ export function runTs(s: Scenario): ScenarioOutput {
         break;
       case "release":
         for (const x of engine.setups())
-          if (x.status === Status.Entered) engine.release(x.id, engine.lastTime());
+          if (x.status === Status.Entered) engine.release(x.id, engine.lastTime(), op[1] === 1);
         break;
     }
     for (const ev of list)

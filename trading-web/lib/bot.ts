@@ -218,7 +218,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close, stopEndsStructure: s.sbt.stop_ends_structure,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
@@ -806,6 +806,9 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     } else if ((e.kind === "target" || e.kind === "stopped") && !s.historical) {
       const what = e.kind === "target" ? "the target was reached"
         : s.handedTo > 0 ? `the stop was reached; the structure carries on as SBT Model ${modelLabel(s.handedTo)}`
+        : settings.sbt.stop_ends_structure && settings.sbt.model_order
+          ? `the stop was reached: the ${s.direction === "bullish" ? "higher low" : "lower high"} broke, a market structure shift. `
+            + "The structure is closed: no other model takes it, and the bot waits for the market to make a new one"
         : "the stop was reached";
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);
     }
@@ -1235,24 +1238,26 @@ function copyEngine(engine: Engine): Engine {
 // the trades of this market and timeframe the account closed, as the engine's
 // setups and the candles they closed in. The engine releases the structure of
 // one it still counts as trading (closed early: the trailing stop, by hand);
-// one it ended itself (its own target or stop) changes nothing.
-export function closedTrades(account: PaperAccount, settings: Settings, since: number): { id: string; time: number }[] {
+// one it ended itself (its own target or stop) changes nothing. 'stopped': it
+// closed at its stop, trailing stop or break-even stop (a stop ends the
+// structure: stop_ends_structure).
+export function closedTrades(account: PaperAccount, settings: Settings, since: number): { id: string; time: number; stopped: boolean }[] {
   if (!settings.sbt.next_after_close) return [];
   const step = intervalMs(settings.interval);
-  const out: { id: string; time: number }[] = [];
+  const out: { id: string; time: number; stopped: boolean }[] = [];
   for (const t of account.trades()) {
     if (t.symbol !== settings.symbol || t.interval !== settings.interval || t.closedAt < since) continue;
     let id = "";
     try {
       id = String((JSON.parse(t.setup || "null") as { setupId?: unknown } | null)?.setupId ?? "");
     } catch { /* a trade without a story */ }
-    if (id) out.push({ id, time: Math.floor(t.closedAt / step) * step });
+    if (id) out.push({ id, time: Math.floor(t.closedAt / step) * step, stopped: t.reason === "stop_loss" || t.reason === "trailing_stop" || t.reason === "break_even" });
   }
   return out;
 }
 
 function replay(settings: Settings, candles: Candle[], state: MarketState, events?: SbtEvent[],
-                releases: { id: string; time: number }[] = []): Engine {
+                releases: { id: string; time: number; stopped?: boolean }[] = []): Engine {
   const step = intervalMs(settings.interval);
   const market = marketKey(settings);
   const rules = sbtRules(settings);
@@ -1270,7 +1275,7 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
     engine.setIdPrefix(`${market}:`);
     read = { key, engine, first: closed[0]?.openTime ?? 0, count: 0, print: 0, events: [] };
   }
-  for (const r of releases) read.engine.release(r.id, r.time); // given once; the engine ignores repeats
+  for (const r of releases) read.engine.release(r.id, r.time, r.stopped === true); // given once; the engine ignores repeats
   for (let i = read.count; i < closed.length; i++) {
     const c = closed[i];
     read.engine.setLive(c.openTime + step > state.liveSince); // closed after the bot went live

@@ -370,8 +370,9 @@ export class Engine {
   private m_first = 0; // engine index of m_window[0]
   // Trades the account closed early (release()): the setup, the open time of
   // the candle it closed in, and the candle it was applied on (0: not yet;
-  // -1: the setup was not trading then, so nothing to release).
-  private m_released: { id: string; time: number; at: number }[] = [];
+  // -1: the setup was not trading then, so nothing to release); 'stopped':
+  // closed at the account's stop or trailing stop.
+  private m_released: { id: string; time: number; at: number; stopped: boolean }[] = [];
   private m_count = 0; // closed candles seen
   private m_atr = 0;
   private m_atrCount = 0;
@@ -435,13 +436,15 @@ export class Engine {
   // was closed on the account (its trailing stop, by hand) in the candle that
   // opened at 'time'. From that candle's close the setup no longer holds its
   // structure, and the next model in line carries on (handOver). Given once;
-  // ignored without the option or for a setup not trading then.
-  release(id: string, time: number): void {
+  // ignored without the option or for a setup not trading then. 'stopped':
+  // the account closed it at its stop or trailing stop (stopEndsStructure:
+  // that ends the structure).
+  release(id: string, time: number, stopped = false): void {
     for (const r of this.m_released) {
       if (r.id === id)
         return;
     }
-    this.m_released.push({ id, time, at: 0 });
+    this.m_released.push({ id, time, at: 0, stopped });
   }
 
   // While false, events are history: an entry made then is "historical".
@@ -723,7 +726,7 @@ export class Engine {
   // The releases due by candle 'c' (release()): applied to a setup trading
   // then, dropped for one that is not; the ones whose setup ended are gone.
   private applyReleases(c: Candle): void {
-    const keep: { id: string; time: number; at: number }[] = [];
+    const keep: { id: string; time: number; at: number; stopped: boolean }[] = [];
     for (const r of this.m_released) {
       let s: Setup | null = null;
       for (const x of this.m_setups) {
@@ -753,6 +756,17 @@ export class Engine {
 
   private released(s: Setup): boolean {
     return this.releasedAt(s) > 0;
+  }
+
+  // The account closed the trade of 's' at its stop or trailing stop (release()).
+  private releasedByStop(s: Setup): boolean {
+    if (!this.released(s))
+      return false;
+    for (const r of this.m_released) {
+      if (r.id === s.id && r.at > 0)
+        return r.stopped;
+    }
+    return false;
   }
 
   // Held back while 'by' trades the structure, or closed when 'by' traded it.
@@ -813,6 +827,9 @@ export class Engine {
     // with a trade (its test on this candle) holds the next ones back.
     const line = this.m_settings.modelOrder;
     const next = line && this.m_settings.nextAfterClose === true;
+    // stopEndsStructure: a trade on the structure that hit its stop (a market
+    // structure shift) ends it for every model held back behind it.
+    const stopEnds = this.m_settings.stopEndsStructure === true;
     for (const i of this.inLine()) {
       const held = this.m_setups[i];
       if (!held.standby)
@@ -828,7 +845,7 @@ export class Engine {
       // armed, before one held back), and the one that ended its claim (one
       // that traded before one skipped as the same trade, before one that
       // ran out of time).
-      let ahead: Setup | null = null, took: Setup | null = null;
+      let ahead: Setup | null = null, took: Setup | null = null, ended: Setup | null = null;
       const rank = (x: Setup) =>
         x.status === Status.Triggered || wasEntered(x.status) ? 3 : x.status === Status.Skipped ? 2 : 1;
       const rankAhead = (x: Setup) =>
@@ -843,7 +860,11 @@ export class Engine {
         // nextAfterClose: a trade the account closed (release()) or one at its
         // target leaves the structure as a stop does.
         const closedNow = next ? this.releasedAt(b) : 0;
-        if (closedNow === 0 && (b.standby || b.status === Status.Armed
+        if (stopEnds && (b.status === Status.Stopped || (closedNow > 0 && this.releasedByStop(b)))) {
+          over = true;
+          if (!ended)
+            ended = b;
+        } else if (closedNow === 0 && (b.standby || b.status === Status.Armed
             || (line && (b.status === Status.Triggered || b.status === Status.Entered)))) {
           pending = true;
           if (!ahead || rankAhead(b) > rankAhead(ahead))
@@ -865,8 +886,10 @@ export class Engine {
         continue;
       held.standby = false;
       // Held back by the order of the models and not carrying on: its card says why.
-      if (held.leftFor !== 0 && (took || ahead)) {
-        if (took && took.status === Status.Expired)
+      if (held.leftFor !== 0 && (took || ahead || ended)) {
+        if (ended)
+          held.note = "SBT Model " + modelLabel(ended.model) + " was stopped out on the structure: a market structure shift ended it";
+        else if (took && took.status === Status.Expired)
           held.note = "SBT Model " + modelLabel(took.model) + " had the structure until it ran out of time";
         else if (took)
           held.note = "SBT Model " + modelLabel(took.model) + " traded the structure first";
