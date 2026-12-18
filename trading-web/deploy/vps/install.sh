@@ -753,14 +753,17 @@ db_cluster() { # the 'main' cluster, with data checksums, socket only
   # The cluster the package made has no data checksums; while it holds no
   # data of ours it is made again with them (damaged pages are then found).
   if [ -n "$(pg_lsclusters -h 2>/dev/null | awk -v v="$ver" '$1 == v && $2 == "main"')" ]; then
+    pg_ctlcluster "$ver" main start 2>/dev/null || true
+    local _w
+    for _w in $(seq 1 30); do runuser -u postgres -- psql -X -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
     if [ "$(runuser -u postgres -- psql -X -Atc "select count(*) from pg_database where datname not in ('postgres', 'template0', 'template1')" 2>/dev/null)" = "0" ] \
        && [ "$(runuser -u postgres -- psql -X -Atc 'show data_checksums' 2>/dev/null)" = "off" ]; then
       say "Making the database cluster again, with data checksums"
       pg_dropcluster --stop "$ver" main
-      pg_createcluster "$ver" main -- --data-checksums >/dev/null
+      pg_createcluster "$ver" main --locale=C.UTF-8 --encoding=UTF8 -- --data-checksums >/dev/null
     fi
   else
-    pg_createcluster "$ver" main -- --data-checksums >/dev/null
+    pg_createcluster "$ver" main --locale=C.UTF-8 --encoding=UTF8 -- --data-checksums >/dev/null
   fi
   conf=/etc/postgresql/$ver/main
   mkdir -p "$conf/conf.d"
@@ -811,7 +814,7 @@ revoke connect on database postgres from public;
 revoke connect on database template1 from public;
 SQL
   if [ "$(runuser -u postgres -- psql -X -Atc "select 1 from pg_database where datname = '$PG_DB'")" != "1" ]; then
-    runuser -u postgres -- createdb -O apexforex_owner -E UTF8 "$PG_DB"
+    runuser -u postgres -- createdb -O apexforex_owner -T template0 -E UTF8 --locale=C.UTF-8 "$PG_DB"
   fi
   psql_su <<SQL
 revoke all on database $PG_DB from public;

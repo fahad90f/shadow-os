@@ -500,6 +500,77 @@ week): nobody can reach the site by the server's address around Cloudflare.
 SSH stays open on sshd's port and on the port of the login in use.
 `sudo apexforex unlock` opens the web ports to everyone again.
 
+### The database on the server
+
+```bash
+sudo apexforex db move
+```
+
+`db move` puts the bot's tables in a PostgreSQL on the server itself and
+switches the bot to it (`DATABASE_URL`, `lib/pgstore.ts`):
+
+1. PostgreSQL is installed and locked down. It listens on its Unix socket
+   only (`listen_addresses = ''`, no network port at all). The cluster is made
+   with data checksums and UTF-8. `pg_hba.conf` lets in the superuser and the
+   bot, each by its own system user (peer, no password), and refuses everyone
+   else. The tables belong to `apexforex_owner`, which cannot log in. The bot's
+   role `apexbot` may read and write rows and run `take_lock`/`trim_rows`,
+   nothing else: no DDL, no other database, 30-second statement limit
+   (`deploy/vps/schema.sql`).
+2. The bot pauses (about a minute; open trades are kept), every table is
+   copied from Supabase in one transaction (`scripts/migrate-to-postgres.mjs`:
+   ids and counters kept, the counts checked; it stops if Supabase changes
+   while it copies), the bot starts on the new database and one run is checked.
+   On any failure the bot goes back to Supabase.
+3. Backups: `pg_dump`, encrypted with `age`, every 6 hours, kept 14 days, in
+   `/var/backups/apexforex` (root only). The key is
+   `/root/apexforex-backup-key.txt`: keep a copy of it outside the server (a
+   password manager); without it no backup can be read.
+
+Supabase is not changed by this; it keeps the data as it was at the move.
+
+```bash
+sudo apexforex db status
+```
+
+```bash
+sudo apexforex db backup
+```
+
+```bash
+sudo apexforex db restore
+```
+
+```bash
+sudo apexforex db back-to-supabase
+```
+
+`db status` shows the port (none), the checksums, the rows and the last
+backup; `db backup` makes one now; `db restore [file]` goes back to a backup
+(the newest when none is named), after saving the present state; `db
+back-to-supabase` switches the bot back (what changed on the server since the
+move stays there).
+
+What this does not cover: the database files on the disk are not encrypted
+(the VPS has no disk encryption), and the backups are on the same server
+(they help against a mistake or a damaged database, not against losing the
+server). A copy of the backups somewhere else is the next step.
+
+### The server itself
+
+```bash
+sudo apexforex harden
+```
+
+`harden` turns on the daily automatic security updates (`unattended-upgrades`),
+fail2ban for SSH (5 wrong logins in 10 minutes: banned 1 hour; repeat
+offenders: 1 week) and safer kernel network settings. SSH is left as it is
+unless `--ssh-keys-only` is given *and* a key is in `/root/.ssh/authorized_keys`:
+then passwords are switched off (`PermitRootLogin prohibit-password`,
+`MaxAuthTries 3`). Try a new login in a second window before closing the
+first; to undo, remove `/etc/ssh/sshd_config.d/00-apexforex.conf` and reload
+ssh.
+
 ## Host it on Vercel (for testing)
 
 The repository deploys as **one Vercel project with two services**. The
