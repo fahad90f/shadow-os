@@ -252,6 +252,8 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$node $APP/current/node_modules/next/dist/bin/next start -p $PORT -H 127.0.0.1
 Restart=always
 RestartSec=3
+# Next.js ends with 143 when it is stopped (SIGTERM): a normal stop, not a failure.
+SuccessExitStatus=143
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
@@ -686,8 +688,9 @@ cmd_status() {
   journalctl -u apexforex-tick -n 4 --no-pager -o cat 2>/dev/null | sed 's/^/  /' | cut -c1-200 || true
 }
 
-cmd_logs() {
-  journalctl -u apexforex-bot -u apexforex-tick -u apexforex-update -n "${1:-80}" --no-pager
+cmd_logs() { # without the session lines of the updater's 'runuser' calls
+  journalctl -u apexforex-bot -u apexforex-tick -u apexforex-update -n "$(( ${1:-80} * 2 ))" --no-pager \
+    | grep -v 'pam_unix(runuser:session)' | tail -n "${1:-80}" || true
 }
 
 cmd_secrets() {
