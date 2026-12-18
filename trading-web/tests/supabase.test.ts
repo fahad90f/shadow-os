@@ -153,13 +153,16 @@ describe("the database on Supabase", () => {
     expect(await db.asUser("alice", () => db.withLock("tick", 60_000, async () => "ran"))).toBe("ran");
   });
 
-  it("keeps the accounts, fahad made from the old site password", async () => {
+  it("keeps the accounts (none made from the old site password)", async () => {
     process.env.APP_PASSWORD = "the old site password";
     const accounts = await import("@/lib/accounts");
-    expect(await accounts.checkLogin("fahad", "the old site password")).toBe("fahad");
+    expect(await accounts.checkLogin("fahad", "the old site password")).toBeNull();
+    expect([...t.users.keys()]).toEqual([]);
+    expect(await accounts.createAccount("fahad", "fahads-long-password")).toBe("");
+    expect(await accounts.checkLogin("fahad", "fahads-long-password")).toBe("fahad");
     expect([...t.users.keys()]).toEqual(["fahad"]);
     expect(t.users.get("fahad")!.password_hash.startsWith("scrypt$")).toBe(true);
-    expect(await accounts.createAccount("alice", "alices-pass")).toBe("");
+    expect(await accounts.createAccount("alice", "alices-long-password")).toBe("");
     expect(await accounts.botAccounts()).toEqual(["alice", "fahad"]);
     expect(await accounts.deleteAccount("alice")).toBe("");
     expect(t.kv.has("alice|settings")).toBe(false);

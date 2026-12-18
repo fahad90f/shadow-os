@@ -126,7 +126,9 @@ make_user() {
     useradd --system --home-dir "$STATE" --create-home --shell /usr/sbin/nologin "$SVC_USER"
   fi
   mkdir -p "$STATE" "$APP/releases"
-  chown "$SVC_USER:$SVC_USER" "$STATE" "$APP" "$APP/releases"
+  chown "$SVC_USER:$SVC_USER" "$STATE"
+  chown root:root "$APP" "$APP/releases"
+  chmod 755 "$APP" "$APP/releases"
 }
 
 # ---- secrets -----------------------------------------------------------------------
@@ -206,6 +208,7 @@ write_secrets() {
       [ -n "$ctsec" ] && env_line CTRADER_CLIENT_SECRET "$ctsec"
       env_line BOT_ACCOUNTS "$accounts"
       env_line CRON_SECRET "$cron"
+      env_line SESSION_SECRET "$(openssl rand -hex 32)"
     } > "$ENV_FILE.new"
     printf 'Authorization: Bearer %s\n' "$cron" > "$TICK_HEADER.new"
     umask "$old_umask"
@@ -219,8 +222,17 @@ write_secrets() {
     [ -n "$c" ] || { c=$(openssl rand -hex 32); env_line CRON_SECRET "$c" >> "$ENV_FILE"; }
     (umask 027; printf 'Authorization: Bearer %s\n' "$c" > "$TICK_HEADER")
   fi
+  ensure_session_secret >/dev/null || true
   chown root:"$SVC_USER" "$ENV_FILE" "$TICK_HEADER"
   chmod 640 "$ENV_FILE" "$TICK_HEADER"
+}
+
+ensure_session_secret() { # SESSION_SECRET in the secrets file; 0 when it was added now
+  [ -s "$ENV_FILE" ] || return 1
+  grep -qE '^SESSION_SECRET="[0-9a-f]{64}"$' "$ENV_FILE" && return 1
+  sed -i '/^SESSION_SECRET=/d' "$ENV_FILE"
+  env_line SESSION_SECRET "$(openssl rand -hex 32)" >> "$ENV_FILE"
+  return 0
 }
 
 save_conf() {
@@ -493,14 +505,44 @@ as_bot() { # run a command as the bot's user, in its home
   runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false "$@"
 }
 
+# The clone, the releases and the running code belong to root; the bot's user
+# can read them, not change them, so a fault in the bot cannot rewrite what
+# root later runs. The build alone runs as the bot's user, in a folder of its
+# own that root takes over when it is done.
 fetch_code() { # -> prints the newest commit of $BRANCH
   local log=$STATE/git.log
   if [ ! -d "$APP/repo/.git" ]; then
-    as_bot git clone -q --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$APP/repo" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
-    as_bot git -C "$APP/repo" sparse-checkout set trading-web >>"$log" 2>&1 || { cat "$log" >&2; return 1; }
+    git clone -q --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$APP/repo" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+    git -C "$APP/repo" sparse-checkout set trading-web >>"$log" 2>&1 || { cat "$log" >&2; return 1; }
   fi
-  as_bot git -C "$APP/repo" fetch -q origin "$BRANCH" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
-  as_bot git -C "$APP/repo" rev-parse FETCH_HEAD
+  chown -R root:root "$APP/repo"
+  git -C "$APP/repo" remote set-url origin "$REPO"
+  git -C "$APP/repo" fetch -q origin "$BRANCH" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  git -C "$APP/repo" rev-parse FETCH_HEAD
+}
+
+own_code() { # the code folders: root's, read-only for the bot
+  chown root:root "$APP" "$APP/releases"
+  chmod 755 "$APP" "$APP/releases"
+  [ -d "$APP/repo" ] && chown -R root:root "$APP/repo"
+  local d
+  for d in "$APP"/releases/*; do
+    [ -d "$d" ] || continue
+    chown -R root:root "$d"
+    chmod -R go-w "$d"
+    cache_link "$d"
+  done
+}
+
+cache_link() { # release: its .next/cache in the bot's own folder (Next writes there)
+  local rel=$1
+  [ -d "$rel/.next" ] || return 0
+  mkdir -p "$STATE/next-cache"
+  chown "$SVC_USER:$SVC_USER" "$STATE/next-cache"
+  if [ ! -L "$rel/.next/cache" ]; then
+    rm -rf "$rel/.next/cache"
+    ln -s "$STATE/next-cache" "$rel/.next/cache"
+  fi
 }
 
 current_sha() { cat "$APP/current/.apex-sha" 2>/dev/null || true; }
@@ -511,19 +553,26 @@ build() { # sha -> the release folder, built
   if [ -f "$rel/.next/BUILD_ID" ] && [ "$(cat "$rel/.apex-sha" 2>/dev/null)" = "$sha" ]; then
     echo "$rel"; return 0
   fi
-  rm -rf "$rel"
-  as_bot git -C "$APP/repo" checkout -q --force --detach "$sha" >"$STATE/git.log" 2>&1 || { cat "$STATE/git.log" >&2; return 1; }
-  as_bot mkdir -p "$rel"
-  as_bot cp -a "$APP/repo/trading-web/." "$rel/"
+  local work=$APP/build-${sha:0:12}
+  rm -rf "$rel" "$work"
+  git -C "$APP/repo" checkout -q --force --detach "$sha" >"$STATE/git.log" 2>&1 || { cat "$STATE/git.log" >&2; return 1; }
+  mkdir -p "$work"
+  cp -a "$APP/repo/trading-web/." "$work/"
+  chown -R "$SVC_USER:$SVC_USER" "$work"
   mem=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
   heap=$(( mem < 3000 ? 1536 : 3072 ))
   say "Building ${sha:0:12} (a few minutes)" >&2
-  if ! as_bot bash -c "cd '$rel' && npm ci --no-audit --no-fund --loglevel=error && NODE_OPTIONS=--max-old-space-size=$heap npx --no-install next build" > "$STATE/build-${sha:0:12}.log" 2>&1; then
+  if ! as_bot bash -c "cd '$work' && npm ci --no-audit --no-fund --loglevel=error && NODE_OPTIONS=--max-old-space-size=$heap npx --no-install next build" > "$STATE/build-${sha:0:12}.log" 2>&1; then
     warn "The build of ${sha:0:12} failed: tail -50 $STATE/build-${sha:0:12}.log" >&2
     tail -20 "$STATE/build-${sha:0:12}.log" >&2 || true
+    rm -rf "$work"
     return 1
   fi
-  as_bot bash -c "echo '$sha' > '$rel/.apex-sha'"
+  echo "$sha" > "$work/.apex-sha"
+  mv "$work" "$rel"
+  chown -R root:root "$rel"
+  chmod -R go-w "$rel"
+  cache_link "$rel"
   echo "$rel"
 }
 
@@ -548,10 +597,13 @@ switch_to() { # release folder -> 0 when it runs; otherwise back to the old one
   systemctl restart apexforex-bot
   if healthy; then
     if [ -n "$old" ] && [ "$old" != "$(readlink -f "$rel")" ]; then point previous "$old"; fi
-    # The newest script and services come with the new version.
-    if [ -f "$rel/deploy/vps/install.sh" ] && ! cmp -s "$rel/deploy/vps/install.sh" "$SELF"; then
-      install -m 755 "$rel/deploy/vps/install.sh" "$SELF"
-      "$SELF" refresh >/dev/null || true
+    # A newer apexforex command is not put in by itself (it runs as root):
+    # 'sudo apexforex self-update' does it, from root's own copy of the code.
+    if [ -f "$APP/repo/trading-web/deploy/vps/install.sh" ] && ! cmp -s "$APP/repo/trading-web/deploy/vps/install.sh" "$SELF"; then
+      date -u +%FT%TZ > "$CONF_DIR/self-update-available"
+      echo "A newer apexforex command came with this version: sudo apexforex self-update"
+    else
+      rm -f "$CONF_DIR/self-update-available"
     fi
     prune
     return 0
@@ -576,6 +628,7 @@ prune() { # keep the running and the previous release
     [ "$d" = "$keep1" ] || [ "$d" = "$keep2" ] || rm -rf "$d"
   done
   find "$STATE" -maxdepth 1 -name 'build-*.log' -mtime +7 -delete 2>/dev/null || true
+  find "$APP" -maxdepth 1 -name 'build-*' -type d -mmin +120 -exec rm -rf {} + 2>/dev/null || true
 }
 
 # ---- commands ----------------------------------------------------------------------
@@ -683,7 +736,7 @@ cmd_status() {
   echo "Bot:         $(systemctl is-active apexforex-bot)"
   echo "Web server:  $(systemctl is-active caddy)"
   echo "Timer:       $(systemctl is-active apexforex-tick.timer)"
-  echo "Auto-update: $(systemctl is-active apexforex-update.timer)"
+  echo "Auto-update: $(systemctl is-active apexforex-update.timer)$([ -f "$CONF_DIR/self-update-available" ] && echo " (a newer apexforex command waits: sudo apexforex self-update)")"
   echo "Web ports:   $([ -f "$CONF_DIR/locked" ] && echo "Cloudflare only" || echo "open to everyone")"
   echo "Database:    $([ -n "$(env_get DATABASE_URL 2>/dev/null || true)" ] && echo "PostgreSQL on this server (sudo apexforex db status)" || echo "Supabase")"
   echo "Sign-in page: HTTP $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$PORT$BASE/login" || true)"
@@ -703,7 +756,49 @@ cmd_secrets() {
   healthy && say "The bot restarted with the new secrets." || warn "It does not start: journalctl -u apexforex-bot"
 }
 
-cmd_refresh() { need_root; write_units; }
+cmd_refresh() { # the services, the code folders' owner and the session secret, as this version wants them
+  need_root
+  write_units
+  own_code
+  if ensure_session_secret; then
+    chown root:"$SVC_USER" "$ENV_FILE"; chmod 640 "$ENV_FILE"
+    systemctl restart apexforex-bot 2>/dev/null || true
+    echo "A session secret was made: everybody signs in again (now with two-step sign-in)."
+  fi
+}
+
+cmd_self_update() { # the apexforex command from root's copy of the running version
+  need_root
+  local sha src tmp
+  sha=$(current_sha)
+  [ -n "$sha" ] && [ -d "$APP/repo/.git" ] || die "No running version to take the command from."
+  tmp=$(mktemp)
+  git -C "$APP/repo" show "$sha:trading-web/deploy/vps/install.sh" > "$tmp" 2>/dev/null || { rm -f "$tmp"; die "The running version has no install.sh."; }
+  src=$tmp
+  bash -n "$src" || { rm -f "$tmp"; die "That script does not parse; nothing changed."; }
+  if cmp -s "$src" "$SELF"; then rm -f "$tmp" "$CONF_DIR/self-update-available"; say "The apexforex command is up to date (${sha:0:12})."; return 0; fi
+  say "Changes in the apexforex command (version ${sha:0:12}):"
+  diff -u "$SELF" "$src" | grep -E '^[-+][^-+]' | head -40 || true
+  install -m 755 "$src" "$SELF"
+  rm -f "$tmp" "$CONF_DIR/self-update-available"
+  "$SELF" refresh
+  say "The apexforex command is updated."
+}
+
+cmd_mfa_reset() { # WHO: the second sign-in step of an account, or of the admin ('admin'), set up again at the next sign-in
+  need_root
+  local who=${1:-}
+  [ -n "$who" ] || die "Usage: sudo apexforex mfa-reset <username|admin>"
+  [ -n "$(env_get DATABASE_URL || true)" ] || die "This works with the database on this server (sudo apexforex db move)."
+  case $who in *[!a-z0-9_-]*) die "Not a username." ;; esac
+  if [ "$who" = admin ]; then
+    runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d "$PG_DB" -c "delete from kv where username = '' and (key in ('auth:admin-mfa', 'auth:admin-mfa-pending') or key like 'auth:admin:%')"
+    say "The admin's two-step sign-in is reset; the admin sets it up again at the next sign-in."
+  else
+    runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d "$PG_DB" -c "delete from kv where username = '$who' and (key in ('auth:mfa', 'auth:mfa-pending') or key like 'auth:session:%')"
+    say "Two-step sign-in of $who is reset and $who is signed out everywhere."
+  fi
+}
 
 # ---- the database on this server (apexforex db ...) ---------------------------------
 # PostgreSQL listens on its Unix socket only (no network port); the bot is the
@@ -1094,9 +1189,11 @@ case "${1:-install}" in
   logs)     shift; cmd_logs "$@" ;;
   secrets)  cmd_secrets ;;
   refresh)  cmd_refresh ;;
+  self-update) cmd_self_update ;;
+  mfa-reset) shift; cmd_mfa_reset "$@" ;;
   lock)     shift; cmd_lock "$@" ;;
   unlock)   cmd_unlock ;;
   db)       shift; cmd_db "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|self-update|mfa-reset <user|admin>|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
 esac

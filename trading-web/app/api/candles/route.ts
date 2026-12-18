@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The chart's candles, straight from the price service.
+import { limited, RULES } from "@/lib/limits";
 import { NextResponse } from "next/server";
 import { INTERVALS, MarketError, sourceFor } from "@/lib/market";
 import { forDevice } from "@/lib/bot";
@@ -28,4 +29,4 @@ async function handleGET(req: Request) {
 }
 
 // As the signed-in account (lib/session.ts).
-export const GET = withUser(handleGET);
+export const GET = withUser(limited("candles", RULES.candles, handleGET));

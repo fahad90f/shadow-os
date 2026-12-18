@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings: where the prices come from, the markets, the strategy, automation.
+import { SecurityCard } from "@/components/SecurityCard";
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Switch, TimeField, TopBar } from "@/components/ui";
@@ -302,6 +303,7 @@ export default function SettingsPage() {
               : "Off: the bot opens trades at any hour."}
           </p>
         </Card>
+        <SecurityCard toast={toast} />
         <Card title="Database">
           <DatabaseInfo status={state.databaseStatus} onSave={async () => {
             const error = await act("save");

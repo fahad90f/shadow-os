@@ -41,8 +41,11 @@ export default function AlertsPage() {
     toast(action === "new-key" ? "New bridge key made: copy it into the EA now, it is shown once." : "Bridge key removed: the EA stops reading alerts.", "success");
     await load();
   };
-  const site = typeof window === "undefined" ? "" : `${window.location.origin}${BASE_PATH}`;
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  // Read after the first render: the server does not know the address, and
+  // the first render must match what the server sent (React hydration).
+  const [origin, setOrigin] = useState("");
+  useEffect(() => setOrigin(window.location.origin), []);
+  const site = origin ? `${origin}${BASE_PATH}` : "";
   const bridge = data?.bridge;
   const now = data?.now ?? Date.now();
   const live = bridge && now - bridge.lastSeen < 60_000;

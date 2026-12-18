@@ -364,7 +364,10 @@ export async function changeSetting(group: string, name: string, value: unknown)
       if (!Number.isInteger(n) || n < 30 || n > 600) return "Between 30 and 600 seconds.";
       s.modelTimeout = n;
     } else if (name === "deskModel") {
-      s.deskModel = String(value ?? "");
+      // A model of the panel (or none: the panel's analysis model).
+      const m = String(value ?? "").trim();
+      if (m && !s.panel.some((x) => x.model === m)) return "Choose a model of the panel.";
+      s.deskModel = m;
     } else return "Unknown setting.";
   } else if (group === "market") {
     if (name === "source") {
@@ -411,7 +414,8 @@ export async function changeSetting(group: string, name: string, value: unknown)
       m.enabled = v.enabled !== false;
     } else if (name === "add") {
       const model = String(v.model ?? "").trim();
-      if (!/^[\w.-]+\/[\w.:-]+$/.test(model)) return "A model id looks like vendor/name.";
+      if (model.length > 100 || !/^[\w.-]+\/[\w.:-]+$/.test(model)) return "A model id looks like vendor/name.";
+      if (s.panel.length >= 20) return "The panel holds 20 models at most.";
       if (!["analysis", "reasoning", "vision", "compute"].includes(String(v.role))) return "Choose a role.";
       if (s.panel.some((x) => x.model === model && x.role === v.role)) return "That model has that role already.";
       s.panel.push({ model, role: v.role!, enabled: true });

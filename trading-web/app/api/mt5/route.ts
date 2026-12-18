@@ -5,6 +5,7 @@
 //   GET /api/mt5?key=<key>&after=<id>[&acct=<login>&server=<name>&ver=<v>]
 // after=-1 (the EA's first call): no alerts, only the newest id, so that a new
 // EA never places old trades.
+import { accountExists } from "@/lib/accounts";
 import { asUser } from "@/lib/db";
 import { alertBox, mt5Text, noteBridge, userOfBridgeKey } from "@/lib/alerts";
 
@@ -16,7 +17,8 @@ const text = (body: string, status = 200) =>
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const user = await userOfBridgeKey(url.searchParams.get("key") ?? "");
+  const keyUser = await userOfBridgeKey(url.searchParams.get("key") ?? "");
+  const user = keyUser && (await accountExists(keyUser)) ? keyUser : null;
   if (!user) return text("ERR|This key is not one of this site's: make one on the Alerts page and paste it into the EA's AlertKey.\n", 401);
   return asUser(user, async () => {
     const now = Date.now();

@@ -2,6 +2,7 @@
 // The AI Desk: a conversation with an analyst that sees the market on the
 // chart, the strategy's setup and the paper account as they are now. It
 // answers; it never places or closes a trade.
+import { limited, RULES } from "@/lib/limits";
 import { NextResponse } from "next/server";
 import { chatCompletion } from "@/lib/ai";
 import { addDeskMessage, clearDesk, deskMessages, flush } from "@/lib/db";
@@ -80,4 +81,4 @@ async function handlePOST(req: Request) {
 // As the signed-in account (lib/session.ts).
 export const GET = withUser(handleGET);
 export const DELETE = withUser(handleDELETE);
-export const POST = withUser(handlePOST);
+export const POST = withUser(limited("desk", RULES.desk, handlePOST));

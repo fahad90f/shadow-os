@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Accounts: each has its own data (lib/db.ts), the old single-user data is
-// the account "fahad" (made from APP_PASSWORD), sign-in with a username and a
-// password gives a signed session cookie (lib/auth.ts), the API runs as that
-// account (lib/session.ts), and only the admin creates accounts. A fresh JSON
-// database file.
+// the account "fahad" (no longer made from APP_PASSWORD: the admin makes every
+// account), sign-in with a username and a password gives a signed session
+// cookie for a session kept in the database (lib/auth.ts, lib/authstore.ts),
+// the API runs as that account (lib/session.ts), and only the admin creates
+// accounts. A fresh JSON database file.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -46,15 +47,28 @@ describe("the data of the site before accounts", () => {
     expect(Object.keys(doc.users).sort()).toEqual(["", "fahad"]);
   });
 
-  it("goes with the first account, fahad, made from the site's old password", async () => {
+  it("does not let anybody in with the site's old password; the admin makes fahad", async () => {
     expect(await accounts.listAccounts()).toEqual([]);
-    expect(await accounts.checkLogin("fahad", "a wrong password")).toBeNull();
-    expect((await accounts.listAccounts()).map((a) => a.username)).toEqual(["fahad"]); // made on the first sign-in
-    expect(await accounts.checkLogin("Fahad ", "the old site password")).toBe("fahad");
+    expect(await accounts.checkLogin("fahad", "the old site password")).toBeNull();
+    expect(await accounts.listAccounts()).toEqual([]); // nothing made by a sign-in
+    expect(await accounts.createAccount("fahad", "fahads-own-password")).toBe("");
+    expect(await accounts.checkLogin("Fahad ", "fahads-own-password")).toBe("fahad");
     const [f] = await accounts.listAccounts();
     expect(f.lastLogin).toBeGreaterThan(0);
-    // The password is kept as a salted hash, never as typed.
-    expect(fs.readFileSync(file, "utf8")).not.toContain("the old site password");
+    // The password is kept as a salted hash (2^15 rounds), never as typed.
+    expect(fs.readFileSync(file, "utf8")).not.toContain("fahads-own-password");
+    expect(fs.readFileSync(file, "utf8")).toContain("scrypt$32768$");
+  });
+
+  it("makes an older, lighter hash again at the next right sign-in", async () => {
+    const light = `scrypt$16384$8$1$${Buffer.alloc(16, 7).toString("base64")}$`;
+    const { scryptSync } = await import("node:crypto");
+    const hash = scryptSync("lighter-password", Buffer.alloc(16, 7), 32, { N: 16384, r: 8, p: 1 }).toString("base64");
+    await db.accountCreate({ username: "legacy", passwordHash: light + hash, createdAt: 1, lastLogin: 0 });
+    expect(await accounts.checkLogin("legacy", "lighter-password")).toBe("legacy");
+    expect((await db.accountGet("legacy"))?.passwordHash.startsWith("scrypt$32768$")).toBe(true);
+    expect(await accounts.checkLogin("legacy", "lighter-password")).toBe("legacy");
+    await accounts.deleteAccount("legacy");
   });
 });
 
@@ -92,13 +106,13 @@ describe("each account", () => {
 });
 
 describe("the accounts the admin makes", () => {
-  it("need a valid username and a password of 6 or more, once each", async () => {
-    expect(await accounts.createAccount("Alice", "secret1")).toBe("");
-    expect(await accounts.createAccount("alice", "another1")).toBe("The username alice is taken.");
-    expect(await accounts.createAccount("a", "secret1")).toMatch(/^A username is/);
-    expect(await accounts.createAccount("has space", "secret1")).toMatch(/^A username is/);
-    expect(await accounts.createAccount("bob", "short")).toBe("A password has at least 6 characters.");
-    expect(await accounts.createAccount("bob", "bobs-password")).toBe("");
+  it("need a valid username and a password of 12 or more, once each", async () => {
+    expect(await accounts.createAccount("Alice", "alice-secret-1")).toBe("");
+    expect(await accounts.createAccount("alice", "another-pass-1")).toBe("The username alice is taken.");
+    expect(await accounts.createAccount("a", "alice-secret-1")).toMatch(/^A username is/);
+    expect(await accounts.createAccount("has space", "alice-secret-1")).toMatch(/^A username is/);
+    expect(await accounts.createAccount("bob", "eleven-char")).toBe("A password has at least 12 characters.");
+    expect(await accounts.createAccount("bob", "bobs-password-1")).toBe("");
     expect((await accounts.listAccounts()).map((a) => a.username)).toEqual(["alice", "bob", "fahad"]);
     expect(await accounts.botAccounts()).toEqual(["alice", "bob", "fahad"]);
     // BOT_ACCOUNTS: only those (the others keep their data).
@@ -114,13 +128,14 @@ describe("the accounts the admin makes", () => {
   });
 
   it("sign in with their own password, which the admin can change", async () => {
-    expect(await accounts.checkLogin("alice", "secret1")).toBe("alice");
-    expect(await accounts.checkLogin("alice", "bobs-password")).toBeNull();
-    expect(await accounts.checkLogin("nobody", "secret1")).toBeNull();
-    expect(await accounts.setPassword("alice", "new-secret")).toBe("");
-    expect(await accounts.checkLogin("alice", "secret1")).toBeNull();
-    expect(await accounts.checkLogin("alice", "new-secret")).toBe("alice");
-    expect(await accounts.setPassword("nobody", "whatever1")).toBe("There is no such account.");
+    expect(await accounts.checkLogin("alice", "alice-secret-1")).toBe("alice");
+    expect(await accounts.checkLogin("alice", "bobs-password-1")).toBeNull();
+    expect(await accounts.checkLogin("nobody", "alice-secret-1")).toBeNull();
+    expect(await accounts.setPassword("alice", "new-secret-123")).toBe("");
+    expect(await accounts.checkLogin("alice", "alice-secret-1")).toBeNull();
+    expect(await accounts.checkLogin("alice", "new-secret-123")).toBe("alice");
+    expect(await accounts.setPassword("alice", "too-short")).toBe("A password has at least 12 characters.");
+    expect(await accounts.setPassword("nobody", "whatever-long-1")).toBe("There is no such account.");
   });
 
   it("are deleted with all their data", async () => {
@@ -132,14 +147,26 @@ describe("the accounts the admin makes", () => {
 });
 
 describe("signing in", () => {
-  it("gives a signed session cookie that cannot be changed or kept past its time", async () => {
+  it("gives a signed session cookie that cannot be changed, for a session the database keeps", async () => {
     expect(auth.signInRequired()).toBe(true);
-    const token = await auth.sessionToken("alice", 1_000);
-    expect(await auth.sessionUser(token, 2_000)).toBe("alice");
-    expect(await auth.sessionUser(token.replace("alice.", "fahad."), 2_000)).toBeNull(); // another name: the signature fails
-    expect(await auth.sessionUser(token, 1_000 + 31 * 86_400_000)).toBeNull(); // expired after 30 days
-    expect(await auth.sessionUser("alice.99999999999999.forged", 2_000)).toBeNull();
+    const store = await import("@/lib/authstore");
+    const info = { ip: "1.2.3.4", country: "PK", agent: "test" };
+    const sid = await store.createSession("alice", info, "ok", 1_000);
+    const cookie = await auth.sessionCookieValue("alice", sid);
+    expect(await auth.sessionClaim(cookie)).toEqual({ username: "alice", sid });
+    expect(await auth.sessionUser(cookie.replace("alice.", "fahad."))).toBeNull(); // another name: the signature fails
+    expect(await auth.sessionUser(`alice.${sid}.forged`)).toBeNull();
+    expect(await auth.sessionUser("alice.99999999999999.x")).toBeNull(); // the old kind of cookie
     expect(await auth.sessionUser(undefined)).toBeNull();
+    // The session: alive, then gone after 24 hours unused or 7 days in all.
+    expect((await store.getSession("alice", sid, 2_000))?.ip).toBe("1.2.3.4");
+    expect(await store.getSession("alice", sid, 2_000 + 25 * 3_600_000)).toBeNull();
+    const sid2 = await store.createSession("alice", info, "ok", 10_000);
+    let t = 10_000;
+    for (let i = 0; i < 7; i++) { t += 23 * 3_600_000; expect(await store.getSession("alice", sid2, t)).not.toBeNull(); }
+    t += 23 * 3_600_000;
+    expect(await store.getSession("alice", sid2, t)).toBeNull(); // past 7 days, however often used
+    expect(await store.getSession("alice", "not-a-session", 11_000)).toBeNull();
   });
 
   it("through the login route, with the account's own data afterwards", async () => {
@@ -150,7 +177,7 @@ describe("signing in", () => {
     const wrong = await post({ username: "alice", password: "nope" });
     expect(wrong.status).toBe(401);
     expect(await wrong.json()).toEqual({ error: "Wrong username or password." });
-    const ok = await post({ username: "alice", password: "new-secret" });
+    const ok = await post({ username: "alice", password: "new-secret-123" });
     expect(ok.status).toBe(200);
     const cookie = (ok.headers.get("set-cookie") ?? "").split(";")[0];
     expect(cookie.startsWith(`${auth.SESSION_COOKIE}=alice.`)).toBe(true);
@@ -161,30 +188,40 @@ describe("signing in", () => {
     expect(await as.json()).toEqual({ user: "alice", settings: { symbol: "EURUSD" } });
     expect((await whose(new Request("http://localhost/trading/api/x"))).status).toBe(401); // no cookie
     // A deleted account's cookie no longer works.
-    await accounts.createAccount("carol", "carols-pass");
-    const carol = `${auth.SESSION_COOKIE}=${await auth.sessionToken("carol")}`;
+    await accounts.createAccount("carol", "carols-password");
+    const carolIn = await post({ username: "carol", password: "carols-password" });
+    const carol = (carolIn.headers.get("set-cookie") ?? "").split(";")[0];
     expect((await whose(new Request("http://localhost/x", { headers: { cookie: carol } }))).status).toBe(200);
     await accounts.deleteAccount("carol");
     expect((await whose(new Request("http://localhost/x", { headers: { cookie: carol } }))).status).toBe(401);
-    // Signing out clears the cookie.
-    const out = await login.DELETE();
+    // Signing out ends the session itself, not only the cookie.
+    const out = await login.DELETE(new Request("http://localhost/x", { method: "DELETE", headers: { cookie } }));
     expect(out.headers.get("set-cookie")?.toLowerCase()).toContain("max-age=0");
+    expect((await whose(new Request("http://localhost/trading/api/x", { headers: { cookie } }))).status).toBe(401);
+    // A new password signs out everywhere (the admin's change, app/api/admin/accounts).
+    const again = await post({ username: "alice", password: "new-secret-123" });
+    const c2 = (again.headers.get("set-cookie") ?? "").split(";")[0];
+    expect((await whose(new Request("http://localhost/x", { headers: { cookie: c2 } }))).status).toBe(200);
+    const store = await import("@/lib/authstore");
+    expect(await store.endAllSessions("alice")).toBeGreaterThan(0);
+    expect((await whose(new Request("http://localhost/x", { headers: { cookie: c2 } }))).status).toBe(401);
   });
 
   it("has no sign-up: only the admin makes accounts", async () => {
     const route = await import("@/app/api/admin/accounts/route");
-    const { ADMIN_COOKIE, adminToken } = await import("@/lib/admin");
+    const { ADMIN_COOKIE } = await import("@/lib/admin");
+    const store = await import("@/lib/authstore");
     const call = (body?: unknown, admin = true) => {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (admin) headers.cookie = `${ADMIN_COOKIE}=${encodeURIComponent("")}`;
       return headers;
     };
     // Without the admin cookie: refused.
-    const no = await route.POST(new Request("http://localhost/x", { method: "POST", headers: call(), body: JSON.stringify({ action: "create", username: "dave", password: "daves-pass" }) }));
+    const no = await route.POST(new Request("http://localhost/x", { method: "POST", headers: call(), body: JSON.stringify({ action: "create", username: "dave", password: "daves-password" }) }));
     expect(no.status).toBe(401);
-    const admin = `${ADMIN_COOKIE}=${await adminToken("the admin password")}`;
+    const admin = `${ADMIN_COOKIE}=${await store.createAdminSession({ ip: "1.2.3.4", country: "", agent: "" }, "the admin password")}`;
     const make = await route.POST(new Request("http://localhost/x", { method: "POST", headers: { "Content-Type": "application/json", cookie: admin },
-      body: JSON.stringify({ action: "create", username: "dave", password: "daves-pass" }) }));
+      body: JSON.stringify({ action: "create", username: "dave", password: "daves-password" }) }));
     expect(make.status).toBe(200);
     const listed = (await make.json()) as { accounts: { username: string }[]; database: string };
     expect(listed.accounts.map((a) => a.username)).toContain("dave");

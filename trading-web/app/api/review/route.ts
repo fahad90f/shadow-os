@@ -7,6 +7,7 @@
 //   team-list  who takes part in the team review (round 2)
 //   team       one analyst's final call after reading its teammates'
 //   finish     the consensus, kept with the setup (finishAnalysis)
+import { limited, RULES } from "@/lib/limits";
 import { NextResponse } from "next/server";
 import {
   applyReview, chatCompletion, failedVerdict, firstRound, parseVerdict, prepareReview, teamCounts, teamMessage, teamReview,
@@ -159,4 +160,6 @@ async function handlePOST(req: Request) {
 }
 
 // As the signed-in account (lib/session.ts).
-export const POST = withUser(handlePOST);
+// The AI calls count (a question, the team, the start); the list and the end do not.
+const costly = async (req: Request) => ["start", "ask", "team"].includes(String(((await req.json().catch(() => ({}))) as { op?: unknown }).op));
+export const POST = withUser(limited("review", RULES.review, handlePOST, costly));

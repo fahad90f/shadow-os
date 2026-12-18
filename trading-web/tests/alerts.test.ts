@@ -65,6 +65,8 @@ describe("the bridge key", () => {
 describe("/api/mt5", () => {
   it("gives the EA the alerts after the one it has, by its key alone", async () => {
     const { GET } = await import("@/app/api/mt5/route");
+    const accounts = await import("@/lib/accounts");
+    if (!(await accounts.accountExists("ann"))) expect(await accounts.createAccount("ann", "anns-long-password")).toBe("");
     const key = await db.asUser("ann", () => alerts.newBridgeKey("ann"));
     const read = async (q: string) => {
       const r = await GET(new Request(`http://x/trading/api/mt5?${q}`));

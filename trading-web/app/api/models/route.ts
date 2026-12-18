@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Model Panel's connection test: one short question to one model.
+import { limited, RULES } from "@/lib/limits";
 import { NextResponse } from "next/server";
 import { chatCompletion, listModels } from "@/lib/ai";
 import { hasNvidiaKey } from "@/lib/state";
@@ -28,4 +29,4 @@ async function handlePOST(req: Request) {
 }
 
 // As the signed-in account (lib/session.ts).
-export const POST = withUser(handlePOST);
+export const POST = withUser(limited("models", RULES.models, handlePOST));

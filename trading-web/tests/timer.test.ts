@@ -61,36 +61,38 @@ describe("a timer key", () => {
 describe("who may run the bot", () => {
   const hashes = [sha(KEY)];
   const may = (req: Request, env: Record<string, string>) => timer.timerCaller(req, env, hashes).allowed;
-  it("the timer with its key, on a site with a password and no other setting", () => {
+  it("the timer with its key in the Authorization header only, never in the address", async () => {
     const env = { APP_PASSWORD: "the site's password" };
-    expect(may(call(`?key=${KEY}`), env)).toBe(true);
     expect(may(call("", { authorization: `Bearer ${KEY}` }), env)).toBe(true);
+    expect(may(call(`?key=${KEY}`), env)).toBe(false); // an address ends up in logs
     expect(may(call(), env)).toBe(false);
-    expect(may(call("?key=the-site-password-is-not-a-timer-key"), env)).toBe(false);
+    expect(may(call("", { authorization: "Bearer the-site-password-is-not-a-timer-key" }), env)).toBe(false);
     expect(timer.timerCaller(call(), env, hashes).why).toMatch(/needs its key/);
-    expect(timer.timerCaller(call("?key=wrong-key-wrong-key-wrong-key"), env, hashes).why).toMatch(/not one of this site's/);
+    expect(timer.timerCaller(call("", { authorization: "Bearer wrong-key-wrong-key-wrong-key" }), env, hashes).why).toMatch(/not one of this site's/);
+    expect((await vi.importActual<typeof import("@/lib/timer-keys")>("@/lib/timer-keys")).TIMER_KEY_HASHES).toEqual([]); // the earlier hosts' timer keys are retired
   });
-  it("a scheduler with the CRON_SECRET, as Vercel's sends it or in the address", () => {
+  it("a scheduler with the CRON_SECRET in the Authorization header", () => {
     const env = { CRON_SECRET: "a secret set in the server's environment", APP_PASSWORD: "p" };
     expect(may(call("", { authorization: `Bearer ${env.CRON_SECRET}` }), env)).toBe(true);
-    expect(may(call(`?secret=${encodeURIComponent(env.CRON_SECRET)}`), env)).toBe(true);
+    expect(may(call(`?secret=${encodeURIComponent(env.CRON_SECRET)}`), env)).toBe(false);
     expect(may(call("", { authorization: "Bearer another secret" }), env)).toBe(false);
     expect(may(call(), env)).toBe(false);
-    expect(may(call(`?key=${KEY}`), env)).toBe(true); // the key keeps working next to it
     // With the secret set, a site without a password is not open either.
     expect(may(call(), { CRON_SECRET: env.CRON_SECRET })).toBe(false);
   });
-  it("anyone on a site with no password and no secret (your own computer), but never with a wrong key", () => {
+  it("anyone on a site with no password and no secret (your own computer), but never with a wrong key; never anyone in production", () => {
     expect(may(call(), {})).toBe(true);
-    expect(may(call("?key=wrong-key-wrong-key-wrong-key"), {})).toBe(false);
+    expect(may(call("", { authorization: "Bearer wrong-key-wrong-key-wrong-key" }), {})).toBe(false);
+    expect(may(call(), { NODE_ENV: "production" })).toBe(false);
   });
 });
 
 describe("/api/tick", () => {
   it("runs the bot for the timer and records the call", async () => {
     process.env.APP_PASSWORD = "the site's password";
+    process.env.CRON_SECRET = "the timer's secret, at least this long";
     const before = Date.now();
-    const reply = await route.GET(call(`?key=${KEY}`));
+    const reply = await route.GET(call("", { authorization: `Bearer ${process.env.CRON_SECRET}` }));
     expect(reply.status).toBe(200);
     expect(reply.headers.get("cache-control")).toBe("no-store");
     expect(await reply.json()).toMatchObject({ ok: true, ran: true, intervals: ["15m"] });

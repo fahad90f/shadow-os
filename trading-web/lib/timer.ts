@@ -42,19 +42,19 @@ export interface Caller { allowed: boolean; why: string }
 
 // May this request run the bot?
 export function timerCaller(req: Request, env: Record<string, string | undefined> = process.env, hashes: readonly string[] = TIMER_KEY_HASHES): Caller {
-  const url = new URL(req.url);
   const secret = (env.CRON_SECRET ?? "").trim();
+  // Only in the Authorization header: an address with ?key= ends up in logs.
   const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim() ?? "";
-  const given = [bearer, url.searchParams.get("secret") ?? "", url.searchParams.get("key") ?? ""].filter((g) => g.length > 0);
+  const given = [bearer].filter((g) => g.length > 0);
   for (const g of given) {
     if (secret && same(sha256(g), sha256(secret))) return { allowed: true, why: "" };
     if (keyAccepted(g, hashes)) return { allowed: true, why: "" };
   }
   if (given.length) return { allowed: false, why: "This key is not one of this site's." };
   // A site with no password or secret at all (your computer): anyone may.
-  const locked = ["APP_PASSWORD", "ADMIN_PASSWORD", "SESSION_SECRET", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"].some((n) => (env[n] ?? "").trim());
+  const locked = env.NODE_ENV === "production" || ["APP_PASSWORD", "ADMIN_PASSWORD", "SESSION_SECRET", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"].some((n) => (env[n] ?? "").trim());
   if (!secret && !locked) return { allowed: true, why: "" };
-  return { allowed: false, why: "The timer's address needs its key: /api/tick?key=… (see the README), or the CRON_SECRET." };
+  return { allowed: false, why: "The timer needs its key: \"Authorization: Bearer <CRON_SECRET>\"." };
 }
 
 // ---- what the pages show ------------------------------------------------------------------

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The admin dashboard (/admin/dashboard) edits the trade history, behind its
-// own password (ADMIN_PASSWORD in the server's environment). Without it the
-// dashboard is shut; the public actions no longer take trades off the history.
+// own password (ADMIN_PASSWORD in the server's environment) and a session kept
+// in the database (a random id in the cookie). Without it the dashboard is
+// shut; the public actions no longer take trades off the history.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -57,6 +58,7 @@ const post = (body: unknown, cookie?: string) => trades.POST(new Request(`${URL_
 const signIn = (password: string) => login.POST(new Request(`${URL_}/login`, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }),
 }));
+let adminCookie = "";
 const balance = async () => (await bot.loadAccount(await settings.loadSettings())).account.balance();
 
 describe("admin dashboard", () => {
@@ -66,11 +68,12 @@ describe("admin dashboard", () => {
     const r = await signIn("anything");
     expect(r.status).toBe(503);
     expect((await r.json()).error).toContain("ADMIN_PASSWORD");
-    // Not even a cookie made for some password gets in.
-    expect((await get(`st_admin=${await admin.adminToken("")}`)).status).toBe(503);
+    // Not even some cookie gets in.
+    expect((await get("st_admin=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")).status).toBe(503);
+    void admin;
   });
 
-  it("asks for the admin password, and keeps only its hash in an httpOnly cookie", async () => {
+  it("asks for the admin password, and gives a random session id in an httpOnly cookie", async () => {
     process.env.ADMIN_PASSWORD = PASSWORD;
     expect((await get()).status).toBe(401);
     expect((await get("st_admin=not-the-hash")).status).toBe(401);
@@ -81,15 +84,19 @@ describe("admin dashboard", () => {
     const ok = await signIn(PASSWORD);
     expect(ok.status).toBe(200);
     const cookie = ok.headers.get("set-cookie") ?? "";
-    expect(cookie).toContain(`st_admin=${await admin.adminToken(PASSWORD)}`);
+    expect(cookie).toMatch(/^st_admin=[A-Za-z0-9_-]{43};/);
     expect(cookie).not.toContain(encodeURIComponent(PASSWORD));
+    adminCookie = cookie.split(";")[0];
+    // Each sign-in is a session of its own.
+    const again = (await signIn(PASSWORD)).headers.get("set-cookie") ?? "";
+    expect(again.split(";")[0]).not.toBe(adminCookie);
     expect(cookie.toLowerCase()).toContain("httponly");
     expect(cookie.toLowerCase()).toContain("samesite=strict");
   });
 
   it("lists every closed trade, newest first", async () => {
     process.env.ADMIN_PASSWORD = PASSWORD;
-    const r = await get(`other=1; st_admin=${await admin.adminToken(PASSWORD)}`);
+    const r = await get(`other=1; ${adminCookie}`);
     expect(r.status).toBe(200);
     const body = await r.json();
     expect(body.trades.map((t: { id: number }) => t.id)).toEqual([702, 701, 700]);
@@ -99,7 +106,7 @@ describe("admin dashboard", () => {
 
   it("takes trades off the history, one or several, and gives the balance back", async () => {
     process.env.ADMIN_PASSWORD = PASSWORD;
-    const cookie = `st_admin=${await admin.adminToken(PASSWORD)}`;
+    const cookie = adminCookie;
     const start = await balance();
     let r = await post({ action: "remove", ids: [702] }, cookie);
     expect(r.status).toBe(200);
@@ -124,14 +131,19 @@ describe("admin dashboard", () => {
     expect(said.some((x) => x.includes("USD/CHF 15m BUY 2"))).toBe(true);
   });
 
-  it("does not let an old cookie in once the password changes, and signs out", async () => {
+  it("does not let an old cookie in once the password changes, and signs out for good", async () => {
     process.env.ADMIN_PASSWORD = PASSWORD;
-    const old = `st_admin=${await admin.adminToken(PASSWORD)}`;
+    const old = adminCookie;
+    expect((await get(old)).status).toBe(200);
     process.env.ADMIN_PASSWORD = "a new admin password";
     expect((await get(old)).status).toBe(401);
-    const out = await login.DELETE();
-    expect(out.headers.get("set-cookie")?.toLowerCase()).toContain("max-age=0");
     process.env.ADMIN_PASSWORD = PASSWORD;
+    expect((await get(old)).status).toBe(401); // ended, not only refused
+    const fresh = ((await signIn(PASSWORD)).headers.get("set-cookie") ?? "").split(";")[0];
+    expect((await get(fresh)).status).toBe(200);
+    const out = await login.DELETE(new Request(`${URL_}/login`, { method: "DELETE", headers: { cookie: fresh } }));
+    expect(out.headers.get("set-cookie")?.toLowerCase()).toContain("max-age=0");
+    expect((await get(fresh)).status).toBe(401); // the session itself is gone
   });
 
   it("is no longer a public action", async () => {
@@ -141,9 +153,11 @@ describe("admin dashboard", () => {
     expect(anonymous.status).toBe(401);
     // Signed in: an account has no such action either.
     const { createAccount } = await import("@/lib/accounts");
-    const { SESSION_COOKIE, sessionToken } = await import("@/lib/auth");
-    expect(await createAccount("fahad", "a password")).toBe("");
-    const cookie = `${SESSION_COOKIE}=${await sessionToken("fahad")}`;
+    const { SESSION_COOKIE, sessionCookieValue } = await import("@/lib/auth");
+    const { createSession } = await import("@/lib/authstore");
+    expect(await createAccount("fahad", "a long password")).toBe("");
+    const sid = await createSession("fahad", { ip: "1.2.3.4", country: "", agent: "" }, "ok");
+    const cookie = `${SESSION_COOKIE}=${await sessionCookieValue("fahad", sid)}`;
     const r = await action.POST(new Request("http://localhost/trading/api/action", {
       method: "POST", headers: { "Content-Type": "application/json", cookie }, body,
     }));

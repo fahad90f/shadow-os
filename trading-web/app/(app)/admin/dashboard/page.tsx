@@ -14,7 +14,7 @@ import type { TradeView } from "@/lib/view";
 
 interface History { user: string; trades: TradeView[]; balance: number; currency: string; wins: number; losses: number }
 interface Account { username: string; createdAt: number; lastLogin: number }
-interface Accounts { accounts: Account[]; database: string; imported: Record<string, unknown> | null }
+interface Accounts { accounts: Account[]; mfa?: Record<string, boolean>; database: string; imported: Record<string, unknown> | null }
 type Phase = { kind: "loading" } | { kind: "login"; note?: string } | { kind: "unset"; note: string } | { kind: "ready"; data: History };
 
 const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", break_even: "break-even", trailing_stop: "trailing stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
@@ -109,26 +109,61 @@ export default function AdminDashboard() {
 
 function AdminLogin({ note, onDone }: { note?: string; onDone: () => Promise<void> }) {
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [step, setStep] = useState<"password" | "code" | "setup">("password");
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [codes, setCodes] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  if (codes)
+    return (
+      <div className="card col" style={{ width: "min(420px, 100%)", gap: 12, padding: 24 }}>
+        <h2 style={{ fontSize: 16 }}>Admin two-step sign-in is on</h2>
+        <p className="small">Keep these recovery codes somewhere safe (a password manager). Each one signs the admin in once without the phone. They are shown only now.</p>
+        <pre className="mono" style={{ columns: 2, background: "rgba(255,255,255,.06)", padding: 12, borderRadius: 8 }}>{codes.join("\n")}</pre>
+        <button className="btn" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy the codes</button>
+        <button className="btn primary" onClick={async () => { setCodes(null); await onDone(); }}>Continue</button>
+      </div>
+    );
   return (
     <form className="card col" style={{ width: "min(380px, 100%)", gap: 14, padding: 24 }} onSubmit={async (e) => {
       e.preventDefault();
       setBusy(true);
       setError("");
       try {
-        const r = await fetch(`${API}/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
-        if (r.ok) { setPassword(""); await onDone(); }
-        else setError((await r.json().catch(() => ({}))).error || "That is not the admin password.");
+        const body = step === "code" ? { password, code } : step === "setup" ? { password, setupCode: code } : { password };
+        const r = await fetch(`${API}/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.mfa === "code") { setStep("code"); setCode(""); }
+        else if (r.ok && j.mfaSetup) { setSetup({ secret: j.secret, qr: j.qr }); setStep("setup"); setCode(""); }
+        else if (r.ok) {
+          setPassword(""); setCode("");
+          if (Array.isArray(j.recoveryCodes)) setCodes(j.recoveryCodes);
+          else await onDone();
+        } else setError(j.error || "That is not the admin password.");
       } catch { setError("The server did not answer; try again."); }
       setBusy(false);
     }}>
       <h2 style={{ fontSize: 16 }}>Admin sign-in</h2>
-      <p className="small muted">The accounts and their trade history are managed here. Sign in with the admin password (ADMIN_PASSWORD on the server).</p>
-      <input className="input" type="password" autoFocus autoComplete="current-password" placeholder="Admin password" aria-label="Admin password"
-             value={password} onChange={(e) => setPassword(e.target.value)} />
+      {step === "password" && <p className="small muted">The accounts and their trade history are managed here. Sign in with the admin password (ADMIN_PASSWORD on the server).</p>}
+      <input className="input" type="password" autoFocus={step === "password"} autoComplete="current-password" placeholder="Admin password" aria-label="Admin password"
+             value={password} onChange={(e) => setPassword(e.target.value)} disabled={step !== "password"} />
+      {step === "setup" && setup && (
+        <>
+          <p className="small muted">First admin sign-in: set up the second step. Scan this with an authenticator app, then type its 6-digit code.</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={setup.qr} alt="QR code for the authenticator app" width={190} height={190} style={{ background: "#fff", borderRadius: 8, alignSelf: "center" }} />
+          <p className="tiny muted" style={{ wordBreak: "break-all" }}>Or type this key: <code className="mono">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
+        </>
+      )}
+      {step !== "password" && (
+        <input className="input mono" autoFocus inputMode="text" autoComplete="one-time-code" maxLength={11} aria-label="Authenticator code"
+               placeholder={step === "setup" ? "123456" : "123456 or a recovery code"} value={code} onChange={(e) => setCode(e.target.value.trim())} />
+      )}
       {(error || note) && <p className="small down">{error || note}</p>}
-      <button className="btn primary" type="submit" disabled={busy || !password}>{busy ? <span className="spin" /> : "Sign in"}</button>
+      <button className="btn primary" type="submit" disabled={busy || !password || (step !== "password" && code.length < 6)}>
+        {busy ? <span className="spin" /> : step === "password" ? "Sign in" : step === "setup" ? "Turn on and sign in" : "Verify"}
+      </button>
     </form>
   );
 }
@@ -162,25 +197,32 @@ function AccountsCard({ data, current, act, toast, view }: {
         if (!(await run({ action: "create", username, password }, `Account ${username.trim().toLowerCase()} created.`))) { setUsername(""); setPassword(""); }
       }}>
         <input className="input" placeholder="Username" aria-label="New account's username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} style={{ width: 180 }} />
-        <input className="input" type="password" placeholder="Password (6 or more)" aria-label="New account's password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 200 }} />
-        <button className="btn primary" type="submit" disabled={busy || !username.trim() || password.length < 6}>{busy ? <span className="spin" /> : "Create account"}</button>
+        <input className="input" type="password" placeholder="Password (12 or more)" aria-label="New account's password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 200 }} />
+        <button className="btn primary" type="submit" disabled={busy || !username.trim() || password.length < 12}>{busy ? <span className="spin" /> : "Create account"}</button>
       </form>
       {!data.accounts.length ? <div className="empty">No accounts yet.</div> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Username</th><th>Created</th><th>Last sign-in</th><th /></tr></thead>
+            <thead><tr><th>Username</th><th>Created</th><th>Last sign-in</th><th>2-step</th><th /></tr></thead>
             <tbody>
               {data.accounts.map((a) => (
                 <tr key={a.username}>
                   <td><strong>{a.username}</strong>{a.username === current && <span className="badge" style={{ marginLeft: 8 }}>trades shown below</span>}</td>
                   <td className="small muted">{a.createdAt ? stamp(a.createdAt) : "—"}</td>
                   <td className="small muted">{a.lastLogin ? stamp(a.lastLogin) : "never"}</td>
+                  <td className="small">{data.mfa?.[a.username] ? <span className="up">on</span> : <span className="muted">not set up</span>}</td>
                   <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                     <button className="btn small" disabled={a.username === current} onClick={() => view(a.username)}>Trades</button>
                     <button className="btn small" disabled={busy} onClick={() => {
-                      const pw = window.prompt(`New password for ${a.username} (6 or more characters):`);
+                      const pw = window.prompt(`New password for ${a.username} (12 or more characters):`);
                       if (pw) void run({ action: "password", username: a.username, password: pw }, `Password of ${a.username} changed.`);
                     }}>Set password</button>
+                    {data.mfa?.[a.username] && (
+                      <button className="btn small" disabled={busy} onClick={() => {
+                        if (window.confirm(`Reset the two-step sign-in of ${a.username} (a lost phone)? The account is signed out everywhere and sets it up again at its next sign-in.`))
+                          void run({ action: "reset-mfa", username: a.username }, `Two-step sign-in of ${a.username} reset.`);
+                      }}>Reset 2-step</button>
+                    )}
                     <button className="btn small danger" disabled={busy} onClick={() => {
                       const typed = window.prompt(`Delete the account ${a.username} and ALL its data (settings, paper account, trades, log)? This cannot be undone. Type the username to confirm:`);
                       if (typed !== null) void run({ action: "delete", username: a.username, confirm: typed }, `Account ${a.username} deleted.`);

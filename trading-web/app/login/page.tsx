@@ -11,6 +11,8 @@ import { BASE_PATH } from "@/lib/base";
 export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const tilt = useTilt<HTMLDivElement>(6);
@@ -38,12 +40,21 @@ export default function LoginPage() {
             setBusy(true);
             setError("");
             try {
-              const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password, turnstile: turnstile.token }) });
-              if (r.ok) {
-                window.location.href = `${BASE_PATH}/`;
+              const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username, password, code: needCode ? code : undefined, turnstile: turnstile.token }) });
+              const j = await r.json().catch(() => ({}));
+              if (r.ok && j.mfa === "code") {
+                setNeedCode(true); // the password is right: now the authenticator code
+                setBusy(false);
                 return;
               }
-              setError((await r.json().catch(() => ({}))).error || "Wrong username or password.");
+              if (r.ok) {
+                if (typeof j.recoveryLeft === "number") window.alert(`You signed in with a recovery code. ${j.recoveryLeft} left: make new ones in Settings.`);
+                window.location.href = j.mfaSetup ? `${BASE_PATH}/mfa-setup` : `${BASE_PATH}/`;
+                return;
+              }
+              if (j.mfa === "code") setCode("");
+              setError(j.error || "Wrong username or password.");
             } catch {
               setError("The server did not answer; try again.");
             }
@@ -66,11 +77,18 @@ export default function LoginPage() {
             <div className="login-field">
               <label htmlFor="login-password">Password</label>
               <input id="login-password" className="input" type="password" autoComplete="current-password" placeholder="Password"
-                     value={password} onChange={(e) => setPassword(e.target.value)} />
+                     value={password} onChange={(e) => setPassword(e.target.value)} disabled={needCode} />
             </div>
+            {needCode && (
+              <div className="login-field">
+                <label htmlFor="login-code">Code from your authenticator app</label>
+                <input id="login-code" className="input mono" autoFocus inputMode="text" autoComplete="one-time-code" maxLength={11} placeholder="123456 or a recovery code"
+                       value={code} onChange={(e) => setCode(e.target.value.trim())} />
+              </div>
+            )}
             <div ref={turnstile.containerRef} className="turnstile" />
             {error && <p className="small down" role="alert">{error}</p>}
-            <button className="btn primary" type="submit" disabled={busy || !username.trim() || !password}>{busy ? <span className="spin" /> : "Sign in"}</button>
+            <button className="btn primary" type="submit" disabled={busy || !username.trim() || !password || (needCode && code.length < 6)}>{busy ? <span className="spin" /> : needCode ? "Verify" : "Sign in"}</button>
           </form>
         </div>
       </div>

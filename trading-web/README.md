@@ -556,6 +556,44 @@ What this does not cover: the database files on the disk are not encrypted
 (they help against a mistake or a damaged database, not against losing the
 server). A copy of the backups somewhere else is the next step.
 
+### Sign-in security
+
+- **Two-step sign-in** (an authenticator app: Google Authenticator, Microsoft
+  Authenticator, Authy …) is required for every account and for the admin
+  dashboard once the server has `SESSION_SECRET` (the VPS script makes it).
+  The first sign-in with the password leads to `/mfa-setup`: scan the QR code,
+  type a code, keep the ten recovery codes (each signs in once). The secret is
+  kept encrypted (AES-256-GCM, `lib/secretbox.ts`), the recovery codes hashed,
+  and a code works once (`lib/totp.ts`, `lib/authstore.ts`). A lost phone:
+  the admin dashboard's *Reset 2-step*, or on the server
+  `sudo apexforex mfa-reset <username>` (`admin` for the admin's own).
+- **Sessions** live in the database: 7 days at most, 24 hours unused at most,
+  ended by signing out, by a new password, by a reset second step, and by
+  *Sign out other devices* (Settings → Sign-in security, which also lists the
+  devices). The cookie holds a random id, signed; `__Host-` prefixed, Secure,
+  HttpOnly, SameSite. Admin sessions last 12 hours and end when
+  `ADMIN_PASSWORD` changes.
+- **Wrong tries**: 5 in a row lock a name for 15 minutes (then 30, 60 … up to
+  24 hours), 30 from one address in an hour block it for an hour; the answer
+  does not tell whether a name exists.
+- **Passwords**: 12 characters at least, scrypt with 2^15 rounds (older
+  hashes are made again at the next sign-in). No account is ever made from
+  the old `APP_PASSWORD`.
+- **The browser**: a Content Security Policy with a fresh nonce on every page
+  (only the site's own scripts and what they load: TradingView, Turnstile),
+  HSTS, no framing, `Cross-Origin-Opener-Policy`, and every change sent from
+  another site refused (`proxy.ts`).
+- **Fair use per account**: the AI desk 6 questions a minute (one at a time),
+  reviews 60 model calls a minute, model tests 30, charts 240 requests a minute
+  (`lib/limits.ts`).
+- **The timer** sends `CRON_SECRET` in the Authorization header only; the
+  earlier hosts' timer keys no longer work.
+- **The server**: the code (`/opt/apexforex`) belongs to root and is read-only
+  for the bot's user; the build alone runs as that user. An update installs
+  the bot, never the `apexforex` command itself: when a newer one comes,
+  `sudo apexforex status` says so and `sudo apexforex self-update` puts it in
+  from root's own copy of the code.
+
 ### The server itself
 
 ```bash

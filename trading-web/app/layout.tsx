@@ -10,6 +10,10 @@ export const metadata: Metadata = {
   description: "The SBT strategy on live forex prices, with a paper account and an AI desk.",
 };
 
+// Every page is made per request: the Content Security Policy's nonce
+// (proxy.ts) is new each time and has to be in the page's scripts.
+export const dynamic = "force-dynamic";
+
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#02071e" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

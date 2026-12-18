@@ -51,7 +51,7 @@ async function handle(req: Request) {
       // Said in the answer (the timer logs it), not only in the server's log.
       const err = e as Error;
       console.error(`tick ${user}/${interval}:`, err);
-      return answer({ ok: false, ran: false, error: `${err.name}: ${err.message}`, where: String(err.stack ?? "").split("\n").slice(1, 4).join(" | "), user, interval, time: now }, 500);
+      return answer({ ok: false, ran: false, error: `${err.name}: ${err.message}`, user, interval, time: now }, 500);
     }
   }
   await noteTimerCall(now);

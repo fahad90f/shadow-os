@@ -96,6 +96,14 @@ export async function revokeBridgeKey(): Promise<void> {
   await setJson(MINE, null);
 }
 
+// Every key of an account (it is being deleted).
+export async function forgetBridgeKeysOf(username: string): Promise<void> {
+  const all = await getJson<Record<string, string>>(KEYS, {});
+  let changed = false;
+  for (const [hash, user] of Object.entries(all)) if (user === username) { delete all[hash]; changed = true; }
+  if (changed) await setJson(KEYS, all);
+}
+
 // The account a key is for; null when it is none of this site's.
 export async function userOfBridgeKey(key: string): Promise<string | null> {
   if (key.length < 20 || key.length > 200) return null;
