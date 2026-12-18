@@ -184,7 +184,7 @@ write_secrets() {
     ask ctid "cTrader client ID (optional)" ""
     ctsec=""
     [ -n "$ctid" ] && ask ctsec "cTrader client secret" "" hidden
-    ask accounts "Accounts the timer runs (BOT_ACCOUNTS)" "$ACCOUNTS_DEFAULT"
+    ask accounts "Usernames of the accounts the bot runs, comma-separated (BOT_ACCOUNTS; not timeframes)" "$ACCOUNTS_DEFAULT"
 
     local cron old_umask
     cron=$(openssl rand -hex 32)
@@ -419,17 +419,25 @@ cmd_lock() {
       esac
     fi
   done
-  # Nothing is closed unless Cloudflare's IPv4 ranges are in.
-  if [ "$(ufw status | grep '# cloudflare' | grep -vc :)" -lt 10 ]; then
-    die "The firewall did not take Cloudflare's addresses; nothing was closed (ufw status)."
-  fi
-  # Then the old web rules go: open to everyone, or ranges Cloudflare left.
-  while n=$(ufw status numbered | web_rule_to_drop "$keep"); [ -n "$n" ]; do
-    ufw --force delete "$n" >/dev/null
+  # Nothing is switched on or closed unless the SSH rule and Cloudflare's IPv4
+  # ranges are in. 'ufw show added' lists the rules whether ufw is on or off
+  # ('ufw status' lists none while it is off).
+  local added
+  added=$(ufw show added 2>/dev/null || true)
+  for p in $ports; do
+    grep -q "allow $p/tcp" <<<"$added" || die "The firewall has no rule for SSH port $p; nothing was changed (ufw show added)."
   done
+  if [ "$(grep "comment 'cloudflare'" <<<"$added" | grep -vc :)" -lt 10 ]; then
+    die "The firewall did not take Cloudflare's addresses; nothing was changed (ufw show added)."
+  fi
   ufw default deny incoming >/dev/null
   ufw default allow outgoing >/dev/null
   ufw --force enable >/dev/null
+  # Then the old web rules go: open to everyone, or ranges Cloudflare left
+  # ('ufw status numbered' needs ufw on).
+  while n=$(ufw status numbered | web_rule_to_drop "$keep"); [ -n "$n" ]; do
+    ufw --force delete "$n" >/dev/null
+  done
   touch "$CONF_DIR/locked"
   # Cloudflare's list is read again every week.
   cat > /etc/systemd/system/apexforex-lock.service <<UNIT
@@ -457,7 +465,7 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now apexforex-lock.timer >/dev/null 2>&1 || true
   if [ $quiet = 0 ]; then
-    say "Locked: ports 80 and 443 answer Cloudflare only ($(ufw status | grep -c '# cloudflare') firewall rules)."
+    say "Locked: ports 80 and 443 answer Cloudflare only ($(ufw show added | grep -c "comment 'cloudflare'") firewall rules, ufw $(ufw status | head -1 | cut -d' ' -f2))."
     echo "   SSH stays open to everyone on port(s): $ports"
     echo "   Undo with: sudo apexforex unlock"
   fi
