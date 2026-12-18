@@ -426,6 +426,70 @@ npx tsx parity/run-parity.ts
 The second command needs `g++`. It compiles the desktop C++ engine and
 compares it with the TypeScript port.
 
+## Run it on your own server (VPS)
+
+One script installs, runs and updates the bot on an Ubuntu 22.04 / 24.04 or
+Debian 12 server: `deploy/vps/install.sh`. On the server, as root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fahad90f/shadow-os/main/trading-web/deploy/vps/install.sh -o apexforex.sh
+sudo bash apexforex.sh
+```
+
+It installs Node.js 22, git and Caddy, then asks for the secrets: the
+Supabase secret key (checked against the project at once), the admin
+password and the optional ones (OANDA, NVIDIA, cTrader). They are typed on
+the server only and kept in `/etc/apexforex/bot.env` (root and the bot's user
+`apexbot`). The timer's key (`CRON_SECRET`) is made on the server.
+
+What then runs:
+
+- `apexforex-bot`: the site on `127.0.0.1:3000` (`next start`), restarted when
+  it stops and after a reboot.
+- `apexforex-tick.timer`: runs the bot every minute (`/trading/api/tick`), so
+  no page has to be open. The per-account lock in the database keeps it safe
+  next to any other timer or open page.
+- `apexforex-update.timer`: every 5 minutes it looks at the `main` branch on
+  GitHub. A new version is built beside the running one and switched to only
+  when it answers; otherwise the old one keeps running, and that version is
+  not tried again until a newer one arrives.
+- Caddy: serves `https://trading.apexacademypk.com` behind Cloudflare's proxy.
+  The zone's SSL mode is *Full*, and Caddy has its own certificate (`tls
+  internal`), so the site works the moment the DNS record points at the
+  server.
+
+The domain record: in Cloudflare, an `A` record `trading` → the server's
+address, proxied (orange cloud), in place of the Worker's custom domain.
+Ports 80 and 443 must be open in the server provider's firewall.
+
+On the server afterwards:
+
+```bash
+sudo apexforex status
+```
+
+```bash
+sudo apexforex logs
+```
+
+```bash
+sudo apexforex update --force
+```
+
+```bash
+sudo apexforex rollback
+```
+
+```bash
+sudo apexforex secrets
+```
+
+`status` shows the version, the services and the last runs; `logs` the
+bot's, timer's and updater's log; `update --force` rebuilds now; `rollback`
+goes back to the version before; `secrets` asks for the secrets again and
+restarts the bot. Running the install script again is safe: it keeps the
+secrets.
+
 ## Host it on Vercel (for testing)
 
 The repository deploys as **one Vercel project with two services**. The
