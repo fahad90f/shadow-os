@@ -145,7 +145,7 @@ function AdminLogin({ note, onDone }: { note?: string; onDone: () => Promise<voi
       setBusy(false);
     }}>
       <h2 style={{ fontSize: 16 }}>Admin sign-in</h2>
-      {step === "password" && <p className="small muted">The accounts and their trade history are managed here. Sign in with the admin password (ADMIN_PASSWORD on the server).</p>}
+      {step === "password" && <p className="small muted">The accounts and their trade history are managed here. Sign in with the admin password (ADMIN_PASSWORD on the server), then a code from the admin's authenticator app.</p>}
       <input className="input" type="password" autoFocus={step === "password"} autoComplete="current-password" placeholder="Admin password" aria-label="Admin password"
              value={password} onChange={(e) => setPassword(e.target.value)} disabled={step !== "password"} />
       {step === "setup" && setup && (
