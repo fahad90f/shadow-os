@@ -23,6 +23,7 @@
 # Running it again is safe: it keeps the secrets and refreshes the rest.
 #
 # Afterwards:  sudo apexforex status | logs | update | rollback | secrets
+#              sudo apexforex lock (web ports for Cloudflare only) | unlock
 set -euo pipefail
 umask 022
 
@@ -340,11 +341,139 @@ EOF
 }
 
 open_firewall() {
-  if command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
+  if [ -f "$CONF_DIR/locked" ]; then
+    cmd_lock --quiet   # keep the web ports open to Cloudflare only
+  elif command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
     ufw allow 80/tcp >/dev/null
     ufw allow 443/tcp >/dev/null
     say "Firewall (ufw): ports 80 and 443 open"
   fi
+}
+
+# ---- the web ports for Cloudflare only (apexforex lock / unlock) ----------------------
+# Cloudflare's addresses (https://www.cloudflare.com/ips/), used when that page
+# cannot be read.
+CF_V4="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22"
+CF_V6="2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+
+ssh_ports() { # sshd's port(s), and the port of any SSH login open now (22 at least)
+  {
+    sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
+    ss -Hltnp 2>/dev/null | awk '/"sshd"/ {n = split($4, a, ":"); print a[n]}'
+    ss -Htnp state established 2>/dev/null | awk '/"sshd/ {n = split($3, a, ":"); print a[n]}'
+    echo 22
+  } | grep -E '^[0-9]+$' | sort -un | tr '\n' ' '
+}
+
+cf_ranges() { # Cloudflare's current ranges, one per line
+  local v4 v6
+  v4=$(curl -fsS -m 15 https://www.cloudflare.com/ips-v4 2>/dev/null | tr -d '\r' | grep -E '^[0-9.]+/[0-9]+$' || true)
+  v6=$(curl -fsS -m 15 https://www.cloudflare.com/ips-v6 2>/dev/null | tr -d '\r' | grep -E '^[0-9a-fA-F:]+/[0-9]+$' || true)
+  # shellcheck disable=SC2086
+  [ "$(printf '%s\n' "$v4" | grep -c /)" -ge 10 ] || v4=$(printf '%s\n' $CF_V4)
+  # shellcheck disable=SC2086
+  [ "$(printf '%s\n' "$v6" | grep -c /)" -ge 5 ] || v6=$(printf '%s\n' $CF_V6)
+  printf '%s\n%s\n' "$v4" "$v6"
+}
+
+# The number of the first web rule that has to go: 80/443 open to everyone, or
+# a Cloudflare rule for a range not in $1 (space separated). Reads
+# 'ufw status numbered' on stdin.
+web_rule_to_drop() {
+  awk -F'[][]' -v keep=" $1 " '
+    $2 ~ /^ *[0-9]+ *$/ {
+      num = $2 + 0; rule = $3
+      if (rule ~ /^ +(80|443|80,443)(\/tcp)?( \(v6\))? +ALLOW IN +Anywhere/) { print num; exit }
+      if (rule ~ /# cloudflare/) {
+        n = split(rule, f, / +/); src = ""
+        for (i = 1; i <= n; i++) if (f[i] ~ /\// && f[i] !~ /tcp/) src = f[i]
+        if (index(keep, " " src " ") == 0) { print num; exit }
+      }
+    }'
+}
+
+cmd_lock() {
+  need_root
+  local quiet=0 ranges keep ports p r n
+  [ "${1:-}" = --quiet ] && quiet=1
+  if ! command -v ufw >/dev/null; then
+    say "Installing the firewall (ufw)"
+    apt-get update -q >/dev/null
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw >/dev/null
+  fi
+  ranges=$(cf_ranges)
+  # IPv6 ranges only when ufw handles IPv6.
+  grep -q '^IPV6=yes' /etc/default/ufw 2>/dev/null || ranges=$(printf '%s\n' "$ranges" | grep -v :)
+  keep=$(printf '%s\n' "$ranges" | tr '\n' ' ')
+  ports=$(ssh_ports)
+  # SSH first, open to everyone: this login and the next ones stay possible.
+  for p in $ports; do ufw allow "$p/tcp" comment 'ssh' >/dev/null; done
+  # The web ports for Cloudflare's addresses (ufw skips rules it has).
+  local v6_off=0
+  for r in $ranges; do
+    case $r in *:*) [ $v6_off = 1 ] && continue ;; esac
+    if ! ufw allow proto tcp from "$r" to any port 80,443 comment 'cloudflare' >/dev/null 2>&1; then
+      case $r in
+        *:*) v6_off=1; keep=$(printf '%s\n' $keep | grep -v : | tr '\n' ' ') ;;
+        *) warn "The firewall did not take $r." ;;
+      esac
+    fi
+  done
+  # Nothing is closed unless Cloudflare's IPv4 ranges are in.
+  if [ "$(ufw status | grep '# cloudflare' | grep -vc :)" -lt 10 ]; then
+    die "The firewall did not take Cloudflare's addresses; nothing was closed (ufw status)."
+  fi
+  # Then the old web rules go: open to everyone, or ranges Cloudflare left.
+  while n=$(ufw status numbered | web_rule_to_drop "$keep"); [ -n "$n" ]; do
+    ufw --force delete "$n" >/dev/null
+  done
+  ufw default deny incoming >/dev/null
+  ufw default allow outgoing >/dev/null
+  ufw --force enable >/dev/null
+  touch "$CONF_DIR/locked"
+  # Cloudflare's list is read again every week.
+  cat > /etc/systemd/system/apexforex-lock.service <<UNIT
+[Unit]
+Description=Apex Forex Trading: keep the web ports open to Cloudflare only
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$SELF lock --quiet
+UNIT
+  cat > /etc/systemd/system/apexforex-lock.timer <<UNIT
+[Unit]
+Description=Apex Forex Trading: read Cloudflare's addresses every week
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now apexforex-lock.timer >/dev/null 2>&1 || true
+  if [ $quiet = 0 ]; then
+    say "Locked: ports 80 and 443 answer Cloudflare only ($(ufw status | grep -c '# cloudflare') firewall rules)."
+    echo "   SSH stays open to everyone on port(s): $ports"
+    echo "   Undo with: sudo apexforex unlock"
+  fi
+}
+
+cmd_unlock() {
+  need_root
+  local n
+  ufw allow 80/tcp >/dev/null
+  ufw allow 443/tcp >/dev/null
+  while n=$(ufw status numbered | awk -F'[][]' '$2 ~ /^ *[0-9]+ *$/ && $3 ~ /# cloudflare/ {print $2 + 0; exit}'); [ -n "$n" ]; do
+    ufw --force delete "$n" >/dev/null
+  done
+  rm -f "$CONF_DIR/locked"
+  systemctl disable --now apexforex-lock.timer >/dev/null 2>&1 || true
+  say "Unlocked: ports 80 and 443 are open to everyone again."
 }
 
 # ---- the bot's code ----------------------------------------------------------------
@@ -543,6 +672,7 @@ cmd_status() {
   echo "Web server:  $(systemctl is-active caddy)"
   echo "Timer:       $(systemctl is-active apexforex-tick.timer)"
   echo "Auto-update: $(systemctl is-active apexforex-update.timer)"
+  echo "Web ports:   $([ -f "$CONF_DIR/locked" ] && echo "Cloudflare only" || echo "open to everyone")"
   echo "Sign-in page: HTTP $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$PORT$BASE/login" || true)"
   echo "Last runs:"
   journalctl -u apexforex-tick -n 4 --no-pager -o cat 2>/dev/null | sed 's/^/  /' | cut -c1-200 || true
@@ -570,5 +700,7 @@ case "${1:-install}" in
   logs)     shift; cmd_logs "$@" ;;
   secrets)  cmd_secrets ;;
   refresh)  cmd_refresh ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets]"; exit 2 ;;
+  lock)     shift; cmd_lock "$@" ;;
+  unlock)   cmd_unlock ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|lock|unlock]"; exit 2 ;;
 esac

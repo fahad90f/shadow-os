@@ -490,6 +490,16 @@ goes back to the version before; `secrets` asks for the secrets again and
 restarts the bot. Running the install script again is safe: it keeps the
 secrets.
 
+```bash
+sudo apexforex lock
+```
+
+`lock` turns on the firewall (ufw) so that ports 80 and 443 answer
+Cloudflare's addresses only (https://www.cloudflare.com/ips/, read again every
+week): nobody can reach the site by the server's address around Cloudflare.
+SSH stays open on sshd's port and on the port of the login in use.
+`sudo apexforex unlock` opens the web ports to everyone again.
+
 ## Host it on Vercel (for testing)
 
 The repository deploys as **one Vercel project with two services**. The
