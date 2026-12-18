@@ -24,6 +24,8 @@
 #
 # Afterwards:  sudo apexforex status | logs | update | rollback | secrets
 #              sudo apexforex lock (web ports for Cloudflare only) | unlock
+#              sudo apexforex db move (the data to this server's PostgreSQL) | db status | db backup | db restore
+#              sudo apexforex harden [--ssh-keys-only]
 set -euo pipefail
 umask 022
 
@@ -683,6 +685,7 @@ cmd_status() {
   echo "Timer:       $(systemctl is-active apexforex-tick.timer)"
   echo "Auto-update: $(systemctl is-active apexforex-update.timer)"
   echo "Web ports:   $([ -f "$CONF_DIR/locked" ] && echo "Cloudflare only" || echo "open to everyone")"
+  echo "Database:    $([ -n "$(env_get DATABASE_URL 2>/dev/null || true)" ] && echo "PostgreSQL on this server (sudo apexforex db status)" || echo "Supabase")"
   echo "Sign-in page: HTTP $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$PORT$BASE/login" || true)"
   echo "Last runs:"
   journalctl -u apexforex-tick -n 4 --no-pager -o cat 2>/dev/null | sed 's/^/  /' | cut -c1-200 || true
@@ -702,6 +705,383 @@ cmd_secrets() {
 
 cmd_refresh() { need_root; write_units; }
 
+# ---- the database on this server (apexforex db ...) ---------------------------------
+# PostgreSQL listens on its Unix socket only (no network port); the bot is the
+# role 'apexbot', known by its system user (peer authentication, no password)
+# and allowed rows only; the tables belong to 'apexforex_owner', which cannot
+# log in. Encrypted backups (age) every 6 hours, kept 14 days.
+PG_DB=apexforex
+PG_SOCKET=/var/run/postgresql
+APP_DATABASE_URL="postgresql://apexbot@localhost/$PG_DB?host=$PG_SOCKET"
+BACKUP_DIR=/var/backups/apexforex
+BACKUP_PUB=$CONF_DIR/backup.pub
+BACKUP_KEY=/root/apexforex-backup-key.txt
+
+env_get() { # NAME: its value in the secrets file (unquoted, unescaped)
+  local line v
+  line=$(grep -m1 "^$1=" "$ENV_FILE" 2>/dev/null) || return 1
+  v=${line#*=}; v=${v#\"}; v=${v%\"}
+  v=${v//\\\\/$'\x01'}; v=${v//\\\"/\"}; v=${v//\\\$/\$}; v=${v//\\\`/\`}; v=${v//$'\x01'/\\}
+  printf '%s' "$v"
+}
+
+env_drop() { # NAME: removes it from the secrets file
+  sed -i "/^$1=/d" "$ENV_FILE"
+}
+
+psql_su() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+
+pg_version() { find /usr/lib/postgresql -maxdepth 1 -mindepth 1 -printf '%f\n' 2>/dev/null | sort -V | tail -1; }
+
+db_install() {
+  local need=""
+  command -v pg_ctlcluster >/dev/null || need="postgresql"
+  command -v age >/dev/null || need="$need age"
+  if [ -n "$need" ]; then
+    say "Installing:$need"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q >/dev/null
+    # shellcheck disable=SC2086
+    apt-get install -y -q $need >/dev/null
+  fi
+}
+
+db_cluster() { # the 'main' cluster, with data checksums, socket only
+  local ver conf
+  ver=$(pg_version)
+  [ -n "$ver" ] || die "PostgreSQL is not installed."
+  # The cluster the package made has no data checksums; while it holds no
+  # data of ours it is made again with them (damaged pages are then found).
+  if [ -n "$(pg_lsclusters -h 2>/dev/null | awk -v v="$ver" '$1 == v && $2 == "main"')" ]; then
+    if [ "$(runuser -u postgres -- psql -X -Atc "select count(*) from pg_database where datname not in ('postgres', 'template0', 'template1')" 2>/dev/null)" = "0" ] \
+       && [ "$(runuser -u postgres -- psql -X -Atc 'show data_checksums' 2>/dev/null)" = "off" ]; then
+      say "Making the database cluster again, with data checksums"
+      pg_dropcluster --stop "$ver" main
+      pg_createcluster "$ver" main -- --data-checksums >/dev/null
+    fi
+  else
+    pg_createcluster "$ver" main -- --data-checksums >/dev/null
+  fi
+  conf=/etc/postgresql/$ver/main
+  mkdir -p "$conf/conf.d"
+  grep -q "^include_dir = 'conf.d'" "$conf/postgresql.conf" || echo "include_dir = 'conf.d'" >> "$conf/postgresql.conf"
+  cat > "$conf/conf.d/90-apexforex.conf" <<CONF
+# Apex Forex Trading (written by apexforex): no network port at all; the
+# Unix socket only. Connections and slow statements go to the log.
+listen_addresses = ''
+unix_socket_permissions = 0777
+password_encryption = 'scram-sha-256'
+log_connections = on
+log_disconnections = on
+log_line_prefix = '%m [%p] %q%u@%d '
+log_min_duration_statement = 2000
+idle_in_transaction_session_timeout = '5min'
+CONF
+  # Who may connect: the superuser and the bot, each as its own system user;
+  # everyone and everything else is refused.
+  cat > "$conf/pg_hba.conf" <<HBA
+# Apex Forex Trading (written by apexforex)
+# TYPE  DATABASE    USER       ADDRESS   METHOD
+local   all         postgres             peer
+local   $PG_DB      apexbot              peer
+local   all         all                  reject
+host    all         all        all       reject
+hostssl all         all        all       reject
+HBA
+  chown postgres:postgres "$conf/pg_hba.conf" "$conf/conf.d/90-apexforex.conf"
+  chmod 640 "$conf/pg_hba.conf"
+  systemctl enable postgresql >/dev/null 2>&1 || true
+  systemctl restart "postgresql@$ver-main"
+  local _
+  for _ in $(seq 1 30); do runuser -u postgres -- psql -X -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+}
+
+db_roles_schema() { # roles, the database, the tables (deploy/vps/schema.sql)
+  local schema=$APP/current/deploy/vps/schema.sql
+  [ -f "$schema" ] || die "The running version has no deploy/vps/schema.sql yet: run 'sudo apexforex update --force' first."
+  psql_su <<SQL
+do \$\$ begin
+  if not exists (select 1 from pg_roles where rolname = 'apexforex_owner') then create role apexforex_owner nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'apexbot') then create role apexbot login; end if;
+end \$\$;
+alter role apexbot nosuperuser nocreatedb nocreaterole noreplication nobypassrls login connection limit 20;
+alter role apexbot set statement_timeout = '30s';
+alter role apexbot set idle_in_transaction_session_timeout = '60s';
+revoke connect on database postgres from public;
+revoke connect on database template1 from public;
+SQL
+  if [ "$(runuser -u postgres -- psql -X -Atc "select 1 from pg_database where datname = '$PG_DB'")" != "1" ]; then
+    runuser -u postgres -- createdb -O apexforex_owner -E UTF8 "$PG_DB"
+  fi
+  psql_su <<SQL
+revoke all on database $PG_DB from public;
+grant connect, temporary on database $PG_DB to apexbot;
+SQL
+  psql_su -d "$PG_DB" -f "$schema"
+}
+
+db_backup_setup() {
+  mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
+  if [ ! -s "$BACKUP_PUB" ]; then
+    if [ ! -s "$BACKUP_KEY" ]; then
+      (umask 077; age-keygen -o "$BACKUP_KEY" 2>/dev/null)
+    fi
+    age-keygen -y "$BACKUP_KEY" > "$BACKUP_PUB"
+    chmod 644 "$BACKUP_PUB"
+  fi
+  cat > /etc/systemd/system/apexforex-backup.service <<UNIT
+[Unit]
+Description=Apex Forex Trading: encrypted backup of the database
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=$SELF db backup --quiet
+Nice=10
+UNIT
+  cat > /etc/systemd/system/apexforex-backup.timer <<UNIT
+[Unit]
+Description=Apex Forex Trading: back up the database every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:17:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now apexforex-backup.timer >/dev/null 2>&1 || true
+}
+
+cmd_db_backup() { # one encrypted backup now; old ones go after 14 days (the newest 3 stay)
+  need_root
+  local quiet=0 file
+  [ "${1:-}" = --quiet ] && quiet=1
+  [ -s "$BACKUP_PUB" ] || die "No backup key yet: run 'sudo apexforex db setup'."
+  mkdir -p "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
+  file=$BACKUP_DIR/apexforex-$(date -u +%Y%m%dT%H%M%SZ).dump.age
+  if ! (set -o pipefail; runuser -u postgres -- pg_dump -Fc -d "$PG_DB" | age -R "$BACKUP_PUB" -o "$file.part"); then
+    rm -f "$file.part"
+    die "The backup failed."
+  fi
+  chmod 600 "$file.part"
+  mv -f "$file.part" "$file"
+  find "$BACKUP_DIR" -maxdepth 1 -name 'apexforex-*.dump.age' -mtime +14 -printf '%T@ %p\n' | sort -n | head -n -3 | cut -d' ' -f2- | xargs -r rm -f
+  [ $quiet = 1 ] || say "Backup: $file ($(du -h "$file" | cut -f1), encrypted)"
+}
+
+cmd_db_restore() { # FILE: back to that backup (the newest when none is named)
+  need_root
+  local file=${1:-} safety
+  [ -n "$file" ] || file=$(find "$BACKUP_DIR" -maxdepth 1 -name 'apexforex-*.dump.age' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+  [ -f "$file" ] || die "No backup to restore (sudo ls $BACKUP_DIR)."
+  [ -s "$BACKUP_KEY" ] || die "The backup key ($BACKUP_KEY) is not on this server: put it back there first."
+  age -d -i "$BACKUP_KEY" "$file" > /dev/null || die "That file cannot be read with the backup key."
+  say "Restoring $file"
+  cmd_db_backup --quiet && safety=$(find "$BACKUP_DIR" -maxdepth 1 -name 'apexforex-*.dump.age' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+  systemctl stop apexforex-tick.timer apexforex-bot
+  if (set -o pipefail; age -d -i "$BACKUP_KEY" "$file" | runuser -u postgres -- pg_restore --clean --if-exists --single-transaction --exit-on-error -d "$PG_DB"); then
+    say "Restored. (The state just before is saved as ${safety:-a backup}.)"
+  else
+    warn "The restore failed and was rolled back: the database is as it was."
+  fi
+  systemctl start apexforex-bot
+  healthy || warn "The bot does not start: journalctl -u apexforex-bot"
+  systemctl start apexforex-tick.timer
+}
+
+cmd_db_setup() { # PostgreSQL on this server, locked down, with backups (the bot keeps using Supabase until 'db move')
+  need_root
+  db_install
+  db_cluster
+  db_roles_schema
+  db_backup_setup
+  say "The database on this server is ready (no network port; the bot's role may touch rows only)."
+  echo "   Backups: every 6 hours, encrypted, in $BACKUP_DIR"
+  echo "   Their key: $BACKUP_KEY. Keep a copy of it somewhere safe (a password manager):"
+  echo "   without it a backup cannot be read. Show it once with: sudo cat $BACKUP_KEY"
+}
+
+wait_for_release() { # the running version has the PostgreSQL code (an update first when it has not)
+  exec 8>"$LOCK"
+  flock -w 1200 8 || die "An update has been running for 20 minutes: try again later."
+  flock -u 8
+  if [ ! -f "$APP/current/lib/pgstore.ts" ] || [ ! -f "$APP/current/scripts/migrate-to-postgres.mjs" ]; then
+    say "Updating the bot first (the database code is in the newest version)"
+    cmd_update --force || die "The update failed."
+  fi
+}
+
+cmd_db_move() { # copies the data from Supabase and switches the bot to this server's database
+  need_root
+  local url key started ok=0 out
+  url=$(env_get SUPABASE_URL || true)
+  key=$(env_get SUPABASE_SECRET_KEY || env_get SUPABASE_SERVICE_ROLE_KEY || true)
+  if [ -n "$(env_get DATABASE_URL || true)" ]; then
+    say "The bot already uses this server's database."; return 0
+  fi
+  [ -n "$url" ] && [ -n "$key" ] || die "No Supabase address and key in $ENV_FILE to copy from."
+  wait_for_release
+  cmd_db_setup
+  say "Moving the data. The bot pauses for about a minute (open trades are kept)."
+  started=$(date +%s%3N)
+  systemctl stop apexforex-tick.timer apexforex-bot
+  # The copy, as the database superuser over the socket; the Supabase key is
+  # passed in the environment (not on a command line).
+  if out=$(cd "$APP/current" && SUPABASE_URL=$url SUPABASE_SECRET_KEY=$key \
+      DATABASE_URL="postgresql://postgres@localhost/$PG_DB?host=$PG_SOCKET" \
+      runuser -u postgres -- node scripts/migrate-to-postgres.mjs 2>&1); then
+    echo "$out" | sed 's/^/   /'
+    env_drop DATABASE_URL
+    env_line DATABASE_URL "$APP_DATABASE_URL" >> "$ENV_FILE"
+    systemctl start apexforex-bot
+    if healthy && runuser -u "$SVC_USER" -- "$SELF" tick >/dev/null 2>&1 \
+       && [ "$(runuser -u postgres -- psql -X -d "$PG_DB" -Atc "select (value->>'last')::bigint >= $started from kv where username = '' and key = 'bot:timer'")" = "t" ]; then
+      ok=1
+    fi
+  else
+    echo "$out" | sed 's/^/   /' >&2
+  fi
+  if [ $ok = 1 ]; then
+    systemctl start apexforex-tick.timer
+    cmd_db_backup --quiet || warn "The first backup failed: sudo apexforex db backup"
+    say "Done: the bot uses the database on this server now."
+    echo "   Supabase is not changed (it keeps the data as it was a minute ago)."
+    echo "   Back to Supabase if ever needed: sudo apexforex db back-to-supabase"
+  else
+    warn "The move did not finish; the bot goes back to Supabase."
+    env_drop DATABASE_URL
+    systemctl restart apexforex-bot
+    healthy || warn "The bot does not start: journalctl -u apexforex-bot"
+    systemctl start apexforex-tick.timer
+    return 1
+  fi
+}
+
+cmd_db_back() { # the bot back on Supabase (what changed here since the move is not copied back)
+  need_root
+  env_drop DATABASE_URL
+  systemctl restart apexforex-bot
+  healthy && say "The bot uses Supabase again." || warn "It does not start: journalctl -u apexforex-bot"
+}
+
+cmd_db_status() {
+  local ver latest
+  ver=$(pg_version)
+  echo "Bot uses:      $([ -n "$(env_get DATABASE_URL || true)" ] && echo "PostgreSQL on this server" || echo "Supabase")"
+  echo "PostgreSQL:    ${ver:-not installed} $(systemctl is-active "postgresql@$ver-main" 2>/dev/null || true)"
+  if [ -n "$ver" ] && runuser -u postgres -- psql -X -Atc 'select 1' >/dev/null 2>&1; then
+    echo "Network port:  $([ -z "$(runuser -u postgres -- psql -X -Atc 'show listen_addresses')" ] && echo "none (socket only)" || echo "OPEN: $(runuser -u postgres -- psql -X -Atc 'show listen_addresses')")"
+    echo "Checksums:     $(runuser -u postgres -- psql -X -Atc 'show data_checksums')"
+    echo "Size:          $(runuser -u postgres -- psql -X -Atc "select pg_size_pretty(pg_database_size('$PG_DB'))" 2>/dev/null || echo -)"
+    runuser -u postgres -- psql -X -d "$PG_DB" -Atc "select 'Rows:          accounts ' || (select count(*) from app_users) || ', values ' || (select count(*) from kv) || ', log ' || (select count(*) from activity) || ', equity ' || (select count(*) from equity)" 2>/dev/null || true
+  fi
+  latest=$(find "$BACKUP_DIR" -maxdepth 1 -name 'apexforex-*.dump.age' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+  echo "Last backup:   ${latest:-none} $([ -n "$latest" ] && date -u -r "$latest" '+(%Y-%m-%d %H:%M UTC)')"
+  echo "Backups kept:  $(find "$BACKUP_DIR" -maxdepth 1 -name 'apexforex-*.dump.age' 2>/dev/null | wc -l), next: $(systemctl show apexforex-backup.timer -p NextElapseUSecRealtime --value 2>/dev/null || echo -)"
+}
+
+cmd_db() {
+  case "${1:-status}" in
+    setup)   cmd_db_setup ;;
+    move)    cmd_db_move ;;
+    back-to-supabase) cmd_db_back ;;
+    backup)  shift; cmd_db_backup "$@" ;;
+    restore) shift; cmd_db_restore "$@" ;;
+    status)  cmd_db_status ;;
+    *) echo "Usage: apexforex db [status|setup|move|backup|restore [file]|back-to-supabase]"; exit 2 ;;
+  esac
+}
+
+# ---- the server itself (apexforex harden) --------------------------------------------
+cmd_harden() { # security updates, fail2ban, kernel network settings; SSH by key only with --ssh-keys-only
+  need_root
+  local keys_only=0 a
+  for a in "$@"; do [ "$a" = --ssh-keys-only ] && keys_only=1; done
+  export DEBIAN_FRONTEND=noninteractive
+  local need="" pkg
+  for pkg in unattended-upgrades fail2ban python3-systemd; do dpkg -s "$pkg" >/dev/null 2>&1 || need="$need $pkg"; done
+  if [ -n "$need" ]; then
+    apt-get update -q >/dev/null
+    # shellcheck disable=SC2086
+    apt-get install -y -q $need >/dev/null
+  fi
+  cat > /etc/apt/apt.conf.d/20auto-upgrades <<CONF
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+CONF
+  say "Security updates: installed automatically every day"
+
+  cat > /etc/fail2ban/jail.d/apexforex.conf <<CONF
+# Apex Forex Trading (written by apexforex)
+[sshd]
+enabled  = true
+backend  = systemd
+maxretry = 5
+findtime = 10m
+bantime  = 1h
+
+[recidive]
+enabled  = true
+bantime  = 1w
+findtime = 1d
+CONF
+  systemctl enable --now fail2ban >/dev/null 2>&1 || true
+  systemctl restart fail2ban
+  say "fail2ban: 5 wrong SSH logins in 10 minutes = banned 1 hour; repeat offenders 1 week"
+
+  cat > /etc/sysctl.d/90-apexforex.conf <<CONF
+# Apex Forex Trading (written by apexforex)
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+CONF
+  sysctl --system >/dev/null 2>&1 || true
+  say "Kernel network settings: hardened"
+
+  if [ $keys_only = 1 ]; then
+    if ! grep -qsE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-)' /root/.ssh/authorized_keys; then
+      warn "No SSH key in /root/.ssh/authorized_keys: password login stays on (add your key first)."
+    else
+      cat > /etc/ssh/sshd_config.d/00-apexforex.conf <<CONF
+# Apex Forex Trading (written by apexforex): keys only
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+MaxAuthTries 3
+LoginGraceTime 30
+X11Forwarding no
+CONF
+      if sshd -t 2>/dev/null; then
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd
+        say "SSH: keys only (no passwords). Keep this window open and try a new login in a second window."
+        echo "   If the new login fails: sudo rm /etc/ssh/sshd_config.d/00-apexforex.conf && sudo systemctl reload ssh"
+      else
+        rm -f /etc/ssh/sshd_config.d/00-apexforex.conf
+        warn "sshd did not accept the settings; SSH is unchanged."
+      fi
+    fi
+  else
+    echo "   SSH: unchanged (passwords allowed, fail2ban on). For keys only, add your key, then: sudo apexforex harden --ssh-keys-only"
+  fi
+}
+
 case "${1:-install}" in
   install)  shift || true; cmd_install "$@" ;;
   update)   shift; cmd_update "$@" ;;
@@ -713,5 +1093,7 @@ case "${1:-install}" in
   refresh)  cmd_refresh ;;
   lock)     shift; cmd_lock "$@" ;;
   unlock)   cmd_unlock ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|lock|unlock]"; exit 2 ;;
+  db)       shift; cmd_db "$@" ;;
+  harden)   shift; cmd_harden "$@" ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
 esac

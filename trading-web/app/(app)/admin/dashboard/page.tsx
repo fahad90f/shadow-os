@@ -149,7 +149,7 @@ function AccountsCard({ data, current, act, toast, view }: {
   };
   const imported = data.imported as { state?: string; from?: string; values?: number; logLines?: number; users?: string[] } | null;
   return (
-    <Card title={`Accounts (${data.accounts.length})`} right={<span className="small muted">Database: {data.database === "supabase" ? "Supabase" : data.database === "blob" ? "Vercel Blob" : data.database}</span>}>
+    <Card title={`Accounts (${data.accounts.length})`} right={<span className="small muted">Database: {data.database === "postgres" ? "PostgreSQL (this server)" : data.database === "supabase" ? "Supabase" : data.database === "blob" ? "Vercel Blob" : data.database}</span>}>
       <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 8 }}>
         There is no sign-up: every account is made here, with a username and a password you give its user. Each account has its own
         settings, paper account, trades, log and bot. The first account, fahad, signs in with the site&apos;s old password (APP_PASSWORD) and

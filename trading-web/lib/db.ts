@@ -34,7 +34,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 import fs from "node:fs";
 import path from "node:path";
-import * as sb from "./supabase";
+import * as sb from "./tables";
 
 export interface ActivityRow { id: number; time: number; kind: string; text: string }
 export interface EquityRow { time: number; value: number }
@@ -156,17 +156,20 @@ export function databaseFile(): string {
   return path.join(process.cwd(), "data", "shadow-trading.json");
 }
 
-// "supabase": the tables (stay); "file": a file that stays (your computer);
-// "blob": Vercel Blob (stays); "temporary": Vercel's /tmp (lost with the instance).
-export type DatabaseKind = "supabase" | "file" | "blob" | "temporary";
+// "postgres": the tables in the server's own PostgreSQL (the VPS); "supabase":
+// the tables on Supabase; "file": a file that stays (your computer); "blob":
+// Vercel Blob (stays); "temporary": Vercel's /tmp (lost with the instance).
+export type DatabaseKind = "postgres" | "supabase" | "file" | "blob" | "temporary";
 
 export function databaseKind(): DatabaseKind {
-  if (sb.supabaseSettings()) return "supabase";
+  const tables = sb.tablesKind();
+  if (tables) return tables;
   if (blobConfigured()) return "blob";
   return process.env.VERCEL ? "temporary" : "file";
 }
 
-const onSupabase = () => databaseKind() === "supabase";
+// The tables (PostgreSQL or Supabase), not one JSON document.
+const onSupabase = () => sb.tablesKind() !== null;
 
 // How often what can wait is uploaded to Blob: every 30 minutes while somebody
 // has a page open, every 60 while only a timer runs the bot.
@@ -505,7 +508,7 @@ export function databaseStatus(): DatabaseStatus {
     savedAt: kind === "blob" ? blob.savedAt : 0,
     unsaved: kind === "blob" ? blob.pending.length : 0,
     saveEveryMinutes: Math.round(saveEveryMs() / 60_000),
-    error: kind === "blob" ? blob.loadError || blob.saveError : kind === "supabase" ? supabaseError : "",
+    error: kind === "blob" ? blob.loadError || blob.saveError : kind === "supabase" || kind === "postgres" ? supabaseError : "",
     variables: kind === "temporary" ? blobVariablesSeen() : [],
   };
 }

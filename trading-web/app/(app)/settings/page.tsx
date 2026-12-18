@@ -31,6 +31,12 @@ const SOURCES: Record<string, string> = {
 
 // Where the data is kept, and for Vercel Blob when it was last saved.
 function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; onSave: () => void }) {
+  if (status.kind === "postgres")
+    return (
+      <p className={`small ${status.error ? "down" : "dim"}`} style={{ lineHeight: 1.5 }}>
+        {status.error ? `PostgreSQL: ${status.error}` : "PostgreSQL on this server: every change is saved at once, each account in its own rows. Only the bot itself can reach it (no network port), and it is backed up, encrypted, every 6 hours."}
+      </p>
+    );
   if (status.kind === "supabase")
     return (
       <p className={`small ${status.error ? "down" : "dim"}`} style={{ lineHeight: 1.5 }}>

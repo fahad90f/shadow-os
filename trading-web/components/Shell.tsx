@@ -171,7 +171,7 @@ function StatusBar() {
               : `Timer: last call ${ago(t.last, state.now)}`}
       </span>
       <span>
-        {state.database === "supabase" ? "Database: Supabase" : state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob" : "Database: JSON file"}
+        {state.database === "postgres" ? "Database: PostgreSQL (this server)" : state.database === "supabase" ? "Database: Supabase" : state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob" : "Database: JSON file"}
       </span>
       <span className="spacer" />
       <span>Paper account · {state.settings.autoTrade ? "auto trade on" : "auto trade off"}</span>
