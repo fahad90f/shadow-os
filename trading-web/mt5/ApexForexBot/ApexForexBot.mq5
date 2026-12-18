@@ -58,6 +58,7 @@
 #include "Risk.mqh"
 #include "Qml.mqh"
 #include "News.mqh"
+#include "Hours.mqh"
 
 //+------------------------------------------------------------------+
 //| Inputs: the website's settings, with the values of the live       |
@@ -89,10 +90,10 @@ enum ENUM_AFB_NEWS_FEED
   };
 
 input group "Markets and strategy"
-input string            InpSymbols          = "";    // Markets, comma separated (empty: this chart's)
+input string            InpSymbols          = "XAUUSD,EURUSD,GBPUSD,NAS100"; // Markets, comma separated (the broker's own names are found; empty: this chart's)
 input bool              InpM3               = false; // Trade the 3m timeframe
 input bool              InpM5               = true;  // Trade the 5m timeframe
-input bool              InpM15              = true;  // Trade the 15m timeframe
+input bool              InpM15              = false; // Trade the 15m timeframe
 input ENUM_AFB_STRATEGY InpStrategy         = AFB_STRATEGY_SBT; // Strategy
 input bool              InpAutoTrade        = true;  // Auto trade (off: signals only)
 
@@ -100,8 +101,14 @@ input group "Risk manager"
 input double            InpRiskPct          = 1.0;   // Risk per trade, % of equity
 input double            InpMaxDailyLossPct  = 3.0;   // Daily loss limit, % (no new trades today)
 input double            InpMaxDrawdownPct   = 20.0;  // Max drawdown, % (halts until you resume)
-input int               InpMaxOpenPositions = 10;    // Max open positions (one per market)
+input int               InpMaxOpenPositions = 5;     // Max open positions (one per market)
 input double            InpTrailR           = 1.0;   // Lock 1:1 and trailing stop at R (0: off)
+
+input group "Trading hours (Pakistan time, UTC+5)"
+input bool              InpHours            = true;    // No new trades outside the trading hours
+input string            InpHoursCurrencies  = "22:00"; // Currency pairs stop at (Pakistan time)
+input string            InpHoursAll         = "00:00"; // Every market stops at (Pakistan time)
+input string            InpHoursUntil       = "05:00"; // Trading again from (Pakistan time)
 
 input group "News"
 input bool              InpNews             = true;  // No trades around economic news
@@ -133,7 +140,7 @@ input bool              InpModel10          = true;  // SBT Model 10
 input bool              InpConditions       = true;  // The trader's conditions when Models 1-5 do not apply
 input bool              InpModelOrder       = true;  // The order of the models (one trade at a time)
 input bool              InpValidation       = true;  // The shared validation (momentum shift, BOS, impulse-correction, HH/HL)
-input bool              InpStrictImpulse    = true;  // Strict impulse-correction
+input bool              InpStrictImpulse    = false; // Strict impulse-correction
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
@@ -214,6 +221,34 @@ long AfbNowMs()
 
 // The time now in UTC, in ms (the news calendar's clock).
 long AfbUtcMs() { return (long)TimeGMT() * 1000; }
+
+// Trading hours, Pakistan time (Hours.mqh, as the website's lib/hours.ts): why a
+// new trade on market 'canon' is held back now ("Not traded: ..."), or "".
+string AfbHoursHold(const string canon)
+  {
+   return AfbHoursHoldAt(canon, InpHours, InpHoursCurrencies, InpHoursAll, InpHoursUntil, AfbUtcMs());
+  }
+
+string AfbCanon(const string symbol); // below
+
+// The broker's name for market 'wanted' ("XAUUSD" may be "XAUUSD.m",
+// or "NAS100" "USTEC"): the name itself when offered, else the first symbol
+// whose website name (AfbCanon) is the same; "" when none.
+string AfbBrokerSymbol(const string wanted)
+  {
+   if(SymbolSelect(wanted, true))
+      return wanted;
+   string up = wanted;
+   StringToUpper(up);
+   int total = SymbolsTotal(false);
+   for(int i = 0; i < total; i++)
+     {
+      string name = SymbolName(i, false);
+      if(AfbCanon(name) == up && SymbolSelect(name, true))
+         return name;
+     }
+   return "";
+  }
 
 // A price as the website writes it (8 significant digits).
 string AfbP8(const double x) { return StringFormat("%.8g", x); }
@@ -1407,9 +1442,13 @@ public:
             bool inTime = entryTime >= formingTime
                           || (lastTick >= entryTime && lastTick < entryTime + step && now - lastTick <= AFB_LATE_ENTRY_MS);
             int release = inTime ? AfbNewsNear(g_news, canon, g_newsRules, AfbUtcMs()) : -1;
-            string qml = (inTime && release < 0) ? QmlAgainst(events[i].setup) : "";
+            // Outside the trading hours (Pakistan time): recorded, not traded.
+            string closed = (inTime && release < 0) ? AfbHoursHold(canon) : "";
+            string qml = (inTime && release < 0 && closed == "") ? QmlAgainst(events[i].setup) : "";
             if(release >= 0)
                HeldByNews(events[i].setup, release);
+            else if(closed != "")
+               HeldByHours(events[i].setup, closed);
             else if(qml != "")
                HeldByQml(events[i].setup, qml);
             else if(inTime)
@@ -1478,6 +1517,15 @@ public:
       SetOutcome(s.id, outcome);
       AfbLog("risk", AfbModelName(s.model) + " " + (s.direction == SBT_BULLISH ? "BUY" : "SELL") + " on " + name + ": missed. The entry ("
              + AfbP8(s.entry) + ") came in a candle that closed before the bot looked again. It is not traded late: that would be another trade at another price.");
+     }
+
+   // An entry outside the trading hours (Pakistan time): recorded, not traded, never bought later.
+   void              HeldByHours(const SbtSetup &s, const string outcome)
+     {
+      MarkTraded(s.id);
+      SetOutcome(s.id, outcome);
+      AfbLog("risk", AfbModelName(s.model) + " " + (s.direction == SBT_BULLISH ? "BUY" : "SELL") + " on " + name
+             + (s.entry > 0 ? ": entry " + AfbP8(s.entry) : "") + ". " + outcome);
      }
 
    void              HeldByNews(const SbtSetup &s, const int release)
@@ -1679,11 +1727,12 @@ public:
             bool inTime = setups[i].entryTime >= formingTime
                           || (lastTick >= setups[i].entryTime && lastTick < setups[i].entryTime + step && now - lastTick <= AFB_LATE_ENTRY_MS);
             int release = inTime ? AfbNewsNear(g_news, canon, g_newsRules, AfbUtcMs()) : -1;
+            string closed = (inTime && release < 0) ? AfbHoursHold(canon) : "";
             string qmlName = bull ? "QML model BUY" : "QML model SELL";
-            if(release >= 0)
+            if(release >= 0 || closed != "")
               {
                MarkTraded(id);
-               SetOutcome(id, AfbHeldText(g_news[release], display, g_newsRules));
+               SetOutcome(id, release >= 0 ? AfbHeldText(g_news[release], display, g_newsRules) : closed);
                AfbLog("risk", qmlName + " on " + name + ": " + Outcome(id));
               }
             else if(inTime)
@@ -2159,15 +2208,17 @@ int OnInit()
      }
    for(int i = 0; i < ArraySize(list); i++)
      {
-      string sym = list[i];
-      StringTrimLeft(sym);
-      StringTrimRight(sym);
-      if(sym == "")
+      string wanted = list[i];
+      StringTrimLeft(wanted);
+      StringTrimRight(wanted);
+      if(wanted == "")
          continue;
-      if(!SymbolSelect(sym, true))
+      // The broker's own name for it ("XAUUSD.m", "USTEC"); one not offered is left out, and said.
+      string sym = AfbBrokerSymbol(wanted);
+      if(sym == "")
         {
-         Alert("Apex Forex Bot: the market ", sym, " is not offered by this broker; check its name in the Market Watch.");
-         return INIT_PARAMETERS_INCORRECT;
+         Alert("Apex Forex Bot: the market ", wanted, " is not offered by this broker (left out); check its name in the Market Watch.");
+         continue;
         }
       for(int t = 0; t < ArraySize(tfs); t++)
         {

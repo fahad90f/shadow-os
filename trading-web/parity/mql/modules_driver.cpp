@@ -15,11 +15,13 @@
 //   trail <long 0|1> <entry> <stop> <r> <m>, then m lines "<high> <low>"
 //   news <file>                                       AfbParseCalendar
 //   near <symbol> <enabled> <before> <after> <highOnly> <now>  AfbNewsNear, AfbHeldUntil
+//   hours <symbol> <enabled> <currencies> <all> <until> <nowMs>   AfbHoursHoldAt
 //   risk <buy> <entry> <stop> <tp> <equity> <dayStart> <peak> <open> <onSymbol> <halted> <maxOpen> <daily> <dd>
 #include "modules_prelude.h"
 #include "Qml.gen.h"
 #include "News.gen.h"
 #include "Risk.gen.h"
+#include "Hours.gen.h"
 
 #include <fstream>
 #include <iostream>
@@ -220,6 +222,12 @@ int main()
                 str(o, AfbHeldText(news[at], symbol, rules));
                 o += ']';
             }
+        } else if (cmd == "hours") {
+            std::string symbol, currencies, all, until;
+            int enabled;
+            long long now;
+            in >> symbol >> enabled >> currencies >> all >> until >> now;
+            str(o, AfbHoursHoldAt(symbol, enabled != 0, currencies, all, until, now));
         } else if (cmd == "risk") {
             int buy, open, onSymbol, halted;
             double entry, stop, tp;

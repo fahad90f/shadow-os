@@ -10,7 +10,9 @@
 //   - the news calendar (lib/news.ts parseCalendar, newsNear, heldUntil,
 //     newsText) on calendars written like Forex Factory's, and broken ones;
 //   - the risk rules' checks and texts (lib/core/risk.ts evaluate with
-//     sbtRisk), all but the size, which MT5 counts in lots.
+//     sbtRisk), all but the size, which MT5 counts in lots;
+//   - the trading hours, Pakistan time (lib/hours.ts hoursHold), at every
+//     minute of a day and at random moments, with odd and broken times.
 // Every value must be the same: numbers bit for bit, texts byte for byte.
 //
 //   npm run parity:mql-modules
@@ -26,6 +28,7 @@ import { blockingQml, findQmls } from "../../lib/qml";
 import { findQmlSetups, type QmlSetup } from "../../lib/qmlmodel";
 import { startTrail, trailLine, trailStop } from "../../lib/trail";
 import { heldUntil, newsNear, newsText, parseCalendar, type NewsEvent } from "../../lib/news";
+import { hoursHold, setTestClock } from "../../lib/hours";
 import { Action, evaluate, makeAccountView, makeRiskSettings, makeSignal, sbtRisk } from "../../lib/core";
 import type { Candle } from "../../lib/market";
 
@@ -37,7 +40,7 @@ fs.mkdirSync(BUILD, { recursive: true });
 
 // ---- build ----
 convertFile(path.join(MQH, "Sbt.mqh"), path.join(BUILD, "Sbt.gen.h"));
-for (const name of ["Trail", "Risk", "Qml", "News"]) {
+for (const name of ["Trail", "Risk", "Qml", "News", "Hours"]) {
   const file = path.join(MQH, `${name}.mqh`);
   const cpp = mqlToCpp(fs.readFileSync(file, "utf8"), file).replace(/#include "(\w+)\.mqh"/g, '#include "$1.gen.h"');
   fs.writeFileSync(path.join(BUILD, `${name}.gen.h`), cpp);
@@ -307,6 +310,31 @@ for (let n = 0; n < 3000; n++) {
   riskChecks++;
 }
 
+// ---- the trading hours, Pakistan time ----
+setTestClock(null);
+let hoursChecks = 0;
+{
+  const hourSymbols = ["EURUSD", "GBPUSD", "USDCHF", "EURGBP", "USDJPY", "XAUUSD", "XAUGBP", "XAGUSD", "PAXGUSD", "NAS100", "US30", "USOIL", "BTCUSD", "EURPLN"];
+  const rulesList = [
+    { enabled: true, currencies_from: "22:00", all_from: "00:00", until: "05:00" },
+    { enabled: false, currencies_from: "22:00", all_from: "00:00", until: "05:00" },
+    { enabled: true, currencies_from: "9:30", all_from: "21:15", until: "06:45" },
+    { enabled: true, currencies_from: "05:00", all_from: "05:00", until: "05:00" }, // the same time twice: never
+    { enabled: true, currencies_from: "13:00", all_from: "18:00", until: "20:00" }, // within one day
+    { enabled: true, currencies_from: "25:00", all_from: "00:00", until: "05:00" }, // broken: the pairs' time is skipped
+    { enabled: true, currencies_from: "22:00", all_from: "ab:cd", until: "05:00" },
+    { enabled: true, currencies_from: "22:00", all_from: "00:00", until: "5:0" }, // broken: no hold
+    { enabled: true, currencies_from: "23:59", all_from: "00:01", until: "00:00" },
+  ];
+  const day = Date.UTC(2026, 11, 17, 0, 0, 0);
+  const check = (symbol: string, rules: typeof rulesList[number], now: number) => {
+    say(`hours ${symbol} ${rules.enabled ? 1 : 0} ${rules.currencies_from} ${rules.all_from} ${rules.until} ${now}`, hoursHold(symbol, rules, now) ?? "");
+    hoursChecks++;
+  };
+  for (const symbol of ["EURUSD", "XAUUSD"]) for (let m = 0; m < 1440; m++) check(symbol, rulesList[0], day + m * 60_000 + 30_000);
+  for (let n = 0; n < 4000; n++) check(pick(hourSymbols), pick(rulesList), day + Math.floor(rand() * 400 * 86_400_000) - 200 * 86_400_000);
+}
+
 // ---- run and compare ----
 const output = execFileSync(DRIVER, { input: commands.join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 30 }).split("\n").filter((l) => l !== "");
 if (output.length !== expected.length) throw new Error(`the driver answered ${output.length} commands of ${expected.length}`);
@@ -345,7 +373,7 @@ output.forEach((line, i) => {
   }
 });
 console.log(`QML model setups seen: ${JSON.stringify(seen)}`);
-console.log(`QML filter and QML model: ${qmlChecks} checks; trailing stop: ${trailChecks} steps; news: ${newsChecks} checks; risk rules: ${riskChecks} checks.`);
+console.log(`QML filter and QML model: ${qmlChecks} checks; trailing stop: ${trailChecks} steps; news: ${newsChecks} checks; risk rules: ${riskChecks} checks; trading hours: ${hoursChecks} checks.`);
 if (bad) {
   console.log(`FAIL: ${bad} of ${output.length} commands differ:\n  ${diffs.join("\n  ")}`);
   process.exit(1);

@@ -111,6 +111,8 @@ double SymbolInfoDouble(const string name, ENUM_SYMBOL_INFO_DOUBLE prop_id);
 long long SymbolInfoInteger(const string name, ENUM_SYMBOL_INFO_INTEGER prop_id);
 string SymbolInfoString(const string name, ENUM_SYMBOL_INFO_STRING prop_id);
 bool SymbolSelect(const string name, bool select);
+int SymbolsTotal(bool selected);
+string SymbolName(int pos, bool selected);
 double AccountInfoDouble(ENUM_ACCOUNT_INFO_DOUBLE property_id);
 string AccountInfoString(ENUM_ACCOUNT_INFO_STRING property_id);
 long long AccountInfoInteger(ENUM_ACCOUNT_INFO_INTEGER property_id);
