@@ -20,16 +20,19 @@
 //
 // Setup (also on the website's Alerts page):
 //  - Tools -> Options -> Expert Advisors: tick "Allow algorithmic trading"
-//    and "Allow WebRequest for listed URL", and add the website's address,
-//    e.g. https://shadow-os-trading-web.vercel.app
+//    and "Allow WebRequest for listed URL", and add the website's address:
+//    https://trading.apexacademypk.com
 //  - put this file in MQL5\Experts, compile it in MetaEditor (F7), drag it
 //    onto one chart (one chart is enough for every pair), paste the bridge
 //    key into AlertKey, and turn on Algo Trading.
 // A new EA starts from the newest alert: it never places old trades, and an
 // alert older than MaxAlertAgeSec is not traded late.
+// The website decides every trade: the account's charts and timeframes, the
+// trading hours (Pakistan time), the news pause and the SBT rules. This EA
+// only copies what the website opens and closes.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.00"
+#property version   "1.01"
 #property description "Places the trades of an Apex Forex Trading account on MT5, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
@@ -47,7 +50,7 @@ enum ENUM_APX_STOPS
    APX_STOPS_DISTANCE = 1  // The same distances from this fill
   };
 
-input string         SiteUrl              = "https://shadow-os-trading-web.vercel.app/trading"; // Website address (with /trading)
+input string         SiteUrl              = "https://trading.apexacademypk.com/trading"; // Website address (with /trading)
 input string         AlertKey             = "";        // Bridge key (website: Alerts -> Make a bridge key)
 input int            PollSeconds          = 3;         // Read the alerts every N seconds
 input ENUM_APX_LOTS  LotMode              = APX_LOTS_SITE; // Position size
@@ -156,7 +159,7 @@ void SaveLast(const long id)
 void Poll()
   {
    string url = BaseUrl() + "/api/mt5?key=" + UrlEncode(AlertKey) + "&after=" + IntegerToString(g_last)
-                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.00";
+                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.01";
    char   data[];
    char   result[];
    string headers = "";
