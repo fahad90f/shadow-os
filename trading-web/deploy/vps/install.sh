@@ -24,6 +24,7 @@
 #
 # Afterwards:  sudo apexforex status | logs | update | rollback | secrets
 set -euo pipefail
+umask 022
 
 # ---- settings (first install: from the environment; then /etc/apexforex/deploy.conf)
 CONF_DIR=/etc/apexforex
@@ -352,11 +353,12 @@ as_bot() { # run a command as the bot's user, in its home
 }
 
 fetch_code() { # -> prints the newest commit of $BRANCH
+  local log=$STATE/git.log
   if [ ! -d "$APP/repo/.git" ]; then
-    as_bot git clone -q --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$APP/repo"
-    as_bot git -C "$APP/repo" sparse-checkout set trading-web
+    as_bot git clone -q --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$APP/repo" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+    as_bot git -C "$APP/repo" sparse-checkout set trading-web >>"$log" 2>&1 || { cat "$log" >&2; return 1; }
   fi
-  as_bot git -C "$APP/repo" fetch -q origin "$BRANCH"
+  as_bot git -C "$APP/repo" fetch -q origin "$BRANCH" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   as_bot git -C "$APP/repo" rev-parse FETCH_HEAD
 }
 
@@ -369,7 +371,7 @@ build() { # sha -> the release folder, built
     echo "$rel"; return 0
   fi
   rm -rf "$rel"
-  as_bot git -C "$APP/repo" checkout -q --force --detach "$sha"
+  as_bot git -C "$APP/repo" checkout -q --force --detach "$sha" >"$STATE/git.log" 2>&1 || { cat "$STATE/git.log" >&2; return 1; }
   as_bot mkdir -p "$rel"
   as_bot cp -a "$APP/repo/trading-web/." "$rel/"
   mem=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
@@ -399,8 +401,8 @@ point() { # name target: an atomic symlink switch
 }
 
 switch_to() { # release folder -> 0 when it runs; otherwise back to the old one
-  local rel=$1 old
-  old=$(readlink -f "$APP/current" 2>/dev/null || true)
+  local rel=$1 old=""
+  [ -L "$APP/current" ] && old=$(readlink -f "$APP/current")
   point current "$rel"
   systemctl restart apexforex-bot
   if healthy; then
@@ -463,14 +465,15 @@ cmd_install() {
   local ip tick
   ip=$(curl -4 -s -m 10 https://api.ipify.org || true)
   [ -n "$ip" ] || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')
-  sleep 5
-  tick=$(systemctl show apexforex-tick.service -p Result --value 2>/dev/null || true)
+  # One run now: it shows at once whether the bot reaches Supabase.
+  if tick=$(runuser -u "$SVC_USER" -- "$SELF" tick 2>&1); then tick="OK"; else tick="FAILED: $(printf '%s' "$tick" | cut -c1-160) (see: sudo apexforex logs)"; fi
   echo
   say "Done. The bot runs on this server."
   echo "   Version:        ${sha:0:12} ($BRANCH)"
   echo "   Server address: ${ip:-unknown}"
   echo "   Bot service:    $(systemctl is-active apexforex-bot)"
-  echo "   1-minute timer: $(systemctl is-active apexforex-tick.timer) (last run: ${tick:-not yet})"
+  echo "   1-minute timer: $(systemctl is-active apexforex-tick.timer)"
+  echo "   First run:      $tick"
   echo "   Auto-update:    $(systemctl is-active apexforex-update.timer)"
   echo
   echo "   Send this line back: VPS-READY ${ip:-unknown} ${sha:0:12}"
@@ -528,7 +531,7 @@ cmd_tick() { # one run of the bot (the timer's job)
   local out code
   out=$(curl -sS -m 170 -H @"$TICK_HEADER" -w '\n%{http_code}' "http://127.0.0.1:$PORT$BASE/api/tick") || { echo "tick: no answer from the bot"; return 1; }
   code=${out##*$'\n'}
-  echo "${out%$'\n'*}" | cut -c1-400
+  echo "HTTP $code ${out%$'\n'*}" | cut -c1-400
   [ "$code" = 200 ]
 }
 
