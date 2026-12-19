@@ -69,10 +69,11 @@ interface Args {
   source: string;
   interval: string;
   balance: number;
+  trailR: number | null; // null: keep the account's own setting
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0 };
+  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0, trailR: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => argv[++i] ?? "";
@@ -84,6 +85,11 @@ function parseArgs(argv: string[]): Args {
     else if (k === "--source") a.source = next();
     else if (k === "--interval") a.interval = next();
     else if (k === "--balance") a.balance = Math.max(0, Number(next()) || 0);
+    // Try a different trailing stop WITHOUT changing the account's live settings
+    // (0 = off, 1.5 = widen to 1.5R). The run uses it; nothing is saved to the
+    // account's settings. Whatever you commit, run the same value on the live
+    // bot so the history honestly previews what it will actually do.
+    else if (k === "--trail-r") { const n = Number(next()); if (!Number.isFinite(n) || n < 0) throw new Error("--trail-r needs a number ≥ 0 (0 turns the trailing stop off)."); a.trailR = n; }
     else throw new Error(`Unknown argument: ${k}`);
   }
   if (!a.user) throw new Error("--user <name> is required (the account to fill, e.g. fahadd).");
@@ -345,12 +351,7 @@ async function main() {
       console.log(`Account "${args.user}" already exists; its login is left as it is.`);
     }
     copied = await asUser(args.copyFrom, () => loadSettings());
-    if (args.commit) {
-      await asUser(args.user, () => saveSettings(copied!));
-      console.log(`Copied ${args.copyFrom}'s settings to ${args.user}.`);
-    } else {
-      console.log(`Would copy ${args.copyFrom}'s settings to ${args.user}.`);
-    }
+    console.log(`${args.commit ? "Will configure" : "Would configure"} ${args.user} like ${args.copyFrom}.`);
   }
 
   // 2) the settings the backtest runs with: the source's when copying (so the
@@ -358,8 +359,9 @@ async function main() {
   const settings = copied ?? (await asUser(args.user, () => loadSettings()));
   if (args.source) settings.source = args.source as typeof settings.source;
   if (args.interval) settings.interval = args.interval;
+  if (args.trailR !== null) settings.risk.trail_r = args.trailR; // try a different trailing stop
   const startBalance = args.balance > 0 ? args.balance : settings.paper.starting_balance;
-  console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R.`);
+  console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R${args.trailR !== null ? " (overridden for this run)" : ""}.`);
 
   // 3) run it.
   const { account, halted, firstAt, lastAt, markets } = await runBacktest(settings, args);
@@ -371,12 +373,16 @@ async function main() {
     return;
   }
   await asUser(args.user, async () => {
+    // Save the exact settings the history was built on, so the live bot runs
+    // the same configuration the record shows (a copied config, or one with a
+    // trailing stop we changed here). Nothing is ever written to the source.
+    await saveSettings(settings);
     await setJson("account", { account: account.toJSON(), halted, lastCurve: lastAt });
     await clearEquity();
     for (const p of equityCurve(account, firstAt, startBalance, lastAt)) await addEquity(p.time, p.value);
-    await log("info", `Simulated history: a ${args.days}-day backtest of the strategy on real past prices (${account.tradeCount()} paper trades). Not live trading.`, lastAt);
+    await log("info", `Simulated history: a ${args.days}-day backtest of the strategy on real past prices (${account.tradeCount()} paper trades, trail ${settings.risk.trail_r}R). Not live trading.`, lastAt);
   });
-  console.log(`\nSaved ${account.tradeCount()} simulated trades and the equity curve to "${args.user}". Marked as a backtest.`);
+  console.log(`\nSaved ${account.tradeCount()} simulated trades and the equity curve to "${args.user}" (settings applied: ${settings.interval}, trail ${settings.risk.trail_r}R). Marked as a backtest.`);
 }
 
 main().catch((e) => { console.error(`\nBacktest failed: ${(e as Error).message}`); process.exit(1); });
