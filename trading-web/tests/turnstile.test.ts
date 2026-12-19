@@ -32,6 +32,12 @@ describe("turnstile", () => {
     expect([sent.get("secret"), sent.get("response"), sent.get("remoteip")]).toEqual(["test-secret", "tok", "1.2.3.4"]);
   });
 
+  it("accepts the hostname however it was configured (full URL, mixed case, spaces)", async () => {
+    vi.stubEnv("TURNSTILE_HOSTNAMES", " https://Trading.ApexAcademyPK.com/trading/login , localhost ");
+    vi.stubGlobal("fetch", reply({ success: true, action: "login", hostname: "trading.apexacademypk.com" }));
+    expect(await verifyTurnstile("tok", "login")).toBe(true);
+  });
+
   it("refuses a failed check, another action, or another hostname", async () => {
     vi.stubGlobal("fetch", reply({ success: false, "error-codes": ["timeout-or-duplicate"] }));
     expect(await verifyTurnstile("tok", "login")).toBe(false);

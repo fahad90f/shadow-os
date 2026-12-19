@@ -22,12 +22,24 @@ export function clientIp(headers: Headers): string | undefined {
 
 // True when the token passes: success, the expected action, and a hostname the
 // sign-in page is served on.
+// A bare hostname from whatever was configured: "trading.apexacademypk.com"
+// even if it was pasted as "https://trading.apexacademypk.com/trading/login".
+function bareHost(value: string): string {
+  const v = value.trim().toLowerCase();
+  if (!v) return "";
+  try {
+    return new URL(v.includes("://") ? v : `https://${v}`).hostname;
+  } catch {
+    return v.replace(/^[a-z]+:\/\//, "").split("/")[0].split(":")[0];
+  }
+}
+
 export async function verifyTurnstile(token: unknown, expectedAction: string, remoteip?: string): Promise<boolean> {
   const secret = process.env.TURNSTILE_SECRET?.trim();
   const expectedHostnames = new Set(
     (process.env.TURNSTILE_HOSTNAMES ?? "")
       .split(",")
-      .map((hostname) => hostname.trim())
+      .map((hostname) => bareHost(hostname))
       .filter(Boolean),
   );
   if (!secret || typeof token !== "string" || token.length === 0 || token.length > 2048 || expectedHostnames.size === 0) return false;
@@ -45,5 +57,5 @@ export async function verifyTurnstile(token: unknown, expectedAction: string, re
     return false; // siteverify could not be reached: fail closed
   }
   return result.success === true && result.action === expectedAction
-    && typeof result.hostname === "string" && expectedHostnames.has(result.hostname);
+    && typeof result.hostname === "string" && expectedHostnames.has(result.hostname.toLowerCase());
 }

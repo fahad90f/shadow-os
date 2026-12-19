@@ -767,6 +767,8 @@ cmd_turnstile() { # turn the sign-in bot-check (Cloudflare Turnstile) on: the se
   ask secret "Turnstile secret key (starts with 0x; typing hidden)" "" hidden
   [ -n "$secret" ] || die "No secret given; nothing changed. (To turn it off: sudo apexforex turnstile-off)"
   ask hostnames "Hostnames the sign-in is served on, comma-separated" "trading.apexacademypk.com"
+  # Keep only the host part if a full URL was pasted (https://host/path -> host).
+  hostnames=$(printf '%s' "$hostnames" | sed -E 's#https?://##g; s#/[^,]*##g; s/[[:space:]]//g')
   env_drop TURNSTILE_SECRET; env_drop TURNSTILE_HOSTNAMES
   { env_line TURNSTILE_SECRET "$secret"; env_line TURNSTILE_HOSTNAMES "$hostnames"; } >> "$ENV_FILE"
   chown root:"$SVC_USER" "$ENV_FILE"; chmod 640 "$ENV_FILE"
