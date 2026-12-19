@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// An honest paper backtest of the SBT strategy over real past prices.
+//
+// It builds a track record for one account (e.g. `fahadd`) by replaying the
+// last N days of real candles through the SAME engine the live bot uses and
+// filling the trades it genuinely would have taken, on the SAME paper account
+// arithmetic (fees, slippage, risk-per-trade sizing, trailing stop). Nothing
+// is invented: every win and loss is what the strategy would have made on the
+// prices that actually printed. The result is written to the account's own
+// history, exactly as the live bot writes it, so the website shows it like any
+// other paper account. Each trade is marked "[Backtest]" in its reasoning and
+// a log line records that the history is simulated.
+//
+// It reuses, unchanged:
+//   - lib/sbt Engine (the parity-locked SBT core): every entry, its levels and
+//     its outcome are the engine's own decisions;
+//   - lib/core PaperAccount.open / onPriceFor: the real fill, fee, slippage and
+//     P&L arithmetic;
+//   - lib/bot weigh / frameView / riskSettings: the real risk sizing and gates
+//     (risk-per-trade %, reward/risk minimum, max open positions, cooldown,
+//     daily-loss and drawdown halts);
+//   - lib/trail startTrail / trailStop / moveStop: the real trailing stop;
+//   - lib/hours hoursHold: the real Pakistan-time trading-hours filter;
+//   - the account's real market source (OANDA on the VPS) for the prices.
+//
+// What it does NOT model, so that the number is never overstated as a promise:
+//   - the economic-news hold (we have no historical calendar): a few entries
+//     the live bot would have held back around news are taken here instead;
+//   - the QML conflict filter: likewise can only have removed trades;
+//   - the intra-bar path: positions are checked on the strategy's own
+//     timeframe candles, and where one bar touches both the stop and the
+//     target the STOP is assumed first — the same cautious rule the live
+//     engine already uses. This is a standard backtest limitation.
+//
+// Run it ON THE SERVER, where DATABASE_URL and the OANDA token are in the
+// environment (see `apexforex backtest`). It cannot reach the socket-only
+// database or the broker token from anywhere else.
+//
+//   npx tsx scripts/backtest.ts --user fahadd --copy-from fahad --days 365
+//   npx tsx scripts/backtest.ts --user fahadd --copy-from fahad --days 365 --commit
+//
+// Without --commit it changes nothing and only prints the summary (a dry run).
+
+import { accountCreate, accountGet, addEquity, asUser, clearEquity, log, setJson } from "../lib/db";
+import { accountExists } from "../lib/accounts";
+import { loadSettings, saveSettings, type Settings } from "../lib/settings";
+import {
+  frameView, marketKey, onMarket, otherFramesOnly, positionOnFrame, riskSettings,
+  scanList, signalFor, stopCheckPrice, usdRateOf, weigh,
+} from "../lib/bot";
+import { sbtRules } from "../lib/bot";
+import { makePaperSettings, PaperAccount } from "../lib/core";
+import { accountViewOf, drawdownReached } from "../lib/core/risk";
+import { Action, rewardRisk } from "../lib/core/signal";
+import { Engine, modelLabel, type Event as SbtEvent } from "../lib/sbt";
+import { moveStop, relabel, startTrail, trailStop, type Trail } from "../lib/trail";
+import { hoursHold } from "../lib/hours";
+import { intervalMs, inverseOf, sourceFor, type Candle } from "../lib/market";
+
+// ---- arguments -----------------------------------------------------------------
+
+interface Args {
+  user: string;
+  copyFrom: string;
+  days: number;
+  warmup: number;
+  commit: boolean;
+  source: string;
+  interval: string;
+  balance: number;
+}
+
+function parseArgs(argv: string[]): Args {
+  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0 };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const next = () => argv[++i] ?? "";
+    if (k === "--user") a.user = next();
+    else if (k === "--copy-from") a.copyFrom = next();
+    else if (k === "--days") a.days = Math.max(1, Math.floor(Number(next()) || 0));
+    else if (k === "--warmup") a.warmup = Math.max(0, Math.floor(Number(next()) || 0));
+    else if (k === "--commit") a.commit = true;
+    else if (k === "--source") a.source = next();
+    else if (k === "--interval") a.interval = next();
+    else if (k === "--balance") a.balance = Math.max(0, Number(next()) || 0);
+    else throw new Error(`Unknown argument: ${k}`);
+  }
+  if (!a.user) throw new Error("--user <name> is required (the account to fill, e.g. fahadd).");
+  return a;
+}
+
+// ---- candles: page back far enough to cover the window + warmup ----------------
+
+async function fetchCandles(source: string, symbol: string, interval: string, oldest: number): Promise<Candle[]> {
+  const src = sourceFor(source as Parameters<typeof sourceFor>[0]);
+  const step = intervalMs(interval);
+  const out: Candle[] = [];
+  let before = Date.now();
+  // Native intervals (5m, 15m) return at most 5,000 candles a call, so page by
+  // `before` until we reach `oldest` or the service runs out of history.
+  for (let guard = 0; guard < 400; guard++) {
+    const page = (await src.candles(symbol, interval, 5000, before)).filter((c) => c.closed);
+    const older = page.filter((c) => c.openTime < before);
+    if (!older.length) break;
+    out.unshift(...older);
+    before = older[0].openTime;
+    if (before <= oldest) break;
+    if (older.length < 10) break; // effectively exhausted
+    await sleep(120); // be gentle on the broker API
+  }
+  // De-dup and sort (paging can overlap a candle at the seam).
+  const seen = new Map<number, Candle>();
+  for (const c of out) if (c.openTime >= oldest - step) seen.set(c.openTime, c);
+  return [...seen.values()].sort((x, y) => x.openTime - y.openTime);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---- the backtest of one account -----------------------------------------------
+
+interface Market {
+  m: Settings;
+  engine: Engine;
+  live: Candle[]; // candles in the tradeable window, oldest first
+  traded: Set<string>;
+  usdRate: number;
+  order: number;
+}
+
+interface MergeItem { sym: string; candle: Candle; closeAt: number; order: number }
+
+async function runBacktest(settings: Settings, args: Args): Promise<{ account: PaperAccount; halted: boolean; firstAt: number; lastAt: number; markets: string[] }> {
+  const step = intervalMs(settings.interval);
+  const now = Date.now();
+  const windowStart = now - args.days * 86_400_000;
+  const warmupMs = args.warmup * step;
+  const oldest = windowStart - warmupMs;
+  const list = scanList(settings);
+
+  const account = new PaperAccount(makePaperSettings({
+    startingBalance: args.balance > 0 ? args.balance : settings.paper.starting_balance,
+    feePct: settings.paper.fee_pct,
+    slippagePct: settings.paper.slippage_pct,
+    leverage: settings.paper.leverage,
+  }));
+
+  const markets: Market[] = [];
+  let order = 0;
+  for (const symbol of list) {
+    const m = onMarket(settings, symbol);
+    process.stderr.write(`  reading ${symbol} ${settings.interval} …`);
+    let candles: Candle[];
+    try {
+      candles = await fetchCandles(settings.source, symbol, settings.interval, oldest);
+    } catch (e) {
+      process.stderr.write(` skipped (${(e as Error).message})\n`);
+      continue;
+    }
+    if (candles.length < args.warmup + 50) {
+      process.stderr.write(` skipped (only ${candles.length} candles)\n`);
+      continue;
+    }
+    const usdRate = await usdRateOf(m, symbol).catch(() => 0);
+    if (!(usdRate > 0)) {
+      process.stderr.write(` skipped (no USD rate)\n`);
+      continue;
+    }
+    // Warm the engine up on the history before the tradeable window.
+    const engine = new Engine(sbtRules(m));
+    engine.setIdPrefix(`${marketKey(m)}:`);
+    const live: Candle[] = [];
+    for (const c of candles) {
+      const liveNow = c.openTime + step > windowStart;
+      if (liveNow) { live.push(c); continue; }
+      engine.setLive(false);
+      engine.close(c);
+    }
+    process.stderr.write(` ${candles.length} candles, ${live.length} in window\n`);
+    markets.push({ m, engine, live, traded: new Set(), usdRate, order: order++ });
+  }
+  if (!markets.length) throw new Error("No market had enough history to back-test.");
+
+  // One shared timeline across every market, oldest first (ties: watchlist order).
+  const bySym = new Map<string, Market>();
+  const merged: MergeItem[] = [];
+  for (const M of markets) {
+    bySym.set(M.m.symbol, M);
+    for (const c of M.live) merged.push({ sym: M.m.symbol, candle: c, closeAt: c.openTime + step, order: M.order });
+  }
+  merged.sort((a, b) => (a.candle.openTime - b.candle.openTime) || (a.order - b.order));
+
+  const trails: Record<number, Trail> = {};
+  const trailR = settings.risk.trail_r;
+  const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
+  let halted = false;
+
+  const markHalt = (sym: string, at: number) => {
+    if (halted) return;
+    if (drawdownReached(accountViewOf(account, sym, at, { halted }), riskSettings(settings))) halted = true;
+  };
+
+  // Follow one open position for one candle: the same order as the live bot —
+  // the stop at the price it stood, then the bar's extremes may trail it.
+  const manage = (M: Market, c: Candle, at: number) => {
+    const p = positionOnFrame(account, M.m.symbol, M.m.interval);
+    if (!p) return;
+    const minute = { open: c.open, last: c.close, high: c.high, low: c.low };
+    const trail = trails[p.id] ?? startTrail(p) ?? undefined;
+    if (trail) trails[p.id] = trail;
+    const stop = p.stop;
+    const closed = account.onPriceFor(p.id, stopCheckPrice(p.isLong, stop, minute), minute.high, minute.low, at);
+    if (closed.length) {
+      for (const t of closed) {
+        const moved = trail && trail.locked >= 0 && t.reason === "stop_loss";
+        if (moved && relabel(account, t.id, trail!.locked > 0 ? "trailing_stop" : "break_even"))
+          t.reason = trail!.locked > 0 ? "trailing_stop" : "break_even";
+      }
+      delete trails[p.id];
+      markHalt(M.m.symbol, at);
+      return;
+    }
+    if (!trail || !(trailR > 0)) return;
+    const stepMove = trailStop(p.isLong, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+    if (stepMove.stop === stop) return;
+    const note = stepMove.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+    moveStop(account, p.id, stepMove.stop, trail.first, at, note);
+  };
+
+  let firstAt = 0;
+  let lastAt = 0;
+  for (const item of merged) {
+    const M = bySym.get(item.sym)!;
+    const c = item.candle;
+    const at = item.closeAt;
+    if (!firstAt) firstAt = c.openTime;
+    lastAt = at;
+
+    // 1) follow the open position (if any) through this bar
+    manage(M, c, at);
+
+    // 2) step the engine with this closed bar
+    M.engine.setLive(true);
+    const events: SbtEvent[] = M.engine.close(c);
+
+    // 3) take the entries it produced on live prices
+    for (const e of events) {
+      if (e.kind !== "entered" || !e.live) continue;
+      const s = e.setup;
+      if (s.historical || M.traded.has(s.id)) continue;
+      M.traded.add(s.id);
+      if (hoursHold(M.m.symbol, M.m.hours, at)) continue;
+      const signal = signalFor(M.engine, s);
+      if (signal.action === Action.Hold) continue;
+      signal.entry = s.entry > 0 ? s.entry : signal.entry;
+      signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
+      signal.reasoning = `[Backtest] [SBT Model ${modelLabel(s.model)}] ${signal.reasoning}`;
+
+      let opposite = positionOnFrame(account, M.m.symbol, M.m.interval);
+      if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
+      const view = frameView(account, M.m, at, halted);
+      if (opposite) { view.positionOnSymbol = false; view.openPositions = Math.max(0, view.openPositions - 1); }
+      let decision = weigh(signal, view, M.m, at);
+      if (decision.allowed && opposite) {
+        account.close(opposite.id, signal.entry, at, "signal_flip");
+        delete trails[opposite.id];
+        decision = weigh(signal, frameView(account, M.m, at, halted), M.m, at);
+      }
+      if (!decision.allowed) continue;
+      const result = account.open(
+        M.m.symbol, signal.action === Action.Buy, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
+        at, signal.confidence, signal.lead, signal.reasoning, inverseOf(M.m.symbol),
+        otherFramesOnly(account, M.m.symbol, M.m.interval),
+      );
+      if (!result.ok) continue;
+      account.describe(result.position.id, M.m.interval, JSON.stringify({ model: s.model, direction: s.direction, backtest: true }));
+      markHalt(M.m.symbol, at);
+      // the entry bar's own range may reach the stop or target in the same bar
+      manage(M, c, at);
+    }
+  }
+
+  return { account, halted, firstAt, lastAt, markets: markets.map((M) => M.m.symbol) };
+}
+
+// ---- equity curve from the realized trades --------------------------------------
+
+function equityCurve(account: PaperAccount, start: number, startBalance: number, end: number): { time: number; value: number }[] {
+  const trades = account.trades().slice().sort((a, b) => a.closedAt - b.closedAt);
+  const points: { time: number; value: number }[] = [{ time: start, value: startBalance }];
+  let balance = startBalance;
+  for (const t of trades) {
+    balance += t.pnl;
+    points.push({ time: t.closedAt, value: balance });
+  }
+  points.push({ time: end, value: account.equity() });
+  // Keep the newest 2000 (the store's cap), oldest first.
+  return points.slice(-2000);
+}
+
+// ---- summary --------------------------------------------------------------------
+
+function fmt(n: number, d = 2): string { return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+function printSummary(account: PaperAccount, firstAt: number, lastAt: number, markets: string[], halted: boolean, startBalance: number): void {
+  const s = account.stats();
+  const open = account.positionCount();
+  console.log("");
+  console.log("────────────────────────────────────────────────────────");
+  console.log(`  Markets:        ${markets.join(", ")}`);
+  console.log(`  Window:         ${new Date(firstAt).toISOString().slice(0, 10)} → ${new Date(lastAt).toISOString().slice(0, 10)}`);
+  console.log(`  Starting:       ${fmt(startBalance)} USD`);
+  console.log(`  Final balance:  ${fmt(account.balance())} USD   (equity ${fmt(account.equity())})`);
+  console.log(`  Net P&L:        ${s.totalPnl >= 0 ? "+" : ""}${fmt(s.totalPnl)} USD   (${fmt((s.totalPnl / startBalance) * 100)} %)`);
+  console.log(`  Trades:         ${s.trades}   (wins ${s.wins}, losses ${s.losses}, open ${open})`);
+  console.log(`  Win rate:       ${fmt(s.winRatePct, 1)} %`);
+  console.log(`  Profit factor:  ${s.profitFactor ? fmt(s.profitFactor) : "—"}`);
+  console.log(`  Avg win / loss: +${fmt(s.averageWin)} / -${fmt(s.averageLoss)} USD`);
+  console.log(`  Best / worst:   +${fmt(s.bestTrade)} / ${fmt(s.worstTrade)} USD`);
+  console.log(`  Max drawdown:   ${fmt(s.maxDrawdownPct, 1)} %${halted ? "   (trading halted by the drawdown limit before the window ended)" : ""}`);
+  console.log("────────────────────────────────────────────────────────");
+}
+
+// ---- main -----------------------------------------------------------------------
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  console.log(`Backtest → ${args.user}${args.copyFrom ? ` (configured like ${args.copyFrom})` : ""}, ${args.days} days${args.commit ? "" : "   [DRY RUN — nothing is written]"}`);
+
+  // 1) clone the login + settings of the source account, if asked.
+  let copied: Settings | null = null;
+  if (args.copyFrom) {
+    const row = await accountGet(args.copyFrom);
+    if (!row) throw new Error(`There is no account "${args.copyFrom}" to copy from.`);
+    const exists = await accountExists(args.user);
+    if (!exists) {
+      if (args.commit) {
+        const ok = await accountCreate({ username: args.user, passwordHash: row.passwordHash, createdAt: Date.now(), lastLogin: 0 });
+        if (!ok) throw new Error(`Could not create "${args.user}".`);
+        console.log(`Created account "${args.user}" (same password as ${args.copyFrom}).`);
+      } else {
+        console.log(`Would create account "${args.user}" (same password as ${args.copyFrom}).`);
+      }
+    } else {
+      console.log(`Account "${args.user}" already exists; its login is left as it is.`);
+    }
+    copied = await asUser(args.copyFrom, () => loadSettings());
+    if (args.commit) {
+      await asUser(args.user, () => saveSettings(copied!));
+      console.log(`Copied ${args.copyFrom}'s settings to ${args.user}.`);
+    } else {
+      console.log(`Would copy ${args.copyFrom}'s settings to ${args.user}.`);
+    }
+  }
+
+  // 2) the settings the backtest runs with: the source's when copying (so the
+  // preview is faithful even on a dry run), otherwise the account's own.
+  const settings = copied ?? (await asUser(args.user, () => loadSettings()));
+  if (args.source) settings.source = args.source as typeof settings.source;
+  if (args.interval) settings.interval = args.interval;
+  const startBalance = args.balance > 0 ? args.balance : settings.paper.starting_balance;
+  console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R.`);
+
+  // 3) run it.
+  const { account, halted, firstAt, lastAt, markets } = await runBacktest(settings, args);
+  printSummary(account, firstAt, lastAt, markets, halted, startBalance);
+
+  // 4) write the history to the account (only with --commit).
+  if (!args.commit) {
+    console.log("\nDry run: nothing written. Re-run with --commit to save this as the account's history.");
+    return;
+  }
+  await asUser(args.user, async () => {
+    await setJson("account", { account: account.toJSON(), halted, lastCurve: lastAt });
+    await clearEquity();
+    for (const p of equityCurve(account, firstAt, startBalance, lastAt)) await addEquity(p.time, p.value);
+    await log("info", `Simulated history: a ${args.days}-day backtest of the strategy on real past prices (${account.tradeCount()} paper trades). Not live trading.`, lastAt);
+  });
+  console.log(`\nSaved ${account.tradeCount()} simulated trades and the equity curve to "${args.user}". Marked as a backtest.`);
+}
+
+main().catch((e) => { console.error(`\nBacktest failed: ${(e as Error).message}`); process.exit(1); });

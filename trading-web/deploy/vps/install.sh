@@ -1122,6 +1122,28 @@ cmd_db() {
   esac
 }
 
+# Build a simulated backtest history for an account. It replays real past
+# prices through the same strategy and paper account the live bot uses and
+# records the trades it would have made; it never trades live and writes only
+# the account you name. A dry run (no --commit) only prints the summary.
+#   apexforex backtest --user fahadd --copy-from fahad --days 365            (preview)
+#   apexforex backtest --user fahadd --copy-from fahad --days 365 --commit   (save it)
+cmd_backtest() {
+  need_root
+  local db oanda tsx="$APP/current/node_modules/.bin/tsx"
+  [ -f "$APP/current/scripts/backtest.ts" ] || die "This bot version has no backtest script. Update first: sudo apexforex update."
+  [ -x "$tsx" ] || die "The build tool (tsx) is missing from the current release; run: sudo apexforex update."
+  db=$(env_get DATABASE_URL || true)
+  [ -n "$db" ] || die "The backtest needs this server's database (sudo apexforex db move)."
+  oanda=$(env_get OANDA_TOKEN || true)
+  [ -n "$oanda" ] || die "The backtest needs an OANDA token for the prices (sudo apexforex secrets)."
+  cd "$APP/current" || die "The app folder is missing."
+  runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
+    DATABASE_URL="$db" OANDA_TOKEN="$oanda" \
+    OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
+    "$tsx" scripts/backtest.ts "$@"
+}
+
 # ---- the server itself (apexforex harden) --------------------------------------------
 cmd_harden() { # security updates, fail2ban, kernel network settings; SSH by key only with --ssh-keys-only
   need_root
@@ -1224,6 +1246,7 @@ case "${1:-install}" in
   lock)     shift; cmd_lock "$@" ;;
   unlock)   cmd_unlock ;;
   db)       shift; cmd_db "$@" ;;
+  backtest) shift; cmd_backtest "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
 esac
