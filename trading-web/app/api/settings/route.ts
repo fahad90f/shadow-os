@@ -14,7 +14,13 @@ export const maxDuration = 60;
 
 async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { group?: string; name?: string; value?: unknown };
-  const error = await changeSetting(String(body.group ?? ""), String(body.name ?? ""), body.value);
+  // A pathological value (e.g. a deeply nested array) must not 500: a bad value is a 400.
+  let error: string;
+  try {
+    error = await changeSetting(String(body.group ?? ""), String(body.name ?? ""), body.value);
+  } catch {
+    return NextResponse.json({ error: "That value is not accepted." }, { status: 400 });
+  }
   if (error) return NextResponse.json({ error }, { status: 400 });
   // Another market, interval or rule: the strategy reads the market again now.
   // (On this browser's own strategy timeframe.)

@@ -739,6 +739,7 @@ cmd_status() {
   echo "Auto-update: $(systemctl is-active apexforex-update.timer)$([ -f "$CONF_DIR/self-update-available" ] && echo " (a newer apexforex command waits: sudo apexforex self-update)")"
   echo "Web ports:   $([ -f "$CONF_DIR/locked" ] && echo "Cloudflare only" || echo "open to everyone")"
   echo "Database:    $([ -n "$(env_get DATABASE_URL 2>/dev/null || true)" ] && echo "PostgreSQL on this server (sudo apexforex db status)" || echo "Supabase")"
+  echo "Sign-in bot-check (Turnstile): $([ -n "$(env_get TURNSTILE_SECRET 2>/dev/null || true)" ] && echo on || echo off)"
   echo "Sign-in page: HTTP $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$PORT$BASE/login" || true)"
   echo "Last runs:"
   journalctl -u apexforex-tick -n 4 --no-pager -o cat 2>/dev/null | sed 's/^/  /' | cut -c1-200 || true
@@ -754,6 +755,31 @@ cmd_secrets() {
   write_secrets again
   systemctl restart apexforex-bot
   healthy && say "The bot restarted with the new secrets." || warn "It does not start: journalctl -u apexforex-bot"
+}
+
+cmd_turnstile() { # turn the sign-in bot-check (Cloudflare Turnstile) on: the server then verifies it
+  need_root
+  [ -s "$ENV_FILE" ] || die "Install the bot first."
+  [ -t 0 ] || [ -r /dev/tty ] || die "Run it in a terminal: the secret is typed in (sudo apexforex turnstile)."
+  local secret hostnames
+  say "Cloudflare Turnstile secret for the sign-in widget."
+  echo "   Get it in the Cloudflare dashboard: Turnstile -> the widget -> Settings -> Secret Key." >/dev/tty
+  ask secret "Turnstile secret key (starts with 0x; typing hidden)" "" hidden
+  [ -n "$secret" ] || die "No secret given; nothing changed. (To turn it off: sudo apexforex turnstile-off)"
+  ask hostnames "Hostnames the sign-in is served on, comma-separated" "trading.apexacademypk.com"
+  env_drop TURNSTILE_SECRET; env_drop TURNSTILE_HOSTNAMES
+  { env_line TURNSTILE_SECRET "$secret"; env_line TURNSTILE_HOSTNAMES "$hostnames"; } >> "$ENV_FILE"
+  chown root:"$SVC_USER" "$ENV_FILE"; chmod 640 "$ENV_FILE"
+  systemctl restart apexforex-bot
+  healthy && say "Turnstile is on: the sign-in checks the bot challenge before the password." || warn "The bot did not restart: journalctl -u apexforex-bot"
+}
+
+cmd_turnstile_off() { # stop verifying Turnstile (the widget still shows, the server stops checking it)
+  need_root
+  env_drop TURNSTILE_SECRET; env_drop TURNSTILE_HOSTNAMES
+  chown root:"$SVC_USER" "$ENV_FILE"; chmod 640 "$ENV_FILE"
+  systemctl restart apexforex-bot
+  say "Turnstile checking is off."
 }
 
 cmd_refresh() { # the services, the code folders' owner and the session secret, as this version wants them
@@ -1189,11 +1215,13 @@ case "${1:-install}" in
   logs)     shift; cmd_logs "$@" ;;
   secrets)  cmd_secrets ;;
   refresh)  cmd_refresh ;;
+  turnstile) cmd_turnstile ;;
+  turnstile-off) cmd_turnstile_off ;;
   self-update) cmd_self_update ;;
   mfa-reset) shift; cmd_mfa_reset "$@" ;;
   lock)     shift; cmd_lock "$@" ;;
   unlock)   cmd_unlock ;;
   db)       shift; cmd_db "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|self-update|mfa-reset <user|admin>|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|harden [--ssh-keys-only]]"; exit 2 ;;
 esac
