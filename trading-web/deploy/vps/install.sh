@@ -1144,6 +1144,24 @@ cmd_backtest() {
     "$tsx" scripts/backtest.ts "$@"
 }
 
+# Create a bot account configured like another one, with chosen timeframes and
+# optional balance/risk/max-open overrides. Writes only the named account.
+#   apexforex account new --user account120 --copy-from fahad --timeframes 5m \
+#       --balance 200 --risk 5 --max-open 4
+cmd_account() {
+  need_root
+  [ "${1:-}" = new ] || { echo "Usage: apexforex account new --user <name> [--copy-from <name>] [--timeframes 5m[,15m]] [--balance N] [--risk N] [--max-open N] [--password ...]"; exit 2; }
+  shift
+  local db tsx="$APP/current/node_modules/.bin/tsx"
+  [ -f "$APP/current/scripts/new-account.ts" ] || die "This bot version has no account script. Update first: sudo apexforex update."
+  [ -x "$tsx" ] || die "The build tool (tsx) is missing from the current release; run: sudo apexforex update."
+  db=$(env_get DATABASE_URL || true)
+  [ -n "$db" ] || die "This needs the database on this server (sudo apexforex db move)."
+  cd "$APP/current" || die "The app folder is missing."
+  runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
+    DATABASE_URL="$db" "$tsx" scripts/new-account.ts "$@"
+}
+
 # ---- the server itself (apexforex harden) --------------------------------------------
 cmd_harden() { # security updates, fail2ban, kernel network settings; SSH by key only with --ssh-keys-only
   need_root
@@ -1246,7 +1264,8 @@ case "${1:-install}" in
   lock)     shift; cmd_lock "$@" ;;
   unlock)   cmd_unlock ;;
   db)       shift; cmd_db "$@" ;;
+  account)  shift; cmd_account "$@" ;;
   backtest) shift; cmd_backtest "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|account new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N]|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
 esac
