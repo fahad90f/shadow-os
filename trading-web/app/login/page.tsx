@@ -13,6 +13,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needCode, setNeedCode] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const tilt = useTilt<HTMLDivElement>(6);
@@ -41,7 +42,7 @@ export default function LoginPage() {
             setError("");
             try {
               const r = await fetch(`${BASE_PATH}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username, password, code: needCode ? code : undefined, turnstile: turnstile.token }) });
+                body: JSON.stringify({ username, password, code: needCode ? code : undefined, turnstile: turnstile.token, remember }) });
               const j = await r.json().catch(() => ({}));
               if (r.ok && j.mfa === "code") {
                 setNeedCode(true); // the password is right: now the authenticator code
@@ -86,6 +87,10 @@ export default function LoginPage() {
                        value={code} onChange={(e) => setCode(e.target.value.trim())} />
               </div>
             )}
+            <label className="row small muted" style={{ gap: 8, alignItems: "center", cursor: "pointer", userSelect: "none" }}>
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              Keep me signed in for 30 days
+            </label>
             <div ref={turnstile.containerRef} className="turnstile" />
             {error && <p className="small down" role="alert">{error}</p>}
             <button className="btn primary" type="submit" disabled={busy || !username.trim() || !password || (needCode && code.length < 6)}>{busy ? <span className="spin" /> : needCode ? "Verify" : "Sign in"}</button>

@@ -20,6 +20,9 @@ import { newRecoveryCodes, newSecret, normalizeRecoveryCode, verifyCode } from "
 
 export const SESSION_MAX_MS = 7 * 86_400_000;
 export const SESSION_IDLE_MS = 24 * 3_600_000;
+// "Remember me": the session lasts 30 days whether or not it is used, then
+// ends. (A normal session ends after 7 days, or 24 hours unused.)
+export const SESSION_REMEMBER_MS = 30 * 86_400_000;
 export const ADMIN_SESSION_MS = 12 * 3_600_000;
 const TOUCH_EVERY_MS = 5 * 60_000;
 const PENDING_MS = 10 * 60_000;
@@ -58,6 +61,7 @@ export interface SessionRecord {
   country: string;
   agent: string;
   mfa: "ok" | "setup"; // "setup": the password is right, the authenticator is not set up yet
+  remember?: boolean; // "remember me": lasts 30 days, never ends from being unused
 }
 
 const sessionKey = (hash: string) => `auth:session:${hash}`;
@@ -67,13 +71,17 @@ export function newSessionId(): string {
   return randomBytes(32).toString("base64url");
 }
 
-export async function createSession(username: string, info: RequestInfo, mfa: SessionRecord["mfa"], now = Date.now()): Promise<string> {
+export async function createSession(username: string, info: RequestInfo, mfa: SessionRecord["mfa"], remember = false, now = Date.now()): Promise<string> {
   const sid = newSessionId();
   const id = hashSid(sid);
-  const rec: SessionRecord = { id, created: now, expires: now + SESSION_MAX_MS, lastSeen: now, ...info, mfa };
+  const rec: SessionRecord = { id, created: now, expires: now + (remember ? SESSION_REMEMBER_MS : SESSION_MAX_MS), lastSeen: now, ...info, mfa, remember };
   await asUser(username, () => setJson(sessionKey(id), rec));
   return sid;
 }
+
+// How long a session may sit unused before it ends: a "remember me" session
+// never ends from being unused (only at its 30-day limit).
+const idleLimit = (rec: Pick<SessionRecord, "remember">) => (rec.remember ? SESSION_REMEMBER_MS : SESSION_IDLE_MS);
 
 // The live session of an id (null when unknown, ended or unused too long);
 // its last use is written at most every 5 minutes.
@@ -83,7 +91,7 @@ export async function getSession(username: string, sid: string, now = Date.now()
   return asUser(username, async () => {
     const rec = await getJson<SessionRecord | null>(sessionKey(id), null);
     if (!rec) return null;
-    if (now >= rec.expires || now - rec.lastSeen >= SESSION_IDLE_MS) {
+    if (now >= rec.expires || now - rec.lastSeen >= idleLimit(rec)) {
       await deleteKey(sessionKey(id));
       return null;
     }
@@ -106,7 +114,7 @@ export async function endSession(username: string, sid: string): Promise<void> {
 
 export async function listSessions(username: string, now = Date.now()): Promise<SessionRecord[]> {
   const all = await asUser(username, () => listJson<SessionRecord>("auth:session:"));
-  return all.filter((s) => s && now < s.expires && now - s.lastSeen < SESSION_IDLE_MS).sort((a, b) => b.lastSeen - a.lastSeen);
+  return all.filter((s) => s && now < s.expires && now - s.lastSeen < idleLimit(s)).sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
 // Every session of the account, but 'keepSid' when given.

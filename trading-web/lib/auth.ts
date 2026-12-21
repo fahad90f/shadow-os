@@ -23,6 +23,7 @@ const PRODUCTION = process.env.NODE_ENV === "production";
 // "__Host-": the browser takes it only from this host, over HTTPS, for the whole site.
 export const SESSION_COOKIE = PRODUCTION ? "__Host-st_session" : "st_session";
 export const SESSION_DAYS = 7;
+export const SESSION_REMEMBER_DAYS = 30; // "remember me": the cookie and session last this long
 
 let processKey = "";
 

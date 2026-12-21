@@ -151,7 +151,7 @@ describe("signing in", () => {
     expect(auth.signInRequired()).toBe(true);
     const store = await import("@/lib/authstore");
     const info = { ip: "1.2.3.4", country: "PK", agent: "test" };
-    const sid = await store.createSession("alice", info, "ok", 1_000);
+    const sid = await store.createSession("alice", info, "ok", false, 1_000);
     const cookie = await auth.sessionCookieValue("alice", sid);
     expect(await auth.sessionClaim(cookie)).toEqual({ username: "alice", sid });
     expect(await auth.sessionUser(cookie.replace("alice.", "fahad."))).toBeNull(); // another name: the signature fails
@@ -161,12 +161,23 @@ describe("signing in", () => {
     // The session: alive, then gone after 24 hours unused or 7 days in all.
     expect((await store.getSession("alice", sid, 2_000))?.ip).toBe("1.2.3.4");
     expect(await store.getSession("alice", sid, 2_000 + 25 * 3_600_000)).toBeNull();
-    const sid2 = await store.createSession("alice", info, "ok", 10_000);
+    const sid2 = await store.createSession("alice", info, "ok", false, 10_000);
     let t = 10_000;
     for (let i = 0; i < 7; i++) { t += 23 * 3_600_000; expect(await store.getSession("alice", sid2, t)).not.toBeNull(); }
     t += 23 * 3_600_000;
     expect(await store.getSession("alice", sid2, t)).toBeNull(); // past 7 days, however often used
     expect(await store.getSession("alice", "not-a-session", 11_000)).toBeNull();
+  });
+
+  it("'remember me' keeps a session for 30 days, even unused, then ends it", async () => {
+    const store = await import("@/lib/authstore");
+    const info = { ip: "1.2.3.4", country: "PK", agent: "test" };
+    const sid = await store.createSession("bob", info, "ok", true, 1_000);
+    // Still alive after 10 days unused (a normal session would have ended at 24h / 7 days).
+    expect((await store.getSession("bob", sid, 1_000 + 10 * 86_400_000))?.ip).toBe("1.2.3.4");
+    expect(await store.getSession("bob", sid, 1_000 + 29 * 86_400_000)).not.toBeNull();
+    // Gone once past 30 days.
+    expect(await store.getSession("bob", sid, 1_000 + 31 * 86_400_000)).toBeNull();
   });
 
   it("through the login route, with the account's own data afterwards", async () => {

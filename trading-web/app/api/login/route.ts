@@ -11,7 +11,7 @@
 import { NextResponse } from "next/server";
 import { checkLogin } from "@/lib/accounts";
 import { cookieOf } from "@/lib/admin";
-import { SESSION_COOKIE, sessionClaim, sessionCookieOptions, sessionCookieValue, SESSION_DAYS, signInRequired } from "@/lib/auth";
+import { SESSION_COOKIE, sessionClaim, sessionCookieOptions, sessionCookieValue, SESSION_DAYS, SESSION_REMEMBER_DAYS, signInRequired } from "@/lib/auth";
 import {
   checkMfa, createSession, endSession, lockedFor, mfaEnabled, mfaRequired, minutes, noteFailure, noteSuccess, recoveryLeft, requestInfo,
 } from "@/lib/authstore";
@@ -26,7 +26,7 @@ const answer = (body: unknown, status = 200) => NextResponse.json(body, { status
 
 export async function POST(req: Request) {
   if (!signInRequired()) return answer({ ok: true, user: "" });
-  const body = (await req.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown; turnstile?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown; turnstile?: unknown; remember?: unknown };
   const info = requestInfo(req.headers);
   const name = typeof body.username === "string" ? body.username.trim().toLowerCase().slice(0, 64) : "";
   const keys = [{ kind: "name" as const, id: name || "-" }, { kind: "ip" as const, id: info.ip }];
@@ -59,11 +59,14 @@ export async function POST(req: Request) {
   await noteSuccess(keys);
 
   const setup = verified === "none" && mfaRequired();
-  const sid = await createSession(user, info, setup ? "setup" : "ok");
-  await asUser(user, () => log("info", `Signed in from ${info.country || "?"} (${info.ip})${verified === "recovery" ? " with a recovery code" : ""}.`)).catch(() => undefined);
+  // "Remember me" (a 30-day session) applies only to a finished sign-in, never
+  // to the half-done "set up your authenticator" step.
+  const remember = body.remember === true && !setup;
+  const sid = await createSession(user, info, setup ? "setup" : "ok", remember);
+  await asUser(user, () => log("info", `Signed in from ${info.country || "?"} (${info.ip})${verified === "recovery" ? " with a recovery code" : ""}${remember ? ", kept for 30 days" : ""}.`)).catch(() => undefined);
   const left = verified === "recovery" ? await recoveryLeft("user", user) : undefined;
   const res = answer({ ok: true, user, mfaSetup: setup || undefined, recoveryLeft: left });
-  res.cookies.set(SESSION_COOKIE, await sessionCookieValue(user, sid), sessionCookieOptions(SESSION_DAYS * 86_400));
+  res.cookies.set(SESSION_COOKIE, await sessionCookieValue(user, sid), sessionCookieOptions((remember ? SESSION_REMEMBER_DAYS : SESSION_DAYS) * 86_400));
   return res;
 }
 
