@@ -9,7 +9,15 @@ import { NextResponse } from "next/server";
 import { accountExists, createAccount, deleteAccount, ensureFirstAccount, listAccounts, setPassword } from "@/lib/accounts";
 import { ADMIN_COOKIE, ADMIN_UNSET, adminPassword, cookieOf, isAdmin } from "@/lib/admin";
 import { endAllSessions, mfaEnabled, removeMfa } from "@/lib/authstore";
-import { databaseKind, importStatus } from "@/lib/db";
+import { databaseKind, DEFAULT_USER, importStatus } from "@/lib/db";
+
+// An optional number from the form: "" or missing means "copy the source
+// account's value", so it is left out (undefined), not read as 0.
+function optNum(v: unknown): number | undefined {
+  if (v === undefined || v === null || String(v).trim() === "") return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : NaN; // NaN fails the range check with a clear message
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,9 +46,24 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const no = await denied(req);
   if (no) return no;
-  const body = (await req.json().catch(() => ({}))) as { action?: unknown; username?: unknown; password?: unknown; confirm?: unknown };
+  const body = (await req.json().catch(() => ({}))) as {
+    action?: unknown; username?: unknown; password?: unknown; confirm?: unknown;
+    copyFrom?: unknown; timeframe?: unknown; balance?: unknown; risk?: unknown; dailyLoss?: unknown; maxDrawdown?: unknown;
+  };
   let error: string;
-  if (body.action === "create") error = await createAccount(body.username, body.password);
+  if (body.action === "create") {
+    // New accounts are a copy of fahad (markets, price service, strategy rules,
+    // hours, news) with auto-trade on, so they trade at once. The form may
+    // override the balance, the risk per trade, the daily loss limit, the max
+    // drawdown and the timeframe; anything left blank keeps fahad's value.
+    const copyFrom = body.copyFrom !== undefined && String(body.copyFrom).trim() ? String(body.copyFrom).trim().toLowerCase() : DEFAULT_USER;
+    const timeframe = body.timeframe !== undefined && String(body.timeframe).trim() ? [String(body.timeframe).trim()] : undefined;
+    error = await createAccount(body.username, body.password, {
+      copyFrom, timeframes: timeframe, autoTrade: true,
+      startingBalance: optNum(body.balance), riskPerTradePct: optNum(body.risk),
+      maxDailyLossPct: optNum(body.dailyLoss), maxDrawdownPct: optNum(body.maxDrawdown),
+    });
+  }
   else if (body.action === "password") {
     error = await setPassword(body.username, body.password);
     if (!error) await endAllSessions(String(body.username).trim().toLowerCase());

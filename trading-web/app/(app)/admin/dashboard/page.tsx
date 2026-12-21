@@ -174,6 +174,11 @@ function AccountsCard({ data, current, act, toast, view }: {
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [balance, setBalance] = useState("");
+  const [risk, setRisk] = useState("");
+  const [dailyLoss, setDailyLoss] = useState("");
+  const [maxDrawdown, setMaxDrawdown] = useState("");
+  const [timeframe, setTimeframe] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (body: Record<string, string>, done: string) => {
     setBusy(true);
@@ -186,18 +191,35 @@ function AccountsCard({ data, current, act, toast, view }: {
   return (
     <Card title={`Accounts (${data.accounts.length})`} right={<span className="small muted">Database: {data.database === "postgres" ? "PostgreSQL (this server)" : data.database === "supabase" ? "Supabase" : data.database === "blob" ? "Vercel Blob" : data.database}</span>}>
       <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 8 }}>
-        There is no sign-up: every account is made here, with a username and a password you give its user. Each account has its own
-        settings, paper account, trades, log and bot. The first account, fahad, signs in with the site&apos;s old password (APP_PASSWORD) and
-        has the data from before accounts.
+        There is no sign-up: every account is made here, with a username and a password you give its user. A new account is a copy of
+        <strong> fahad</strong> — the same markets, price service, charts and strategy rules — with auto-trade on, so it starts trading
+        straight away. Set a balance, risk per trade, daily loss limit, max drawdown or timeframe below to change just those; leave a box
+        blank to keep fahad&apos;s value. The first account, fahad, signs in with the site&apos;s old password (APP_PASSWORD) and has the
+        data from before accounts.
         {imported?.state === "done" && imported.from && imported.from !== "none" &&
           ` Imported into Supabase from ${imported.from === "vercel-blob" ? "Vercel Blob" : "the local file"}: ${imported.values ?? 0} values and ${imported.logLines ?? 0} log lines${imported.users?.length ? ` (${imported.users.join(", ")})` : ""}.`}
       </p>
-      <form className="row wrap" style={{ gap: 8, marginBottom: 10 }} onSubmit={async (e) => {
+      <form className="row wrap" style={{ gap: 8, marginBottom: 10, alignItems: "flex-end" }} onSubmit={async (e) => {
         e.preventDefault();
-        if (!(await run({ action: "create", username, password }, `Account ${username.trim().toLowerCase()} created.`))) { setUsername(""); setPassword(""); }
+        const ok = await run({ action: "create", username, password, balance, risk, dailyLoss, maxDrawdown, timeframe }, `Account ${username.trim().toLowerCase()} created — trading on ${timeframe || "fahad's timeframe"}.`);
+        if (!ok) { setUsername(""); setPassword(""); setBalance(""); setRisk(""); setDailyLoss(""); setMaxDrawdown(""); setTimeframe(""); }
       }}>
-        <input className="input" placeholder="Username" aria-label="New account's username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} style={{ width: 180 }} />
-        <input className="input" type="password" placeholder="Password (12 or more)" aria-label="New account's password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 200 }} />
+        <label className="col small muted" style={{ gap: 3 }}>Username
+          <input className="input" placeholder="e.g. account120" aria-label="New account's username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} style={{ width: 160 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Password
+          <input className="input" type="password" placeholder="12 or more" aria-label="New account's password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 150 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Balance ($)
+          <input className="input" type="number" inputMode="decimal" placeholder="fahad's" aria-label="Starting balance" value={balance} onChange={(e) => setBalance(e.target.value)} style={{ width: 100 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Risk / trade (%)
+          <input className="input" type="number" inputMode="decimal" placeholder="fahad's" aria-label="Risk per trade percent" value={risk} onChange={(e) => setRisk(e.target.value)} style={{ width: 95 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Daily loss (%)
+          <input className="input" type="number" inputMode="decimal" placeholder="fahad's" aria-label="Daily loss limit percent" value={dailyLoss} onChange={(e) => setDailyLoss(e.target.value)} style={{ width: 95 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Max drawdown (%)
+          <input className="input" type="number" inputMode="decimal" placeholder="fahad's" aria-label="Max drawdown percent" value={maxDrawdown} onChange={(e) => setMaxDrawdown(e.target.value)} style={{ width: 110 }} /></label>
+        <label className="col small muted" style={{ gap: 3 }}>Timeframe
+          <select className="input" aria-label="Timeframe" value={timeframe} onChange={(e) => setTimeframe(e.target.value)} style={{ width: 110 }}>
+            <option value="">fahad&apos;s</option><option value="3m">3m only</option><option value="5m">5m only</option><option value="15m">15m only</option>
+          </select></label>
         <button className="btn primary" type="submit" disabled={busy || !username.trim() || password.length < 12}>{busy ? <span className="spin" /> : "Create account"}</button>
       </form>
       {!data.accounts.length ? <div className="empty">No accounts yet.</div> : (

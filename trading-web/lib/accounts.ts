@@ -7,7 +7,9 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { forgetBridgeKeysOf } from "./alerts";
-import { accountCreate, accountDelete, accountGet, accountList, accountUpdate, DEFAULT_USER, type AccountRow } from "./db";
+import { accountCreate, accountDelete, accountGet, accountList, accountUpdate, asUser, DEFAULT_USER, type AccountRow } from "./db";
+import { loadSettings, PAPER_RANGES, RISK_RANGES, saveSettings, type Settings } from "./settings";
+import { TIMEFRAMES } from "./market";
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, options: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>;
 const N = 32768, R = 8, P = 1, LEN = 32;
@@ -68,13 +70,78 @@ export async function checkLogin(username: unknown, password: unknown): Promise<
 }
 
 // "" when made; otherwise why not.
-export async function createAccount(username: unknown, password: unknown): Promise<string> {
+// How a new account is configured. Left empty (the old two-argument call), the
+// account is made with the default settings and does not trade until it is set
+// up. The admin dashboard passes copyFrom (another account whose settings —
+// markets, price service, strategy rules, hours, news — are copied) with
+// autoTrade on and any of the risk/paper overrides, so the new account trades
+// at once like the one it was copied from.
+export interface NewAccountOptions {
+  copyFrom?: string; // the account to copy every setting from (e.g. "fahad")
+  timeframes?: string[]; // the timeframes it trades (default: the copied ones, or its interval)
+  startingBalance?: number;
+  riskPerTradePct?: number;
+  maxDailyLossPct?: number;
+  maxDrawdownPct?: number;
+  autoTrade?: boolean;
+}
+
+// A number within its [min, max, whole] range, or a message saying why not.
+function checkRange(label: string, value: number | undefined, range: [number, number, boolean]): string {
+  if (value === undefined) return "";
+  const [min, max, whole] = range;
+  if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value)))
+    return `${label} must be ${whole ? "a whole number " : ""}between ${min} and ${max}.`;
+  return "";
+}
+
+// Validate the overrides before anything is created (so a bad value never
+// leaves a half-made account).
+function checkOptions(o: NewAccountOptions): string {
+  return checkRange("The starting balance", o.startingBalance, PAPER_RANGES.starting_balance)
+    || checkRange("The risk per trade", o.riskPerTradePct, RISK_RANGES.risk_per_trade_pct)
+    || checkRange("The daily loss limit", o.maxDailyLossPct, RISK_RANGES.max_daily_loss_pct)
+    || checkRange("The max drawdown", o.maxDrawdownPct, RISK_RANGES.max_drawdown_pct)
+    || ((o.timeframes ?? []).every((t) => (TIMEFRAMES as readonly string[]).includes(t)) ? "" : `Timeframes must be one of ${TIMEFRAMES.join(", ")}.`);
+}
+
+// Apply the overrides to a settings object copied from another account. The
+// timeframes are always made concrete (never empty) so the account's bot runs
+// on a schedule without a browser having to pick a timeframe.
+function applyOptions(s: Settings, o: NewAccountOptions): Settings {
+  const tf = o.timeframes?.length ? o.timeframes : s.timeframes.length ? s.timeframes : [s.interval];
+  s.timeframes = tf;
+  s.interval = tf[0];
+  if (o.startingBalance !== undefined) s.paper.starting_balance = o.startingBalance;
+  if (o.riskPerTradePct !== undefined) s.risk.risk_per_trade_pct = o.riskPerTradePct;
+  if (o.maxDailyLossPct !== undefined) s.risk.max_daily_loss_pct = o.maxDailyLossPct;
+  if (o.maxDrawdownPct !== undefined) s.risk.max_drawdown_pct = o.maxDrawdownPct;
+  if (o.autoTrade !== undefined) s.autoTrade = o.autoTrade;
+  return s;
+}
+
+export async function createAccount(username: unknown, password: unknown, opts: NewAccountOptions = {}): Promise<string> {
   const name = cleanUsername(username);
   if (!name) return `A username is ${USERNAME_RULE}.`;
   const pw = String(password ?? "");
   if (pw.length < PASSWORD_MIN) return `A password has at least ${PASSWORD_MIN} characters.`;
+  const optionsError = checkOptions(opts);
+  if (optionsError) return optionsError;
+  const configure = opts.copyFrom !== undefined || opts.timeframes !== undefined || opts.autoTrade !== undefined
+    || opts.startingBalance !== undefined || opts.riskPerTradePct !== undefined
+    || opts.maxDailyLossPct !== undefined || opts.maxDrawdownPct !== undefined;
+
   const made = await accountCreate({ username: name, passwordHash: await hashPassword(pw), createdAt: Date.now(), lastLogin: 0 });
-  return made ? "" : `The username ${name} is taken.`;
+  if (!made) return `The username ${name} is taken.`;
+
+  if (configure) {
+    // Copy the source account's settings (its own are untouched), apply the
+    // overrides, and save them on the new account.
+    const from = opts.copyFrom && (await accountGet(opts.copyFrom)) ? opts.copyFrom : "";
+    const base = from ? await asUser(from, () => loadSettings()) : await asUser(name, () => loadSettings());
+    await asUser(name, () => saveSettings(applyOptions(base, opts)));
+  }
+  return "";
 }
 
 export async function setPassword(username: unknown, password: unknown): Promise<string> {
