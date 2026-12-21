@@ -1144,22 +1144,51 @@ cmd_backtest() {
     "$tsx" scripts/backtest.ts "$@"
 }
 
-# Create a bot account configured like another one, with chosen timeframes and
-# optional balance/risk/max-open overrides. Writes only the named account.
+# Manage bot accounts.
+#   apexforex account list                     — every account and why it is/isn't trading
+#   apexforex account run <all|user1,user2,…>  — which accounts the scheduler trades (BOT_ACCOUNTS)
 #   apexforex account new --user account120 --copy-from fahad --timeframes 5m \
-#       --balance 200 --risk 5 --max-open 4
+#       --balance 200 --risk 5 --max-open 4    — create one configured like another
+account_db() { # -> prints DATABASE_URL or dies
+  [ -f "$APP/current/scripts/new-account.ts" ] || die "This bot version is too old for account commands. Update first: sudo apexforex update."
+  [ -x "$APP/current/node_modules/.bin/tsx" ] || die "The build tool (tsx) is missing from the current release; run: sudo apexforex update."
+  local db; db=$(env_get DATABASE_URL || true)
+  [ -n "$db" ] || die "This needs the database on this server (sudo apexforex db move)."
+  printf '%s' "$db"
+}
 cmd_account() {
   need_root
-  [ "${1:-}" = new ] || { echo "Usage: apexforex account new --user <name> [--copy-from <name>] [--timeframes 5m[,15m]] [--balance N] [--risk N] [--max-open N] [--password ...]"; exit 2; }
-  shift
-  local db tsx="$APP/current/node_modules/.bin/tsx"
-  [ -f "$APP/current/scripts/new-account.ts" ] || die "This bot version has no account script. Update first: sudo apexforex update."
-  [ -x "$tsx" ] || die "The build tool (tsx) is missing from the current release; run: sudo apexforex update."
-  db=$(env_get DATABASE_URL || true)
-  [ -n "$db" ] || die "This needs the database on this server (sudo apexforex db move)."
-  cd "$APP/current" || die "The app folder is missing."
-  runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-    DATABASE_URL="$db" "$tsx" scripts/new-account.ts "$@"
+  local sub="${1:-list}"; shift || true
+  local tsx="$APP/current/node_modules/.bin/tsx" db
+  case "$sub" in
+    new)
+      db=$(account_db)
+      cd "$APP/current" || die "The app folder is missing."
+      runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
+        DATABASE_URL="$db" "$tsx" scripts/new-account.ts "$@"
+      ;;
+    list|status|"")
+      db=$(account_db)
+      [ -f "$APP/current/scripts/accounts-status.ts" ] || die "This bot version has no account-status script. Update first: sudo apexforex update."
+      cd "$APP/current" || die "The app folder is missing."
+      runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
+        DATABASE_URL="$db" BOT_ACCOUNTS="$(env_get BOT_ACCOUNTS || true)" "$tsx" scripts/accounts-status.ts
+      ;;
+    run)
+      local arg="${1:-}"
+      [ -n "$arg" ] || { echo "Usage: apexforex account run <all|user1,user2,…>   (which accounts the scheduler trades)"; exit 2; }
+      env_drop BOT_ACCOUNTS
+      if [ "$arg" = all ]; then
+        say "The scheduler will trade every account."
+      else
+        env_line BOT_ACCOUNTS "$arg" >> "$ENV_FILE"
+        say "The scheduler will trade only: $arg"
+      fi
+      systemctl restart apexforex-bot
+      healthy && say "The bot restarted." || warn "It does not start: journalctl -u apexforex-bot"
+      ;;
+    *) echo "Usage: apexforex account [list|run <all|user1,user2,…>|new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N] [--password ...]]"; exit 2 ;;
+  esac
 }
 
 # ---- the server itself (apexforex harden) --------------------------------------------
@@ -1267,5 +1296,5 @@ case "${1:-install}" in
   account)  shift; cmd_account "$@" ;;
   backtest) shift; cmd_backtest "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|account new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N]|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|account [list|run <all|users>|new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N]]|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
 esac
