@@ -3,7 +3,7 @@
 // when an opposite QML lies inside its zone.
 import { describe, expect, it } from "vitest";
 import type { Candle } from "@/lib/market/types";
-import { blockingQml, findQmls, swings } from "@/lib/qml";
+import { blockingQml, findQmls, level2BrokenBefore, swings } from "@/lib/qml";
 
 const STEP = 60_000;
 // Candles that walk from point to point, 2 a candle: each opens at the last close.
@@ -71,6 +71,34 @@ describe("no trade at an opposite QML", () => {
     // A close above the head (115) before the entry ends it.
     const ended = [...c, ...walk([104, 118, 110], 2, after(c)).slice(0)];
     expect(blockingQml(ended, 2, { direction: "bullish", zoneTop: 111, zoneBottom: 109, entryTime: after(ended) })).toBeNull();
+  });
+});
+
+describe("Level 2 broken before the entry (the two-candle shift as a pre-entry guard)", () => {
+  const t = (i: number) => i * STEP;
+  const k = (i: number, open: number, close: number): Candle =>
+    ({ openTime: t(i), open, close, high: Math.max(open, close) + 0.1, low: Math.min(open, close) - 0.1, volume: 1, closed: true });
+  // A buy: BOS up at t(1), higher low (Level 2) 100; then two bearish candles
+  // close below 100 (t4, t5); a test back up (t6); the entry candle at t7.
+  const broken = (): Candle[] => [
+    k(0, 98, 102), k(1, 102, 106), k(2, 106, 103), k(3, 103, 101),
+    k(4, 101, 99), k(5, 99, 98), k(6, 98, 100.5), k(7, 100.5, 101),
+  ];
+  it("blocks a buy whose higher low two candles closed below before the entry", () => {
+    expect(level2BrokenBefore(broken(), { direction: "bullish", level2: 100, bosTime: t(1), entryTime: t(7) })).toBe(true);
+  });
+  it("leaves it when only one candle closed below, or the closes are before the BOS, or the close is within", () => {
+    const one = broken(); one[4] = k(4, 101, 100.5); // t4 closes above 100 now: only t5 is below
+    expect(level2BrokenBefore(one, { direction: "bullish", level2: 100, bosTime: t(1), entryTime: t(7) })).toBe(false);
+    // the two closes below happen before the BOS (bosTime after them)
+    expect(level2BrokenBefore(broken(), { direction: "bullish", level2: 100, bosTime: t(6), entryTime: t(7) })).toBe(false);
+    // a bullish structure's sell check (same candles, wrong side)
+    expect(level2BrokenBefore(broken(), { direction: "bearish", level2: 100, bosTime: t(1), entryTime: t(7) })).toBe(false);
+  });
+  it("does not look at the entry candle or later", () => {
+    // Move the two bearish closes to t6/t7 (the entry candle and after): not counted.
+    const late: Candle[] = [k(0, 98, 102), k(1, 102, 106), k(2, 106, 104), k(3, 104, 103), k(4, 103, 102), k(5, 102, 101), k(6, 101, 99), k(7, 99, 98)];
+    expect(level2BrokenBefore(late, { direction: "bullish", level2: 100, bosTime: t(1), entryTime: t(6) })).toBe(false);
   });
 });
 

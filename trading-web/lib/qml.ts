@@ -107,6 +107,26 @@ export function blockingQml(c: readonly Candle[], k: number,
   return found;
 }
 
+// A setup's Level 2 (the higher low of a buy, the lower high of a sell) broken
+// before the entry: two candles in a row, both of the other side, both closing
+// beyond Level 2, after the break of structure and before the entry candle.
+// This is the engine's two-candle shift (Settings → Strategy) applied as a
+// pre-entry guard, so a model that arms fresh on a test AFTER the break — when
+// it was not a pending setup for the engine to invalidate, and the opposite
+// QML has not been confirmed yet — is still not traded into a broken structure.
+export function level2BrokenBefore(c: readonly Candle[],
+    s: { direction: "bullish" | "bearish"; level2: number; bosTime: number; entryTime: number }): boolean {
+  if (!(s.level2 > 0)) return false;
+  const bull = s.direction === "bullish";
+  const against = (x: Candle) => bull ? (x.close < x.open && x.close < s.level2) : (x.close > x.open && x.close > s.level2);
+  for (let i = 1; i < c.length; i++) {
+    if (c[i].openTime >= s.entryTime) break; // only candles before the entry candle
+    if (c[i - 1].openTime <= s.bosTime) continue; // both candles after the break of structure
+    if (against(c[i - 1]) && against(c[i])) return true;
+  }
+  return false;
+}
+
 // What the log and the panel say.
 export function qmlText(q: Qml, setupBullish: boolean, price: (x: number) => string, clock: (ms: number) => string): string {
   return `a ${q.bullish ? "bullish QML (a buy level)" : "bearish QML (a sell level)"} at ${price(q.level)} (left shoulder ${clock(q.time)}, `

@@ -34,7 +34,7 @@ import {
   displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
 import { history } from "./history";
-import { blockingQml, qmlText } from "./qml";
+import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
@@ -787,9 +787,11 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
       // Outside the trading hours (Pakistan time, lib/hours.ts): recorded, not traded.
       const closed = inTime && !release ? hoursHold(settings.symbol, settings.hours, now) : null;
       const qml = inTime && !release && !closed ? qmlAgainst(s, settings, candles) : "";
+      const broken = inTime && !release && !closed && !qml ? level2Against(s, settings, candles) : "";
       if (release) await heldByNews(s, settings, state, release);
       else if (closed) await heldByHours(s, settings, state, closed);
       else if (qml) await heldByQml(s, settings, state, qml);
+      else if (broken) await heldByQml(s, settings, state, broken);
       else if (inTime) await executeSbt(engine, s, settings, state, acc, price, now);
       else await missedEntry(s, settings, state, price);
     } else if (e.kind === "invalidated") {
@@ -835,6 +837,19 @@ export function qmlAgainst(s: Setup, settings: Settings, candles: readonly Candl
   if (!q) return "";
   const clock = (ms: number) => `${new Date(ms).toISOString().slice(5, 16).replace("T", " ")} UTC`;
   return qmlText(q, s.direction === "bullish", (x) => String(+x.toPrecision(8)), clock);
+}
+
+// Why a setup is not traded because its structure is already broken: two
+// candles closed beyond its Level 2 (the higher low of a buy, the lower high of
+// a sell) before the entry. "" when the two-candle shift is off or the
+// structure still stands. The engine's two-candle shift ends pending setups;
+// this catches a model that armed fresh on a test taken AFTER the break.
+export function level2Against(s: Setup, settings: Settings, candles: readonly Candle[]): string {
+  if (!settings.sbt.two_candle_shift || !candles.length) return "";
+  if (!level2BrokenBefore(candles, { direction: s.direction, level2: s.level2.price, bosTime: s.bos?.time ?? 0, entryTime: s.entryTime })) return "";
+  return s.direction === "bullish"
+    ? `two candles closed below Level 2 (${+s.level2.price.toPrecision(8)}, the higher low) before the entry: the bullish structure is broken`
+    : `two candles closed above Level 2 (${+s.level2.price.toPrecision(8)}, the lower high) before the entry: the bearish structure is broken`;
 }
 
 // An entry with an opposite QML inside its zone: recorded, not traded.
