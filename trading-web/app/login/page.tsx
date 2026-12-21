@@ -28,7 +28,7 @@ export default function LoginPage() {
           account sized by your risk per trade, with an AI desk beside it.
         </p>
         <div className="login-chips">
-          <span className="login-chip"><b>SBT models</b> on the chart</span>
+          <span className="login-chip"><b>ATM models</b> on charts</span>
           <span className="login-chip"><b>Paper</b> account</span>
           <span className="login-chip"><b>Risk</b> per trade</span>
           <span className="login-chip"><b>AI</b> desk</span>
