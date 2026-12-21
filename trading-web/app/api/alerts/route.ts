@@ -3,6 +3,7 @@
 // once) and when the MT5 Expert Advisor last read them (lib/alerts.ts).
 import { NextResponse } from "next/server";
 import { alertBox, bridgeSeen, keyInfo, newBridgeKey, revokeBridgeKey } from "@/lib/alerts";
+import { atmify } from "@/lib/brand";
 import { currentUser } from "@/lib/db";
 import { withUser } from "@/lib/session";
 
@@ -11,7 +12,9 @@ export const dynamic = "force-dynamic";
 
 async function handleGET() {
   const [{ list }, key, bridge] = await Promise.all([alertBox(), keyInfo(), bridgeSeen()]);
-  return NextResponse.json({ alerts: list.slice(-150).reverse(), key, bridge, now: Date.now() }, { headers: { "Cache-Control": "no-store" } });
+  // The alert feed is shown as "ATM" like the rest of the interface; the stored
+  // alerts and the MT5 bridge protocol keep "SBT Model " unchanged.
+  return NextResponse.json({ alerts: atmify(list.slice(-150).reverse()), key, bridge, now: Date.now() }, { headers: { "Cache-Control": "no-store" } });
 }
 
 async function handlePOST(req: Request) {

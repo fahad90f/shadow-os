@@ -3,6 +3,7 @@
 import { loadAccount } from "@/lib/bot";
 import { displayName } from "@/lib/market";
 import { reportCsv, storyOf } from "@/lib/report";
+import { atmText } from "@/lib/brand";
 import { loadSettings } from "@/lib/settings";
 import { withUser } from "@/lib/session";
 
@@ -17,7 +18,7 @@ async function handleGET(req: Request) {
     ...account.positions().map((p) => storyOf(p, displayName(p.symbol), true)),
   ];
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "").replace(/^(\d{8})(\d{6})$/, "$1-$2");
-  return new Response(reportCsv(stories, tz), {
+  return new Response(atmText(reportCsv(stories, tz)), {
     headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trades-${stamp}.csv"`, "Cache-Control": "no-store" },
   });
 }

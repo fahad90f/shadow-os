@@ -24,7 +24,7 @@ export default function LoginPage() {
         <span className="login-kicker"><span className="dot" /> Paper trading on live prices</span>
         <h1 className="login-title">Apex Forex <span className="gradient-text">Trading</span></h1>
         <p className="login-lead">
-          The SBT strategy reads live prices, marks every setup on the chart and explains it, and trades a paper
+          The ATM strategy reads live prices, marks every setup on the chart and explains it, and trades a paper
           account sized by your risk per trade, with an AI desk beside it.
         </p>
         <div className="login-chips">

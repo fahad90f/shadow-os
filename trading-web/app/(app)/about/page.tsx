@@ -10,13 +10,13 @@ export default function AboutPage() {
         <section className="card col" style={{ gap: 12, lineHeight: 1.6 }}>
           <h2 style={{ fontSize: 18 }}>Apex Forex Trading</h2>
           <p className="dim">
-            The trading assistant of Shadow OS as a website. The trader&apos;s own strategy, SBT Models 1–5, 7A, 7B, 8A, 8B, 9 and 10
+            The trading assistant of Shadow OS as a website. The trader&apos;s own strategy, ATM Models 1–5, 7A, 7B, 8A, 8B, 9 and 10
             (each model by its own rules; a shared structure validation can be switched on), reads live forex prices and trades a paper account by its rules alone. The same strategy
             code as the desktop application, ported line for line and checked against it on the same candles.
           </p>
           <ul className="dim" style={{ margin: 0, paddingLeft: 20 }}>
             <li>Every market in the watchlist is scanned on the chart&apos;s interval; an entry on any of them is traded without its chart being open.</li>
-            <li>A setup of Models 2, 3, 4 or 5 that is invalidated hands its structure to SBT Model 1 (the Level 2 zone) when Model 1&apos;s own rules allow it; Models 7A, 7B, 8A, 8B, 9 and 10 are closed when invalidated and wait for the market to make a new structure.</li>
+            <li>A setup of Models 2, 3, 4 or 5 that is invalidated hands its structure to ATM Model 1 (the Level 2 zone) when Model 1&apos;s own rules allow it; Models 7A, 7B, 8A, 8B, 9 and 10 are closed when invalidated and wait for the market to make a new structure.</li>
             <li>No AI looks at a setup before it trades. The AI team (NVIDIA&apos;s hosted models) reviews a setup only when you ask, and its view is shown only.</li>
             <li>The trade opens the moment the price touches the zone (a buy: the top of the demand zone; a sell: the bottom of the supply zone), without waiting for a candle to close in it; an option in Settings waits for the close instead.</li>
             <li>A buy&apos;s stop loss is at its previous demand, a sell&apos;s at its previous supply; the take profit is Level 3 (fixed pips are an option).</li>

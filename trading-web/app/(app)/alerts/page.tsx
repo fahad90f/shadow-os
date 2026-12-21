@@ -128,7 +128,7 @@ export default function AlertsPage() {
                       <td className="num">{price(a.entry)}</td>
                       <td className="num">{price(a.sl)}</td>
                       <td className="num">{price(a.tp)}</td>
-                      <td className="small">{a.model.replace("SBT Model ", "")} <span className="muted">{a.interval}</span></td>
+                      <td className="small">{a.model.replace("ATM Model ", "")} <span className="muted">{a.interval}</span></td>
                       <td className={`num ${(a.pnl ?? 0) >= 0 ? "up" : "down"}`}>
                         {a.type === "close" ? <>{signedMoney(a.pnl ?? 0)} <span className="small muted">{REASON[a.reason ?? ""] ?? a.reason} at {price(a.exit)}</span></>
                           : <span className="small muted">risk {a.riskUsd.toFixed(2)} ({a.riskPct} %)</span>}

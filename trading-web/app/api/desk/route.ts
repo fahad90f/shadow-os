@@ -11,6 +11,7 @@ import { forDevice } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
 import { buildState, hasNvidiaKey } from "@/lib/state";
+import { atmify, atmText } from "@/lib/brand";
 import { withUser } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -22,7 +23,7 @@ async function messages(limit = 60) {
 }
 
 async function handleGET() {
-  return NextResponse.json({ messages: await messages() });
+  return NextResponse.json({ messages: atmify(await messages()) });
 }
 
 async function handleDELETE() {
@@ -75,7 +76,7 @@ async function handlePOST(req: Request) {
   const reply = answer.ok ? answer.text.trim() : `The desk could not answer (${answer.code}): ${answer.message}`;
   await addDeskMessage({ time: Date.now(), role: "desk", text: reply, market: state.chart.symbol, model, state: answer.ok ? "done" : "failed" });
   await flush();
-  return new Response(reply, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+  return new Response(atmText(reply), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 // As the signed-in account (lib/session.ts).

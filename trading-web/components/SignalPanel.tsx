@@ -26,7 +26,7 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
     toast(error || "Placed on the paper account.", error ? "error" : "success");
   };
   return (
-    <Card title="SBT signal" right={s ? <SideBadge side={s.direction === "bullish" ? "buy" : "sell"} model={s.label} /> : null}>
+    <Card title="ATM signal" right={s ? <SideBadge side={s.direction === "bullish" ? "buy" : "sell"} model={s.label} /> : null}>
       {state.inTrade && <InTrade state={state} />}
       {state.inTrade && (
         <p className="small muted" style={{ margin: "12px 0 6px" }}>On {state.settings.interval}, this browser&apos;s strategy timeframe:</p>
@@ -40,7 +40,7 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
             <span className={`badge ${s.status === "entered" || s.status === "triggered" ? "accent" : s.status === "target" ? "up" : s.status === "stopped" || s.status === "invalidated" ? "down" : ""}`}>
               {STATUS[s.status] ?? s.status}
             </span>
-            {s.shiftedFrom && <span className="badge accent" title={`SBT Model ${s.shiftedFrom} ${s.shiftedOnStop ? "traded and its trade closed" : "was invalidated"}: the structure carries on as SBT Model ${s.label}.`}>taken over from Model {s.shiftedFrom}{s.shiftedOnStop ? " (after its trade)" : ""}</span>}
+            {s.shiftedFrom && <span className="badge accent" title={`ATM Model ${s.shiftedFrom} ${s.shiftedOnStop ? "traded and its trade closed" : "was invalidated"}: the structure carries on as ATM Model ${s.label}.`}>taken over from Model {s.shiftedFrom}{s.shiftedOnStop ? " (after its trade)" : ""}</span>}
           </div>
           {sig.note && <p className="small dim">{sig.note}</p>}
           <dl className="kv">
@@ -93,7 +93,7 @@ function InTrade({ state }: { state: AppState }) {
   return (
     <div className="col" style={{ gap: 10 }}>
       <div className="row wrap">
-        <strong>{s?.modelName ?? (p.model ? `SBT Model ${p.model}` : "Paper trade")}</strong>
+        <strong>{s?.modelName ?? (p.model ? `ATM Model ${p.model}` : "Paper trade")}</strong>
         <span className="muted">·</span>
         <span className="dim">{bull ? "Bullish" : "Bearish"}</span>
         <span className={`badge ${bull ? "up" : "down"}`}>In the trade</span>
@@ -143,7 +143,7 @@ function Searching({ state }: { state: AppState }) {
           {newest.slice(0, 5).map((x) => <span key={x.id}>{x.modelName} {STATUS[x.status]?.toLowerCase() ?? x.status}{x.note ? `: ${x.note}` : ""}</span>)}
         </div>
       ) : (
-        <p className="small dim">{head}: no SBT model applies to it.</p>
+        <p className="small dim">{head}: no ATM model applies to it.</p>
       ))}
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Live Trading: the chart, the watchlist, the SBT signal and the account.
+// Live Trading: the chart, the watchlist, the ATM signal and the account.
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Chart } from "@/components/Chart";
@@ -81,8 +81,8 @@ export default function LivePage() {
                           {i === frames.length - 1 && (
                             <p className="tiny muted" style={{ marginTop: 8 }}>
                               {view === "strategy"
-                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades, and a setup on each is traded on its own. " : ""}The candles the SBT models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Charting by TradingView.`
-                                : "TradingView's chart of the broker's prices. The SBT setup and trades are on the Strategy chart."}
+                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades, and a setup on each is traded on its own. " : ""}The candles the ATM models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Charting by TradingView.`
+                                : "TradingView's chart of the broker's prices. The ATM setup and trades are on the Strategy chart."}
                             </p>
                           )}
                         </Card>
@@ -110,7 +110,7 @@ export default function LivePage() {
                                                          onChange={(on) => setSetting("engine", "autoTrade", on)} />}>
                   <p className="small muted" style={{ lineHeight: 1.5 }}>
                     {state.settings.autoTrade
-                      ? "On: every market in the watchlist is scanned, and an SBT entry made on live prices on any of them is placed on the paper account at once, by the rules alone, whatever chart is open. No AI looks at it first."
+                      ? "On: every market in the watchlist is scanned, and an ATM entry made on live prices on any of them is placed on the paper account at once, by the rules alone, whatever chart is open. No AI looks at it first."
                       : "Off: every market in the watchlist is scanned and its entries are shown; place the chart's entry by hand with Place paper trade."}
                   </p>
                   <Link className="btn small ghost" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>

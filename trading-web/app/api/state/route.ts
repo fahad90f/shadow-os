@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { forDevice, noteDevice, tick } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { buildState } from "@/lib/state";
+import { atmify } from "@/lib/brand";
 import { loadSettings } from "@/lib/settings";
 import { noteLooking } from "@/lib/db";
 import { withUser } from "@/lib/session";
@@ -21,7 +22,7 @@ async function handleGET(req?: Request) {
     // browser's (noteDevice).
     await noteDevice(browser.device, forDevice(await loadSettings(), browser.strategy).interval);
     await tick(false, browser.strategy);
-    return NextResponse.json(await buildState(browser));
+    return NextResponse.json(atmify(await buildState(browser)));
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

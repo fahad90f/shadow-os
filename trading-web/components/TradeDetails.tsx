@@ -51,7 +51,7 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
               </span>
             </div>
             <p className="small muted">
-              Paper trade #{story.id}{story.model ? ` · SBT Model ${story.model}` : ""}{story.pattern > 0 ? ` · impulse-correction pattern ${story.pattern}` : ""}
+              Paper trade #{story.id}{story.model ? ` · ATM Model ${story.model}` : ""}{story.pattern > 0 ? ` · impulse-correction pattern ${story.pattern}` : ""}
             </p>
             <dl className="kv" style={{ gridTemplateColumns: "auto 1fr auto 1fr" }}>
               <dt>Opened</dt><dd>{full(story.openedAt)}</dd>

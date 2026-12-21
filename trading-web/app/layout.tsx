@@ -7,7 +7,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Apex Forex Trading",
-  description: "The SBT strategy on live forex prices, with a paper account and an AI desk.",
+  description: "The ATM strategy on live forex prices, with a paper account and an AI desk.",
 };
 
 // Every page is made per request: the Content Security Policy's nonce

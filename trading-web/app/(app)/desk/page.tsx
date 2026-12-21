@@ -66,7 +66,7 @@ export default function DeskPage() {
             {!messages.length && (
               <div className="empty">
                 Ask about the market on the chart: &ldquo;Where is the structure on gold?&rdquo;, &ldquo;Why was the last trade stopped?&rdquo;,
-                &ldquo;Is the current setup a Model 2?&rdquo;. The desk sees live prices, the SBT setup and your paper account. It does not place trades.
+                &ldquo;Is the current setup a Model 2?&rdquo;. The desk sees live prices, the ATM setup and your paper account. It does not place trades.
               </div>
             )}
             {messages.map((m) => (
