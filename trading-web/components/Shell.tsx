@@ -12,19 +12,25 @@ import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedPct } from "@/lib/format";
 
+// Only the owner account (fahad) sees the owner-only pages; every other account
+// is a view-only dashboard (Live, History, Portfolio, Risk, About). The pages
+// are also enforced on the server (proxy.ts), so this only hides the links.
+const OWNER = "fahad";
 const PAGES = [
-  { href: "/", title: "Live", long: "Live Trading", icon: IconLive },
-  { href: "/analysis", title: "Analysis", long: "AI Analysis", icon: IconAnalysis },
-  { href: "/desk", title: "Desk", long: "AI Desk", icon: IconDesk },
-  { href: "/history", title: "History", long: "Trade History", icon: IconHistory },
-  { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio },
-  { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk },
-  { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts },
-  { href: "/broker", title: "Broker", long: "Broker: cTrader", icon: IconBroker },
-  { href: "/models", title: "Models", long: "Model Panel", icon: IconModels },
-  { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings },
-  { href: "/about", title: "About", long: "About", icon: IconAbout },
+  { href: "/", title: "Live", long: "Live Trading", icon: IconLive, owner: false },
+  { href: "/analysis", title: "Analysis", long: "AI Analysis", icon: IconAnalysis, owner: true },
+  { href: "/desk", title: "Desk", long: "AI Desk", icon: IconDesk, owner: true },
+  { href: "/history", title: "History", long: "Trade History", icon: IconHistory, owner: false },
+  { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio, owner: false },
+  { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk, owner: false },
+  { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts, owner: true },
+  { href: "/broker", title: "Broker", long: "Broker: cTrader", icon: IconBroker, owner: true },
+  { href: "/models", title: "Models", long: "Model Panel", icon: IconModels, owner: true },
+  { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings, owner: true },
+  { href: "/about", title: "About", long: "About", icon: IconAbout, owner: false },
 ];
+
+const pagesFor = (user: string | undefined) => PAGES.filter((p) => !p.owner || user === OWNER);
 
 // The Apex Forex Academy logo, as on the academy site (apexacademypk.com). It is
 // a static import, so it is served under /_next/, which the sign-in check skips.
@@ -101,7 +107,7 @@ function Deck() {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [path]);
+  }, [path, state?.user]);
   const live = state && !state.dataError;
   return (
     <header className="deck">
@@ -111,7 +117,7 @@ function Deck() {
       </Link>
       <nav className="rail" ref={rail} aria-label="Pages">
         <span className="rail-light" aria-hidden />
-        {PAGES.map(({ href, title, long, icon: Icon }) => (
+        {pagesFor(state?.user).map(({ href, title, long, icon: Icon }) => (
           <Link key={href} href={href} className={`rail-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={long}>
             <Icon aria-hidden />
             <span>{title}</span>
@@ -181,9 +187,10 @@ function StatusBar() {
 
 function Dock() {
   const path = usePathname();
+  const { state } = useApp();
   return (
     <nav className="dock" aria-label="Pages">
-      {PAGES.map(({ href, title, long, icon: Icon }) => (
+      {pagesFor(state?.user).map(({ href, title, long, icon: Icon }) => (
         <Link key={href} href={href} className={`dock-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={long}>
           <Icon aria-hidden /><span>{title}</span>
         </Link>

@@ -232,6 +232,32 @@ describe("the proxy", () => {
     const api = await proxy(req("http://localhost/api/login", { method: "POST", headers: { "sec-fetch-site": "same-origin" } }));
     expect(api.headers.get("content-security-policy")).toBeNull();
   });
+
+  it("keeps owner-only pages and APIs to the owner account (fahad)", async () => {
+    const auth = await import("@/lib/auth");
+    const name = auth.SESSION_COOKIE;
+    const sid = "a".repeat(43); // a valid session-id shape (the proxy checks the signature, not the DB)
+    const cookieFor = async (user: string) => `${name}=${await auth.sessionCookieValue(user, sid)}`;
+    const other = await cookieFor("alice");
+    const owner = await cookieFor("fahad");
+
+    // A non-owner is sent home from an owner-only page and refused its API.
+    const page = await proxy(req("http://localhost/settings", { headers: { cookie: other } }));
+    expect(page.status).toBe(307); // redirect to "/"
+    expect(page.headers.get("location")).toMatch(/\/$/);
+    for (const p of ["/analysis", "/desk", "/alerts", "/broker", "/models", "/settings"])
+      expect((await proxy(req(`http://localhost${p}`, { headers: { cookie: other } }))).status).toBe(307);
+    for (const a of ["/api/settings", "/api/desk", "/api/review", "/api/alerts", "/api/ctrader"])
+      expect((await proxy(req(`http://localhost${a}`, { headers: { cookie: other } }))).status).toBe(403);
+
+    // A non-owner still sees the view-only pages.
+    for (const p of ["/", "/history", "/portfolio", "/risk", "/about"])
+      expect((await proxy(req(`http://localhost${p}`, { headers: { cookie: other } }))).headers.get("content-security-policy")).toBeTruthy();
+
+    // The owner gets everything.
+    expect((await proxy(req("http://localhost/settings", { headers: { cookie: owner } }))).headers.get("content-security-policy")).toBeTruthy();
+    expect((await proxy(req("http://localhost/api/settings", { headers: { cookie: owner } }))).status).not.toBe(403);
+  });
 });
 
 describe("fair use", () => {

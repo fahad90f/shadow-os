@@ -20,6 +20,15 @@ const OPEN = ["/login", "/api/login", "/api/tick", "/api/mt5", "/admin/dashboard
 const KEYED = ["/api/tick", "/api/mt5"]; // their own keys; not called from a browser
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+// Only the owner account sees and uses the advanced features. Every other
+// account is a view-only dashboard: Live, History, Portfolio, Risk and About.
+const OWNER = "fahad";
+const OWNER_PAGES = ["/analysis", "/desk", "/alerts", "/broker", "/models", "/settings"];
+const OWNER_APIS = ["/api/settings", "/api/desk", "/api/review", "/api/alerts", "/api/ctrader"];
+function ownerOnly(path: string): boolean {
+  return OWNER_PAGES.includes(path) || OWNER_APIS.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
 function crossSite(req: NextRequest): boolean {
   const site = req.headers.get("sec-fetch-site");
   if (site) return site !== "same-origin" && site !== "none";
@@ -70,7 +79,17 @@ export async function proxy(req: NextRequest) {
 
   const page = (): NextResponse => (api ? NextResponse.next() : withPolicy(req));
   if (!signInRequired() || OPEN.includes(path) || path.startsWith("/api/admin/")) return page();
-  if (await sessionUser(req.cookies.get(SESSION_COOKIE)?.value)) return page();
+  const user = await sessionUser(req.cookies.get(SESSION_COOKIE)?.value);
+  if (user) {
+    // An advanced page or API on a non-owner account: not available.
+    if (user !== OWNER && ownerOnly(path)) {
+      if (api) return NextResponse.json({ error: "This feature is not available on your account." }, { status: 403 });
+      const home = req.nextUrl.clone();
+      home.pathname = "/";
+      return NextResponse.redirect(home);
+    }
+    return page();
+  }
   if (api) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
   const url = req.nextUrl.clone();
   url.pathname = "/login";
