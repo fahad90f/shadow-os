@@ -106,16 +106,17 @@ export default function LivePage() {
                 </Card>
               </div>
               <div className="col side-col" style={{ gap: 18 }}>
-                <Card title="Auto trade" right={<Switch label="Auto trade" checked={state.settings.autoTrade}
-                                                         onChange={(on) => setSetting("engine", "autoTrade", on)} />}>
+                <Card title="Auto trade" right={state.user === "fahad"
+                    ? <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
+                    : <span className={`badge ${state.settings.autoTrade ? "up" : ""}`}>{state.settings.autoTrade ? "on" : "off"}</span>}>
                   <p className="small muted" style={{ lineHeight: 1.5 }}>
                     {state.settings.autoTrade
                       ? "On: every market in the watchlist is scanned, and an ATM entry made on live prices on any of them is placed on the paper account at once, by the rules alone, whatever chart is open. No AI looks at it first."
-                      : "Off: every market in the watchlist is scanned and its entries are shown; place the chart's entry by hand with Place paper trade."}
+                      : "Off: every market in the watchlist is scanned and its entries are shown."}
                   </p>
-                  <Link className="btn small ghost" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>
+                  {state.user === "fahad" && <Link className="btn small ghost" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>}
                 </Card>
-                <SignalPanel state={state} onReview={review} />
+                <SignalPanel state={state} onReview={state.user === "fahad" ? review : undefined} />
                 <RiskChecks state={state} />
                 <NewsPanel state={state} />
               </div>

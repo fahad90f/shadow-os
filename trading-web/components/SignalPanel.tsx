@@ -63,14 +63,16 @@ export function SignalPanel({ state, onReview }: { state: AppState; onReview?: (
               <span className="muted"> · {ago(review.time, state.now)}</span>
             </div>
           ) : null}
-          <div className="row wrap">
-            {onReview && <button className="btn" onClick={onReview} disabled={!state.ai.hasKey || !["armed", "triggered", "entered"].includes(s.status)}
-                                 title={state.ai.hasKey ? "Ask the AI team to review this setup (shown only)" : "No NVIDIA_API_KEY on the server"}>Review setup now</button>}
-            <button className="btn primary" onClick={place} disabled={!sig.placeable || placing}
-                    title={sig.placeable ? "Place this trade on the paper account" : sig.traded ? "Placed already" : "No entry to place"}>
-              {placing ? <span className="spin" /> : null} Place paper trade
-            </button>
-          </div>
+          {state.user === "fahad" && (
+            <div className="row wrap">
+              {onReview && <button className="btn" onClick={onReview} disabled={!state.ai.hasKey || !["armed", "triggered", "entered"].includes(s.status)}
+                                   title={state.ai.hasKey ? "Ask the AI team to review this setup (shown only)" : "No NVIDIA_API_KEY on the server"}>Review setup now</button>}
+              <button className="btn primary" onClick={place} disabled={!sig.placeable || placing}
+                      title={sig.placeable ? "Place this trade on the paper account" : sig.traded ? "Placed already" : "No entry to place"}>
+                {placing ? <span className="spin" /> : null} Place paper trade
+              </button>
+            </div>
+          )}
         </div>
       )}
       {state.chart.interval !== state.settings.interval && (
