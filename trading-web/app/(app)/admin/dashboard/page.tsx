@@ -5,7 +5,7 @@
 // its own password, ADMIN_PASSWORD in the server's environment; a removed
 // trade goes as if it had not been made (the balance gives back its profit or
 // gets back its loss). Not linked from the menu.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useApp } from "@/components/StateProvider";
 import { Card, SideBadge, Stat } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
@@ -98,6 +98,10 @@ export default function AdminDashboard() {
         {phase.kind === "login" && <AdminLogin note={phase.note} onDone={load} />}
         {phase.kind === "ready" && accounts && (
           <AccountsCard data={accounts} current={phase.data.user} act={accountAction} toast={toast} view={pickUser} />
+        )}
+        {phase.kind === "ready" && accounts && accounts.accounts.length > 0 && (
+          <SettingsCard accounts={accounts.accounts} current={phase.data.user} toast={toast}
+                        onLogin={() => setPhase({ kind: "login", note: "Your admin sign-in has ended; sign in again." })} />
         )}
         {phase.kind === "ready" && (
           <Ready data={phase.data} picked={picked} setPicked={setPicked} filter={filter} setFilter={setFilter} busy={busy} remove={remove}
@@ -341,5 +345,188 @@ function Ready({ data, picked, setPicked, filter, setFilter, busy, remove, accou
         says what was removed. Open positions are not listed here; close them on the Dashboard or Trade History first.
       </p>
     </>
+  );
+}
+
+// ---- per-account settings editor ------------------------------------------
+
+type Ranges = Record<string, [number, number, boolean]>;
+interface Meta { risk: Ranges; paper: Ranges; sbt: Ranges; news: Ranges; sources: string[]; timeframes: string[] }
+interface USettings {
+  source: string; timeframes: string[]; autoTrade: boolean; strategy: string;
+  news: { enabled: boolean; impact: string; before_minutes: number; after_minutes: number };
+  hours: { enabled: boolean; currencies_from: string; all_from: string; until: string };
+  risk: Record<string, number>; paper: Record<string, number>; sbt: Record<string, number | boolean | string>;
+}
+
+const LABEL: Record<string, string> = {
+  risk_per_trade_pct: "Risk per trade (%)", max_daily_loss_pct: "Daily loss limit (%)", max_drawdown_pct: "Max drawdown (%)",
+  min_reward_risk: "Min reward / risk", min_confidence: "Min AI confidence", min_agreeing: "Min agreeing analysts",
+  max_open_positions: "Max open trades", cooldown_minutes: "Cooldown (min)", trail_r: "Trailing stop (R)",
+  starting_balance: "Starting balance ($)", fee_pct: "Fee (%)", slippage_pct: "Slippage (%)", leverage: "Leverage (1:N)",
+  before_minutes: "Before news (min)", after_minutes: "After news (min)",
+  swing_strength: "Swing strength", stop_buffer_atr: "Stop buffer (ATR)", pd_distance_atr: "PD distance (ATR)",
+  max_wait_candles: "Max wait (candles)", min_correction_atr: "Min correction (ATR)", sl_pips: "Stop (pips, 0 = auto)", tp_pips: "Target (pips, 0 = auto)",
+  qml_filter: "QML filter (no opposite-QML trade)", two_candle_shift: "Two-candle structure shift", stop_ends_structure: "A stop ends the structure",
+  model_order: "Models in order (1 → 10)", next_after_close: "Next model at once after a close", conditions: "Model conditions",
+  strict_impulse: "Strict impulse", wick_test: "Wick counts as the test", test_after_leave: "Test only after price leaves the zone",
+  touch_entry: "Enter on first touch", require_pd_array: "Require a PD array", validation: "Shared validation",
+  sl_far_edge: "Stop beyond the far edge", area_full_wick: "Area to the full wick",
+};
+function human(k: string): string {
+  if (/^model\d/.test(k)) return "Model " + k.slice(5).toUpperCase();
+  return k.replace(/_/g, " ").replace(/\b(pd|qml|atr|sl|tp|ai)\b/gi, (m) => m.toUpperCase()).replace(/^./, (c) => c.toUpperCase());
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      <h3 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: 1, color: "var(--muted)", margin: 0 }}>{title}</h3>
+      {children}
+    </div>
+  );
+}
+function Num({ label, value, range, onCommit, busy }: { label: string; value: number; range: [number, number, boolean]; onCommit: (n: number) => void; busy: boolean }) {
+  const [low, high, whole] = range;
+  return (
+    <label className="col small muted" style={{ gap: 3 }}>{label} <span className="tiny" style={{ opacity: .7 }}>({low}–{high})</span>
+      <input className="input" type="number" inputMode="decimal" step={whole ? 1 : "any"} min={low} max={high} defaultValue={value} key={value} disabled={busy} style={{ width: 150 }}
+             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+             onBlur={(e) => { const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n) && n !== value) onCommit(n); else e.target.value = String(value); }} />
+    </label>
+  );
+}
+function Toggle({ label, on, onChange, busy }: { label: string; on: boolean; onChange: (v: boolean) => void; busy: boolean }) {
+  return (
+    <label className="row small" style={{ gap: 8, alignItems: "center" }}>
+      <input type="checkbox" checked={on} disabled={busy} onChange={(e) => onChange(e.target.checked)} /> {label}
+    </label>
+  );
+}
+function Pick({ label, value, options, onChange, busy }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void; busy: boolean }) {
+  return (
+    <label className="col small muted" style={{ gap: 3 }}>{label}
+      <select className="input" value={value} disabled={busy} onChange={(e) => onChange(e.target.value)} style={{ width: 160 }}>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+function Time({ label, value, onChange, busy }: { label: string; value: string; onChange: (v: string) => void; busy: boolean }) {
+  return (
+    <label className="col small muted" style={{ gap: 3 }}>{label}
+      <input className="input" type="time" value={value} disabled={busy} onChange={(e) => e.target.value && onChange(e.target.value)} style={{ width: 120 }} />
+    </label>
+  );
+}
+
+function SettingsCard({ accounts, current, toast, onLogin }: {
+  accounts: Account[]; current: string; toast: (text: string, kind?: "info" | "success" | "error") => void; onLogin: () => void;
+}) {
+  const [who, setWho] = useState(current);
+  const [data, setData] = useState<{ settings: USettings; meta: Meta } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const url = `${API}/settings?user=${encodeURIComponent(who)}`;
+  const load = useCallback(async (user: string) => {
+    setData(null);
+    const r = await fetch(`${API}/settings?user=${encodeURIComponent(user)}`, { cache: "no-store" }).catch(() => null);
+    if (r?.status === 401) { onLogin(); return; }
+    if (r?.ok) { const j = await r.json(); setData({ settings: j.settings, meta: j.meta }); }
+  }, [onLogin]);
+  useEffect(() => { void load(who); }, [who, load]);
+  const change = async (group: string, name: string, value: unknown) => {
+    setBusy(true);
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ group, name, value }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) { onLogin(); return; }
+      if (j.settings && j.meta) setData({ settings: j.settings, meta: j.meta });
+      if (j.error) toast(j.error, "error");
+    } catch { toast("The server did not answer; try again.", "error"); }
+    setBusy(false);
+  };
+
+  const picker = accounts.length > 1 ? (
+    <select className="select" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Whose settings to edit">
+      {accounts.map((a) => <option key={a.username} value={a.username}>{a.username}</option>)}
+    </select>
+  ) : null;
+
+  if (!data) return <Card title="Account settings" right={picker}><div className="empty"><span className="spin" /></div></Card>;
+  const { settings: s, meta } = data;
+  const boolKeys = Object.keys(s.sbt).filter((k) => typeof s.sbt[k] === "boolean");
+  return (
+    <Card title="Account settings" right={picker}>
+      <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 12 }}>
+        Change any setting of <strong>{who}</strong>. These are the same settings, with the same limits, as the account&apos;s own
+        Settings page; each change is saved at once and the account&apos;s bot uses it on its next look at the market. The starting
+        balance applies when the account is reset, not to the balance it already has.
+      </p>
+      <div className="col" style={{ gap: 18, opacity: busy ? 0.6 : 1 }}>
+        <Section title="Risk">
+          <div className="row wrap" style={{ gap: 10 }}>
+            {Object.entries(meta.risk).map(([k, r]) => (
+              <Num key={k} label={LABEL[k] ?? human(k)} value={Number(s.risk[k])} range={r} busy={busy} onCommit={(n) => void change("risk", k, n)} />
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Trading">
+          <div className="row wrap" style={{ gap: 14, alignItems: "flex-end" }}>
+            <Toggle label="Auto-trade" on={s.autoTrade} busy={busy} onChange={(v) => void change("engine", "autoTrade", v)} />
+            <Pick label="Strategy" value={s.strategy} options={[["sbt", "ATM models"], ["qml", "QML model"]]} busy={busy} onChange={(v) => void change("engine", "strategy", v)} />
+            <Pick label="Price source" value={s.source} options={meta.sources.map((x) => [x, x.toUpperCase()] as [string, string])} busy={busy} onChange={(v) => void change("market", "source", v)} />
+            <Num label={LABEL.starting_balance} value={Number(s.paper.starting_balance)} range={meta.paper.starting_balance} busy={busy} onCommit={(n) => void change("paper", "starting_balance", n)} />
+            <Num label={LABEL.leverage} value={Number(s.paper.leverage)} range={meta.paper.leverage} busy={busy} onCommit={(n) => void change("paper", "leverage", n)} />
+          </div>
+          <div className="col small muted" style={{ gap: 6, marginTop: 10 }}>
+            <span>Bot timeframes <span className="tiny" style={{ opacity: .7 }}>(none ticked: each browser&apos;s chosen timeframe)</span></span>
+            <div className="row wrap" style={{ gap: 12 }}>
+              {meta.timeframes.map((tf) => {
+                const on = s.timeframes.includes(tf);
+                return (
+                  <label key={tf} className="row small" style={{ gap: 6, alignItems: "center" }}>
+                    <input type="checkbox" checked={on} disabled={busy} onChange={() => void change("market", "timeframes", on ? s.timeframes.filter((x) => x !== tf) : [...s.timeframes, tf])} /> {tf}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </Section>
+
+        <Section title="No trades around news">
+          <div className="row wrap" style={{ gap: 14, alignItems: "flex-end" }}>
+            <Toggle label="On" on={s.news.enabled} busy={busy} onChange={(v) => void change("news", "enabled", v)} />
+            <Pick label="Impact" value={s.news.impact} options={[["medium", "Medium & high"], ["high", "High only"]]} busy={busy} onChange={(v) => void change("news", "impact", v)} />
+            <Num label={LABEL.before_minutes} value={s.news.before_minutes} range={meta.news.before_minutes} busy={busy} onCommit={(n) => void change("news", "before_minutes", n)} />
+            <Num label={LABEL.after_minutes} value={s.news.after_minutes} range={meta.news.after_minutes} busy={busy} onCommit={(n) => void change("news", "after_minutes", n)} />
+          </div>
+        </Section>
+
+        <Section title="Trading hours (Pakistan time)">
+          <div className="row wrap" style={{ gap: 14, alignItems: "flex-end" }}>
+            <Toggle label="On" on={s.hours.enabled} busy={busy} onChange={(v) => void change("hours", "enabled", v)} />
+            <Time label="Currencies from" value={s.hours.currencies_from} busy={busy} onChange={(v) => void change("hours", "currencies_from", v)} />
+            <Time label="All markets from" value={s.hours.all_from} busy={busy} onChange={(v) => void change("hours", "all_from", v)} />
+            <Time label="Until" value={s.hours.until} busy={busy} onChange={(v) => void change("hours", "until", v)} />
+          </div>
+        </Section>
+
+        <details>
+          <summary className="small" style={{ cursor: "pointer", color: "var(--muted)" }}>Strategy rules (advanced)</summary>
+          <div className="col" style={{ gap: 14, marginTop: 12 }}>
+            <div className="row wrap" style={{ gap: 10 }}>
+              {Object.entries(meta.sbt).map(([k, r]) => (
+                <Num key={k} label={LABEL[k] ?? human(k)} value={Number(s.sbt[k])} range={r} busy={busy} onCommit={(n) => void change("sbt", k, n)} />
+              ))}
+              <Pick label="Zone" value={String(s.sbt.zone)} options={[["wick", "Whole wick"], ["body", "Body only"]]} busy={busy} onChange={(v) => void change("sbt", "zone", v)} />
+            </div>
+            <div className="row wrap" style={{ gap: "8px 20px" }}>
+              {boolKeys.map((k) => <Toggle key={k} label={LABEL[k] ?? human(k)} on={Boolean(s.sbt[k])} busy={busy} onChange={(v) => void change("sbt", k, v)} />)}
+            </div>
+          </div>
+        </details>
+      </div>
+    </Card>
   );
 }
