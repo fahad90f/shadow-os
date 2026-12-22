@@ -63,7 +63,7 @@ describe("the 30-minute timeframe", () => {
   it("is offered between 15m and 1h, with 4h above it", async () => {
     const { INTERVALS, intervalMs, higherInterval } = await import("@/lib/market/types");
     const ai = await import("@/lib/ai/snapshot");
-    expect([...INTERVALS]).toEqual(["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"]);
+    expect([...INTERVALS]).toEqual(["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"]);
     expect(intervalMs("30m")).toBe(1_800_000);
     expect(higherInterval("30m")).toBe("4h");
     expect(ai.higherInterval("30m")).toBe("4h");

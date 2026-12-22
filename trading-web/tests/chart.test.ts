@@ -46,9 +46,9 @@ describe("the chart choice", () => {
     expect(parseChart("nas100:7m")).toEqual({});
     expect(parseChart("<script>:15m")).toEqual({ interval: "15m" });
     expect(chartOfCookies("a=1; st_chart=US30%3A15m; b=2")).toEqual({ symbol: "US30", interval: "15m" });
-    // Only 5m and 15m are offered: a chart kept on another timeframe falls back to the strategy's.
-    expect(parseChart("NAS100:1h")).toEqual({ symbol: "NAS100" });
-    expect(parseChart("NAS100:1m")).toEqual({ symbol: "NAS100" });
+    // A timeframe the site does not offer falls back to the strategy's; an offered one is kept.
+    expect(parseChart("NAS100:2d")).toEqual({ symbol: "NAS100" });
+    expect(parseChart("NAS100:1h")).toEqual({ symbol: "NAS100", interval: "1h" });
     expect(chartOfCookies(undefined)).toEqual({});
   });
 
@@ -57,7 +57,7 @@ describe("the chart choice", () => {
     expect(parseStrategy("k3j2h1g0f9.")).toEqual({ device: "k3j2h1g0f9" }); // follows the site's default
     expect(parseStrategy("x.7m")).toEqual({});
     expect(parseStrategy("<b>abcdefgh</b>.15m")).toEqual({ strategy: "15m" });
-    expect(parseStrategy("abcdefgh12.4h")).toEqual({ device: "abcdefgh12" }); // not offered: the site's default
+    expect(parseStrategy("abcdefgh12.2d")).toEqual({ device: "abcdefgh12" }); // not offered: the site's default
     expect(strategyOfCookies("st_chart=US30%3A15m; st_strategy=abcdefgh12.5m")).toEqual({ device: "abcdefgh12", strategy: "5m" });
     expect(chartOfRequest(request("st_chart=US30%3A15m; st_strategy=abcdefgh12.5m")))
       .toEqual({ symbol: "US30", interval: "15m", device: "abcdefgh12", strategy: "5m" });
@@ -66,7 +66,7 @@ describe("the chart choice", () => {
   it("charts a market of the watchlist, else the site's default", () => {
     const fallback = { symbol: "XAUUSD", interval: "15m" };
     expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "5m" })).toEqual({ symbol: "US30", interval: "5m" });
-    expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "4h" })).toEqual({ symbol: "US30", interval: "15m" });
+    expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "US30", interval: "2d" })).toEqual({ symbol: "US30", interval: "15m" });
     expect(resolveChart(["XAUUSD", "US30"], fallback, { symbol: "USOIL" })).toEqual(fallback);
     expect(resolveChart(["EURUSD"], fallback, {})).toEqual({ symbol: "EURUSD", interval: "15m" });
   });
@@ -156,7 +156,9 @@ describe("two browsers on the site", () => {
     expect(s.interval).toBe("5m");
     expect(await strategyIntervals(s)).toEqual(["5m", "15m"]);
     expect((await (await GET(request("st_strategy=laptop0001.15m"))).json()).settings.interval).toBe("15m");
-    expect(await changeSetting("market", "timeframes", ["5m", "1h"])).toBe("Only the 3m, 5m, 15m timeframes are offered.");
+    expect(await changeSetting("market", "timeframes", ["5m", "1h"])).toBe(""); // 1h is now an offered timeframe
+    expect(await changeSetting("market", "timeframes", ["5m", "2d"])).toBe("Only the 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 1d timeframes are offered.");
+    await changeSetting("market", "timeframes", ["15m", "5m"]); // put it back for the rest of the test
     // None: back to each browser's own timeframe.
     expect(await changeSetting("market", "timeframes", [])).toBe("");
     expect((await loadSettings()).timeframes).toEqual([]);

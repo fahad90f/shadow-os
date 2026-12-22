@@ -23,6 +23,7 @@ export function higherInterval(interval: string): string {
     case "15m": return "1h";
     case "30m": return "4h";
     case "1h": return "4h";
+    case "2h": return "1d";
     case "4h": return "1d";
     default: return "";
   }

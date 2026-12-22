@@ -46,12 +46,12 @@ export class MarketError extends Error {
   }
 }
 
-export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
+export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"] as const;
 export type Interval = (typeof INTERVALS)[number];
 // The timeframes the site offers, for the chart and the strategy. (The others
 // above stay for what the site reads itself: one-minute candles to follow
 // open trades, a higher timeframe for the AI review.)
-export const TIMEFRAMES = ["3m", "5m", "15m"] as const;
+export const TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"] as const;
 export const isTimeframe = (interval: unknown): boolean => (TIMEFRAMES as readonly string[]).includes(String(interval));
 // An account that has not chosen its own bot timeframes (Settings → Bot
 // timeframes) offers these, and its bot trades the ones its browsers chose.
@@ -73,6 +73,7 @@ export function intervalMs(interval: string): number {
     case "15m": return 900_000;
     case "30m": return 1_800_000;
     case "1h": return 3_600_000;
+    case "2h": return 7_200_000;
     case "4h": return 14_400_000;
     case "1d": return 86_400_000;
     default: return 900_000;
@@ -88,6 +89,7 @@ export function higherInterval(interval: string): string | null {
     case "15m": return "1h";
     case "30m": return "4h";
     case "1h": return "4h";
+    case "2h": return "1d";
     case "4h": return "1d";
     default: return null;
   }

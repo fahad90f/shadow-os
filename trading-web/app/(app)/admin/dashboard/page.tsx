@@ -10,6 +10,7 @@ import { useApp } from "@/components/StateProvider";
 import { Card, SideBadge, Stat } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 import { duration, money, price, signedMoney, signedPct, stamp } from "@/lib/format";
+import { TIMEFRAMES } from "@/lib/market/types";
 import type { TradeView } from "@/lib/view";
 
 interface History { user: string; trades: TradeView[]; balance: number; currency: string; wins: number; losses: number }
@@ -218,7 +219,8 @@ function AccountsCard({ data, current, act, toast, view }: {
           <input className="input" type="number" inputMode="decimal" placeholder="fahad's" aria-label="Max drawdown percent" value={maxDrawdown} onChange={(e) => setMaxDrawdown(e.target.value)} style={{ width: 110 }} /></label>
         <label className="col small muted" style={{ gap: 3 }}>Timeframe
           <select className="input" aria-label="Timeframe" value={timeframe} onChange={(e) => setTimeframe(e.target.value)} style={{ width: 110 }}>
-            <option value="">fahad&apos;s</option><option value="3m">3m only</option><option value="5m">5m only</option><option value="15m">15m only</option>
+            <option value="">fahad&apos;s</option>
+            {TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf} only</option>)}
           </select></label>
         <button className="btn primary" type="submit" disabled={busy || !username.trim() || password.length < 12}>{busy ? <span className="spin" /> : "Create account"}</button>
       </form>

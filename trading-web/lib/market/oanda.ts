@@ -11,7 +11,7 @@ export const OANDA_MARKETS = ["XAUUSD", "XAUGBP", "XAGUSD", "EURUSD", "GBPUSD", 
 const CFD_INSTRUMENTS: Record<string, string> = { NAS100: "NAS100_USD", US30: "US30_USD", USOIL: "WTICO_USD" };
 
 const GRANULARITY: Record<string, string> = {
-  "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1d": "D",
+  "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "2h": "H2", "4h": "H4", "1d": "D",
 };
 
 export function instrument(symbol: string): string {
