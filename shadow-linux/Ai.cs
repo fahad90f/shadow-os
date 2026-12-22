@@ -6,9 +6,10 @@ using System.Text.Json;
 namespace Shadow.Linux;
 
 /// <summary>
-/// Talks to any OpenAI-format chat service with the owner's own key — OpenAI,
-/// Gemini, Claude, OpenRouter, Groq, or a local server (Ollama / LM Studio).
-/// The models are the owner's choice; Shadow only speaks the format.
+/// Talks to NVIDIA's OpenAI-format chat API (https://integrate.api.nvidia.com/v1)
+/// with the owner's own NVIDIA key from build.nvidia.com. The model is the owner's
+/// choice from NVIDIA's catalogue; Shadow only speaks the format, so another
+/// OpenAI-format service can be set in the config if ever needed.
 /// </summary>
 public sealed class Ai
 {
@@ -22,9 +23,9 @@ public sealed class Ai
     public Ai()
     {
         var cfg = LoadConfig();
-        _baseUrl = (Environment.GetEnvironmentVariable("SHADOW_BASE_URL") ?? cfg.baseUrl ?? "https://api.openai.com/v1").TrimEnd('/');
+        _baseUrl = (Environment.GetEnvironmentVariable("SHADOW_BASE_URL") ?? cfg.baseUrl ?? "https://integrate.api.nvidia.com/v1").TrimEnd('/');
         _apiKey = Environment.GetEnvironmentVariable("SHADOW_API_KEY") ?? cfg.apiKey ?? "";
-        _model = Environment.GetEnvironmentVariable("SHADOW_MODEL") ?? cfg.model ?? "gpt-4o-mini";
+        _model = Environment.GetEnvironmentVariable("SHADOW_MODEL") ?? cfg.model ?? "nvidia/nemotron-3.5-lightning-30b-a3b";
     }
 
     // Ready when there is a key, or the service is a local one that needs none.
@@ -33,8 +34,8 @@ public sealed class Ai
         || _baseUrl.Contains("127.0.0.1");
 
     public string SetupHint =>
-        $"Edit {ConfigPath} and set \"apiKey\" (and \"baseUrl\"/\"model\" for your provider), "
-        + "or set the SHADOW_API_KEY environment variable, then reopen Shadow.";
+        $"Get a free NVIDIA key at build.nvidia.com, put it in {ConfigPath} as \"apiKey\" "
+        + "(or set the SHADOW_API_KEY environment variable), then reopen Shadow.";
 
     public async Task<string> Ask(string prompt)
     {
@@ -85,7 +86,7 @@ public sealed class Ai
             // First run: drop a sample the owner can fill in.
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,
-                "{\n  \"baseUrl\": \"https://api.openai.com/v1\",\n  \"apiKey\": \"\",\n  \"model\": \"gpt-4o-mini\"\n}\n");
+                "{\n  \"baseUrl\": \"https://integrate.api.nvidia.com/v1\",\n  \"apiKey\": \"\",\n  \"model\": \"nvidia/nemotron-3.5-lightning-30b-a3b\"\n}\n");
         }
         catch { /* a missing or unreadable config just means "not set up yet" */ }
         return new(null, null, null);

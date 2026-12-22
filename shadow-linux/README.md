@@ -1,9 +1,10 @@
 # Shadow — Linux desktop assistant
 
 A cross-platform desktop assistant built with **Avalonia / .NET 10**, in the Shadow
-cockpit look (rebranded from the ITACHI project). The **models are yours**: it speaks the
-OpenAI chat format, so it works with OpenAI, Gemini, Claude, OpenRouter, Groq, or a local
-server (Ollama / LM Studio) using your own key.
+cockpit look (rebranded from the ITACHI project). It runs on the **NVIDIA API**
+(`integrate.api.nvidia.com`) with your own NVIDIA key — pick any model from NVIDIA's
+catalogue. It speaks the OpenAI chat format, so another service can be set in the config
+if you ever need to.
 
 This is **Phase 1**: a real, running Shadow window that chats with your chosen AI. It runs
 on a Linux desktop (it needs a screen); the Windows ITACHI app it is based on does not run
@@ -24,15 +25,14 @@ cd shadow-linux
 dotnet run -c Release
 ```
 
-The first run creates `~/.config/shadow/config.json`. Put your AI key there:
+The first run creates `~/.config/shadow/config.json`. Shadow uses the **NVIDIA API** by
+default — get a free key at [build.nvidia.com](https://build.nvidia.com) and put it there:
 
 ```json
-{ "baseUrl": "https://api.openai.com/v1", "apiKey": "sk-...", "model": "gpt-4o-mini" }
+{ "baseUrl": "https://integrate.api.nvidia.com/v1", "apiKey": "nvapi-...", "model": "nvidia/nemotron-3.5-lightning-30b-a3b" }
 ```
 
-For another provider, set `baseUrl` and `model` to theirs (e.g. OpenRouter
-`https://openrouter.ai/api/v1`, Groq `https://api.groq.com/openai/v1`, or a local
-`http://localhost:11434/v1` which needs no key). You can also just set the environment
+Set `model` to any model from NVIDIA's catalogue. You can also set the environment
 variable `SHADOW_API_KEY` (and `SHADOW_BASE_URL`, `SHADOW_MODEL`). Reopen Shadow after
 editing.
 
