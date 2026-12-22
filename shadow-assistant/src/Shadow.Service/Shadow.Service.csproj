@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>ShadowCore</AssemblyName>
+    <ApplicationIcon>..\..\assets\shadow.ico</ApplicationIcon>
+    <RootNamespace>Shadow.Service</RootNamespace>
+    <ApplicationManifest>..\Shadow.Shell\app.manifest</ApplicationManifest>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.*" />
+    <ProjectReference Include="..\Shadow.Core\Shadow.Core.csproj" />
+    <ProjectReference Include="..\Shadow.Hands\Shadow.Hands.csproj" />
+    <InternalsVisibleTo Include="Shadow.Tests" />
+  </ItemGroup>
+</Project>

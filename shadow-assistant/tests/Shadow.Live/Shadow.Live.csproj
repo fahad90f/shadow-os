@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Shadow.Live</RootNamespace>
+    <ApplicationManifest>..\..\src\Shadow.Shell\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shadow.Hands\Shadow.Hands.csproj" />
+  </ItemGroup>
+</Project>
