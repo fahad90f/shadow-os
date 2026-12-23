@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type Candle, type Settings } from "../lib/sbt";
-import { all, bar, formingOf, longBase, longRun, modelOne, namedCharts, only, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
+import { all, bar, formingOf, longBase, longRun, modelOne, namedCharts, only, pdFirstTestCharts, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
 import { type Op, type Scenario } from "./harness";
 
 const PARITY = path.dirname(fileURLToPath(import.meta.url));
@@ -444,6 +444,15 @@ export function chartScenarios(): Scenario[] {
         const f: Feed = style === 0 ? PLAIN : style === 1 ? { ...PLAIN, testForming: true } : { ...PLAIN, liveFrom: -1, testForming: true };
         list.push({ name: `chart/${chart.name}/${bull ? "bull" : "bear"}/${name}/${style}`, settings: s, ops: feed(candles, f) });
       }
+    }
+  }
+  // The website's pdFirstTest: the previous PD array of Models 9 and 10 reached
+  // by a candle of the leg (the option itself is set by run-parity-mql.ts).
+  for (const chart of pdFirstTestCharts()) {
+    for (const bull of [true, false]) {
+      const candles = side(chart.candles, bull);
+      for (const [name, s] of [["all", all()], ["only9", only(9)], ["only10", only(10)], ["only10-flexible", { ...only(10), strictImpulse: false }]] as [string, Partial<Settings>][])
+        list.push({ name: `chart/${chart.name}/${bull ? "bull" : "bear"}/${name}`, settings: s, ops: feed(candles, PLAIN) });
     }
   }
   list.push({ name: "chart/longRun/default", settings: {}, ops: feed(longRun(), PLAIN) });

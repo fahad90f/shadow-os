@@ -28,6 +28,10 @@
 //                           structure); printed only when on
 //   set twoCandleShift 0|1  the website's option (two candles through
 //                           Level 2 end the structure); printed only when on
+//   set pdFirstTest 0|1     the website's option (a mitigated previous PD
+//                           array is not traded again, Models 9 and 10);
+//                           printed only when on, and a setup's "pdMitigated"
+//                           only when true
 //   release                 every setup entered now is released
 //                           (CSbtEngine::Release) at the newest closed
 //                           candle's time, as the TypeScript harness does
@@ -159,6 +163,8 @@ void setup(std::string &o, const SbtSetup &s)
     boolean(j.key("pdTouched"), s.pdTouched);
     boolean(j.key("closedOutside"), s.closedOutside);
     boolean(j.key("testedOnce"), s.testedOnce);
+    if (s.pdMitigated)
+        boolean(j.key("pdMitigated"), s.pdMitigated);
     num(j.key("gapTop"), s.gapTop);
     num(j.key("gapBottom"), s.gapBottom);
     integer(j.key("gapTime"), s.gapTime);
@@ -271,6 +277,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("stopEndsStructure"), s.stopEndsStructure);
     if (s.twoCandleShift)
         boolean(j.key("twoCandleShift"), s.twoCandleShift);
+    if (s.pdFirstTest)
+        boolean(j.key("pdFirstTest"), s.pdFirstTest);
     j.close();
 }
 
@@ -289,6 +297,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "nextAfterClose") s.nextAfterClose = b;
     else if (key == "stopEndsStructure") s.stopEndsStructure = b;
     else if (key == "twoCandleShift") s.twoCandleShift = b;
+    else if (key == "pdFirstTest") s.pdFirstTest = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -383,6 +392,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.nextAfterClose = true;
     other.stopEndsStructure = true;
     other.twoCandleShift = true;
+    other.pdFirstTest = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;

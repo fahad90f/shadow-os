@@ -78,6 +78,7 @@ export interface Setup {
   pdTouched: boolean; // Model 9: the previous PD array (gapTop..gapBottom) was reached
   closedOutside: boolean; // Model 9: a candle closed below the area of 1 (bearish: above)
   testedOnce: boolean; // Models 1 to 5: the zone was reached once without a retest (condition 3)
+  pdMitigated: boolean; // Models 9 and 10: the previous PD array was reached by a candle that still made a new extreme (Settings.pdFirstTest)
   gapTop: number; // Model 3: the fair value gap that overlaps the area of 1
   gapBottom: number;
   gapTime: number; // its middle candle
@@ -190,6 +191,16 @@ export interface Settings {
   // trade already open keeps its stop and target. The other side trades from
   // its next break of structure (the momentum shift is still not traded).
   twoCandleShift?: boolean;
+  // The website's option (not in the C++, which does not look at the previous
+  // PD array while the leg after the BOS is still running): only the first
+  // test of the previous PD array counts for Models 9 and 10. A candle that
+  // reaches it and still makes a new extreme of the leg (a buy: a new high; a
+  // sell: a new low) was that test, with no entry: the PD array is mitigated,
+  // and the price coming back to it later is not the model's test. Model 9
+  // ends there; Model 10 too, unless it can still wait for a sweep of the
+  // mitigation (then only its previous PD array is gone). Unset or false: the
+  // C++ rule (that touch is not counted, a later one is the test).
+  pdFirstTest?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap
@@ -305,6 +316,7 @@ export function makeSetup(): Setup {
     pdTouched: false,
     closedOutside: false,
     testedOnce: false,
+    pdMitigated: false,
     gapTop: 0,
     gapBottom: 0,
     gapTime: 0,
