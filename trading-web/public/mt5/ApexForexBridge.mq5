@@ -7,8 +7,9 @@
 // What it does, every few seconds:
 //  1. reads the account's alerts from the website (SiteUrl/api/mt5, with the
 //     bridge key made on the website's Alerts page);
-//  2. an OPEN alert: places the same trade (buy or sell, the pair, the size,
-//     the stop loss and the take profit) on this MT5 account;
+//  2. an OPEN alert: places the same trade (buy or sell, the pair, the stop
+//     loss and the take profit) on this MT5 account, sized by THIS account's
+//     own risk per trade (see "The size" below);
 //  3. a CLOSE alert: closes that trade (CloseWithSite);
 //  4. every trade it placed: moves the stop by the website's rule
 //     (ManageBreakEven): when the price has gone R (R = the distance from the
@@ -30,19 +31,36 @@
 // The website decides every trade: the account's charts and timeframes, the
 // trading hours (Pakistan time), the news pause and the SBT rules. This EA
 // only copies what the website opens and closes.
+//
+// The size (SizeBy). The risk per trade is this MT5 account's own, not the
+// website's: RiskPercent of this account's equity is what a trade loses when
+// its stop loss is hit, whatever the website's paper account risks and
+// whatever its balance is. The lots are worked out from the distance between
+// this broker's price and the stop, in this account's currency (the broker's
+// own calculation, so gold, the indexes and pairs priced in another currency
+// are sized right too). The size is never more than the free margin covers:
+// then the trade is smaller, as on the website. A trade whose risk is less
+// than the broker's smallest lot would lose is not placed, and an alert
+// without a stop loss cannot be sized by risk. The Experts tab says, for
+// every trade, what it risks. The two other choices: the same size as the
+// website (its units over the broker's contract size, times LotMultiplier),
+// or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.01"
-#property description "Places the trades of an Apex Forex Trading account on MT5, with the 1:1 lock and the trailing stop."
+#property version   "1.02"
+#property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
 enum ENUM_APX_LOTS
   {
    APX_LOTS_SITE = 0,    // Same size as the website (units / contract size)
-   APX_LOTS_RISK = 1,    // Risk % of this MT5 account (from the stop loss)
+   APX_LOTS_RISK = 1,    // Risk per trade of this MT5 account (RiskPercent, from the stop loss)
    APX_LOTS_FIXED = 2    // Fixed lots
   };
+
+// The share of the free margin a trade sized by risk may use.
+#define APX_MARGIN_SHARE 0.95
 
 enum ENUM_APX_STOPS
   {
@@ -53,10 +71,12 @@ enum ENUM_APX_STOPS
 input string         SiteUrl              = "https://trading.apexacademypk.com/trading"; // Website address (with /trading)
 input string         AlertKey             = "";        // Bridge key (website: Alerts -> Make a bridge key)
 input int            PollSeconds          = 3;         // Read the alerts every N seconds
-input ENUM_APX_LOTS  LotMode              = APX_LOTS_SITE; // Position size
-input double         LotMultiplier        = 1.0;       // Multiplier (same size as the website)
-input double         RiskPercent          = 1.0;       // Risk % of equity (risk mode)
-input double         FixedLots            = 0.01;      // Lots (fixed mode)
+// (Was LotMode, same size as the website by default: under its new name an EA
+// already on a chart takes the new default too, instead of keeping the old one.)
+input ENUM_APX_LOTS  SizeBy               = APX_LOTS_RISK; // Position size
+input double         RiskPercent          = 1.0;       // Risk per trade: % of this MT5 account's equity
+input double         LotMultiplier        = 1.0;       // Multiplier (only: same size as the website)
+input double         FixedLots            = 0.01;      // Lots (only: fixed lots)
 input ENUM_APX_STOPS StopsMode            = APX_STOPS_PRICES; // Stop loss and take profit
 input bool           CloseWithSite        = true;      // Close when the website closes the trade
 input bool           ManageBreakEven      = true;      // Lock 1:1 at 1R, then trailing stop, like the website
@@ -94,6 +114,9 @@ int OnInit()
    int every = PollSeconds > 0 ? PollSeconds : 1;
    EventSetTimer(every);
    Print("Apex bridge: started, reading ", SiteUrl, " every ", every, " s; last alert handled: ", g_last);
+   Print("Apex bridge: position size: ", SizeText(), ".");
+   if(SizeBy == APX_LOTS_RISK && RiskPercent <= 0)
+      Print("Apex bridge: RiskPercent is 0: no trade can be sized. Set the risk per trade (for example 1 for 1 %).");
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
       Print("Apex bridge: algorithmic trading is off: turn on Algo Trading (and allow it in the EA's settings).");
    return(INIT_SUCCEEDED);
@@ -159,7 +182,7 @@ void SaveLast(const long id)
 void Poll()
   {
    string url = BaseUrl() + "/api/mt5?key=" + UrlEncode(AlertKey) + "&after=" + IntegerToString(g_last)
-                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.01";
+                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.02";
    char   data[];
    char   result[];
    string headers = "";
@@ -347,32 +370,27 @@ double RoundToTick(const string sym, const double p)
    return(NormalizeDouble(p, digits));
   }
 
-double Lots(const string sym, const double units, const double siteLots, const double price, const double sl)
+// How the EA sizes a trade, in words (the Experts tab, at the start).
+string SizeText()
   {
-   double lots = 0;
-   if(LotMode == APX_LOTS_FIXED)
-      lots = FixedLots;
-   else
-      if(LotMode == APX_LOTS_RISK)
-        {
-         double tv = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE);
-         double ts = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
-         double dist = MathAbs(price - sl);
-         if(tv <= 0 || ts <= 0 || dist <= 0)
-            return(0);
-         lots = AccountInfoDouble(ACCOUNT_EQUITY) * RiskPercent / 100.0 / (dist / ts * tv);
-        }
-      else
-        {
-         double cs = SymbolInfoDouble(sym, SYMBOL_TRADE_CONTRACT_SIZE);
-         lots = (units > 0 && cs > 0 ? units / cs : siteLots) * LotMultiplier;
-        }
+   if(SizeBy == APX_LOTS_FIXED)
+      return("fixed, " + DoubleToString(FixedLots, 2) + " lots a trade");
+   if(SizeBy == APX_LOTS_SITE)
+      return("the same size as the website" + (LotMultiplier != 1.0 ? ", times " + DoubleToString(LotMultiplier, 2) : ""));
+   return("this MT5 account's own risk per trade, " + DoubleToString(RiskPercent, 2) + " % of its equity (now "
+          + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + " " + AccountInfoString(ACCOUNT_CURRENCY) + "), lost when the stop loss is hit");
+  }
+
+// The broker's lot steps: down to a whole step, at most its largest lot;
+// 0 when that is below its smallest lot.
+double StepLots(const string sym, const double wanted)
+  {
    double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
    double mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    double mx = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
    if(step <= 0)
       step = 0.01;
-   lots = MathFloor(lots / step + 1e-9) * step;
+   double lots = MathFloor(wanted / step + 1e-9) * step;
    if(lots < mn - 1e-12)
       return(0);
    if(mx > 0 && lots > mx)
@@ -381,6 +399,95 @@ double Lots(const string sym, const double units, const double siteLots, const d
    if(d < 0)
       d = 0;
    return(NormalizeDouble(lots, d));
+  }
+
+// What one lot loses when the stop is hit, in this account's currency (0: not
+// known). The broker's own calculation first: it is right for every market
+// (gold, the indexes, a pair priced in another currency); else the tick's value.
+double LossPerLot(const string sym, const bool buy, const double price, const double sl)
+  {
+   double profit = 0;
+   if(OrderCalcProfit(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym, 1.0, price, sl, profit) && profit < 0)
+      return(-profit);
+   double tv = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE_LOSS);
+   if(tv <= 0)
+      tv = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE);
+   double ts = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
+   double dist = MathAbs(price - sl);
+   if(tv <= 0 || ts <= 0 || dist <= 0)
+      return(0);
+   return(dist / ts * tv);
+  }
+
+// The lots of a trade (0: it cannot be placed). 'note': why not, or, sized by
+// risk, what the trade risks (for the Experts tab).
+double Lots(const string sym, const bool buy, const double units, const double siteLots, const double price, const double sl, string &note)
+  {
+   note = "";
+   string smallest = "the size is below the broker's smallest lot (" + DoubleToString(SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN), 2) + ")";
+   if(SizeBy == APX_LOTS_FIXED)
+     {
+      double fixedSize = StepLots(sym, FixedLots);
+      if(fixedSize <= 0)
+         note = smallest;
+      return(fixedSize);
+     }
+   if(SizeBy == APX_LOTS_SITE)
+     {
+      double cs = SymbolInfoDouble(sym, SYMBOL_TRADE_CONTRACT_SIZE);
+      double siteSize = StepLots(sym, (units > 0 && cs > 0 ? units / cs : siteLots) * LotMultiplier);
+      if(siteSize <= 0)
+         note = smallest;
+      return(siteSize);
+     }
+   // The risk per trade of THIS MT5 account, not the website's: RiskPercent of
+   // its equity is what the trade loses at its stop, whatever the website's
+   // paper account risks and whatever its balance is.
+   string ccy = AccountInfoString(ACCOUNT_CURRENCY);
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(sl <= 0)
+     {
+      note = "the alert has no stop loss, so the risk per trade cannot size it";
+      return(0);
+     }
+   if(RiskPercent <= 0 || equity <= 0)
+     {
+      note = "RiskPercent is 0 or the account has no equity";
+      return(0);
+     }
+   double perLot = LossPerLot(sym, buy, price, sl);
+   if(perLot <= 0)
+     {
+      note = "the broker gives no value for a price move of " + sym + ", so the risk per trade cannot size it";
+      return(0);
+     }
+   double money = equity * RiskPercent / 100.0;
+   double lots = StepLots(sym, money / perLot);
+   if(lots <= 0)
+     {
+      double mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+      note = "the risk per trade (" + DoubleToString(money, 2) + " " + ccy + ": " + DoubleToString(RiskPercent, 2) + " % of " + DoubleToString(equity, 2)
+             + ") is less than the broker's smallest lot loses at this stop (" + DoubleToString(mn, 2) + " lot: " + DoubleToString(mn * perLot, 2) + " " + ccy + ")";
+      return(0);
+     }
+   // Never more than the free margin covers (the website's own rule): a
+   // smaller trade, not one the broker refuses.
+   bool cut = false;
+   double margin = 0;
+   double freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   if(OrderCalcMargin(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym, lots, price, margin) && margin > 0 && margin > freeMargin * APX_MARGIN_SHARE)
+     {
+      lots = freeMargin > 0 ? StepLots(sym, lots * freeMargin * APX_MARGIN_SHARE / margin) : 0;
+      cut = true;
+      if(lots <= 0)
+        {
+         note = "the free margin (" + DoubleToString(freeMargin, 2) + " " + ccy + ") does not cover the broker's smallest lot";
+         return(0);
+        }
+     }
+   note = "risk " + DoubleToString(lots * perLot, 2) + " " + ccy + " at the stop: " + DoubleToString(lots * perLot / equity * 100.0, 2)
+          + " % of this account's equity (" + DoubleToString(equity, 2) + ")" + (cut ? ", the size limited by the free margin" : "");
+   return(lots);
   }
 
 // Valid stops for a trade at the price now (0: none): a buy's stop below
@@ -449,10 +556,11 @@ void OpenTrade(string &f[])
             " is on the wrong side of the price now (", DoubleToString(price, 5), "): not traded.");
       return;
      }
-   double lots = Lots(sym, units, siteLots, price, slP);
+   string sized = "";
+   double lots = Lots(sym, buy, units, siteLots, price, slP, sized);
    if(lots <= 0)
      {
-      Print("Apex bridge: ", sym, ": the size is below the broker's smallest lot (", DoubleToString(SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN), 2), "): not traded.");
+      Print("Apex bridge: ", sym, " ", (buy ? "buy" : "sell"), " (", model, ", website #", ref, "): ", sized, ": not traded.");
       return;
      }
    string label = model;
@@ -489,7 +597,7 @@ void OpenTrade(string &f[])
          GlobalVariableSet("APX_B_" + t, PositionGetDouble(POSITION_PRICE_OPEN));
      }
    Print("Apex bridge: opened ", (buy ? "BUY " : "SELL "), DoubleToString(lots, 2), " ", sym, " (", model, ", website #", ref, ") SL ", DoubleToString(slP, 5),
-         " TP ", DoubleToString(tpP, 5), ".");
+         " TP ", DoubleToString(tpP, 5), (sized != "" ? "; " + sized : ""), ".");
   }
 
 ulong NewestPosition(const string sym)
