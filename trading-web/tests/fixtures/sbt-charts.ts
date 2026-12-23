@@ -505,6 +505,67 @@ export function pdFirstTestCharts(): { name: string; candles: Candle[] }[] {
   ];
 }
 
+// The website's fiveWaves (the 5 waves rule): five waves down inside the
+// bullish structure of bullish() (Level 1 103.5, Level 2 100.0, the BOS at 28).
+// The top 106.5 at 29; wave 1 down to 103.9 (31), a turn at 32; wave 2 up to
+// 105.9 (33); wave 3 from the close below wave 1 at 35, down to 102.6 (36), a
+// turn at 37; wave 4 up to 104.4 (38); the fifth wave closes below wave 3 at
+// 40 (102.3): a bearish break with Level 1 102.6 and Level 2 104.4, all of it
+// above the bullish structure's Level 2 (100.0). Then Level 3 at 41, the
+// Level 2 zone tested at 43, a sell at 44's open and its target at 45.
+export function fiveWavesDown(): Candle[] {
+  const v = bullish().slice(0, 29);
+  v.push(bar(29, 104.4, 106.5, 104.3, 106.2)); // the top
+  v.push(bar(30, 106.2, 106.3, 105.0, 105.1));
+  v.push(bar(31, 105.1, 105.2, 103.9, 104.0)); // closes below the top candle's low; wave 1's low
+  v.push(bar(32, 104.0, 105.6, 103.95, 105.5)); // closes above 31's high: wave 1 ended
+  v.push(bar(33, 105.5, 105.9, 105.2, 105.3)); // wave 2's high
+  v.push(bar(34, 105.3, 105.4, 104.2, 104.3));
+  v.push(bar(35, 104.3, 104.4, 103.2, 103.3)); // closes below wave 1's low: wave 3
+  v.push(bar(36, 103.3, 103.4, 102.6, 102.7)); // wave 3's low
+  v.push(bar(37, 102.7, 103.8, 102.65, 103.7)); // closes above 36's high: wave 3 ended
+  v.push(bar(38, 103.7, 104.4, 103.5, 104.2)); // wave 4's high
+  v.push(bar(39, 104.2, 104.3, 103.0, 103.1));
+  v.push(bar(40, 103.1, 103.2, 102.2, 102.3)); // closes below wave 3's low: the fifth wave
+  v.push(bar(41, 102.3, 102.4, 101.2, 101.4)); // Level 3
+  v.push(bar(42, 101.4, 102.6, 101.3, 102.5));
+  v.push(bar(43, 102.5, 103.9, 102.4, 103.7)); // back in the Level 2 zone
+  v.push(bar(44, 103.7, 103.8, 102.0, 102.1)); // a sell at its open
+  v.push(bar(45, 102.1, 102.2, 100.9, 101.0)); // the target
+  return v;
+}
+
+// Wave 4 goes above wave 2's high (106.0 at 38): no lower high, so wave 3's
+// low becomes wave 1 and the count goes on; the fifth wave is the close at 45.
+export function fiveWavesWave4Over(): Candle[] {
+  const v = fiveWavesDown();
+  v[38] = bar(38, 103.7, 106.0, 103.5, 104.2);
+  return v;
+}
+
+// Wave 2 goes above the top (106.6 at 33): the count starts again from there.
+export function fiveWavesNewTop(): Candle[] {
+  const v = fiveWavesDown();
+  v[33] = bar(33, 105.5, 106.6, 105.2, 105.3);
+  return v;
+}
+
+// A wick below wave 3's low at 39 is not the fifth wave: only the close at 40 is.
+export function fiveWavesWick(): Candle[] {
+  const v = fiveWavesDown();
+  v[39] = bar(39, 104.2, 104.3, 102.5, 103.1);
+  return v;
+}
+
+export function fiveWavesCharts(): { name: string; candles: Candle[] }[] {
+  return [
+    { name: "fiveWaves/down", candles: fiveWavesDown() },
+    { name: "fiveWaves/wave4Over", candles: fiveWavesWave4Over() },
+    { name: "fiveWaves/newTop", candles: fiveWavesNewTop() },
+    { name: "fiveWaves/wick", candles: fiveWavesWick() },
+  ];
+}
+
 // The model charts with the model they show.
 export const MODEL_CHARTS: [number, () => Candle[]][] = [
   [1, bullish], [2, model2Bullish], [3, model3Bullish], [4, model4Bullish], [5, model5Bullish],

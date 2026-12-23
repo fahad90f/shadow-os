@@ -55,6 +55,7 @@ export interface SbtSettings {
   stop_ends_structure: boolean; // a trade on a structure stopped out (its stop or trailing stop): a market structure shift, no other model carries the structure on (off: the next one does, as the desktop)
   two_candle_shift: boolean; // two candles in a row of the other side closing beyond a structure's Level 2 end every setup still pending on it (off: as the desktop)
   pd_first_test: boolean; // Models 9 and 10: a previous PD array reached by a candle that still made a new extreme is mitigated, the price coming back to it is not the test (off: as the desktop)
+  five_waves: boolean; // the 5 waves rule: five waves against the trend end it, and the fifth wave's close beyond wave 3 is the new structure's first break, traded (off, the default: as the desktop)
   sl_pips: number; // 0: the stop at the previous demand (supply)
   tp_pips: number; // 0: the take profit at Level 3's body
 }
@@ -140,6 +141,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   two_candle_shift: true,
   // Models 9 and 10: only the first test of the previous PD array counts; one already tested while the leg was running is mitigated (the website's own).
   pd_first_test: true,
+  // The 5 waves rule (anti-directional five waves end the trend; the fifth wave's break of wave 3 is traded): off unless an account turns it on.
+  five_waves: false,
 };
 
 export const RISK_DEFAULTS: RiskValues = {
@@ -180,7 +183,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave", "next_after_close", "stop_ends_structure", "two_candle_shift", "pd_first_test"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "area_full_wick", "wick_test", "test_after_leave", "next_after_close", "stop_ends_structure", "two_candle_shift", "pd_first_test", "five_waves"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

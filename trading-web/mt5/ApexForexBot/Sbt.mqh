@@ -394,6 +394,7 @@ struct SbtSetup
    bool              closedOutside; // Model 9: a candle closed below the area of 1 (bearish: above)
    bool              testedOnce;  // Models 1 to 5: the zone was reached once without a retest (condition 3)
    bool              pdMitigated; // Models 9 and 10: the previous PD array was reached by a candle that still made a new extreme (SbtSettings::pdFirstTest)
+   bool              waves;       // its break of structure is the fifth wave's: Level 1 is wave 3's extreme, Level 2 wave 4's (SbtSettings::fiveWaves)
    double            gapTop;      // Model 3: the fair value gap that overlaps the area of 1
    double            gapBottom;
    long              gapTime;     // its middle candle
@@ -473,6 +474,7 @@ struct SbtSetup
       closedOutside = o.closedOutside;
       testedOnce = o.testedOnce;
       pdMitigated = o.pdMitigated;
+      waves = o.waves;
       gapTop = o.gapTop;
       gapBottom = o.gapBottom;
       gapTime = o.gapTime;
@@ -531,6 +533,7 @@ struct SbtSetup
       closedOutside = false;
       testedOnce = false;
       pdMitigated = false;
+      waves = false;
       gapTop = 0;
       gapBottom = 0;
       gapTime = 0;
@@ -624,6 +627,16 @@ struct SbtSettings
    // mitigation (then only its previous PD array is gone). False: the C++ rule
    // (that touch is not counted, a later one is the test).
    bool              pdFirstTest;
+   // The website's option (not in the C++, which changes the trend only at a
+   // break of the external structure): five waves against the trend, inside
+   // its own range, end it. In a bullish structure, from its top: wave 1 down,
+   // wave 2 up (not above the top), wave 3 down (a close below wave 1's low),
+   // wave 4 up (not above wave 2's high), and the fifth: a candle that closes
+   // below wave 3's low. That close is a break of structure: Level 1 is wave
+   // 3's low and Level 2 wave 4's high, the structure is bearish from it, and
+   // the models trade it (it is not a momentum shift waited past). A bearish
+   // structure the other way up. False: the C++ rule.
+   bool              fiveWaves;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -669,6 +682,7 @@ struct SbtSettings
       stopEndsStructure = o.stopEndsStructure;
       twoCandleShift = o.twoCandleShift;
       pdFirstTest = o.pdFirstTest;
+      fiveWaves = o.fiveWaves;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -708,6 +722,7 @@ struct SbtSettings
       stopEndsStructure = false;
       twoCandleShift = false;
       pdFirstTest = false;
+      fiveWaves = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -858,6 +873,9 @@ struct SbtSortItem
 double SbtMax(double a, double b) { return a < b ? b : a; }
 double SbtMin(double a, double b) { return b < a ? b : a; }
 int SbtMaxInt(int a, int b) { return a < b ? b : a; }
+// The waves (SbtSettings::fiveWaves): a is beyond b with the trend ('up': bullish), or against it.
+bool SbtFurther(bool up, double a, double b) { return up ? a > b : a < b; }
+bool SbtDeeper(bool up, double a, double b) { return up ? a < b : a > b; }
 int SbtMinInt(int a, int b) { return b < a ? b : a; }
 
 bool SbtBullishCandle(const SbtCandle &c) { return c.close > c.open; }
@@ -1534,6 +1552,29 @@ private:
    SbtPoint          m_previousTwoBull;
    SbtPoint          m_previousTwoBear;
    SbtValidation     m_validation;
+   // The website's option (SbtSettings::fiveWaves): the count of the waves
+   // against the trend (CountWaves), and the newest five-wave break.
+   int               m_waveSide;      // the trend the count runs against (m_trend when it began); 0: no count yet
+   int               m_waveStage;     // 0: wave 1 runs; 1: wave 2; 3: wave 3 (it broke wave 1); 4: wave 4
+   SbtPoint          m_waveOrigin;    // the trend's extreme the count starts from
+   double            m_waveOriginEdge; // the other side of its candle: a close beyond it makes the extreme a turn
+   bool              m_waveTurned;    // that close came
+   SbtPoint          m_waveRun;       // the extreme of the wave that runs now
+   double            m_waveRunEdge;   // the other side of its candle: a close beyond it ends the wave there
+   SbtPoint          m_waveBack;      // the other extreme of the candles after it: where the next wave runs from
+   double            m_waveBackEdge;  // the other side of that candle
+   SbtPoint          m_wave1;
+   SbtPoint          m_wave2;
+   SbtPoint          m_wave3;
+   bool              m_waveShiftFound; // a five-wave break was made
+   ENUM_SBT_DIRECTION m_waveShiftDirection; // the new structure's
+   SbtPoint          m_waveShiftOrigin; // the old trend's extreme
+   SbtPoint          m_waveShift1;
+   SbtPoint          m_waveShift2;
+   SbtPoint          m_waveShift3;    // Level 1 of the break
+   SbtPoint          m_waveShift4;    // Level 2
+   SbtPoint          m_waveShiftBos;  // the fifth wave's candle (its close)
+   bool              m_bosNow;        // this candle broke a structure (CheckBos)
    long              m_formingTime;   // the forming candle last seen
    bool              m_live;
    string            m_prefix;
@@ -1580,6 +1621,13 @@ public:
    int               ClosedCount(void) { return m_count; }
    // The shared validation of the newest structure (time 0 before the first).
    void              GetValidation(SbtValidation &result) { result = m_validation; }
+   // The website's option (SbtSettings::fiveWaves): the count of the waves
+   // against the trend as it stands ('trend': 1 bullish, the waves run down
+   // from its top; -1 bearish; 0 none yet. 'stage': 0 wave 1 runs, 1 wave 2,
+   // 3 wave 3, 4 wave 4; a wave not there yet has index -1), and the newest
+   // five-wave break (false: none yet; wave 3 is its Level 1, wave 4 its Level 2).
+   void              GetWaves(int &trend, int &stage, SbtPoint &origin, SbtPoint &wave1, SbtPoint &wave2, SbtPoint &wave3, SbtPoint &running);
+   bool              GetWaveShift(ENUM_SBT_DIRECTION &direction, SbtPoint &origin, SbtPoint &wave1, SbtPoint &wave2, SbtPoint &wave3, SbtPoint &wave4, SbtPoint &bos);
    long              LastTime(void);
    void              GetSettings(SbtSettings &result) { result = m_settings; }
    // Makes this engine an exact copy of 'o' (every member): from then on it
@@ -1590,6 +1638,10 @@ private:
    bool              InWindow(int index);
    void              AreaOfOne(int one, int bos, bool bull, SbtArea &result);
    bool              LeftZone(SbtSetup &s, int n);
+   void              CountWaves(const SbtCandle &c);
+   void              WaveRunHere(const SbtCandle &c, int n, bool up, bool withTrend);
+   void              WaveNoteBack(const SbtCandle &c, int n, bool up, bool withTrend);
+   void              WaveNext(void);
    void              ApplyReleases(const SbtCandle &c);
    long              ReleasedAt(int index);
    bool              Released(int index);
@@ -1679,6 +1731,27 @@ void CSbtEngine::Init(const SbtSettings &settings)
    SbtClearPoint(m_previousTwoBear);
    SbtValidation noValidation;
    m_validation = noValidation;
+   m_waveSide = 0;
+   m_waveStage = 0;
+   SbtClearPoint(m_waveOrigin);
+   m_waveOriginEdge = 0;
+   m_waveTurned = false;
+   SbtClearPoint(m_waveRun);
+   m_waveRunEdge = 0;
+   SbtClearPoint(m_waveBack);
+   m_waveBackEdge = 0;
+   SbtClearPoint(m_wave1);
+   SbtClearPoint(m_wave2);
+   SbtClearPoint(m_wave3);
+   m_waveShiftFound = false;
+   m_waveShiftDirection = SBT_BULLISH;
+   SbtClearPoint(m_waveShiftOrigin);
+   SbtClearPoint(m_waveShift1);
+   SbtClearPoint(m_waveShift2);
+   SbtClearPoint(m_waveShift3);
+   SbtClearPoint(m_waveShift4);
+   SbtClearPoint(m_waveShiftBos);
+   m_bosNow = false;
    ArrayFree(arrays);
    m_formingTime = 0;
    m_live = false;
@@ -1728,6 +1801,27 @@ void CSbtEngine::CopyFrom(const CSbtEngine &o)
    m_previousTwoBull = o.m_previousTwoBull;
    m_previousTwoBear = o.m_previousTwoBear;
    m_validation = o.m_validation;
+   m_waveSide = o.m_waveSide;
+   m_waveStage = o.m_waveStage;
+   m_waveOrigin = o.m_waveOrigin;
+   m_waveOriginEdge = o.m_waveOriginEdge;
+   m_waveTurned = o.m_waveTurned;
+   m_waveRun = o.m_waveRun;
+   m_waveRunEdge = o.m_waveRunEdge;
+   m_waveBack = o.m_waveBack;
+   m_waveBackEdge = o.m_waveBackEdge;
+   m_wave1 = o.m_wave1;
+   m_wave2 = o.m_wave2;
+   m_wave3 = o.m_wave3;
+   m_waveShiftFound = o.m_waveShiftFound;
+   m_waveShiftDirection = o.m_waveShiftDirection;
+   m_waveShiftOrigin = o.m_waveShiftOrigin;
+   m_waveShift1 = o.m_waveShift1;
+   m_waveShift2 = o.m_waveShift2;
+   m_waveShift3 = o.m_waveShift3;
+   m_waveShift4 = o.m_waveShift4;
+   m_waveShiftBos = o.m_waveShiftBos;
+   m_bosNow = o.m_bosNow;
    m_formingTime = o.m_formingTime;
    m_live = o.m_live;
    m_prefix = o.m_prefix;
@@ -2086,6 +2180,8 @@ void CSbtEngine::Close(const SbtCandle &candle, SbtEvent &events[])
    if(m_settings.twoCandleShift)
       TwoCandleShift(c, n, events);
    CheckBos(c, events);
+   if(m_settings.fiveWaves)
+      CountWaves(c);
    ConfirmSwing();
    Order(c, events);
    HandOver(c, events);
@@ -2603,9 +2699,187 @@ void CSbtEngine::Arm(const SbtSetup &setup, SbtEvent &events[])
    Emit("armed", m, events);
   }
 
+void CSbtEngine::GetWaves(int &trend, int &stage, SbtPoint &origin, SbtPoint &wave1, SbtPoint &wave2, SbtPoint &wave3, SbtPoint &running)
+  {
+   trend = m_waveSide;
+   stage = m_waveStage;
+   origin = m_waveOrigin;
+   wave1 = m_wave1;
+   wave2 = m_wave2;
+   wave3 = m_wave3;
+   running = m_waveRun;
+  }
+
+bool CSbtEngine::GetWaveShift(ENUM_SBT_DIRECTION &direction, SbtPoint &origin, SbtPoint &wave1, SbtPoint &wave2, SbtPoint &wave3, SbtPoint &wave4, SbtPoint &bos)
+  {
+   direction = m_waveShiftDirection;
+   origin = m_waveShiftOrigin;
+   wave1 = m_waveShift1;
+   wave2 = m_waveShift2;
+   wave3 = m_waveShift3;
+   wave4 = m_waveShift4;
+   bos = m_waveShiftBos;
+   return m_waveShiftFound;
+  }
+
+// The running wave's extreme is this candle's (with the trend: waves 2 and 4;
+// against it: waves 1 and 3); nothing lies after it yet.
+void CSbtEngine::WaveRunHere(const SbtCandle &c, int n, bool up, bool withTrend)
+  {
+   double tip = up ? c.high : c.low;   // this candle's end with the trend
+   double tail = up ? c.low : c.high;  // and against it
+   SbtSetPoint(m_waveRun, c.openTime, withTrend ? tip : tail, n);
+   m_waveRunEdge = withTrend ? tail : tip;
+   SbtClearPoint(m_waveBack);
+   m_waveBackEdge = 0;
+  }
+
+// This candle came after the running wave's extreme: its other end may be
+// where the next wave runs from.
+void CSbtEngine::WaveNoteBack(const SbtCandle &c, int n, bool up, bool withTrend)
+  {
+   double tip = up ? c.high : c.low;
+   double tail = up ? c.low : c.high;
+   double v = withTrend ? tip : tail;
+   if(m_waveBack.index < 0 || (withTrend ? SbtFurther(up, v, m_waveBack.price) : SbtDeeper(up, v, m_waveBack.price)))
+     {
+      SbtSetPoint(m_waveBack, c.openTime, v, n);
+      m_waveBackEdge = withTrend ? tail : tip;
+     }
+  }
+
+// The running wave ended at its extreme: the next one runs from the other
+// extreme of the candles since (this candle among them).
+void CSbtEngine::WaveNext(void)
+  {
+   m_waveRun = m_waveBack;
+   m_waveRunEdge = m_waveBackEdge;
+   SbtClearPoint(m_waveBack);
+   m_waveBackEdge = 0;
+  }
+
+// The website's option (SbtSettings::fiveWaves): the count of the waves
+// against the trend, one closed candle further (after CheckBos).
+//
+// In a bullish trend, from its top (the highest high since the count began):
+// wave 1 down, wave 2 up, wave 3 down, wave 4 up. A wave's extreme is a turn
+// once a candle closes beyond the other side of the candle that made it (the
+// valid pullback of the external structure, without its ATR depth); the top
+// itself is a turn the same way before wave 1 counts. Wave 3 begins with a
+// close below wave 1's low. With wave 4 running, a close below wave 3's low
+// is the fifth wave: a break of structure (CheckBos). The count begins again
+// at every break of structure and at a new extreme of the trend (a high above
+// the top), and wave 3's low becomes wave 1 when the price goes above wave
+// 2's high (wave 4 has to stay a lower high). A bearish trend the other way up.
+void CSbtEngine::CountWaves(const SbtCandle &c)
+  {
+   int n = m_count - 1;
+   if(m_trend == 0)
+      return;
+   bool up = m_trend > 0;
+   double tip = up ? c.high : c.low;   // this candle's end with the trend
+   double tail = up ? c.low : c.high;  // and against it
+   if(m_bosNow || m_waveSide != m_trend || m_waveOrigin.index < 0 || SbtFurther(up, tip, m_waveOrigin.price))
+     {
+      // From this candle: a break of structure, the trend's first count, or a new extreme of the trend.
+      m_waveSide = m_trend;
+      m_waveStage = 0;
+      SbtSetPoint(m_waveOrigin, c.openTime, tip, n);
+      m_waveOriginEdge = tail;
+      m_waveTurned = false;
+      SbtClearPoint(m_waveRun);
+      m_waveRunEdge = 0;
+      SbtClearPoint(m_waveBack);
+      m_waveBackEdge = 0;
+      SbtClearPoint(m_wave1);
+      SbtClearPoint(m_wave2);
+      SbtClearPoint(m_wave3);
+      return;
+     }
+   if(m_waveStage == 0)
+     {
+      if(SbtDeeper(up, c.close, m_waveOriginEdge))
+         m_waveTurned = true; // the trend's extreme is a turn
+      if(m_waveRun.index < 0 || SbtDeeper(up, tail, m_waveRun.price))
+        {
+         WaveRunHere(c, n, up, false);
+         return;
+        }
+      WaveNoteBack(c, n, up, true);
+      if(m_waveTurned && SbtFurther(up, c.close, m_waveRunEdge))
+        {
+         m_wave1 = m_waveRun; // wave 1 ended there; wave 2 runs
+         m_waveStage = 1;
+         WaveNext();
+        }
+      return;
+     }
+   if(m_waveStage == 1)
+     {
+      bool extreme = SbtFurther(up, tip, m_waveRun.price);
+      if(extreme)
+         WaveRunHere(c, n, up, true);
+      else
+         WaveNoteBack(c, n, up, false);
+      if(SbtDeeper(up, c.close, m_wave1.price))
+        {
+         m_wave2 = m_waveRun; // wave 2 ended at its extreme; wave 3 runs
+         m_waveStage = 3;
+         if(extreme)
+            WaveRunHere(c, n, up, false);
+         else
+            WaveNext();
+        }
+      return;
+     }
+   // Waves 3 and 4. The price beyond wave 2's extreme: no lower high (bullish:
+   // higher low) can follow it, and the count goes on from the deepest
+   // extreme so far as wave 1, with this move as its wave 2.
+   if(SbtFurther(up, tip, m_wave2.price))
+     {
+      if(m_waveStage == 3)
+         m_wave1 = m_waveRun;
+      else
+         m_wave1 = m_wave3;
+      SbtClearPoint(m_wave2);
+      SbtClearPoint(m_wave3);
+      m_waveStage = 1;
+      WaveRunHere(c, n, up, true);
+      return;
+     }
+   if(m_waveStage == 3)
+     {
+      if(SbtDeeper(up, tail, m_waveRun.price))
+        {
+         WaveRunHere(c, n, up, false);
+         return;
+        }
+      WaveNoteBack(c, n, up, true);
+      if(SbtFurther(up, c.close, m_waveRunEdge))
+        {
+         m_wave3 = m_waveRun; // wave 3 ended there; wave 4 runs
+         m_waveStage = 4;
+         WaveNext();
+        }
+      return;
+     }
+   // Wave 4 runs. (A close beyond wave 3's extreme is the fifth wave, read by
+   // CheckBos before this; one it did not take, wave 3 out of the window, ends the count.)
+   if(SbtDeeper(up, c.close, m_wave3.price))
+     {
+      SbtClearPoint(m_waveOrigin);
+      return;
+     }
+   if(SbtFurther(up, tip, m_waveRun.price))
+      WaveRunHere(c, n, up, true);
+   else
+      WaveNoteBack(c, n, up, false);
+  }
+
 void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
   {
    int n = m_count - 1;
+   m_bosNow = false;
    for(int side = 0; side < 2; ++side)
      {
       ENUM_SBT_DIRECTION d = side == 0 ? SBT_BULLISH : SBT_BEARISH;
@@ -2615,12 +2889,22 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          one = m_extHigh;
       else
          one = m_extLow;
-      if(one.index < 0)
+      bool broken = one.index >= 0 && (bull ? c.close > one.price : c.close < one.price);
+      // The website's option (SbtSettings::fiveWaves): the fifth wave. Four
+      // waves against the trend stand (CountWaves) and this candle closes
+      // beyond wave 3's extreme: a break of structure this way, with wave 3
+      // as its Level 1. (The external level on this side lies further away
+      // and is not waited for; a candle that closes beyond it too breaks
+      // that one.)
+      bool waves = !broken && m_settings.fiveWaves && m_waveStage == 4
+                   && m_waveSide == (bull ? -1 : 1) && m_waveSide == m_trend && InWindow(m_wave3.index)
+                   && (bull ? c.close > m_wave3.price : c.close < m_wave3.price);
+      if(!broken && !waves)
          continue;
-      bool broken = bull ? c.close > one.price : c.close < one.price;
-      if(!broken)
-         continue;
-      bool real = bull ? m_extHighReal : m_extLowReal;
+      m_bosNow = true;
+      if(waves)
+         one = m_wave3;
+      bool real = waves || (bull ? m_extHighReal : m_extLowReal);
       if(bull)  // broken once
          SbtClearPoint(m_extHigh);
       else
@@ -2695,6 +2979,17 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          continue;
       SbtCandle twoCandle;      // the Level 2 candle
       twoCandle = m_window[l2 - m_first];
+      if(waves)
+        {
+         m_waveShiftFound = true;
+         m_waveShiftDirection = d;
+         m_waveShiftOrigin = m_waveOrigin;
+         m_waveShift1 = m_wave1;
+         m_waveShift2 = m_wave2;
+         m_waveShift3 = one;
+         SbtSetPoint(m_waveShift4, twoCandle.openTime, bull ? twoCandle.low : twoCandle.high, l2);
+         SbtSetPoint(m_waveShiftBos, c.openTime, c.close, n);
+        }
       // ---- THE SHARED VALIDATION, once for this structure, before every model.
       SbtValidation check;
       check.direction = d;
@@ -2718,6 +3013,23 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
             previous = m_previousTwoBear;
          double two = bull ? twoCandle.low : twoCandle.high;
          int dir = bull ? 1 : -1;
+         if(waves)
+           {
+            // The fifth wave: the old trend ended inside its own range, and
+            // this break is the new trend's first structure. It is not a
+            // momentum shift waited past: the waves were the shift, and wave
+            // 2's extreme stands where the previous Level 2 would (wave 4,
+            // this Level 2, has to be the lower high after it; bullish: the
+            // higher low).
+            m_trend = dir;
+            m_msHigh = one.price;
+            m_msLow = two;
+            previous = m_wave2;
+            if(bull)
+               SbtClearPoint(m_previousTwoBear);
+            else
+               SbtClearPoint(m_previousTwoBull);
+           }
          if(m_trend != dir)
            {
             // 1. The momentum shift: the first close beyond the old
@@ -2778,6 +3090,7 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          SbtSetPoint(wait.bos, c.openTime, c.close, n);
          SbtSetPoint(wait.level2, twoCandle.openTime, bull ? twoCandle.low : twoCandle.high, l2);
          wait.status = SBT_INVALIDATED;
+         wait.waves = waves;
          wait.note = "WAIT: " + check.reason;
          wait.updated = c.openTime;
          Emit("wait", wait, events);
@@ -2793,6 +3106,7 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
         }
       SbtSetup base;
       base.direction = d;
+      base.waves = waves;
       base.level1 = one;
       SbtSetPoint(base.bos, c.openTime, c.close, n);
       base.updated = c.openTime;

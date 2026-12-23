@@ -356,6 +356,21 @@ as before.)
   Model 10 ends too, unless it can still wait for a sweep of the mitigation.
   Off: that touch is not counted and a later wick into the same PD array is
   the test, as the desktop app.
+- **The 5 waves rule** (*Settings → Strategy*, off by default; the website's
+  own, `fiveWaves` in `lib/sbt`): five waves against the trend, inside its
+  own range, end it. In a bullish structure, from its top: wave 1 down, wave
+  2 up (not above the top), wave 3 down (a candle closes below wave 1's low),
+  wave 4 up (not above wave 2's high); the fifth is a candle that closes below
+  wave 3's low, a single-candle break of structure. The structure is bearish
+  from it: Level 1 is wave 3's low and Level 2 wave 4's high, the bullish
+  setups still waiting end, and the models trade that break (it is not waited
+  past as a momentum shift; with the shared validation, wave 2's extreme
+  stands where the previous Level 2 would, so wave 4 has to be the lower high
+  after it). A bearish structure the other way up. A wave's extreme is a turn
+  once a candle closes beyond the other side of the candle that made it; a
+  new high above the top starts the count again, and wave 3's low becomes
+  wave 1 when the price goes above wave 2's high. The log names the five
+  waves, and the chart marks them (W1 to W5; W3 is Level 1, W4 Level 2).
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

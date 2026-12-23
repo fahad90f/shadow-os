@@ -368,7 +368,7 @@ const LABEL: Record<string, string> = {
   swing_strength: "Swing strength", stop_buffer_atr: "Stop buffer (ATR)", pd_distance_atr: "PD distance (ATR)",
   max_wait_candles: "Max wait (candles)", min_correction_atr: "Min correction (ATR)", sl_pips: "Stop (pips, 0 = auto)", tp_pips: "Target (pips, 0 = auto)",
   qml_filter: "QML filter (no opposite-QML trade)", two_candle_shift: "Two-candle structure shift", stop_ends_structure: "A stop ends the structure",
-  pd_first_test: "Mitigated PD array not traded again (9, 10)",
+  pd_first_test: "Mitigated PD array not traded again (9, 10)", five_waves: "5 waves rule",
   model_order: "Models in order (1 → 10)", next_after_close: "Next model at once after a close", conditions: "Model conditions",
   strict_impulse: "Strict impulse", wick_test: "Wick counts as the test", test_after_leave: "Test only after price leaves the zone",
   touch_entry: "Enter on first touch", require_pd_array: "Require a PD array", validation: "Shared validation",

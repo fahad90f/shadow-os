@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type Candle, type Settings } from "../lib/sbt";
-import { all, bar, formingOf, longBase, longRun, modelOne, namedCharts, only, pdFirstTestCharts, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
+import { all, bar, fiveWavesCharts, formingOf, longBase, longRun, modelOne, namedCharts, only, pdFirstTestCharts, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
 import { type Op, type Scenario } from "./harness";
 
 const PARITY = path.dirname(fileURLToPath(import.meta.url));
@@ -453,6 +453,15 @@ export function chartScenarios(): Scenario[] {
       const candles = side(chart.candles, bull);
       for (const [name, s] of [["all", all()], ["only9", only(9)], ["only10", only(10)], ["only10-flexible", { ...only(10), strictImpulse: false }]] as [string, Partial<Settings>][])
         list.push({ name: `chart/${chart.name}/${bull ? "bull" : "bear"}/${name}`, settings: s, ops: feed(candles, PLAIN) });
+    }
+  }
+  // The website's fiveWaves: five waves against the trend, each way, the models' own
+  // rules and the shared validation (the option itself is set by run-parity-mql.ts).
+  for (const chart of fiveWavesCharts()) {
+    for (const bull of [true, false]) {
+      const candles = side(chart.candles, bull);
+      for (const [name, s] of [["all", all()], ["default", {}], ["flexible", { strictImpulse: false }]] as [string, Partial<Settings>][])
+        list.push({ name: `chart/${chart.name}/${bull ? "bull" : "bear"}/${name}`, settings: s, ops: feed(candles, { ...PLAIN, testForming: true }) });
     }
   }
   list.push({ name: "chart/longRun/default", settings: {}, ops: feed(longRun(), PLAIN) });

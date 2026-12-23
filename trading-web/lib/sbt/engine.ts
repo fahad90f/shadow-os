@@ -96,6 +96,8 @@ import {
   type Setup,
   type Swing,
   type Validation,
+  type WaveShift,
+  type Waves,
 } from "./types";
 
 const kMinWindow = 400; // closed candles kept at least
@@ -409,6 +411,22 @@ export class Engine {
   private m_previousTwoBull: Point = makePoint();
   private m_previousTwoBear: Point = makePoint();
   private m_validation: Validation = makeValidation();
+  // The website's option (Settings.fiveWaves): the count of the waves
+  // against the trend (countWaves), and the newest five-wave break.
+  private m_waveSide = 0; // the trend the count runs against (m_trend when it began); 0: no count yet
+  private m_waveStage = 0; // 0: wave 1 runs; 1: wave 2; 3: wave 3 (it broke wave 1); 4: wave 4
+  private m_waveOrigin: Point = makePoint(); // the trend's extreme the count starts from
+  private m_waveOriginEdge = 0; // the other side of its candle: a close beyond it makes the extreme a turn
+  private m_waveTurned = false; // that close came
+  private m_waveRun: Point = makePoint(); // the extreme of the wave that runs now
+  private m_waveRunEdge = 0; // the other side of its candle: a close beyond it ends the wave there
+  private m_waveBack: Point = makePoint(); // the other extreme of the candles after it: where the next wave runs from
+  private m_waveBackEdge = 0; // the other side of that candle
+  private m_wave1: Point = makePoint();
+  private m_wave2: Point = makePoint();
+  private m_wave3: Point = makePoint();
+  private m_waveShift: WaveShift | null = null;
+  private m_bosNow = false; // this candle broke a structure (checkBos)
   private m_arrays: PdArray[] = [];
   private m_formingTime = 0; // the forming candle last seen
   private m_live = false;
@@ -491,6 +509,17 @@ export class Engine {
   // The shared validation of the newest structure (time 0 before the first).
   validation(): Readonly<Validation> {
     return this.m_validation;
+  }
+  // The website's option (Settings.fiveWaves): the count of the waves against
+  // the trend as it stands, and the newest five-wave break (null: none yet).
+  waves(): Readonly<Waves> {
+    return {
+      trend: this.m_waveSide, stage: this.m_waveStage, origin: this.m_waveOrigin,
+      wave1: this.m_wave1, wave2: this.m_wave2, wave3: this.m_wave3, running: this.m_waveRun,
+    };
+  }
+  waveShift(): Readonly<WaveShift> | null {
+    return this.m_waveShift;
   }
   lastTime(): number {
     return this.m_window.length === 0 ? 0 : this.m_window[this.m_window.length - 1].openTime;
@@ -634,6 +663,8 @@ export class Engine {
     if (this.m_settings.twoCandleShift === true)
       this.twoCandleShift(c, n, events);
     this.checkBos(c, events);
+    if (this.m_settings.fiveWaves === true)
+      this.countWaves(c);
     this.confirmSwing();
     this.order(c, events);
     this.handOver(c, events);
@@ -1102,18 +1133,149 @@ export class Engine {
     }
   }
 
+  // The website's option (Settings.fiveWaves): the count of the waves against
+  // the trend, one closed candle further (after checkBos).
+  //
+  // In a bullish trend, from its top (the highest high since the count
+  // began): wave 1 down, wave 2 up, wave 3 down, wave 4 up. A wave's extreme
+  // is a turn once a candle closes beyond the other side of the candle that
+  // made it (the valid pullback of the external structure, without its ATR
+  // depth); the top itself is a turn the same way before wave 1 counts. Wave
+  // 3 begins with a close below wave 1's low. With wave 4 running, a close
+  // below wave 3's low is the fifth wave: a break of structure (checkBos).
+  // The count begins again at every break of structure and at a new extreme
+  // of the trend (a high above the top), and wave 3's low becomes wave 1
+  // when the price goes above wave 2's high (wave 4 has to stay a lower
+  // high). A bearish trend the other way up.
+  private countWaves(c: Candle): void {
+    const n = this.m_count - 1;
+    if (this.m_trend === 0)
+      return;
+    const up = this.m_trend > 0;
+    const far = up ? c.high : c.low; // this candle's end with the trend
+    const deep = up ? c.low : c.high; // and against it
+    const further = (a: number, b: number): boolean => (up ? a > b : a < b); // a is beyond b with the trend
+    const deeper = (a: number, b: number): boolean => (up ? a < b : a > b); // and against it
+    if (this.m_bosNow || this.m_waveSide !== this.m_trend || this.m_waveOrigin.index < 0
+        || further(far, this.m_waveOrigin.price)) {
+      // From this candle: a break of structure, the trend's first count, or a new extreme of the trend.
+      this.m_waveSide = this.m_trend;
+      this.m_waveStage = 0;
+      this.m_waveOrigin = makePoint(c.openTime, far, n);
+      this.m_waveOriginEdge = deep;
+      this.m_waveTurned = false;
+      this.m_waveRun = makePoint();
+      this.m_waveRunEdge = 0;
+      this.m_waveBack = makePoint();
+      this.m_waveBackEdge = 0;
+      this.m_wave1 = makePoint();
+      this.m_wave2 = makePoint();
+      this.m_wave3 = makePoint();
+      return;
+    }
+    // The running wave's extreme is this candle's (with the trend: waves 2
+    // and 4; against it: waves 1 and 3); nothing lies after it yet.
+    const runHere = (withTrend: boolean): void => {
+      this.m_waveRun = makePoint(c.openTime, withTrend ? far : deep, n);
+      this.m_waveRunEdge = withTrend ? deep : far;
+      this.m_waveBack = makePoint();
+      this.m_waveBackEdge = 0;
+    };
+    // This candle came after the running wave's extreme: its other end may be
+    // where the next wave runs from.
+    const noteBack = (withTrend: boolean): void => {
+      const v = withTrend ? far : deep;
+      if (this.m_waveBack.index < 0 || (withTrend ? further(v, this.m_waveBack.price) : deeper(v, this.m_waveBack.price))) {
+        this.m_waveBack = makePoint(c.openTime, v, n);
+        this.m_waveBackEdge = withTrend ? deep : far;
+      }
+    };
+    // The running wave ended at its extreme: the next one runs from the other
+    // extreme of the candles since (this candle among them).
+    const next = (): void => {
+      this.m_waveRun = this.m_waveBack;
+      this.m_waveRunEdge = this.m_waveBackEdge;
+      this.m_waveBack = makePoint();
+      this.m_waveBackEdge = 0;
+    };
+    if (this.m_waveStage === 0) {
+      if (deeper(c.close, this.m_waveOriginEdge))
+        this.m_waveTurned = true; // the trend's extreme is a turn
+      if (this.m_waveRun.index < 0 || deeper(deep, this.m_waveRun.price)) {
+        runHere(false);
+        return;
+      }
+      noteBack(true);
+      if (this.m_waveTurned && further(c.close, this.m_waveRunEdge)) {
+        this.m_wave1 = this.m_waveRun; // wave 1 ended there; wave 2 runs
+        this.m_waveStage = 1;
+        next();
+      }
+      return;
+    }
+    if (this.m_waveStage === 1) {
+      const extreme = further(far, this.m_waveRun.price);
+      if (extreme) runHere(true); else noteBack(false);
+      if (deeper(c.close, this.m_wave1.price)) {
+        this.m_wave2 = this.m_waveRun; // wave 2 ended at its extreme; wave 3 runs
+        this.m_waveStage = 3;
+        if (extreme) runHere(false); else next();
+      }
+      return;
+    }
+    // Waves 3 and 4. The price beyond wave 2's extreme: no lower high (bullish:
+    // higher low) can follow it, and the count goes on from the deepest
+    // extreme so far as wave 1, with this move as its wave 2.
+    if (further(far, this.m_wave2.price)) {
+      this.m_wave1 = this.m_waveStage === 3 ? this.m_waveRun : this.m_wave3;
+      this.m_wave2 = makePoint();
+      this.m_wave3 = makePoint();
+      this.m_waveStage = 1;
+      runHere(true);
+      return;
+    }
+    if (this.m_waveStage === 3) {
+      if (deeper(deep, this.m_waveRun.price)) {
+        runHere(false);
+        return;
+      }
+      noteBack(true);
+      if (further(c.close, this.m_waveRunEdge)) {
+        this.m_wave3 = this.m_waveRun; // wave 3 ended there; wave 4 runs
+        this.m_waveStage = 4;
+        next();
+      }
+      return;
+    }
+    // Wave 4 runs. (A close beyond wave 3's extreme is the fifth wave, read by
+    // checkBos before this; one it did not take, wave 3 out of the window, ends the count.)
+    if (deeper(c.close, this.m_wave3.price)) {
+      this.m_waveOrigin = makePoint();
+      return;
+    }
+    if (further(far, this.m_waveRun.price)) runHere(true); else noteBack(false);
+  }
+
   private checkBos(c: Candle, events: Event[]): void {
     const n = this.m_count - 1;
+    this.m_bosNow = false;
     for (const d of [Direction.Bullish, Direction.Bearish]) {
       const bull = d === Direction.Bullish;
       const level1 = bull ? this.m_extHigh : this.m_extLow;
-      if (level1.index < 0)
+      const broken = level1.index >= 0 && (bull ? c.close > level1.price : c.close < level1.price);
+      // The website's option (Settings.fiveWaves): the fifth wave. Four waves
+      // against the trend stand (countWaves) and this candle closes beyond
+      // wave 3's extreme: a break of structure this way, with wave 3 as its
+      // Level 1. (The external level on this side lies further away and is
+      // not waited for; a candle that closes beyond it too breaks that one.)
+      const waves = !broken && this.m_settings.fiveWaves === true && this.m_waveStage === 4
+        && this.m_waveSide === (bull ? -1 : 1) && this.m_waveSide === this.m_trend && this.inWindow(this.m_wave3.index)
+        && (bull ? c.close > this.m_wave3.price : c.close < this.m_wave3.price);
+      if (!broken && !waves)
         continue;
-      const broken = bull ? c.close > level1.price : c.close < level1.price;
-      if (!broken)
-        continue;
-      const one = level1;
-      const real = bull ? this.m_extHighReal : this.m_extLowReal;
+      this.m_bosNow = true;
+      const one = waves ? copyPoint(this.m_wave3) : level1;
+      const real = waves || (bull ? this.m_extHighReal : this.m_extLowReal);
       if (bull) this.m_extHigh = makePoint(); else this.m_extLow = makePoint(); // broken once
       // Every model trades only the present structure: a newer break of
       // structure (either way) replaces it, and a setup still waiting for
@@ -1170,6 +1332,13 @@ export class Engine {
       this.m_legHighAtr = this.m_legLowAtr = this.m_atr;
       if (!real || l2 < 0 || n - one.index < 2 || !this.inWindow(one.index) || l2 <= one.index)
         continue;
+      if (waves) {
+        this.m_waveShift = {
+          direction: d, origin: copyPoint(this.m_waveOrigin), wave1: copyPoint(this.m_wave1), wave2: copyPoint(this.m_wave2),
+          wave3: copyPoint(one), wave4: makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2),
+          bos: makePoint(c.openTime, c.close, n),
+        };
+      }
       // ---- THE SHARED VALIDATION, once for this structure, before every model.
       const check = makeValidation();
       check.direction = d;
@@ -1185,12 +1354,25 @@ export class Engine {
         // 5. HH and HL (bearish: LL and LH): Level 2 beyond the previous
         // structure's Level 2 on this side. (The BOS, 6, is this candle's
         // close beyond Level 1, the external point of 4.)
-        const previous = bull ? this.m_previousTwoBull : this.m_previousTwoBear;
+        let previous = bull ? this.m_previousTwoBull : this.m_previousTwoBear;
         const two = bull ? this.at(l2).low : this.at(l2).high;
         const dir = bull ? 1 : -1;
         const setPrevious = (p: Point) => {
           if (bull) this.m_previousTwoBull = p; else this.m_previousTwoBear = p;
         };
+        if (waves) {
+          // The fifth wave: the old trend ended inside its own range, and
+          // this break is the new trend's first structure. It is not a
+          // momentum shift waited past: the waves were the shift, and wave
+          // 2's extreme stands where the previous Level 2 would (wave 4,
+          // this Level 2, has to be the lower high after it; bullish: the
+          // higher low).
+          this.m_trend = dir;
+          this.m_msHigh = one.price;
+          this.m_msLow = two;
+          previous = copyPoint(this.m_wave2);
+          if (bull) this.m_previousTwoBear = makePoint(); else this.m_previousTwoBull = makePoint();
+        }
         if (this.m_trend !== dir) {
           // 1. The momentum shift: the first close beyond the old
           // trend's last lower high (bearish: higher low). It switches
@@ -1234,6 +1416,7 @@ export class Engine {
         wait.bos = makePoint(c.openTime, c.close, n);
         wait.level2 = makePoint(this.at(l2).openTime, bull ? this.at(l2).low : this.at(l2).high, l2);
         wait.status = Status.Invalidated;
+        wait.waves = waves;
         wait.note = "WAIT: " + check.reason;
         wait.updated = c.openTime;
         this.emit("wait", wait, events);
@@ -1245,6 +1428,7 @@ export class Engine {
       }
       const base = makeSetup();
       base.direction = d;
+      base.waves = waves;
       base.level1 = one;
       base.bos = makePoint(c.openTime, c.close, n);
       base.updated = c.openTime;
