@@ -42,18 +42,23 @@
 //
 // To compare a strategy rule on and off over the same prices, run it twice
 // (dry runs) with --sbt <setting>=<value>, e.g. --sbt pd_first_test=false.
+// --risk <setting>=<value> changes a risk setting for the run the same way
+// (e.g. --risk risk_per_trade_pct=0.25 --risk max_drawdown_pct=50, so that a
+// halt does not cut the window short), and --trades-csv <file> writes every
+// trade (its model, levels, result and R) to compare two runs trade by trade.
 //
 // Without --commit it changes nothing and only prints the summary (a dry run).
 
 import { accountCreate, accountGet, addEquity, asUser, clearEquity, log, setJson } from "../lib/db";
 import { accountExists } from "../lib/accounts";
-import { loadSettings, saveSettings, SBT_RANGES, type Settings } from "../lib/settings";
+import fs from "node:fs";
+import { loadSettings, RISK_RANGES, saveSettings, SBT_RANGES, type Settings } from "../lib/settings";
 import {
   frameView, marketKey, onMarket, otherFramesOnly, positionOnFrame, riskSettings,
   scanList, signalFor, stopCheckPrice, usdRateOf, weigh,
 } from "../lib/bot";
 import { sbtRules } from "../lib/bot";
-import { makePaperSettings, PaperAccount } from "../lib/core";
+import { makePaperSettings, moveValue, PaperAccount } from "../lib/core";
 import { accountViewOf, drawdownReached } from "../lib/core/risk";
 import { Action, rewardRisk } from "../lib/core/signal";
 import { Engine, modelLabel, type Event as SbtEvent } from "../lib/sbt";
@@ -74,10 +79,12 @@ interface Args {
   balance: number;
   trailR: number | null; // null: keep the account's own setting
   sbt: string[]; // "setting=value": strategy settings changed for this run
+  risk: string[]; // "setting=value": risk settings changed for this run
+  tradesCsv: string; // a file for the list of trades ("": none)
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0, trailR: null, sbt: [] };
+  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0, trailR: null, sbt: [], risk: [], tradesCsv: "" };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => argv[++i] ?? "";
@@ -98,6 +105,10 @@ function parseArgs(argv: string[]): Args {
     // --sbt pd_first_test=false; repeat it for more than one setting. As with
     // --trail-r, the account's live settings change only with --commit.
     else if (k === "--sbt") a.sbt.push(next());
+    // The same for a risk setting, e.g. --risk risk_per_trade_pct=0.25.
+    else if (k === "--risk") a.risk.push(next());
+    // Every trade of the run as CSV (written on a dry run too: it is a file, not the account).
+    else if (k === "--trades-csv") a.tradesCsv = next();
     else throw new Error(`Unknown argument: ${k}`);
   }
   if (!a.user) throw new Error("--user <name> is required (the account to fill, e.g. fahadd).");
@@ -144,7 +155,7 @@ interface Market {
 
 interface MergeItem { sym: string; candle: Candle; closeAt: number; order: number }
 
-async function runBacktest(settings: Settings, args: Args): Promise<{ account: PaperAccount; halted: boolean; firstAt: number; lastAt: number; markets: string[] }> {
+async function runBacktest(settings: Settings, args: Args): Promise<{ account: PaperAccount; halted: boolean; firstAt: number; lastAt: number; markets: string[]; opened: Map<number, Opened> }> {
   const step = intervalMs(settings.interval);
   const now = Date.now();
   const windowStart = now - args.days * 86_400_000;
@@ -205,6 +216,7 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
   merged.sort((a, b) => (a.candle.openTime - b.candle.openTime) || (a.order - b.order));
 
   const trails: Record<number, Trail> = {};
+  const opened = new Map<number, Opened>(); // each trade as it opened (the stop moves later)
   const trailR = settings.risk.trail_r;
   const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
   let halted = false;
@@ -295,13 +307,36 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
       );
       if (!result.ok) continue;
       account.describe(result.position.id, M.m.interval, JSON.stringify({ model: s.model, direction: s.direction, backtest: true }));
+      opened.set(result.position.id, {
+        model: s.model, setupId: s.id, stop: signal.stop, target: signal.takeProfit,
+        risk: Math.abs(moveValue(result.position.inverse, result.position.entry, signal.stop, result.position.quantity)),
+      });
       markHalt(M.m.symbol, at);
       // the entry bar's own range may reach the stop or target in the same bar
       manage(M, c, at);
     }
   }
 
-  return { account, halted, firstAt, lastAt, markets: markets.map((M) => M.m.symbol) };
+  return { account, halted, firstAt, lastAt, markets: markets.map((M) => M.m.symbol), opened };
+}
+
+// A trade as it opened: its model and setup, the stop and target it started
+// with, and what it risked at that stop, in the account's currency.
+interface Opened { model: number; setupId: string; stop: number; target: number; risk: number }
+
+// Every trade of the run, oldest first, one line each (--trades-csv).
+function tradesCsv(account: PaperAccount, opened: Map<number, Opened>): string {
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+  const lines = ["opened_utc,closed_utc,symbol,interval,model,side,entry,stop,target,exit,reason,pnl_usd,risk_usd,r,setup"];
+  for (const t of account.trades().slice().sort((a, b) => a.openedAt - b.openedAt || a.id - b.id)) {
+    const o = opened.get(t.id);
+    const r = o && o.risk > 0 ? t.pnl / o.risk : 0;
+    lines.push([
+      iso(t.openedAt), iso(t.closedAt), t.symbol, t.interval, o ? modelLabel(o.model) : "", t.isLong ? "buy" : "sell",
+      t.entry, o ? o.stop : t.stop, o ? o.target : t.takeProfit, t.exit, t.reason, t.pnl.toFixed(2), o ? o.risk.toFixed(2) : "", r.toFixed(3), o ? o.setupId : "",
+    ].join(","));
+  }
+  return lines.join("\n") + "\n";
 }
 
 // ---- equity curve from the realized trades --------------------------------------
@@ -403,6 +438,23 @@ function applySbt(settings: Settings, pairs: string[]): void {
   if (pairs.length) console.log(`Strategy settings changed for this run: ${pairs.join(", ")}.`);
 }
 
+// ---- risk settings changed for a run (--risk setting=value) ----------------------
+
+function applyRisk(settings: Settings, pairs: string[]): void {
+  const risk = settings.risk as unknown as Record<string, number>;
+  for (const pair of pairs) {
+    const at = pair.indexOf("=");
+    const key = at > 0 ? pair.slice(0, at) : "";
+    const range = (RISK_RANGES as Record<string, [number, number, boolean]>)[key];
+    if (!range) throw new Error(`--risk: there is no risk setting "${key || pair}" (e.g. --risk risk_per_trade_pct=0.5).`);
+    const n = Number(pair.slice(at + 1));
+    if (pair.slice(at + 1).trim() === "" || !Number.isFinite(n) || n < range[0] || n > range[1])
+      throw new Error(`--risk ${key} needs a number from ${range[0]} to ${range[1]}.`);
+    risk[key] = range[2] ? Math.floor(n) : n;
+  }
+  if (pairs.length) console.log(`Risk settings changed for this run: ${pairs.join(", ")}.`);
+}
+
 // ---- main -----------------------------------------------------------------------
 
 async function main() {
@@ -437,12 +489,17 @@ async function main() {
   if (args.interval) settings.interval = args.interval;
   if (args.trailR !== null) settings.risk.trail_r = args.trailR; // try a different trailing stop
   applySbt(settings, args.sbt); // try a strategy rule on or off
+  applyRisk(settings, args.risk); // and a risk setting
   const startBalance = args.balance > 0 ? args.balance : settings.paper.starting_balance;
   console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R${args.trailR !== null ? " (overridden for this run)" : ""}.`);
 
   // 3) run it.
-  const { account, halted, firstAt, lastAt, markets } = await runBacktest(settings, args);
+  const { account, halted, firstAt, lastAt, markets, opened } = await runBacktest(settings, args);
   printSummary(account, firstAt, lastAt, markets, halted, startBalance);
+  if (args.tradesCsv) {
+    fs.writeFileSync(args.tradesCsv, tradesCsv(account, opened));
+    console.log(`\nThe ${account.tradeCount()} trades are listed in ${args.tradesCsv}.`);
+  }
 
   // 4) write the history to the account (only with --commit).
   if (!args.commit) {
