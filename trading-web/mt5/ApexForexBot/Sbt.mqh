@@ -393,6 +393,7 @@ struct SbtSetup
    bool              pdTouched;   // Model 9: the previous PD array (gapTop..gapBottom) was reached
    bool              closedOutside; // Model 9: a candle closed below the area of 1 (bearish: above)
    bool              testedOnce;  // Models 1 to 5: the zone was reached once without a retest (condition 3)
+   bool              pdMitigated; // Models 9 and 10: the previous PD array was reached by a candle that still made a new extreme (SbtSettings::pdFirstTest)
    double            gapTop;      // Model 3: the fair value gap that overlaps the area of 1
    double            gapBottom;
    long              gapTime;     // its middle candle
@@ -471,6 +472,7 @@ struct SbtSetup
       pdTouched = o.pdTouched;
       closedOutside = o.closedOutside;
       testedOnce = o.testedOnce;
+      pdMitigated = o.pdMitigated;
       gapTop = o.gapTop;
       gapBottom = o.gapBottom;
       gapTime = o.gapTime;
@@ -528,6 +530,7 @@ struct SbtSetup
       pdTouched = false;
       closedOutside = false;
       testedOnce = false;
+      pdMitigated = false;
       gapTop = 0;
       gapBottom = 0;
       gapTime = 0;
@@ -611,6 +614,16 @@ struct SbtSettings
    // structure: armed, triggered (no trade yet) or held back, every model. A
    // trade already open keeps its stop and target.
    bool              twoCandleShift;
+   // The website's option (not in the C++, which does not look at the previous
+   // PD array while the leg after the BOS is still running): only the first
+   // test of the previous PD array counts for Models 9 and 10. A candle that
+   // reaches it and still makes a new extreme of the leg (a buy: a new high; a
+   // sell: a new low) was that test, with no entry: the PD array is mitigated,
+   // and the price coming back to it later is not the model's test. Model 9
+   // ends there; Model 10 too, unless it can still wait for a sweep of the
+   // mitigation (then only its previous PD array is gone). False: the C++ rule
+   // (that touch is not counted, a later one is the test).
+   bool              pdFirstTest;
    bool              model1;            // SBT Model 1: the Level 2 zone
    bool              model2;            // SBT Model 2: the area of 1 with a demand (supply) candle
    bool              model3;            // SBT Model 3: the area of 1 with a fair value gap
@@ -655,6 +668,7 @@ struct SbtSettings
       nextAfterClose = o.nextAfterClose;
       stopEndsStructure = o.stopEndsStructure;
       twoCandleShift = o.twoCandleShift;
+      pdFirstTest = o.pdFirstTest;
       model1 = o.model1;
       model2 = o.model2;
       model3 = o.model3;
@@ -693,6 +707,7 @@ struct SbtSettings
       nextAfterClose = false;
       stopEndsStructure = false;
       twoCandleShift = false;
+      pdFirstTest = false;
       model1 = true;
       model2 = true;
       model3 = true;
@@ -3420,12 +3435,33 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
          EndSetup(s, c, SBT_INVALIDATED, why, events);
          return;
         }
-      bool hasPd = s.gapTop > s.gapBottom;
-      if(hasPd && (bull ? c.close < s.gapBottom : c.close > s.gapTop))
+      bool pdRange = s.gapTop > s.gapBottom;
+      if(pdRange && (bull ? c.close < s.gapBottom : c.close > s.gapTop))
         {
          EndSetup(s, c, SBT_INVALIDATED, bull ? "a candle closed below the previous PD array" : "a candle closed above the previous PD array", events);
          return;
         }
+      // The website's option (SbtSettings::pdFirstTest): only the first test of
+      // the previous PD array counts. A candle that reaches it and still makes
+      // a new extreme of the leg was that test, and no entry (the engine does
+      // not enter on a candle that carries the leg on): the PD array is
+      // mitigated, and the price coming back to it is not the model's test.
+      // Model 10 can still wait for a sweep of the mitigation, without it.
+      if(m_settings.pdFirstTest && pdRange && !s.pdMitigated && newExtreme
+         && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom))
+        {
+         if(s.model != 10 || !(s.mitigation > 0))
+           {
+            string mitigated = "the previous PD array was tested by a candle that made a new ";
+            mitigated += bull ? "high" : "low";
+            mitigated += ": it is mitigated";
+            EndSetup(s, c, SBT_INVALIDATED, mitigated, events);
+            return;
+           }
+         s.pdMitigated = true;
+        }
+      // A mitigated PD array is no longer waited for.
+      bool hasPd = pdRange && !s.pdMitigated;
       bool pdTouch = hasPd && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom);
       bool outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
       // A close beyond the far edge of the area is not "within" it.
@@ -3441,7 +3477,7 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
             s.sweepExtreme = s.sweepExtreme == 0 ? (bull ? c.low : c.high)
                              : (bull ? SbtMin(s.sweepExtreme, c.low) : SbtMax(s.sweepExtreme, c.high));
            }
-         bool byPd = s.pdTouched && (pdTouch || s.closedOutside);
+         bool byPd = hasPd && s.pdTouched && (pdTouch || s.closedOutside);
          if(outside)
            {
             s.closedOutside = true;

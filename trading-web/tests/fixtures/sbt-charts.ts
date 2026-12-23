@@ -468,6 +468,43 @@ function edit(v: Candle[], changes: [number, number, number, number, number][]):
   return v;
 }
 
+// The website's pdFirstTest (a mitigated PD array is not traded again): the
+// charts of Models 9 and 10 with their previous PD array reached by a candle
+// that still makes a new extreme of the leg.
+// Model 9: candle 29, the leg's next candle (a new high, 105.5), also wicks
+// into the gap 101.4..102.8 (102.7).
+export function model9TouchedInLeg(): Candle[] {
+  const v = model9Bullish();
+  v[29] = bar(29, 104.0, 105.5, 102.7, 105.3);
+  return v;
+}
+
+// Model 9: Level 3 (107.0) is confirmed at 31; then 32 reaches the gap and
+// makes a new high above Level 3 (it closes under 31's high: no order block,
+// no inducement).
+export function model9TouchedAfterLevel3(): Candle[] {
+  const v = model9Bullish();
+  v[32] = bar(32, 105.0, 107.4, 102.7, 106.0);
+  return v;
+}
+
+// Model 10: candle 33, a new high of the leg (107.0), reaches the gap
+// 101.6..102.3 (102.2) before 39 goes below the mitigation (103.0) into it
+// and closes in the area of 2.
+export function model10TouchedInLeg(): Candle[] {
+  const v = model10Bullish();
+  v[33] = bar(33, 105.8, 107.0, 102.2, 106.8);
+  return v;
+}
+
+export function pdFirstTestCharts(): { name: string; candles: Candle[] }[] {
+  return [
+    { name: "model9/touchedInLeg", candles: model9TouchedInLeg() },
+    { name: "model9/touchedAfterLevel3", candles: model9TouchedAfterLevel3() },
+    { name: "model10/touchedInLeg", candles: model10TouchedInLeg() },
+  ];
+}
+
 // The model charts with the model they show.
 export const MODEL_CHARTS: [number, () => Candle[]][] = [
   [1, bullish], [2, model2Bullish], [3, model3Bullish], [4, model4Bullish], [5, model5Bullish],

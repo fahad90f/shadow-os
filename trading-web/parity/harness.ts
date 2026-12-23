@@ -114,6 +114,7 @@ export function setupJson(s: Setup): Json {
     pdTouched: s.pdTouched,
     closedOutside: s.closedOutside,
     testedOnce: s.testedOnce,
+    ...(s.pdMitigated ? { pdMitigated: true } : {}), // the website's pdFirstTest: not in the C++, so only when set
     gapTop: num(s.gapTop),
     gapBottom: num(s.gapBottom),
     gapTime: s.gapTime,

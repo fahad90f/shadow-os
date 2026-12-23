@@ -343,6 +343,19 @@ as before.)
   (the momentum shift itself is still not traded). A bearish structure the
   same way, with two bullish (green) candles closing above its Level 2 (the
   lower high). A trade already open keeps its stop and target.
+- **A mitigated PD array is not traded again** (*Settings → Strategy*, on by
+  default; the website's own, `pdFirstTest` in `lib/sbt`): Models 9 and 10
+  wait for the price to test the previous PD array (the fair value gap or
+  order block beyond their area). A candle that reaches that PD array while
+  the leg after the break of structure is still making a new low (a buy: a
+  new high) was its first test, and no entry: the engine does not enter on a
+  candle that carries the leg on. The PD array is mitigated, and the price
+  coming back to it later is a second test, not the model's entry (the same
+  idea as condition 3 for Models 1 to 5). Model 9 ends there ("the previous
+  PD array was tested by a candle that made a new low: it is mitigated");
+  Model 10 ends too, unless it can still wait for a sweep of the mitigation.
+  Off: that touch is not counted and a later wick into the same PD array is
+  the test, as the desktop app.
 - **No trade at an opposite QML** (*Settings → Strategy*, on by default;
   `lib/qml.ts`, the website's own rule beside the SBT engine). When a setup's
   entry comes, the bot looks for a Quasimodo level on the strategy's own

@@ -40,11 +40,14 @@
 //   npx tsx scripts/backtest.ts --user fahadd --copy-from fahad --days 365
 //   npx tsx scripts/backtest.ts --user fahadd --copy-from fahad --days 365 --commit
 //
+// To compare a strategy rule on and off over the same prices, run it twice
+// (dry runs) with --sbt <setting>=<value>, e.g. --sbt pd_first_test=false.
+//
 // Without --commit it changes nothing and only prints the summary (a dry run).
 
 import { accountCreate, accountGet, addEquity, asUser, clearEquity, log, setJson } from "../lib/db";
 import { accountExists } from "../lib/accounts";
-import { loadSettings, saveSettings, type Settings } from "../lib/settings";
+import { loadSettings, saveSettings, SBT_RANGES, type Settings } from "../lib/settings";
 import {
   frameView, marketKey, onMarket, otherFramesOnly, positionOnFrame, riskSettings,
   scanList, signalFor, stopCheckPrice, usdRateOf, weigh,
@@ -70,10 +73,11 @@ interface Args {
   interval: string;
   balance: number;
   trailR: number | null; // null: keep the account's own setting
+  sbt: string[]; // "setting=value": strategy settings changed for this run
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0, trailR: null };
+  const a: Args = { user: "", copyFrom: "", days: 365, warmup: 3000, commit: false, source: "", interval: "", balance: 0, trailR: null, sbt: [] };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => argv[++i] ?? "";
@@ -90,6 +94,10 @@ function parseArgs(argv: string[]): Args {
     // account's settings. Whatever you commit, run the same value on the live
     // bot so the history honestly previews what it will actually do.
     else if (k === "--trail-r") { const n = Number(next()); if (!Number.isFinite(n) || n < 0) throw new Error("--trail-r needs a number ≥ 0 (0 turns the trailing stop off)."); a.trailR = n; }
+    // Try a strategy rule on or off (or another value) for this run, e.g.
+    // --sbt pd_first_test=false; repeat it for more than one setting. As with
+    // --trail-r, the account's live settings change only with --commit.
+    else if (k === "--sbt") a.sbt.push(next());
     else throw new Error(`Unknown argument: ${k}`);
   }
   if (!a.user) throw new Error("--user <name> is required (the account to fill, e.g. fahadd).");
@@ -324,7 +332,53 @@ function printSummary(account: PaperAccount, firstAt: number, lastAt: number, ma
   console.log(`  Avg win / loss: +${fmt(s.averageWin)} / -${fmt(s.averageLoss)} USD`);
   console.log(`  Best / worst:   +${fmt(s.bestTrade)} / ${fmt(s.worstTrade)} USD`);
   console.log(`  Max drawdown:   ${fmt(s.maxDrawdownPct, 1)} %${halted ? "   (trading halted by the drawdown limit before the window ended)" : ""}`);
+  // The same trades by model, in the models' order: what each one added.
+  const byModel = new Map<number, { trades: number; wins: number; pnl: number }>();
+  for (const t of account.trades()) {
+    let model = 0;
+    try { model = Number((JSON.parse(t.setup) as { model?: number }).model) || 0; } catch { /* a trade with no setup noted */ }
+    const row = byModel.get(model) ?? { trades: 0, wins: 0, pnl: 0 };
+    row.trades += 1;
+    if (t.pnl > 0) row.wins += 1;
+    row.pnl += t.pnl;
+    byModel.set(model, row);
+  }
+  if (byModel.size) {
+    console.log("  By model:       trades   wins   win rate    net P&L (USD)");
+    const order = [1, 2, 3, 4, 5, 71, 72, 81, 82, 9, 10];
+    const rank = (m: number) => (order.includes(m) ? order.indexOf(m) : order.length);
+    for (const [model, r] of [...byModel].sort((a, b) => rank(a[0]) - rank(b[0])))
+      console.log(`    Model ${(model ? modelLabel(model) : "?").padEnd(3)}     ${String(r.trades).padStart(6)} ${String(r.wins).padStart(6)}   ${fmt((r.wins / r.trades) * 100, 1).padStart(6)} %   ${(r.pnl >= 0 ? "+" : "") + fmt(r.pnl)}`);
+  }
   console.log("────────────────────────────────────────────────────────");
+}
+
+// ---- strategy settings changed for a run (--sbt setting=value) ---------------------
+
+function applySbt(settings: Settings, pairs: string[]): void {
+  const sbt = settings.sbt as unknown as Record<string, unknown>;
+  for (const pair of pairs) {
+    const at = pair.indexOf("=");
+    const key = at > 0 ? pair.slice(0, at) : "";
+    const value = pair.slice(at + 1).trim().toLowerCase();
+    if (!key || !(key in sbt)) throw new Error(`--sbt: there is no strategy setting "${key || pair}" (write it as on the server, e.g. --sbt pd_first_test=false).`);
+    if (typeof sbt[key] === "boolean") {
+      if (!["true", "false", "on", "off", "1", "0"].includes(value)) throw new Error(`--sbt ${key} is a switch: give it true or false.`);
+      sbt[key] = ["true", "on", "1"].includes(value);
+    } else if (typeof sbt[key] === "number") {
+      const range = SBT_RANGES[key];
+      const n = Number(value);
+      if (value === "" || !Number.isFinite(n) || (range && (n < range[0] || n > range[1])))
+        throw new Error(`--sbt ${key} needs a number${range ? ` from ${range[0]} to ${range[1]}` : ""}.`);
+      sbt[key] = range && range[2] ? Math.floor(n) : n;
+    } else if (key === "zone") {
+      if (value !== "wick" && value !== "body") throw new Error("--sbt zone is wick or body.");
+      sbt[key] = value;
+    } else {
+      throw new Error(`--sbt cannot set "${key}".`);
+    }
+  }
+  if (pairs.length) console.log(`Strategy settings changed for this run: ${pairs.join(", ")}.`);
 }
 
 // ---- main -----------------------------------------------------------------------
@@ -360,6 +414,7 @@ async function main() {
   if (args.source) settings.source = args.source as typeof settings.source;
   if (args.interval) settings.interval = args.interval;
   if (args.trailR !== null) settings.risk.trail_r = args.trailR; // try a different trailing stop
+  applySbt(settings, args.sbt); // try a strategy rule on or off
   const startBalance = args.balance > 0 ? args.balance : settings.paper.starting_balance;
   console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R${args.trailR !== null ? " (overridden for this run)" : ""}.`);
 

@@ -56,7 +56,10 @@
 // Model 9: the area of 1, no PD array, no inducement: the previous PD array below
 //   it is waited for (a wick into it closing within the area, or a close
 //   back in the area after closing below it). Model 10: the same at the area
-//   of 2 (its PD array tested or overlapping).
+//   of 2 (its PD array tested or overlapping). With 'pdFirstTest' (the
+//   website's), a previous PD array reached by a candle that still made a
+//   new extreme of the leg is mitigated: Model 9 ends, Model 10 keeps only
+//   its sweep of the mitigation.
 //
 // THE SHARED VALIDATION ('validation'): once per break, before any model:
 //  1. the momentum shift (the first break against the trend) is not traded;
@@ -1842,11 +1845,28 @@ export class Engine {
                                 + (s.model === 10 ? "7" : "8") + ")");
         return;
       }
-      const hasPd = s.gapTop > s.gapBottom;
-      if (hasPd && (bull ? c.close < s.gapBottom : c.close > s.gapTop)) {
+      const pdRange = s.gapTop > s.gapBottom;
+      if (pdRange && (bull ? c.close < s.gapBottom : c.close > s.gapTop)) {
         end(Status.Invalidated, (bull ? "a candle closed below" : "a candle closed above") + " the previous PD array");
         return;
       }
+      // The website's option (Settings.pdFirstTest): only the first test of
+      // the previous PD array counts. A candle that reaches it and still makes
+      // a new extreme of the leg was that test, and no entry (the engine does
+      // not enter on a candle that carries the leg on): the PD array is
+      // mitigated, and the price coming back to it is not the model's test.
+      // Model 10 can still wait for a sweep of the mitigation, without it.
+      if (this.m_settings.pdFirstTest === true && pdRange && !s.pdMitigated && newExtreme
+          && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom)) {
+        if (s.model !== 10 || !(s.mitigation > 0)) {
+          end(Status.Invalidated, "the previous PD array was tested by a candle that made a new "
+                                  + (bull ? "high" : "low") + ": it is mitigated");
+          return;
+        }
+        s.pdMitigated = true;
+      }
+      // A mitigated PD array is no longer waited for.
+      const hasPd = pdRange && !s.pdMitigated;
       const touch = hasPd && (bull ? c.low <= s.gapTop : c.high >= s.gapBottom);
       const outside = bull ? c.close < s.zoneBottom : c.close > s.zoneTop;
       // A close beyond the far edge of the area is not "within" it.
@@ -1860,7 +1880,7 @@ export class Engine {
           s.sweepExtreme = s.sweepExtreme === 0 ? (bull ? c.low : c.high)
             : bull ? Math.min(s.sweepExtreme, c.low) : Math.max(s.sweepExtreme, c.high);
         }
-        const byPd = s.pdTouched && (touch || s.closedOutside);
+        const byPd = hasPd && s.pdTouched && (touch || s.closedOutside);
         if (outside) {
           s.closedOutside = true;
         } else if ((!beyond || this.m_settings.wickTest === true) && (byPd || s.swept)) {

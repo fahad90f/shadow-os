@@ -149,6 +149,7 @@ input bool              InpTestAfterLeave   = true;  // The first test comes aft
 input bool              InpNextAfterClose   = true;  // After a trade closes, the next model at once (no cooldown)
 input bool              InpStopEndsStructure = true; // A stop ends the structure (MSS): no other model takes it
 input bool              InpTwoCandleShift   = true;  // Two candles closing through Level 2 end the structure's pending setups
+input bool              InpPdFirstTest      = true;  // Models 9, 10: a previous PD array already tested (mitigated) is not traded again
 input double            InpSlPips           = 0;     // Fixed stop, pips (0: the strategy's)
 input double            InpTpPips           = 0;     // Fixed target, pips (0: Level 3's body)
 
@@ -414,6 +415,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.nextAfterClose = InpNextAfterClose;
    s.stopEndsStructure = InpStopEndsStructure;
    s.twoCandleShift = InpTwoCandleShift;
+   s.pdFirstTest = InpPdFirstTest;
    s.model1 = InpModel1;
    s.model2 = InpModel2;
    s.model3 = InpModel3;
