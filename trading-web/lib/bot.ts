@@ -25,7 +25,7 @@ import { addEquity, asUser, clearEquity, currentUser, databaseKind, flush, getJs
 import { botAccounts, botOnly } from "./accounts";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
-  makePaperSettings, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
+  makePaperSettings, moveValue, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
 } from "./core";
 import { lotText } from "./lots";
 import { ctraderSync } from "./ctrader/sync";
@@ -876,11 +876,13 @@ async function heldByQml(s: Setup, settings: Settings, state: MarketState, why: 
   state.outcomes[s.id] = outcome;
 }
 
-// An entry the bot did not see in time: recorded, never traded late.
+// An entry the bot did not see in time: recorded, never traded late. (Its
+// owner can have it taken afterwards, at its own price: takeMissed() below.)
+const MISSED = "Missed: ";
 async function missedEntry(s: Setup, settings: Settings, state: MarketState, price: number) {
   state.traded.push(s.id);
   const side = s.direction === "bullish" ? "BUY" : "SELL";
-  const outcome = "Missed: its candle closed before the bot looked again, so it was not traded late.";
+  const outcome = `${MISSED}its candle closed before the bot looked again, so it was not traded late.`;
   state.outcomes[s.id] = outcome;
   await log("risk", `${modelName(s)} ${side} on ${displayName(settings.symbol)} ${settings.interval}: missed. The entry `
     + `(${+s.entry.toPrecision(8)}) came in a candle that closed before the bot looked again. It is not traded late at `
@@ -1374,6 +1376,256 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     return error;
   });
   return result ?? "The bot is busy; try again in a moment.";
+}
+
+// ---- a missed entry, taken afterwards ------------------------------------------------
+// An entry whose candle closed before the bot looked again is recorded as
+// missed and never bought late (missedEntry()). The account's owner can have
+// it taken afterwards (scripts/take-missed.ts, on the server): not a trade at
+// the price now, but the trade the bot would have made had it looked in time.
+//  - Only a setup on record as missed, once, and of today (UTC): the day's
+//    loss limit is counted from the account's equity at the start of the day.
+//  - At the setup's own entry (the open of its entry candle), with its stop
+//    and target, sized by the risk rules on the account as it stands.
+//  - What holds an entry back live holds it back here, as at its entry: news
+//    around its market, the trading hours, a QML against it, its Level 2
+//    broken. And the account was free: no other trade of it on this market
+//    and timeframe open at the entry or made since, and room for a position.
+//  - Followed from its entry on the one-minute prices since, as every open
+//    position is (runTick()): closed where the price reached its stop or its
+//    target first (within a minute the stop first; the trailing stop moves
+//    as it does live), at the minute it did. Reached neither: it is open, and
+//    the bot follows it from the newest minute on.
+//  - Told apart: its story, its reasoning, the log and the setup's outcome say
+//    it was taken afterwards. Its alert carries the time of the entry, so the
+//    MT5 bridge and the cTrader copier, which never place an old alert, do not.
+
+export interface MissedEntry {
+  id: string;
+  symbol: string;
+  interval: string;
+  model: string; // "SBT Model 4"
+  side: "BUY" | "SELL";
+  status: string; // the setup now: entered, target or stopped
+  entry: number;
+  entryTime: number;
+  stop: number;
+  target: number;
+}
+
+export interface TakenAfterwards extends MissedEntry {
+  committed: boolean; // false: a dry run, nothing was written
+  positionId: number;
+  quantity: number;
+  lots: string;
+  riskAmount: number;
+  result: string; // "open", or why it closed: take_profit, stop_loss, trailing_stop, break_even
+  exit: number; // 0: open
+  closedAt: number; // 0: open
+  pnl: number; // closed: what it made; open: what it stands at, at the last price
+  last: number; // the last price it was followed to
+  followedTo: number; // the start of the newest minute read
+  stopNow: number; // where its stop stands (the trailing stop may have moved it)
+  log: string[]; // what the activity log says of it (a dry run: would say)
+}
+
+const utcText = (ms: number) => `${new Date(ms).toISOString().slice(5, 16).replace("T", " ")} UTC`;
+
+// The entries on record as missed on one market of the signed-in account, the
+// oldest first (from its chart: the newest ten setups).
+export async function missedEntries(symbol: string, strategy?: string): Promise<MissedEntry[]> {
+  const settings = onMarket(forDevice(await loadSettings(), strategy), symbol);
+  const view = await viewOf(settings);
+  return (view?.setups ?? [])
+    .filter((v) => !v.traded && v.outcome.startsWith(MISSED) && v.entry > 0 && v.entryTime > 0)
+    .map((v): MissedEntry => ({
+      id: v.id, symbol, interval: settings.interval, model: v.modelName, side: v.direction === "bullish" ? "BUY" : "SELL",
+      status: v.status, entry: v.entry, entryTime: v.entryTime, stop: v.stop, target: v.target,
+    }))
+    .sort((a, b) => a.entryTime - b.entryTime);
+}
+
+// 'setupId': which one, when more than one entry is on record as missed on the
+// market. 'commit' false: a dry run; everything is worked out and nothing is
+// written (the account, the bot's state, the chart, the log and the alerts stay as they are).
+export async function takeMissed(symbol: string, strategy?: string, setupId = "", commit = false): Promise<{ error: string; taken: TakenAfterwards | null }> {
+  const refuse = (error: string) => ({ error, taken: null as TakenAfterwards | null });
+  const result = await withLock("tick", 55_000, async () => {
+    const base = forDevice(await loadSettings(), strategy);
+    if (strategy && base.interval !== strategy) return refuse(`This account does not trade the ${strategy} timeframe.`);
+    if (!scanList(base).includes(symbol)) return refuse(`${displayName(symbol)} is not on this account's watchlist.`);
+    const settings = onMarket(base, symbol);
+    const name = `${displayName(symbol)} ${settings.interval}`;
+    if (settings.strategy === "qml") return refuse("This account trades the QML model: only an entry of the SBT models can be taken afterwards.");
+    const state = await marketState(settings);
+    if (!state) return refuse(`The bot has not read ${name} on this account yet.`);
+    const now = Date.now();
+    const src = sourceFor(settings.source);
+    const candles = await history(src, symbol, settings.interval, now);
+    if (!candles.length) return refuse(`The prices of ${name} could not be read.`);
+    const acc = await loadAccount(settings);
+    const engine = replay(settings, candles, state, undefined, closedTrades(acc.account, settings, candles[0]?.openTime ?? 0));
+
+    // ---- which entry ----
+    const missed = engine.setups().filter((x) => !x.historical && x.entryTime > 0 && !state.placed.includes(x.id)
+      && (state.outcomes[x.id] ?? "").startsWith(MISSED));
+    if (!missed.length) return refuse(`No entry is on record as missed on ${name}.`);
+    const s = setupId ? missed.find((x) => x.id === setupId) : missed.length === 1 ? missed[0] : null;
+    if (!s) return refuse(setupId ? `No entry ${setupId} is on record as missed on ${name}.`
+      : `${missed.length} entries are on record as missed on ${name}; say which one: ${missed.map((x) => x.id).join(", ")}.`);
+    const buy = s.direction === "bullish";
+    const side = buy ? "BUY" : "SELL";
+    const what = `${modelName(s)} ${side} on ${name}`;
+    if (s.status !== "entered" && s.status !== "target" && s.status !== "stopped") return refuse(`${what} is ${statusName(s.status)} now: it has no entry to take.`);
+    const at = s.entryTime;
+    const target = s.target > 0 ? s.target : level3Target(s);
+    if (!(s.entry > 0) || !(s.stop > 0) || !(target > 0)) return refuse(`${what} has no entry, stop or target on record.`);
+    if (PaperAccount.dayNumber(at) !== PaperAccount.dayNumber(now))
+      return refuse(`${what}: its entry was at ${utcText(at)}, not today. Only an entry of today (UTC) can be taken afterwards: the day's loss limit is counted from the account's equity at the start of the day.`);
+
+    // ---- what would have held it back at its entry ----
+    const release = settings.news.enabled ? newsNear((await loadCalendar(now)).events, symbol, settings.news, at) : null;
+    if (release) return refuse(`${what}, entry at ${utcText(at)}. ${heldText(release, symbol, settings.news)}`);
+    const hours = hoursHold(symbol, settings.hours, at);
+    if (hours) return refuse(`${what}, entry at ${utcText(at)}. ${hours}`);
+    const against = qmlAgainst(s, settings, candles) || level2Against(s, settings, candles);
+    if (against) return refuse(`${what}. Not traded: ${against}.`);
+    const here = (x: { symbol: string; interval: string }) => onFrame(x, symbol, settings.interval);
+    const inTrade = acc.account.positions().find(here);
+    if (inTrade) return refuse(`${what}: the account is in a trade on ${name} (position ${inTrade.id}). One position per market and timeframe.`);
+    const since = acc.account.trades().find((t) => here(t) && t.closedAt > at);
+    if (since) return refuse(`${what}: the account has traded ${name} since this entry (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One position per market and timeframe.`);
+    const openThen = acc.account.trades().filter((t) => t.openedAt <= at && t.closedAt > at).length
+      + acc.account.positions().filter((x) => x.openedAt <= at).length;
+    if (openThen >= settings.risk.max_open_positions)
+      return refuse(`${what}: ${openThen} positions were open at its entry, of ${settings.risk.max_open_positions} allowed.`);
+    state.usdRate = await usdRateOf(settings, symbol);
+    if (!(state.usdRate > 0)) return refuse(`${what}. Not traded: ${rateMissing(symbol)}.`);
+
+    // ---- the one-minute prices from its entry on ----
+    const read = await candlesSince(src, symbol, at);
+    if (!read.length || read[0].openTime > at) return refuse(`${what}: the one-minute prices of ${displayName(symbol)} no longer reach back to its entry (${utcText(at)}).`);
+    const minutes = read.filter((c) => c.openTime >= at);
+    if (!minutes.length) return refuse(`${what}: no one-minute price since its entry (${utcText(at)}) yet.`);
+
+    // ---- the trade, sized by the risk rules ----
+    const signal = signalFor(engine, s);
+    signal.action = buy ? Action.Buy : Action.Sell;
+    signal.leaning = signal.action;
+    signal.confidence = 100;
+    signal.note = "";
+    signal.entry = s.entry;
+    signal.stop = s.stop;
+    signal.takeProfit = target;
+    signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
+    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    if (!decision.allowed) return refuse(`${what}. Not traded. ${decision.reason}`);
+    const why = `Taken afterwards, on ${utcText(now)}: the bot saw this entry too late and recorded it as missed. It is the trade the bot would have made, `
+      + `at the setup's own entry price and time (${utcText(at)}), followed on the one-minute prices from there.`;
+    signal.reasoning = `[SBT Model ${modelLabel(s.model)}] ${signal.reasoning} ${why}`;
+    const opened = acc.account.open(symbol, buy, decision.quantity, s.entry, s.stop, target, at, signal.confidence, signal.lead, signal.reasoning,
+                                    inverseOf(symbol), otherFramesOnly(acc.account, symbol, settings.interval));
+    if (!opened.ok) return refuse(`${what}. Not placed: ${opened.error}`);
+    const p = opened.position;
+    const story = setupJson(engine, s, state);
+    const check = engine.validation();
+    if (check.time === s.bos.time && check.direction === s.direction) {
+      story.pattern = check.pattern;
+      story.previousLevel2 = check.previousLevel2;
+    }
+    story.status = "entered"; // as every trade's story: the setup when its trade opened
+    story.signalTime = at;
+    story.addedAfterwards = why;
+    const usdRate = dollarPair(symbol) ? state.usdRate : 1;
+    if (usdRate !== 1) {
+      story.usdRate = usdRate;
+      story.quoteCurrency = quoteCurrency(symbol);
+    }
+    acc.account.describe(p.id, settings.interval, JSON.stringify(story));
+
+    // ---- followed from its entry, minute by minute (as runTick() follows a position) ----
+    const trailR = settings.risk.trail_r;
+    const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
+    const trail = startTrail(p);
+    const moves: string[] = [];
+    let stop = p.stop;
+    let closed: Trade | null = null;
+    for (const c of minutes) {
+      const when = Math.min(now, c.openTime + 60_000); // the end of the minute; of the one forming, now
+      const minute = { open: c.open, last: c.close, high: c.high, low: c.low };
+      // The minute against the stop as it stood, then its high or low may move the stop.
+      const done = acc.account.onPriceFor(p.id, stopCheckPrice(buy, stop, minute), minute.high, minute.low, when);
+      if (done.length) {
+        closed = done[0];
+        const moved = trail && trail.locked >= 0 && closed.reason === "stop_loss";
+        if (moved && relabel(acc.account, closed.id, trail.locked > 0 ? "trailing_stop" : "break_even"))
+          closed.reason = trail.locked > 0 ? "trailing_stop" : "break_even";
+        break;
+      }
+      if (!trail || !(trailR > 0)) continue;
+      const was = trail.locked;
+      const step = trailStop(buy, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+      if (step.stop === stop) continue;
+      const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+      if (!moveStop(acc.account, p.id, step.stop, trail.first, when, note)) { trail.locked = was; continue; }
+      stop = step.stop;
+      if (step.event === "locked")
+        moves.push(`Trailing stop: ${side}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(symbol)} (taken afterwards) had gone `
+          + `${((buy ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2)}R its way by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to ${p8(stop)}, +${trail.locked}R locked.`);
+    }
+    const newest = minutes[minutes.length - 1];
+    const lots = p.quantity / usdRate / lotUnits(symbol);
+    const how = !closed ? `It reached neither its stop nor its target: it is open (last ${p8(newest.close)}), and the bot follows it from here.`
+      : `It reached its ${closed.reason === "take_profit" ? "target" : closed.reason === "stop_loss" ? "stop" : closed.reason === "trailing_stop" ? "trailing stop" : "break-even stop"} `
+        + `in the minute to ${utcText(closed.closedAt)}.`;
+    const lines = [
+      `Opened ${buy ? "long" : "short"} ${displayName(symbol)} afterwards: ${what}, an entry the bot saw too late and recorded as missed. It is the trade the bot would have made, `
+      + `not one at the price now: at its own entry ${p8(p.entry)} (${utcText(at)}), ${lotText(symbol, lots)}, ${decision.riskAmount.toFixed(2)} at risk at the stop `
+      + `(${settings.risk.risk_per_trade_pct} % of the account${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), stop ${p8(s.stop)}, target ${p8(target)} (paper). `
+      + `Followed on the one-minute prices from its entry. ${how}`,
+      ...moves,
+    ];
+    const still = acc.account.positions().find((x) => x.id === p.id);
+    const taken: TakenAfterwards = {
+      id: s.id, symbol, interval: settings.interval, model: modelName(s), side, status: statusName(s.status), entry: p.entry, entryTime: at, stop: s.stop, target,
+      committed: commit, positionId: p.id, quantity: p.quantity, lots: lotText(symbol, lots), riskAmount: decision.riskAmount,
+      result: closed ? closed.reason : "open", exit: closed ? closed.exit : 0, closedAt: closed ? closed.closedAt : 0,
+      pnl: closed ? closed.pnl : moveValue(inverseOf(symbol), p.entry, newest.close, buy ? p.quantity : -p.quantity),
+      last: newest.close, followedTo: newest.openTime, stopNow: still ? still.stop : stop, log: lines,
+    };
+    if (!commit) return { error: "", taken };
+
+    // ---- written: the account first (were anything after it to fail, the position is there and a
+    // second take is refused), where the bot goes on from, the setup's record, the alert, the log, the chart ----
+    await afterAccountChange(acc, settings, true, now);
+    if (!closed) {
+      const checked = await getJson<Record<string, Seen>>("bot:checked", {});
+      checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low };
+      await setJson("bot:checked", checked);
+      if (trail) {
+        const trails = await getJson<Record<string, Trail>>("bot:trail", {});
+        trails[p.id] = trail;
+        await setJson("bot:trail", trails);
+      }
+    }
+    if (!state.traded.includes(s.id)) state.traded.push(s.id);
+    state.placed.push(s.id);
+    state.outcomes[s.id] = `Placed on the paper account afterwards (${utcText(now)}), at its own entry: the bot had seen it too late.`;
+    state.lastDecision = { id: s.id, signal, decision };
+    await saveMarketState(settings, state);
+    await pushAlert({
+      time: at, type: "open", ref: p.id, symbol, side: buy ? "buy" : "sell", lots, units: p.quantity / usdRate,
+      entry: p.entry, sl: s.stop, tp: target, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+      trailR, model: modelName(s), interval: settings.interval,
+    }).catch(() => {});
+    for (const line of lines) await log("trade", line);
+    if (closed) await recordClosed([closed]);
+    // The chart, as the bot's next run would write it: the setup is traded now.
+    const key = marketKey(settings);
+    await setJson(`view:${key}`, buildView(engine, settings, state, acc.account, acc.halted, candles[candles.length - 1].close, candles.length, now, key));
+    return { error: "", taken };
+  });
+  return result ?? refuse("The bot is busy; try again in a moment.");
 }
 
 async function priceNow(settings: Settings, symbol: string): Promise<number> {
