@@ -228,8 +228,10 @@ as before.)
   1:1 lock / trailing setting. The MT5 Expert Advisor reads them every few seconds
   from `/trading/api/mt5?key=<bridge key>` (plain text; the key is made on the
   Alerts page, shown once, and kept only as its SHA-256). It places the same
-  trade on MT5, sized like the website (the units over the broker's contract
-  size), by a risk % of the MT5 account, or in fixed lots. It closes it when
+  trade on MT5, sized by the MT5 account's own risk per trade (the default:
+  `RiskPercent` of its equity is lost at the stop, whatever the website's paper
+  account risks, and never more than its free margin covers), like the website
+  (the units over the broker's contract size), or in fixed lots. It closes it when
   the website closes the trade, and moves its stop by the website's rule:
   at 1R the stop to +1R (the full 1:1), then 1R behind the best price. A new EA starts from the
   newest alert (it never places old trades), and an alert older than
