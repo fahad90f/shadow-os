@@ -350,6 +350,11 @@ EOF
     cp -a "$file" "$file.before-apexforex"
     warn "Your old Caddyfile is saved as $file.before-apexforex"
   fi
+  # Other sites on this server keep their own files (the academy site's
+  # installer, apexacademy, puts its file there): this file goes on reading them.
+  if [ -d /etc/caddy/sites ]; then
+    new="$new"$'\n\n# Other sites on this server, one file each.\nimport /etc/caddy/sites/*.caddy'
+  fi
   printf '%s\n' "$new" > "$file"
   caddy validate --config "$file" --adapter caddyfile >/dev/null 2>&1 || die "Caddy does not accept $file (caddy validate --config $file)."
   systemctl enable caddy >/dev/null 2>&1 || true
@@ -904,12 +909,17 @@ log_min_duration_statement = 2000
 idle_in_transaction_session_timeout = '5min'
 CONF
   # Who may connect: the superuser and the bot, each as its own system user;
-  # everyone and everything else is refused.
+  # everyone and everything else is refused. The academy site on the same
+  # server (apexacademy) has one line of its own here, for its own database
+  # only: it is kept when this file is written again.
+  local academy=""
+  [ -f "$conf/pg_hba.conf" ] && academy=$(grep -E '^local[[:space:]]+apexacademy[[:space:]]+apexacademy[[:space:]]+peer[[:space:]]*$' "$conf/pg_hba.conf" | head -1 || true)
   cat > "$conf/pg_hba.conf" <<HBA
 # Apex Forex Trading (written by apexforex)
 # TYPE  DATABASE    USER       ADDRESS   METHOD
 local   all         postgres             peer
 local   $PG_DB      apexbot              peer
+${academy:-# (no other site on this server)}
 local   all         all                  reject
 host    all         all        all       reject
 hostssl all         all        all       reject
