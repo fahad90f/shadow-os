@@ -32,6 +32,12 @@
 //                           array is not traded again, Models 9 and 10);
 //                           printed only when on, and a setup's "pdMitigated"
 //                           only when true
+//   set fiveWaves 0|1       the website's option (five waves against the
+//                           trend end it; the fifth wave's break is traded);
+//                           printed only when on, a setup's "waves" only when
+//                           true, and the final state then has "waves" (the
+//                           count) and "waveShift" (the newest five-wave
+//                           break, or null)
 //   release                 every setup entered now is released
 //                           (CSbtEngine::Release) at the newest closed
 //                           candle's time, as the TypeScript harness does
@@ -165,6 +171,8 @@ void setup(std::string &o, const SbtSetup &s)
     boolean(j.key("testedOnce"), s.testedOnce);
     if (s.pdMitigated)
         boolean(j.key("pdMitigated"), s.pdMitigated);
+    if (s.waves)
+        boolean(j.key("waves"), s.waves);
     num(j.key("gapTop"), s.gapTop);
     num(j.key("gapBottom"), s.gapBottom);
     integer(j.key("gapTime"), s.gapTime);
@@ -279,6 +287,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("twoCandleShift"), s.twoCandleShift);
     if (s.pdFirstTest)
         boolean(j.key("pdFirstTest"), s.pdFirstTest);
+    if (s.fiveWaves)
+        boolean(j.key("fiveWaves"), s.fiveWaves);
     j.close();
 }
 
@@ -298,6 +308,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "stopEndsStructure") s.stopEndsStructure = b;
     else if (key == "twoCandleShift") s.twoCandleShift = b;
     else if (key == "pdFirstTest") s.pdFirstTest = b;
+    else if (key == "fiveWaves") s.fiveWaves = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
     else if (key == "model3") s.model3 = b;
@@ -393,6 +404,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.stopEndsStructure = true;
     other.twoCandleShift = true;
     other.pdFirstTest = true;
+    other.fiveWaves = true;
     other.model1 = false;
     other.model3 = false;
     other.model9 = false;
@@ -588,6 +600,37 @@ int main()
             boolean(f.key("live"), e.Live());
             SbtSettings s;
             e.GetSettings(s);
+            if (s.fiveWaves) {
+                // The website's fiveWaves: the count and the newest five-wave break.
+                int trend = 0, stage = 0;
+                SbtPoint origin, wave1, wave2, wave3, wave4, running, bos;
+                e.GetWaves(trend, stage, origin, wave1, wave2, wave3, running);
+                {
+                    Obj w(f.key("waves"));
+                    integer(w.key("trend"), trend);
+                    integer(w.key("stage"), stage);
+                    point(w.key("origin"), origin);
+                    point(w.key("wave1"), wave1);
+                    point(w.key("wave2"), wave2);
+                    point(w.key("wave3"), wave3);
+                    point(w.key("running"), running);
+                    w.close();
+                }
+                ENUM_SBT_DIRECTION way = SBT_BULLISH;
+                if (e.GetWaveShift(way, origin, wave1, wave2, wave3, wave4, bos)) {
+                    Obj w(f.key("waveShift"));
+                    str(w.key("direction"), SbtDirectionName(way));
+                    point(w.key("origin"), origin);
+                    point(w.key("wave1"), wave1);
+                    point(w.key("wave2"), wave2);
+                    point(w.key("wave3"), wave3);
+                    point(w.key("wave4"), wave4);
+                    point(w.key("bos"), bos);
+                    w.close();
+                } else {
+                    f.key("waveShift") += "null";
+                }
+            }
             settings(f.key("settings"), s);
             f.close();
             o += "}\n";

@@ -79,6 +79,7 @@ export interface Setup {
   closedOutside: boolean; // Model 9: a candle closed below the area of 1 (bearish: above)
   testedOnce: boolean; // Models 1 to 5: the zone was reached once without a retest (condition 3)
   pdMitigated: boolean; // Models 9 and 10: the previous PD array was reached by a candle that still made a new extreme (Settings.pdFirstTest)
+  waves: boolean; // its break of structure is the fifth wave's: Level 1 is wave 3's extreme, Level 2 wave 4's (Settings.fiveWaves)
   gapTop: number; // Model 3: the fair value gap that overlaps the area of 1
   gapBottom: number;
   gapTime: number; // its middle candle
@@ -201,6 +202,16 @@ export interface Settings {
   // mitigation (then only its previous PD array is gone). Unset or false: the
   // C++ rule (that touch is not counted, a later one is the test).
   pdFirstTest?: boolean;
+  // The website's option (not in the C++, which changes the trend only at a
+  // break of the external structure): five waves against the trend, inside
+  // its own range, end it. In a bullish structure, from its top: wave 1 down,
+  // wave 2 up (not above the top), wave 3 down (a close below wave 1's low),
+  // wave 4 up (not above wave 2's high), and the fifth: a candle that closes
+  // below wave 3's low. That close is a break of structure: Level 1 is wave
+  // 3's low and Level 2 wave 4's high, the structure is bearish from it, and
+  // the models trade it (it is not a momentum shift waited past). A bearish
+  // structure the other way up. Unset or false: the C++ rule.
+  fiveWaves?: boolean;
   model1: boolean; // SBT Model 1: the Level 2 zone
   model2: boolean; // SBT Model 2: the area of 1 with a demand (supply) candle
   model3: boolean; // SBT Model 3: the area of 1 with a fair value gap
@@ -279,6 +290,29 @@ export interface Swing {
   high: boolean;
 }
 
+// The website's option (Settings.fiveWaves): the count of the waves against
+// the trend, as it stands.
+export interface Waves {
+  trend: number; // the trend the count runs against: 1 bullish (the waves run down from its top), -1 bearish, 0 none yet
+  stage: number; // 0: wave 1 runs; 1: wave 2 runs (wave 1 is a turn); 3: wave 3 runs (it broke wave 1); 4: wave 4 runs
+  origin: Point; // the trend's extreme the count starts from
+  wave1: Point; // index -1: not there yet
+  wave2: Point;
+  wave3: Point;
+  running: Point; // the extreme of the wave that runs now
+}
+
+// The newest five-wave break: the fifth wave closed beyond wave 3's extreme.
+export interface WaveShift {
+  direction: Direction; // the new structure's
+  origin: Point; // the old trend's extreme
+  wave1: Point;
+  wave2: Point;
+  wave3: Point; // Level 1 of the break
+  wave4: Point; // Level 2
+  bos: Point; // the fifth wave's candle (its close)
+}
+
 // The shared validation of one structure, as every model received it.
 export interface Validation {
   direction: Direction;
@@ -317,6 +351,7 @@ export function makeSetup(): Setup {
     closedOutside: false,
     testedOnce: false,
     pdMitigated: false,
+    waves: false,
     gapTop: 0,
     gapBottom: 0,
     gapTime: 0,

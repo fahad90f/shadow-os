@@ -44,6 +44,11 @@ export interface SetupView {
   traded: boolean;
   outcome: string;
   updated: number;
+  // The 5 waves rule: this setup's break of structure is the fifth wave's (Level 1
+  // is wave 3, Level 2 wave 4, the BOS candle wave 5). The old trend's extreme
+  // and waves 1 and 2, for the chart; null when they are no longer known.
+  // Absent on every other setup.
+  waves?: { origin: PointView; wave1: PointView; wave2: PointView } | null;
   // The trade taken on it has a take profit you moved: 'target' is that one, this
   // the Level 3 body it replaced (lib/state.ts, withTradeTarget). Absent otherwise.
   targetMovedFrom?: number;

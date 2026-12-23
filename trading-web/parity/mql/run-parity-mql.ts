@@ -23,6 +23,9 @@
 //     with all on (and the account's own closes: every entered trade released after every 9th candle),
 //     the MQL5 engine against the TypeScript one (lib/sbt, which has the
 //     option; the C++ has not), field by field;
+//     and once more with the website's 5 waves rule (fiveWaves) on top of
+//     them, the MQL5 engine replaced by copies on the way (CopyFrom carries
+//     the count of the waves);
 //  5. the free functions (names, labels, level3Target, plannedStop,
 //     zoneName, afterInvalidation) against the C++ ones on random setups.
 //
@@ -179,12 +182,14 @@ interface Tally {
   edge: Comparison;
   edgeMismatches: number;
   edgeStops: number; // triggered / entered with a previous PD array: the far-edge stop applied
+  waveMismatches: number; // the same options with fiveWaves, against the TypeScript engine
+  waveBreaks: number; // structures whose break was a fifth wave's (their first setup or WAIT)
 }
 
 function newTally(): Tally {
   return {
     scenarios: 0, candles: 0, forming: 0, events: 0, lines: 0, copies: 0, copyMismatches: 0, mismatches: 0, failing: [],
-    edge: newComparison(), edgeMismatches: 0, edgeStops: 0,
+    edge: newComparison(), edgeMismatches: 0, edgeStops: 0, waveMismatches: 0, waveBreaks: 0,
   };
 }
 
@@ -218,8 +223,12 @@ function runGroup(name: string, scenarios: Scenario[], chunk: number, r: Rng): T
       settings: { ...s.settings, stopFarEdge: true, areaFullWick: true, wickTest: true, testAfterLeave: true, nextAfterClose: true, stopEndsStructure: true, twoCandleShift: true, pdFirstTest: true },
     }));
     const edge = run(MQL_DRIVER, edgeScenarios.map(scenarioText).join(""));
-    if (cpp.length !== part.length || mql.length !== part.length || copied.length !== part.length || edge.length !== part.length)
-      throw new Error(`${name}: ${cpp.length} / ${mql.length} / ${copied.length} / ${edge.length} lines for ${part.length} scenarios`);
+    // The 5 waves rule on top of them (off by default on the website: one account turns it on),
+    // with the MQL5 engine replaced by copies on the way.
+    const waveScenarios = edgeScenarios.map((s) => ({ ...s, settings: { ...s.settings, fiveWaves: true } }));
+    const wave = run(MQL_DRIVER, waveScenarios.map((s) => withCopies(s, r)).join(""));
+    if (cpp.length !== part.length || mql.length !== part.length || copied.length !== part.length || edge.length !== part.length || wave.length !== part.length)
+      throw new Error(`${name}: ${cpp.length} / ${mql.length} / ${copied.length} / ${edge.length} / ${wave.length} lines for ${part.length} scenarios`);
     part.forEach((s, j) => {
       ++t.scenarios;
       for (const op of s.ops) {
@@ -251,6 +260,24 @@ function runGroup(name: string, scenarios: Scenario[], chunk: number, r: Rng): T
       for (const e of got.events) {
         if ((e.kind === "triggered" || e.kind === "entered") && Number(e.setup.previousTop) > Number(e.setup.previousBottom)) ++t.edgeStops;
       }
+      // fiveWaves: the TypeScript engine is the reference here too.
+      const tsWave = runTs(waveScenarios[j]);
+      const gotWave = JSON.parse(wave[j]) as ScenarioOutput;
+      const beforeWave = t.edge.mismatches;
+      const shownWave = t.edge.first.length;
+      compare(tsWave as unknown as Json, gotWave as unknown as Json, "", t.edge);
+      if (t.edge.mismatches > beforeWave) {
+        ++t.waveMismatches;
+        const d = t.edge.first[shownWave] ?? t.edge.first[t.edge.first.length - 1];
+        t.failing.push(`${s.name} (fiveWaves): ${d?.path}: TS ${JSON.stringify(d?.expected)} vs MQL5 ${JSON.stringify(d?.actual)}`);
+        t.edge.first.length = 0;
+      }
+      const seen = new Set<string>();
+      for (const e of gotWave.events) {
+        if (e.setup.waves !== true) continue;
+        const key = `${String(e.setup.direction)}|${JSON.stringify(e.setup.bos)}`;
+        if (!seen.has(key)) { seen.add(key); ++t.waveBreaks; }
+      }
     });
   }
   const sec = ((performance.now() - start) / 1000).toFixed(1);
@@ -279,6 +306,7 @@ const total = {
   scenarios: sum((t) => t.scenarios), candles: sum((t) => t.candles), forming: sum((t) => t.forming), events: sum((t) => t.events),
   mismatches: sum((t) => t.mismatches), copies: sum((t) => t.copies), copyMismatches: sum((t) => t.copyMismatches),
   edgeStops: sum((t) => t.edgeStops), edgeMismatches: sum((t) => t.edgeMismatches), lines: sum((t) => t.lines),
+  waveMismatches: sum((t) => t.waveMismatches), waveBreaks: sum((t) => t.waveBreaks),
   numbers: sum((t) => t.edge.numbers), exact: sum((t) => t.edge.exactNumbers), values: sum((t) => t.edge.values),
 };
 console.log(
@@ -287,8 +315,9 @@ console.log(
   + `${String(total.copyMismatches).padStart(10)} ${String(total.edgeStops).padStart(10)} ${String(total.edgeMismatches).padStart(10)}`,
 );
 console.log(`C++ vs MQL5: ${total.lines} output lines compared as text (each scenario as is and with copies)`);
-console.log(`stopFarEdge: ${total.values} values compared, numbers bit-identical: ${total.exact} of ${total.numbers}`);
-failed ||= total.mismatches + total.copyMismatches + total.edgeMismatches > 0;
+console.log(`stopFarEdge: ${total.values} values compared, numbers bit-identical: ${total.exact} of ${total.numbers} (the run with fiveWaves among them)`);
+console.log(`fiveWaves:   ${total.waveBreaks} breaks of structure by a fifth wave in the same scenarios, ${total.waveMismatches} scenarios with a mismatch (TS vs MQL5, with copies)`);
+failed ||= total.mismatches + total.copyMismatches + total.edgeMismatches + total.waveMismatches > 0;
 
 // ---- 5. the free functions ----
 {
@@ -300,8 +329,8 @@ failed ||= total.mismatches + total.copyMismatches + total.edgeMismatches > 0;
 }
 
 console.log("");
-console.log(`${failed ? "FAIL" : "PASS"}: ${total.mismatches + total.copyMismatches + total.edgeMismatches} mismatches in `
-            + `${total.scenarios} scenarios (C++ ${total.mismatches}, CopyFrom ${total.copyMismatches}, stopFarEdge ${total.edgeMismatches}) `
+console.log(`${failed ? "FAIL" : "PASS"}: ${total.mismatches + total.copyMismatches + total.edgeMismatches + total.waveMismatches} mismatches in `
+            + `${total.scenarios} scenarios (C++ ${total.mismatches}, CopyFrom ${total.copyMismatches}, stopFarEdge ${total.edgeMismatches}, fiveWaves ${total.waveMismatches}) `
             + `(${((performance.now() - t0) / 1000).toFixed(1)}s)`);
 process.exit(failed ? 1 : 0);
 

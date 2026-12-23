@@ -12,6 +12,7 @@
 
 import {
   Engine, Status, directionName, makeSetup, statusName, type Event, type PdArray, type Point, type Settings, type Setup, type Validation,
+  type WaveShift, type Waves,
 } from "../lib/sbt";
 
 // One engine operation:
@@ -115,6 +116,7 @@ export function setupJson(s: Setup): Json {
     closedOutside: s.closedOutside,
     testedOnce: s.testedOnce,
     ...(s.pdMitigated ? { pdMitigated: true } : {}), // the website's pdFirstTest: not in the C++, so only when set
+    ...(s.waves ? { waves: true } : {}), // the website's fiveWaves: the same
     gapTop: num(s.gapTop),
     gapBottom: num(s.gapBottom),
     gapTime: s.gapTime,
@@ -163,6 +165,21 @@ function validationJson(v: Readonly<Validation>): Json {
     direction: directionName(v.direction), time: v.time, level1Time: v.level1Time, passed: v.passed, pattern: v.pattern,
     trend: v.trend, previousLevel2: num(v.previousLevel2), momentumShift: v.momentumShift, msHigh: num(v.msHigh),
     msLow: num(v.msLow), reason: v.reason,
+  };
+}
+
+function wavesJson(w: Readonly<Waves>): Json {
+  return {
+    trend: w.trend, stage: w.stage, origin: pointJson(w.origin), wave1: pointJson(w.wave1), wave2: pointJson(w.wave2),
+    wave3: pointJson(w.wave3), running: pointJson(w.running),
+  };
+}
+
+function shiftJson(s: Readonly<WaveShift> | null): Json {
+  if (!s) return null;
+  return {
+    direction: directionName(s.direction), origin: pointJson(s.origin), wave1: pointJson(s.wave1), wave2: pointJson(s.wave2),
+    wave3: pointJson(s.wave3), wave4: pointJson(s.wave4), bos: pointJson(s.bos),
   };
 }
 
@@ -244,6 +261,8 @@ export function runTs(s: Scenario): ScenarioOutput {
       lastTime: engine.lastTime(),
       closedCount: engine.closedCount(),
       live: engine.live(),
+      // The website's fiveWaves: the count and the newest five-wave break, when the option is on.
+      ...(engine.settings().fiveWaves === true ? { waves: wavesJson(engine.waves()), waveShift: shiftJson(engine.waveShift()) } : {}),
       settings: settingsJson(engine.settings()),
     },
   };

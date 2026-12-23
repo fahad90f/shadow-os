@@ -360,11 +360,18 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       const pt = (p: { time: number } | null, text: string, above: boolean, color = MUTED) => {
         if (p && onChart(p.time)) marks.push({ time: sec(p.time), position: above ? "aboveBar" : "belowBar", color, shape: "circle", text });
       };
-      pt(setup.level1, "1", bull);
-      pt(setup.level2, "2", !bull);
+      // The 5 waves rule: this break is the fifth wave's (W5), its Level 1 wave 3
+      // and its Level 2 wave 4; waves 1 and 2 while the bot still has them.
+      const fifth = setup.waves !== undefined;
+      pt(setup.level1, fifth ? "W3 · 1" : "1", bull);
+      pt(setup.level2, fifth ? "W4 · 2" : "2", !bull);
       pt(setup.level3, "3", bull);
+      if (setup.waves) {
+        pt(setup.waves.wave1, "W1", bull, ACCENT);
+        pt(setup.waves.wave2, "W2", !bull, ACCENT);
+      }
       if (setup.bos && onChart(setup.bos.time))
-        marks.push({ time: sec(setup.bos.time), position: bull ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: "BOS" });
+        marks.push({ time: sec(setup.bos.time), position: bull ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: fifth ? "W5 · BOS" : "BOS" });
       if (setup.retest && onChart(setup.retest.time))
         marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "test" });
       // The strategy's own entry, only when no paper trade was made of it (the

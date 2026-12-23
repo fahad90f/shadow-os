@@ -37,4 +37,6 @@ export {
   type Setup,
   type Swing,
   type Validation,
+  type WaveShift,
+  type Waves,
 } from "./types";

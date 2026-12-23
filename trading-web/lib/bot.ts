@@ -29,7 +29,7 @@ import {
 } from "./core";
 import { lotText } from "./lots";
 import { ctraderSync } from "./ctrader/sync";
-import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup } from "./sbt";
+import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup, type WaveShift } from "./sbt";
 import {
   displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
@@ -218,7 +218,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close, stopEndsStructure: s.sbt.stop_ends_structure, twoCandleShift: s.sbt.two_candle_shift, pdFirstTest: s.sbt.pd_first_test,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close, stopEndsStructure: s.sbt.stop_ends_structure, twoCandleShift: s.sbt.two_candle_shift, pdFirstTest: s.sbt.pd_first_test, fiveWaves: s.sbt.five_waves,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
@@ -329,8 +329,12 @@ export function currentSetup(engine: Engine, price: number): Setup | null {
 
 const point = (p: { index: number; time: number; price: number }) => (p.index < 0 && p.time === 0 ? null : { price: p.price, time: p.time });
 
-export function setupView(s: Setup, state: MarketState): SetupView {
+export function setupView(s: Setup, state: MarketState, shift: Readonly<WaveShift> | null = null): SetupView {
+  // The 5 waves rule: the waves before this setup's break, while the engine still has them.
+  const counted = s.waves && shift && shift.direction === s.direction && shift.wave3.time === s.level1.time;
+  const at = (p: { price: number; time: number }) => ({ price: p.price, time: p.time });
   return {
+    ...(s.waves ? { waves: counted ? { origin: at(shift.origin), wave1: at(shift.wave1), wave2: at(shift.wave2) } : null } : {}),
     id: s.id, model: s.model, label: modelLabel(s.model), modelName: modelName(s), zoneName: zoneName(s), direction: s.direction,
     status: statusName(s.status), note: s.note, shiftedFrom: s.shiftedFrom > 0 ? modelLabel(s.shiftedFrom) : "",
     shiftedOnStop: s.shiftedFrom > 0 && s.shiftedOnStop, level1: point(s.level1), level2: point(s.level2), bos: point(s.bos),
@@ -350,7 +354,7 @@ export function setupView(s: Setup, state: MarketState): SetupView {
 // What the models get about the setup (TradingEngine::setupJson), also kept
 // with the trade for its story.
 export function setupJson(engine: Engine, s: Setup, state: MarketState): Record<string, unknown> {
-  const v = setupView(s, state) as unknown as Record<string, unknown>;
+  const v = setupView(s, state, engine.waveShift()) as unknown as Record<string, unknown>;
   const o: Record<string, unknown> = { ...v };
   for (const key of ["traded", "outcome", "updated", "id"]) delete o[key];
   o.strategy = modelName(s);
@@ -756,6 +760,18 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
     if (!e.live) continue; // history: never acted on
     const s = e.setup;
     const dir = s.direction;
+    // The 5 waves rule: the break is said once, before what the models make of it.
+    if ((e.kind === "armed" || e.kind === "wait") && s.waves) {
+      const shift = engine.waveShift();
+      const k = `waves|${dir}|${s.bos.time}`;
+      if (shift && shift.bos.time === s.bos.time && !logged.has(k)) {
+        logged.add(k);
+        state.logged.push(k);
+        const px = (v: number) => +v.toPrecision(8);
+        const down = dir === "bearish";
+        await log("info", `${name}: five waves ${down ? "down inside the bullish" : "up inside the bearish"} structure. From its ${down ? "top" : "bottom"} ${px(shift.origin.price)}: wave 1 ${px(shift.wave1.price)}, wave 2 ${px(shift.wave2.price)}, wave 3 ${px(shift.wave3.price)}, wave 4 ${px(shift.wave4.price)}; the fifth closed ${down ? "below" : "above"} wave 3 at ${px(shift.bos.price)}. The structure is ${dir} now: that close is its break of structure (Level 1 is wave 3, Level 2 wave 4), and the bot works on ${dir} setups from here.`);
+      }
+    }
     if (e.kind === "armed" && s.shiftedFrom > 0) {
       // Held back while another model had the structure (Model 4 for Model 1;
       // the model that traded it first for the others): that model was
@@ -1152,10 +1168,11 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
   const check = engine.validation();
   const all = engine.setups();
   const setups: SetupView[] = [];
-  for (let i = all.length - 1; i >= 0 && setups.length < 10; i--) if (!all[i].historical) setups.push(setupView(all[i], state));
+  const shift = engine.waveShift();
+  for (let i = all.length - 1; i >= 0 && setups.length < 10; i--) if (!all[i].historical) setups.push(setupView(all[i], state, shift));
   return {
     key, time: now, candles, price,
-    sbt: s ? setupView(s, state) : null,
+    sbt: s ? setupView(s, state, shift) : null,
     setups,
     validation: check.time > 0 ? {
       enabled: engine.settings().validation, time: check.time, direction: check.direction, passed: check.passed, pattern: check.pattern,
