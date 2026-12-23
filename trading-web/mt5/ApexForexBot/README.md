@@ -61,7 +61,7 @@ The news filter is off in the tester, because MT5 allows no WebRequest there. Us
 
 There is no MQL5 compiler in the build environment, so the MQL5 code is compiled as C++, with only the syntax rewritten, and run against the website's code:
 
-- `npm run parity:mql`: the engine against the C++ reference engine, on 11,006 scenarios (real gold candles and random ones), every output identical. It also matches the website's TypeScript engine with the far-edge stop on.
+- `npm run parity:mql`: the engine against the C++ reference engine, on 11,030 scenarios (real gold candles and random ones), every output identical. It also matches the website's TypeScript engine with the website's own options on (the far-edge stop and the others), and once more with the 5 waves rule on top of them (2,401 breaks of structure by a fifth wave in those scenarios).
 - `npm run parity:mql-modules`: the QML filter and model, the trailing stop, the news calendar and the risk rules, against the website's TypeScript on the same inputs.
 - `npm run parity:mql-ea`: the whole EA compiles against declarations of the MT5 API with MQL5's signatures.
 
