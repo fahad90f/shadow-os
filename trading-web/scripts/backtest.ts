@@ -250,6 +250,13 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
     if (!firstAt) firstAt = c.openTime;
     lastAt = at;
 
+    // A new UTC day starts the daily loss limit afresh, as every run of the
+    // live bot does (afterAccountChange). Without it the day only changed
+    // when a position was followed or opened: after a day that reached the
+    // limit with nothing left open, no day ever started again, and the rest
+    // of the window went untraded.
+    account.mark(at);
+
     // 1) follow the open position (if any) through this bar
     manage(M, c, at);
 
@@ -349,6 +356,21 @@ function printSummary(account: PaperAccount, firstAt: number, lastAt: number, ma
     const rank = (m: number) => (order.includes(m) ? order.indexOf(m) : order.length);
     for (const [model, r] of [...byModel].sort((a, b) => rank(a[0]) - rank(b[0])))
       console.log(`    Model ${(model ? modelLabel(model) : "?").padEnd(3)}     ${String(r.trades).padStart(6)} ${String(r.wins).padStart(6)}   ${fmt((r.wins / r.trades) * 100, 1).padStart(6)} %   ${(r.pnl >= 0 ? "+" : "") + fmt(r.pnl)}`);
+  }
+  // And by month (UTC, by the day a trade closed): a window with months of
+  // no trades at all shows here.
+  const byMonth = new Map<string, { trades: number; pnl: number }>();
+  for (const t of account.trades()) {
+    const month = new Date(t.closedAt).toISOString().slice(0, 7);
+    const row = byMonth.get(month) ?? { trades: 0, pnl: 0 };
+    row.trades += 1;
+    row.pnl += t.pnl;
+    byMonth.set(month, row);
+  }
+  if (byMonth.size) {
+    console.log("  By month:       trades    net P&L (USD)");
+    for (const [month, r] of [...byMonth].sort((a, b) => a[0].localeCompare(b[0])))
+      console.log(`    ${month}       ${String(r.trades).padStart(6)}   ${(r.pnl >= 0 ? "+" : "") + fmt(r.pnl)}`);
   }
   console.log("────────────────────────────────────────────────────────");
 }
