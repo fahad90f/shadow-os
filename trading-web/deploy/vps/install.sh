@@ -1161,18 +1161,27 @@ cmd_account() {
   local sub="${1:-list}"; shift || true
   local tsx="$APP/current/node_modules/.bin/tsx" db
   case "$sub" in
+    # Both scripts read the settings as the bot does, so they get the bot's own
+    # price service (OANDA_TOKEN and its two companions) as the backtest does.
+    # Without the token they saw no OANDA: `list` reported every account as
+    # "source: kraken" with Kraken's default markets, and `new` stored the copy
+    # that way, whatever the running bot really uses.
     new)
       db=$(account_db)
       cd "$APP/current" || die "The app folder is missing."
       runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-        DATABASE_URL="$db" "$tsx" scripts/new-account.ts "$@"
+        DATABASE_URL="$db" OANDA_TOKEN="$(env_get OANDA_TOKEN || true)" \
+        OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
+        "$tsx" scripts/new-account.ts "$@"
       ;;
     list|status|"")
       db=$(account_db)
       [ -f "$APP/current/scripts/accounts-status.ts" ] || die "This bot version has no account-status script. Update first: sudo apexforex update."
       cd "$APP/current" || die "The app folder is missing."
       runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-        DATABASE_URL="$db" BOT_ACCOUNTS="$(env_get BOT_ACCOUNTS || true)" "$tsx" scripts/accounts-status.ts
+        DATABASE_URL="$db" BOT_ACCOUNTS="$(env_get BOT_ACCOUNTS || true)" OANDA_TOKEN="$(env_get OANDA_TOKEN || true)" \
+        OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
+        "$tsx" scripts/accounts-status.ts
       ;;
     run)
       local arg="${1:-}"
