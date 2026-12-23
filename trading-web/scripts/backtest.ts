@@ -308,7 +308,7 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
       if (!result.ok) continue;
       account.describe(result.position.id, M.m.interval, JSON.stringify({ model: s.model, direction: s.direction, backtest: true }));
       opened.set(result.position.id, {
-        model: s.model, setupId: s.id, stop: signal.stop, target: signal.takeProfit,
+        model: s.model, setupId: s.id, waves: s.waves, stop: signal.stop, target: signal.takeProfit,
         risk: Math.abs(moveValue(result.position.inverse, result.position.entry, signal.stop, result.position.quantity)),
       });
       markHalt(M.m.symbol, at);
@@ -322,18 +322,19 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
 
 // A trade as it opened: its model and setup, the stop and target it started
 // with, and what it risked at that stop, in the account's currency.
-interface Opened { model: number; setupId: string; stop: number; target: number; risk: number }
+interface Opened { model: number; setupId: string; waves: boolean; stop: number; target: number; risk: number }
 
 // Every trade of the run, oldest first, one line each (--trades-csv).
 function tradesCsv(account: PaperAccount, opened: Map<number, Opened>): string {
   const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
-  const lines = ["opened_utc,closed_utc,symbol,interval,model,side,entry,stop,target,exit,reason,pnl_usd,risk_usd,r,setup"];
+  // five_waves: 1 when the setup's break of structure was a fifth wave's (the 5 waves rule).
+  const lines = ["opened_utc,closed_utc,symbol,interval,model,side,entry,stop,target,exit,reason,pnl_usd,risk_usd,r,setup,five_waves"];
   for (const t of account.trades().slice().sort((a, b) => a.openedAt - b.openedAt || a.id - b.id)) {
     const o = opened.get(t.id);
     const r = o && o.risk > 0 ? t.pnl / o.risk : 0;
     lines.push([
       iso(t.openedAt), iso(t.closedAt), t.symbol, t.interval, o ? modelLabel(o.model) : "", t.isLong ? "buy" : "sell",
-      t.entry, o ? o.stop : t.stop, o ? o.target : t.takeProfit, t.exit, t.reason, t.pnl.toFixed(2), o ? o.risk.toFixed(2) : "", r.toFixed(3), o ? o.setupId : "",
+      t.entry, o ? o.stop : t.stop, o ? o.target : t.takeProfit, t.exit, t.reason, t.pnl.toFixed(2), o ? o.risk.toFixed(2) : "", r.toFixed(3), o ? o.setupId : "", o && o.waves ? 1 : 0,
     ].join(","));
   }
   return lines.join("\n") + "\n";
