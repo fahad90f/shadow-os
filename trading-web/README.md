@@ -829,6 +829,23 @@ price now. The strategy's own entry mark is drawn only for a setup that was not 
 a traded one shows the paper trade's arrow alone, so one trade is never
 drawn as two. One position per market at a time, as before.
 
+**A missed entry can be taken afterwards, on the server** (`lib/bot.ts`
+`takeMissed()`, `scripts/take-missed.ts`): the trade the bot would have made
+had it looked in time, never a trade at the price now. It is placed at the
+setup's own entry price and time with its own stop and target, sized by the
+account's risk rules, and followed from its entry on the real one-minute
+prices since: closed where the price reached its stop or its target first
+(the trailing stop moving as it does live), at the minute it did, or left
+open for the bot to follow. It is refused when something would have held it
+back at its entry (news, the trading hours, a QML against it, its Level 2
+broken), when the account was not free on that market and timeframe then or
+has traded it since, and for an entry of an earlier day (UTC). The trade's
+story, its reasoning, the log and the setup's card say it was taken
+afterwards; its alert carries the entry's time, so the MT5 bridge and the
+cTrader copier, which never place an old alert, do not place it.
+`sudo apexforex take-missed --user <name> --list` shows what is on record as
+missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
+
 ## How it is built
 
 | Path | What |

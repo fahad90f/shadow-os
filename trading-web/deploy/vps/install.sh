@@ -1144,6 +1144,29 @@ cmd_backtest() {
     "$tsx" scripts/backtest.ts "$@"
 }
 
+# Take an entry the bot recorded as missed, afterwards: the trade the bot would
+# have made, at the setup's own entry price and time, followed on the real
+# one-minute prices from there (never a trade at the price now). It writes only
+# the account you name. A dry run (no --commit) only prints what it would do.
+#   apexforex take-missed --user 5waves --list                     (what is on record as missed)
+#   apexforex take-missed --user 5waves --market XAUUSD            (preview)
+#   apexforex take-missed --user 5waves --market XAUUSD --commit   (take it)
+cmd_take_missed() {
+  need_root
+  local db oanda tsx="$APP/current/node_modules/.bin/tsx"
+  [ -f "$APP/current/scripts/take-missed.ts" ] || die "This bot version has no take-missed script. Update first: sudo apexforex update."
+  [ -x "$tsx" ] || die "The build tool (tsx) is missing from the current release; run: sudo apexforex update."
+  db=$(env_get DATABASE_URL || true)
+  [ -n "$db" ] || die "It needs this server's database (sudo apexforex db move)."
+  oanda=$(env_get OANDA_TOKEN || true)
+  [ -n "$oanda" ] || die "It needs an OANDA token for the prices (sudo apexforex secrets)."
+  cd "$APP/current" || die "The app folder is missing."
+  runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
+    DATABASE_URL="$db" OANDA_TOKEN="$oanda" \
+    OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
+    "$tsx" scripts/take-missed.ts "$@"
+}
+
 # Manage bot accounts.
 #   apexforex account list                     — every account and why it is/isn't trading
 #   apexforex account run <all|user1,user2,…>  — which accounts the scheduler trades (BOT_ACCOUNTS)
@@ -1304,6 +1327,7 @@ case "${1:-install}" in
   db)       shift; cmd_db "$@" ;;
   account)  shift; cmd_account "$@" ;;
   backtest) shift; cmd_backtest "$@" ;;
+  take-missed) shift; cmd_take_missed "$@" ;;
   harden)   shift; cmd_harden "$@" ;;
-  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|account [list|run <all|users>|new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N]]|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|harden [--ssh-keys-only]]"; exit 2 ;;
+  *) echo "Usage: apexforex [install|status|logs [lines]|update [--force]|rollback|secrets|turnstile|self-update|mfa-reset <user|admin>|lock|unlock|db ...|account [list|run <all|users>|new --user <name> [--copy-from <name>] [--timeframes 5m] [--balance N] [--risk N] [--max-open N]]|backtest --user <name> [--copy-from <name>] [--days N] [--commit]|take-missed --user <name> [--list | --market <symbol> [--interval 5m] [--setup <id>] [--commit]]|harden [--ssh-keys-only]]"; exit 2 ;;
 esac
