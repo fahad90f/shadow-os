@@ -445,6 +445,7 @@ describe("the bot", () => {
     expect(r.ran).toBe(true);
     expect((await db.activity()).some((a) => a.text.includes("price history of GBP/USD 15m"))).toBe(true);
     expect((await db.activity()).some((a) => a.text.includes("GBP/USD 4h"))).toBe(false);
+    (await import("@/lib/sameprices")).forgetShared(); // no scheduler from here on: a page weighs the trades itself
   });
 
   it("weighs and logs an entry once with auto trade off, and places it by hand once", async () => {

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
-import { forgetEntries, sameEntry, samePrices, withSharedPrices } from "@/lib/sameprices";
+import { forgetShared, sameEntry, samePrices, sharedLately, withSharedPrices } from "@/lib/sameprices";
 import { bullish } from "./fixtures/sbt-charts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-same-"));
@@ -25,7 +25,8 @@ const source: MarketSource = {
   name: "kraken",
   label: "Scripted",
   markets: () => ["PAXGUSD", "EURUSD", "GBPUSD"],
-  candles: async (symbol, _i, count) => {
+  candles: async (symbol, interval, count) => {
+    if (interval === "5m") return []; // a second timeframe, nothing on it
     const move = drift * ++calls;
     await new Promise((done) => setTimeout(done, 1));
     const v = (feeds[symbol] ?? []).slice(-count);
@@ -65,7 +66,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   for (const symbol of Object.keys(feeds)) delete feeds[symbol];
-  forgetEntries();
+  forgetShared();
   drift = 0;
   let i = 0;
   await each(async () => {
@@ -100,6 +101,37 @@ describe("seven accounts on one signal in a market that moves at every request",
     await clocked(base + 37 * MIN + 30_000, () => bot.tickScheduled());
     return { opened, closed: (await accounts()).map((a) => a.trades()) };
   }
+  // The same trade with the page of one account open all the time: it runs the
+  // bot every few seconds, also at the moment the scheduler comes.
+  async function watched(symbol: string) {
+    const page = () => db.asUser("four", () => bot.tick(false, "1m"));
+    const base = Math.floor(Date.now() / MIN) * MIN - 60 * MIN;
+    const look = async (i: number, second: number, forming: Candle, run = false) => {
+      feeds[symbol] = [...past, forming];
+      await clocked<unknown>(base + i * MIN + second * 1000, () => (run ? Promise.all([page(), bot.tickScheduled()]) : page()));
+    };
+    let past = chart(base, 33);
+    await look(34, 3, at(base, 34, 102.2, 102.2, 102.2, 102.2, false), true);
+    drift = 0.002;
+    past = chart(base, 34);
+    await look(35, 1, at(base, 35, 101.3, 101.3, 101.3, 101.3, false));
+    await look(35, 12, at(base, 35, 101.3, 101.4, 101.2, 101.4, false), true);
+    const opened = (await accounts()).map((a) => a.positions());
+    // Through the stop and back within the minute of the entry (seen by the page alone), then up.
+    await look(35, 30, at(base, 35, 101.3, 101.5, 98, 98.5, false));
+    past = [...past, at(base, 35, 101.3, 102.5, 98, 102.4)];
+    await look(36, 3, at(base, 36, 102.4, 102.5, 102.4, 102.5, false), true);
+    // Past +1R and back under it before the scheduler comes again.
+    await look(36, 20, at(base, 36, 102.4, 104.4, 102.3, 104.2, false));
+    await look(36, 30, at(base, 36, 102.4, 104.4, 102.3, 102.6, false));
+    await look(36, 45, at(base, 36, 102.4, 104.4, 102.3, 102.5, false));
+    past = [...past, at(base, 36, 102.4, 104.4, 102.3, 102.45)];
+    await look(37, 3, at(base, 37, 102.45, 102.5, 102.4, 102.4, false), true);
+    await look(37, 25, at(base, 37, 102.45, 102.5, 101.9, 102, false));
+    past = [...past, at(base, 37, 102.45, 102.5, 101.9, 102)];
+    await look(38, 3, at(base, 38, 102, 102.1, 102, 102.05, false), true);
+    return { opened, closed: (await accounts()).map((a) => a.trades()) };
+  }
   function allTheSame({ opened, closed }: Awaited<ReturnType<typeof trade>>) {
     expect(opened.map((p) => p.length)).toEqual(USERS.map(() => 1));
     expect(new Set(opened.map(([p]) => p.entry)).size).toBe(1);
@@ -119,6 +151,11 @@ describe("seven accounts on one signal in a market that moves at every request",
   // (On another market: the setups of the first are traded already.)
   it("also when an open page ran one of them a moment before", async () => {
     allTheSame(await trade("GBPUSD", () => db.asUser("four", () => bot.tick(true, "1m"))));
+  });
+
+  it("also when the page of one stays open all the way, and another is on two timeframes", async () => {
+    await db.asUser("five", async () => settings.saveSettings({ ...(await settings.loadSettings()), timeframes: ["1m", "5m"] }));
+    allTheSame(await watched("PAXGUSD"));
   });
 
   it("asks the price service once for a market, not once for every account", async () => {
@@ -187,6 +224,13 @@ describe("samePrices", () => {
     await samePrices(src).candles("EURUSD", "1m", 3);
     expect(asked).toEqual(["10", "10", "10", "3", "3"]);
   });
+});
+
+it("knows a scheduler by its last run", async () => {
+  expect(sharedLately()).toBe(false); // none: a page weighs its account's trades itself
+  await withSharedPrices(async () => expect(sharedLately()).toBe(true));
+  expect(sharedLately()).toBe(true);
+  expect(sharedLately(Date.now() + 200_000)).toBe(false);
 });
 
 describe("sameEntry", () => {
