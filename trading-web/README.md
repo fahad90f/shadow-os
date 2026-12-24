@@ -332,6 +332,12 @@ as before.)
   the BOS while the price makes new extremes, are not the first test; that is
   the price coming back after a whole candle was away from the zone. Off: any
   touch with a new extreme is the first test, as the desktop app.
+- **The Level 2 zone, from the low to the body** (*Settings → Strategy*, the
+  default; `zoneBody` in `lib/sbt`): the zone of Models 1, 7A, 7B and 10 goes
+  from the marked candle's low up to the top of its body, without its upper
+  wick (a sell: from its high down to the bottom of its body). *Whole candle*:
+  both wicks, as the desktop app's default. Settings saved before this were
+  set to it once; a choice made after that stays.
 - **After a trade closes, the next model at once** (*Settings → Strategy*, on
   by default; the website's own, `nextAfterClose` in `lib/sbt`): with the
   order of the models, when the trade on a structure closes, at its target,

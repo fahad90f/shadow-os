@@ -33,7 +33,7 @@ export const BUILTIN_PANEL: Member[] = [
 
 export interface SbtSettings {
   swing_strength: number;
-  zone: "wick" | "body";
+  zone: "wick" | "body"; // the Level 2 zone (Models 1, 7A, 7B and 10): the whole candle, or from its low (bearish: high) to the far end of its body
   stop_buffer_atr: number;
   pd_distance_atr: number;
   max_wait_candles: number;
@@ -116,10 +116,11 @@ export interface Settings {
   paper: PaperValues;
   costsVersion: number; // see COSTS_VERSION
   entryVersion: number; // see ENTRY_VERSION
+  zoneVersion: number; // see ZONE_VERSION
 }
 
 export const SBT_DEFAULTS: SbtSettings = {
-  swing_strength: 2, zone: "wick", stop_buffer_atr: 0.25, pd_distance_atr: 1.5, max_wait_candles: 200,
+  swing_strength: 2, zone: "body", stop_buffer_atr: 0.25, pd_distance_atr: 1.5, max_wait_candles: 200,
   // The entry: the test candle has to close (inside the zone, valid), the trade opens at the next candle's open.
   min_correction_atr: 1.0, require_pd_array: false, touch_entry: false,
   model1: true, model2: true, model3: true, model4: true, model5: true,
@@ -169,6 +170,10 @@ const COSTS_VERSION = 2;
 // Version of the entry rule: settings saved before 1 entered on the first
 // touch of the zone, and are set once to wait for the test candle to close.
 const ENTRY_VERSION = 1;
+// Version of the Level 2 zone: settings saved before 1 had the whole candle,
+// and are set once to its body (from the low up to the top of the body, not of
+// the upper wick; bearish the other way round). A choice made after that stays.
+const ZONE_VERSION = 1;
 
 // [low, high, whole number]
 export const SBT_RANGES: Record<string, [number, number, boolean]> = {
@@ -214,6 +219,7 @@ export function defaults(): Settings {
     paper: { ...PAPER_DEFAULTS },
     costsVersion: COSTS_VERSION,
     entryVersion: ENTRY_VERSION,
+    zoneVersion: ZONE_VERSION,
   };
 }
 
@@ -277,7 +283,7 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   const sbt = { ...SBT_DEFAULTS } as SbtSettings;
   const rs = (raw?.sbt ?? {}) as Partial<SbtSettings>;
   for (const key of SBT_SWITCHES) if (typeof rs[key] === "boolean") (sbt[key] as boolean) = rs[key] as boolean;
-  sbt.zone = rs.zone === "body" ? "body" : "wick";
+  sbt.zone = rs.zone === "wick" && (Number(raw?.zoneVersion) || 0) >= ZONE_VERSION ? "wick" : "body";
   for (const [key, range] of Object.entries(SBT_RANGES))
     (sbt as unknown as Record<string, number>)[key] = clamp((rs as Record<string, unknown>)[key], range, (SBT_DEFAULTS as unknown as Record<string, number>)[key]);
   if (raw && (Number(raw.entryVersion) || 0) < ENTRY_VERSION)
@@ -297,6 +303,7 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   s.paper = paper;
   s.costsVersion = COSTS_VERSION;
   s.entryVersion = ENTRY_VERSION;
+  s.zoneVersion = ZONE_VERSION;
   return s;
 }
 
@@ -305,7 +312,7 @@ export async function loadSettings(): Promise<Settings> {
   const s = normalize(raw);
   // Settings from before the cost change (kept with no costs from now on) or
   // the entry change (kept waiting for the test candle to close).
-  if (raw && ((Number(raw.costsVersion) || 0) < COSTS_VERSION || (Number(raw.entryVersion) || 0) < ENTRY_VERSION)) await saveSettings(s);
+  if (raw && ((Number(raw.costsVersion) || 0) < COSTS_VERSION || (Number(raw.entryVersion) || 0) < ENTRY_VERSION || (Number(raw.zoneVersion) || 0) < ZONE_VERSION)) await saveSettings(s);
   return s;
 }
 
