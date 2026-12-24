@@ -42,7 +42,7 @@ import { moveStop, nextStop, relabel, startTrail, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { hoursHold } from "./hours";
-import { sameEntry, samePrices, withSharedPrices } from "./sameprices";
+import { sameEntry, samePrices, sharedLately, withSharedPrices } from "./sameprices";
 import { loadSettings, type Settings } from "./settings";
 import type { QmlDraw, ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
@@ -496,6 +496,7 @@ export async function strategyIntervals(settings: Settings, now = Date.now()): P
 // Accounts run at the same time by one scheduler call (each on its own data
 // and lock; the price service is asked by at most this many at once).
 const ACCOUNTS_AT_ONCE = 3;
+const BUSY_TRIES = 40; // a quarter of a second each
 
 // For a scheduler (/api/tick): every account, each on its own data, one run
 // on every timeframe it trades. Every account is run on the same prices, each
@@ -510,7 +511,13 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
       const intervals = await strategyIntervals(await loadSettings());
       for (const interval of intervals) {
         all.add(interval);
-        const r = await tick(true, interval);
+        let r = await tick(true, interval);
+        // Its own open page is running it just now: after that, so that no
+        // account misses the minute the others are weighed on.
+        for (let i = 0; i < BUSY_TRIES && !r.ran && !r.error; i++) {
+          await new Promise((done) => setTimeout(done, 250));
+          r = await tick(true, interval);
+        }
         ran ||= r.ran;
         if (r.error && !error) error = accounts.length > 1 ? `${user}: ${r.error}` : r.error;
       }
@@ -629,11 +636,18 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
       const recent = (await candlesSince(src, p.symbol, since)).filter((c) => c.openTime + 60_000 > since);
       if (!recent.length) continue;
       const newest = recent[recent.length - 1];
-      // Prices shared by the run, read before this account's own last look (an
-      // open page ran it meanwhile) or before the trade opened: older than what
-      // it was checked on, so they say nothing new. The next run goes on.
+      // Where a scheduler runs the accounts together, its run alone weighs the
+      // trades, all at the same prices (lib/sameprices.ts): an open page, which
+      // comes every few seconds, only shows this one at the price now.
+      if (!src.shared && sharedLately(now)) {
+        acc.account.reprice(p.id, newest.close);
+        continue;
+      }
+      // Weighed on these prices already (an account on several timeframes), or
+      // on newer ones; or opened in this same minute, by an open page a moment
+      // before the others: the next run weighs it with them.
       const at = src.readAt(p.symbol, "1m");
-      if (at && ((seen?.at ?? 0) > at || p.openedAt > at)) continue;
+      if (at && ((seen?.at ?? 0) >= at || Math.floor(p.openedAt / 60_000) >= Math.floor(at / 60_000))) continue;
       checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low, at: at || Date.now() };
       let trail = trails[p.id] ?? startTrail(p);
       if (trail) trails[p.id] = trail;
@@ -951,7 +965,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
   }
   let decision = weigh(signal, view, settings, now);
   if (decision.allowed && opposite && settings.autoTrade) {
-    const closed = acc.account.close(opposite.id, price, now, "signal_flip");
+    const closed = acc.account.close(opposite.id, signal.entry, now, "signal_flip");
     if (closed) await recordClosed([closed]);
     decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
   }

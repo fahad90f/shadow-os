@@ -528,6 +528,12 @@ export class PaperAccount {
     return false;
   }
 
+  /** The price now of one position, for its unrealized result alone: its stop and target are not weighed. */
+  reprice(positionId: number, last: number): void {
+    const p = this.mPositions.find((x) => x.id === positionId);
+    if (p && usable(last)) p.lastPrice = last;
+  }
+
   /**
    * A new price for 'symbol': 'last' is the current price, 'high' and 'low'
    * the extremes since the previous update. Closes the position on the
