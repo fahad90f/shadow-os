@@ -231,7 +231,9 @@ as before.)
   target nearer than 1R, where the 1:1 lock never starts; further out the
   trailing stop takes over where it locks more. The same minute-by-minute
   order applies: a minute is checked against the stop as it stood before it
-  may move it. What it costs: a trade that only dips back to its entry before
+  may move it. Switched on while a trade is open, it acts on what the price
+  does from then on: a level the trade reached before the rule was on does not
+  count. What it costs: a trade that only dips back to its entry before
   going on to its target is closed at the entry too. Try it on past prices
   before switching it on (`--risk breakeven_pct=50` on a backtest). A cTrader
   copy follows the moved stop; the MT5 EA does not move its own stop for this

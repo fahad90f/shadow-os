@@ -69,14 +69,19 @@ describe("breakEvenStop", () => {
     expect(breakEvenStop(true, 100, 102, 106, t, 105, 104, 50)).toEqual({ stop: 102, event: "" }); // the trailing stop is past it: not back
   });
 
-  it("works for a sell, counts the best price so far, and is off at 0 or without a target", () => {
+  it("works for a sell, goes by the minute itself (not by the past), and is off at 0 or without a target", () => {
     const t = startTrail({ entry: 100, stop: 103 })!; // a sell at 100, target 96: 25 % of the way is 99
     expect(breakEvenStop(false, 100, 103, 96, t, 100.2, 99.1, 25)).toEqual({ stop: 103, event: "" });
     expect(breakEvenStop(false, 100, 103, 96, t, 99.6, 98.9, 25)).toEqual({ stop: 100, event: "break-even" });
-    // the level was reached in an earlier minute: the best price is kept (t.best), so a later call still moves the stop
+    // Switched on while a trade is open: a level reached before that does not count. The trade went
+    // past halfway (102.5) while the rule was off and is under its entry now: nothing moves, nothing closes…
     const late = startTrail({ entry: 100, stop: 98 })!;
-    expect(breakEvenStop(true, 100, 98, 104, late, 102.5, 100, 0)).toEqual({ stop: 98, event: "" }); // off: nothing, but the best is noted
-    expect(breakEvenStop(true, 100, 98, 104, late, 100.4, 100.1, 50)).toEqual({ stop: 100, event: "break-even" });
+    expect(breakEvenStop(true, 100, 98, 104, late, 102.5, 100, 0)).toEqual({ stop: 98, event: "" }); // off
+    expect(late.best).toBe(102.5); // (the best price is still noted, for the trailing stop)
+    expect(breakEvenStop(true, 100, 98, 104, late, 99.6, 99.2, 50)).toEqual({ stop: 98, event: "" });
+    expect(late.locked).toBe(-1);
+    // …until the price is there again.
+    expect(breakEvenStop(true, 100, 98, 104, late, 102.1, 101, 50)).toEqual({ stop: 100, event: "break-even" });
     const off = startTrail({ entry: 100, stop: 98 })!;
     expect(breakEvenStop(true, 100, 98, 0, off, 150, 100, 50)).toEqual({ stop: 98, event: "" }); // no target
     expect(breakEvenStop(true, 100, 98, 99, off, 150, 100, 50)).toEqual({ stop: 98, event: "" }); // a target on the wrong side

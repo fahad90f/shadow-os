@@ -57,16 +57,19 @@ export function trailStop(isLong: boolean, entry: number, stop: number, t: Trail
   return { stop: next, event };
 }
 
-// Break-even: the stop after a minute that reached 'high' and 'low'. Once the
-// best price is 'pct' percent of the way from the entry to the target, the
-// stop moves to the entry (never back: a stop already there, or past it, stays).
+// Break-even: the stop after a minute that reached 'high' and 'low'. When that
+// minute is 'pct' percent of the way from the entry to the target (or further),
+// the stop moves to the entry (never back: a stop already there, or past it,
+// stays). It goes by the minute itself, not by the best price of the past:
+// switched on while a trade is open, it acts on what the price does from then
+// on, and never closes a trade for a level it reached before the rule was on.
 // Updates t.best, and t.locked to 0 (at break-even) when it moves the stop.
 export function breakEvenStop(isLong: boolean, entry: number, stop: number, takeProfit: number, t: Trail, high: number, low: number, pct: number):
   { stop: number; event: TrailEvent } {
   t.best = isLong ? Math.max(t.best, high) : Math.min(t.best, low);
   const way = isLong ? takeProfit - entry : entry - takeProfit; // the whole way, in price
   if (!(pct > 0) || !(takeProfit > 0) || !(way > 0)) return { stop, event: "" };
-  const gain = isLong ? t.best - entry : entry - t.best;
+  const gain = isLong ? high - entry : entry - low; // this minute's furthest
   if (gain < (pct / 100) * way - 1e-12) return { stop, event: "" };
   if (isLong ? stop >= entry : stop <= entry) return { stop, event: "" }; // there already, or the trailing stop is past it
   if (t.locked < 0) t.locked = 0;
