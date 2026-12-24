@@ -5,7 +5,9 @@
 // moves; only the size is this account's own (its balance and its risk per
 // trade). It is marked everywhere as added by hand: in the trade's story, the
 // log and the setup's record, with the reason on record why the bot had not
-// taken it. No alert is sent: nothing is placed at a broker for it.
+// taken it. No alert is sent: nothing is placed at a broker for it. The
+// account's risk rules hold for it too; only its daily loss limit can be passed
+// over ('overDailyLimit'), when the owner says so, and that is on record.
 import { Action, makeSignal, PaperAccount, rewardRisk, type Trade } from "./core";
 import { log, withLock } from "./db";
 import { usdRateOfSetup } from "./alerts";
@@ -31,6 +33,7 @@ export interface Added {
   pnl: number;
   balanceBefore: number;
   balanceAfter: number;
+  overLimit: string; // the daily loss limit the owner had this trade added over ("" none)
   why: string; // the setup's record on this account: why the bot had not taken it ("" none)
   tradeId: number;
   committed: boolean;
@@ -39,7 +42,7 @@ export interface Added {
 const num = (x: number) => +x.toPrecision(8);
 const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
-export async function addTrade(t: Trade, from: string, commit = false): Promise<{ error: string; added: Added | null }> {
+export async function addTrade(t: Trade, from: string, commit = false, overDailyLimit = false): Promise<{ error: string; added: Added | null }> {
   const refuse = (error: string) => ({ error, added: null as Added | null });
   const result = await withLock("tick", 55_000, async () => {
     const now = Date.now();
@@ -75,7 +78,13 @@ export async function addTrade(t: Trade, from: string, commit = false): Promise<
     signal.voters = 1;
     signal.agreeing = 1;
     const usdRate = usdRateOfSetup(t.setup);
-    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    const view = frameView(acc.account, settings, now, acc.halted);
+    let decision = weigh(signal, view, settings, now);
+    let overLimit = "";
+    if (!decision.allowed && overDailyLimit && decision.reason.startsWith("Daily loss limit: ")) {
+      overLimit = decision.reason;
+      decision = weigh(signal, view, { ...settings, risk: { ...settings.risk, max_daily_loss_pct: 100 } }, now);
+    }
     if (!decision.allowed) return refuse(`By this account's risk rules it is not allowed: ${decision.reason}`);
 
     // ---- that trade, on this account ----
@@ -84,7 +93,7 @@ export async function addTrade(t: Trade, from: string, commit = false): Promise<
                                     inverseOf(t.symbol), otherFramesOnly(acc.account, t.symbol, t.interval));
     if (!placed.ok) return refuse(placed.error);
     const id = placed.position.id;
-    const note = `Added by hand on ${utc(now)}, at the owner's request: the bot had not taken it on this account${why ? ` (${why})` : ""}. It is the trade the account "${from}" made, sized by this account's own risk.`;
+    const note = `Added by hand on ${utc(now)}, at the owner's request: the bot had not taken it on this account${why ? ` (${why})` : ""}. It is the trade the account "${from}" made, sized by this account's own risk${overLimit ? `, over its daily loss limit (${overLimit})` : ""}.`;
     story.addedAfterwards = note;
     acc.account.describe(id, t.interval, JSON.stringify(story));
     if (!acc.account.close(id, t.exit, t.closedAt, t.reason)) return refuse("The account did not take the trade.");
@@ -99,7 +108,7 @@ export async function addTrade(t: Trade, from: string, commit = false): Promise<
     const added: Added = {
       symbol: t.symbol, interval: t.interval, model: model ? `SBT Model ${model}` : "", side: t.isLong ? "BUY" : "SELL", entry: mine.entry, exit: mine.exit,
       openedAt: mine.openedAt, closedAt: mine.closedAt, reason: mine.reason, lots, quantity: mine.quantity, riskAmount: decision.riskAmount, pnl: mine.pnl,
-      balanceBefore, balanceAfter: acc.account.balance(), why, tradeId: id, committed: commit,
+      balanceBefore, balanceAfter: acc.account.balance(), overLimit, why, tradeId: id, committed: commit,
     };
     if (!commit) return { error: "", added };
 
