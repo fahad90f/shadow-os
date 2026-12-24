@@ -167,7 +167,7 @@ async function syncNow(keys: AppKeys, deps: SyncDeps): Promise<{ handled: number
       try {
         await session.amend(c.positionId, sl, c.tp);
         c.sl = sl;
-        note(s, "trade", `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} moved to ${sl} with the website's (trailing stop).`, now);
+        note(s, "trade", `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} moved to ${sl} with the website's (break-even or trailing stop).`, now);
       } catch (e) {
         const text = `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} could not be moved to ${sl}: ${(e as Error).message}`;
         note(s, "error", text, now);

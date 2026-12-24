@@ -37,10 +37,16 @@ describe("alerts", () => {
     const [head, line] = text.trim().split("\n");
     expect(head).toBe("OK|5|9000");
     const f = line.split("|");
-    expect(f.length).toBe(19);
+    expect(f.length).toBe(20);
     expect(f.slice(0, 12)).toEqual(["A", "5", "1000", "open", "7", "XAUUSD", "buy", "0.36", "36", "2650.5", "2645.25", "2662"]);
     expect(f[14]).toBe("1"); // trail R
     expect(f[15]).toBe("SBT Model 7A"); // a | in a field never splits it
+    // New fields go at the end, after the 19 an older Expert Advisor reads (it asks for "at least 19").
+    expect(f[19]).toBe("0"); // break-even: off when the alert does not say
+    const withBe = alerts.mt5Text([{ ...open, id: 6, bePct: 50 }], 6, 9_000).trim().split("\n")[1].split("|");
+    expect(withBe.length).toBe(20);
+    expect(withBe[19]).toBe("50");
+    expect(withBe.slice(0, 19)).toEqual(alerts.mt5Text([{ ...open, id: 6 }], 6, 9_000).trim().split("\n")[1].split("|").slice(0, 19)); // the first 19 are as before
   });
 });
 

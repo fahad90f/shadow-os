@@ -10,6 +10,14 @@
 // trade ends at the target or at the stop, whichever the price reaches first.
 // 0 switches it off.
 //
+// Break-even (Risk Manager → Break-even) is a second, separate rule, measured
+// by the target and not by R: once the price has gone a set share of the way
+// from the entry to the target (50 %: halfway), the stop moves to the entry.
+// A trade that turns back from there ends with nothing lost (but for costs)
+// instead of at its stop. It also covers a target nearer than r R, where the
+// trailing stop never starts. The stop never moves back, and the trailing stop
+// takes over where it would lock more. 0 switches it off (the default).
+//
 // The bot follows each open trade on one-minute candles (lib/bot.ts): each
 // minute is checked against the stop as it stood, and only then may that
 // minute's high or low move the stop for the next ones (the cautious order).
@@ -28,7 +36,7 @@ export function startTrail(p: { entry: number; stop: number }): Trail | null {
   return { first: p.stop, risk, best: p.entry, locked: -1 };
 }
 
-export type TrailEvent = "" | "break-even" | "locked"; // "break-even": no longer made (the first move locks r R)
+export type TrailEvent = "" | "break-even" | "locked"; // "break-even": the stop moved to the entry (breakEvenStop)
 
 // The stop after a minute that reached 'high' and 'low'. Updates t.best and
 // t.locked; returns the stop (the same when not moved). '_costPct' is no longer
@@ -47,6 +55,43 @@ export function trailStop(isLong: boolean, entry: number, stop: number, t: Trail
   const event: TrailEvent = locked > t.locked ? "locked" : "";
   t.locked = Math.max(t.locked, locked);
   return { stop: next, event };
+}
+
+// Break-even: the stop after a minute that reached 'high' and 'low'. Once the
+// best price is 'pct' percent of the way from the entry to the target, the
+// stop moves to the entry (never back: a stop already there, or past it, stays).
+// Updates t.best, and t.locked to 0 (at break-even) when it moves the stop.
+export function breakEvenStop(isLong: boolean, entry: number, stop: number, takeProfit: number, t: Trail, high: number, low: number, pct: number):
+  { stop: number; event: TrailEvent } {
+  t.best = isLong ? Math.max(t.best, high) : Math.min(t.best, low);
+  const way = isLong ? takeProfit - entry : entry - takeProfit; // the whole way, in price
+  if (!(pct > 0) || !(takeProfit > 0) || !(way > 0)) return { stop, event: "" };
+  const gain = isLong ? t.best - entry : entry - t.best;
+  if (gain < (pct / 100) * way - 1e-12) return { stop, event: "" };
+  if (isLong ? stop >= entry : stop <= entry) return { stop, event: "" }; // there already, or the trailing stop is past it
+  if (t.locked < 0) t.locked = 0;
+  return { stop: entry, event: "break-even" };
+}
+
+// Both rules for one minute: break-even first, then the trailing stop (which
+// starts from the stop break-even left, and wins where it locks more).
+export function nextStop(p: { isLong: boolean; entry: number; takeProfit: number }, stop: number, t: Trail, high: number, low: number,
+                         rules: { trailR: number; bePct: number }, costPct: number): { stop: number; event: TrailEvent } {
+  const be = breakEvenStop(p.isLong, p.entry, stop, p.takeProfit, t, high, low, rules.bePct);
+  const trail = trailStop(p.isLong, p.entry, be.stop, t, high, low, rules.trailR, costPct);
+  return { stop: trail.stop, event: trail.event || be.event };
+}
+
+// The price at which break-even will move an open trade's stop to its entry,
+// for the chart. Null when the rule is off, the trade has no target, or the
+// stop is at the entry (or past it) already.
+export interface BreakEvenLine { at: number; pct: number }
+
+export function breakEvenLine(p: { isLong: boolean; entry: number; stop: number; takeProfit: number }, pct: number): BreakEvenLine | null {
+  const way = p.isLong ? p.takeProfit - p.entry : p.entry - p.takeProfit;
+  if (!(pct > 0) || !(p.takeProfit > 0) || !(way > 0)) return null;
+  if (p.isLong ? p.stop >= p.entry : p.stop <= p.entry) return null;
+  return { at: p.isLong ? p.entry + (pct / 100) * way : p.entry - (pct / 100) * way, pct };
 }
 
 // The setup kept with a position (JSON text), with a field or two changed.

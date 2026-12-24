@@ -311,6 +311,37 @@ describe("not taken", () => {
   });
 });
 
+describe("with break-even on", () => {
+  it("the stop moves to the entry as it does live: halfway to the target in candle 36, back to the entry in candle 37", async () => {
+    expect(await settings.changeSetting("risk", "breakeven_pct", 50)).toBe(""); // the 1:1 lock is still off here
+    let r: Awaited<ReturnType<typeof bot.takeMissed>>;
+    let missed: Awaited<ReturnType<typeof bot.missedEntries>>;
+    let half = 0;
+    try {
+      at(38, 40);
+      missed = await bot.missedEntries("PAXGUSD");
+      expect(missed).toHaveLength(1);
+      half = 101.3 + (missed[0].target - 101.3) / 2;
+      expect(half).toBeGreaterThan(101.3);
+      // Candle 36 goes past halfway; candle 37 opens above the entry and falls through it.
+      feeds.PAXGUSD = chart(base, 37, 38, [bar(36, 102.9, half + 0.3, 102.8, half + 0.2), bar(37, half + 0.2, half + 0.25, 100.9, 101.0), bar(38, 101.0, 101.1, 100.9, 101.0)]);
+      r = await bot.takeMissed("PAXGUSD", undefined, "", false); // a dry run: nothing is written
+    } finally {
+      Date.now = realNow;
+    }
+    expect(r.error).toBe("");
+    const t = r.taken!;
+    expect(t).toMatchObject({ result: "break_even", exit: 101.3, closedAt: base + 38 * MIN });
+    expect(t.stopNow).toBe(101.3); // from its first stop to the entry
+    expect(t.stop).toBeLessThan(101.3);
+    expect(t.pnl).toBeLessThanOrEqual(0); // nothing lost but the costs, instead of the full risk
+    expect(Math.abs(t.pnl)).toBeLessThan(t.riskAmount / 10);
+    expect(t.log.some((x) => x.startsWith("Break-even: BUY 1 on PAXG/USD (taken afterwards) had gone 50% of the way to its target by ") && x.endsWith("its stop moved to the entry, 101.3."))).toBe(true);
+    expect((await account()).trades().some((x) => x.symbol === "PAXGUSD")).toBe(false); // the dry run left the account alone
+    expect(await settings.changeSetting("risk", "breakeven_pct", 0)).toBe("");
+  });
+});
+
 describe("with the trailing stop on", () => {
   it("the stop moves as it does live: +1R locked in candle 35, and candle 36 opens there", async () => {
     expect(await settings.changeSetting("risk", "trail_r", 1)).toBe("");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
-import { lockedOf, trailLine, type Trail } from "./trail";
+import { breakEvenLine, lockedOf, trailLine, type Trail } from "./trail";
 import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
@@ -94,6 +94,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
       model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p), qml: qmlOfStory(p.setup),
       trail: trailLine(p, trails[p.id], settings.risk.trail_r),
+      breakEven: breakEvenLine(p, settings.risk.breakeven_pct),
     };
   });
   // An open trade on this market made on another strategy timeframe (each

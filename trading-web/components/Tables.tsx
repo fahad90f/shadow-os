@@ -31,7 +31,7 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
               <td className="num">{price(p.entry)}</td>
               <td className="num">{price(p.price)}</td>
               <td className="num">{price(p.stop)}{p.locked !== null && (
-                <span className="badge up" style={{ marginLeft: 6 }} title="The stop moved: +1R locked at 1:1, then it trails the best price (Risk Manager)">
+                <span className="badge up" style={{ marginLeft: 6 }} title="The stop moved: BE is the entry (Risk Manager → Break-even); +R is locked by the 1:1 lock and the trailing stop">
                   {p.locked === 0 ? "BE" : `+${p.locked}R`}
                 </span>
               )}</td>

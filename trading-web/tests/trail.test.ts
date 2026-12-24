@@ -8,7 +8,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Candle, MarketSource } from "@/lib/market/types";
 import { PaperAccount, makePaperSettings } from "@/lib/core";
-import { lockedOf, moveStop, relabel, startTrail, trailStop, trailLine } from "@/lib/trail";
+import { breakEvenLine, breakEvenStop, lockedOf, moveStop, nextStop, relabel, startTrail, trailStop, trailLine } from "@/lib/trail";
 import { stopCheckPrice } from "@/lib/bot";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-trail-"));
@@ -54,6 +54,60 @@ describe("trailStop", () => {
     expect(stopCheckPrice(true, 98, { open: 97.5, last: 97, high: 97.8, low: 96 })).toBe(97.5); // opened past it
     expect(stopCheckPrice(true, 98, { open: 100, last: 99, high: 100.5, low: 98.5 })).toBe(99); // not reached: the close
     expect(stopCheckPrice(false, 103, { open: 101, last: 104, high: 104.5, low: 100.5 })).toBe(103);
+  });
+});
+
+// Break-even (lib/trail.ts breakEvenStop): by the target, not by R.
+describe("breakEvenStop", () => {
+  it("moves the stop to the entry once the price is that share of the way to the target, once, and never back", () => {
+    const t = startTrail({ entry: 100, stop: 98 })!; // a buy at 100, target 106: halfway is 103
+    expect(breakEvenStop(true, 100, 98, 106, t, 102.9, 100.5, 50)).toEqual({ stop: 98, event: "" });
+    expect(t.locked).toBe(-1);
+    expect(breakEvenStop(true, 100, 98, 106, t, 103, 102, 50)).toEqual({ stop: 100, event: "break-even" });
+    expect(t.locked).toBe(0); // at break-even: a close at this stop is "break_even", not "stop_loss"
+    expect(breakEvenStop(true, 100, 100, 106, t, 104, 103, 50)).toEqual({ stop: 100, event: "" }); // there already
+    expect(breakEvenStop(true, 100, 102, 106, t, 105, 104, 50)).toEqual({ stop: 102, event: "" }); // the trailing stop is past it: not back
+  });
+
+  it("works for a sell, counts the best price so far, and is off at 0 or without a target", () => {
+    const t = startTrail({ entry: 100, stop: 103 })!; // a sell at 100, target 96: 25 % of the way is 99
+    expect(breakEvenStop(false, 100, 103, 96, t, 100.2, 99.1, 25)).toEqual({ stop: 103, event: "" });
+    expect(breakEvenStop(false, 100, 103, 96, t, 99.6, 98.9, 25)).toEqual({ stop: 100, event: "break-even" });
+    // the level was reached in an earlier minute: the best price is kept (t.best), so a later call still moves the stop
+    const late = startTrail({ entry: 100, stop: 98 })!;
+    expect(breakEvenStop(true, 100, 98, 104, late, 102.5, 100, 0)).toEqual({ stop: 98, event: "" }); // off: nothing, but the best is noted
+    expect(breakEvenStop(true, 100, 98, 104, late, 100.4, 100.1, 50)).toEqual({ stop: 100, event: "break-even" });
+    const off = startTrail({ entry: 100, stop: 98 })!;
+    expect(breakEvenStop(true, 100, 98, 0, off, 150, 100, 50)).toEqual({ stop: 98, event: "" }); // no target
+    expect(breakEvenStop(true, 100, 98, 99, off, 150, 100, 50)).toEqual({ stop: 98, event: "" }); // a target on the wrong side
+    expect(off.locked).toBe(-1);
+  });
+
+  it("covers a target nearer than 1R, where the 1:1 lock never starts; further out the trailing stop takes over", () => {
+    // Target 101.5 with R = 2: the 1:1 lock would need 102, past the target. Break-even at 50 % is 100.75.
+    const near = startTrail({ entry: 100, stop: 98 })!;
+    const p = { isLong: true, entry: 100, takeProfit: 101.5 };
+    expect(nextStop(p, 98, near, 100.7, 100.1, { trailR: 1, bePct: 50 }, 0)).toEqual({ stop: 98, event: "" });
+    expect(nextStop(p, 98, near, 100.8, 100.3, { trailR: 1, bePct: 50 }, 0)).toEqual({ stop: 100, event: "break-even" });
+    // Target 110: break-even at 20 % (102) and the 1:1 lock (102) in the same minute: the lock wins, +1R.
+    const both = startTrail({ entry: 100, stop: 98 })!;
+    expect(nextStop({ isLong: true, entry: 100, takeProfit: 110 }, 98, both, 102, 101, { trailR: 1, bePct: 20 }, 0)).toEqual({ stop: 102, event: "locked" });
+    expect(both.locked).toBe(1);
+    // Break-even first, the lock later: the stop goes on from the entry to +1R.
+    const far = startTrail({ entry: 100, stop: 98 })!;
+    const q = { isLong: true, entry: 100, takeProfit: 110 };
+    expect(nextStop(q, 98, far, 101, 100.2, { trailR: 1, bePct: 10 }, 0)).toEqual({ stop: 100, event: "break-even" });
+    expect(nextStop(q, 100, far, 102.4, 101, { trailR: 1, bePct: 10 }, 0)).toEqual({ stop: 102, event: "locked" });
+    // Both off: nothing moves.
+    expect(nextStop(q, 98, startTrail({ entry: 100, stop: 98 })!, 109, 100, { trailR: 0, bePct: 0 }, 0)).toEqual({ stop: 98, event: "" });
+  });
+
+  it("gives the chart the price where the stop will move, until it has", () => {
+    expect(breakEvenLine({ isLong: true, entry: 100, stop: 98, takeProfit: 106 }, 50)).toEqual({ at: 103, pct: 50 });
+    expect(breakEvenLine({ isLong: false, entry: 100, stop: 103, takeProfit: 96 }, 25)).toEqual({ at: 99, pct: 25 });
+    expect(breakEvenLine({ isLong: true, entry: 100, stop: 100, takeProfit: 106 }, 50)).toBeNull(); // at the entry already
+    expect(breakEvenLine({ isLong: true, entry: 100, stop: 98, takeProfit: 106 }, 0)).toBeNull(); // off
+    expect(breakEvenLine({ isLong: true, entry: 100, stop: 98, takeProfit: 0 }, 50)).toBeNull(); // no target
   });
 });
 
@@ -165,6 +219,88 @@ describe("the bot", () => {
     const open = (await account()).account.positions().find((x) => x.id === p.id)!;
     expect(open.stop).toBe(98);
     expect(await settings.changeSetting("risk", "trail_r", 1)).toBe("");
+  });
+
+  // ---- break-even (Risk Manager → Break-even) ----
+  // A buy at 100, stop 98, with its own target, opened at minute 2.
+  async function buyTo(symbol: string, target: number) {
+    const acc = await account();
+    const r = acc.account.open(symbol, true, 1, 100, 98, target, base + 2 * MIN + 10_000);
+    expect(r.error).toBe("");
+    await bot.saveAccount(acc.account, false, 0);
+    return r.position;
+  }
+
+  it("break-even is off until it is set, and takes a share of the way to the target", async () => {
+    expect((await settings.loadSettings()).risk.breakeven_pct).toBe(0);
+    expect(await settings.changeSetting("risk", "breakeven_pct", 50)).toBe("");
+    expect((await settings.loadSettings()).risk.breakeven_pct).toBe(50);
+    expect(await settings.changeSetting("risk", "breakeven_pct", 120)).not.toBe(""); // not past the target
+    expect((await settings.loadSettings()).risk.breakeven_pct).toBe(50);
+  });
+
+  it("halfway to the target the stop moves to the entry; a trade that turns back ends at break-even, not at its stop", async () => {
+    expect(await settings.changeSetting("risk", "trail_r", 0)).toBe(""); // the 1:1 lock off: break-even alone
+    const p = await buyTo("XAUUSD", 106); // halfway: 103
+    // (the fixture's other minutes sit at 100, the entry: the ones after the move are given, above it)
+    const up = { 4: [100.5, 102.9, 100.4, 102.8], 5: [102.8, 103.2, 102.6, 103.1], 6: [103.1, 103.15, 102.7, 102.9] } as Record<number, [number, number, number, number]>;
+    feeds["XAUUSD@1m"] = minutes(7, up);
+    await bot.tick(true);
+    let a = (await account()).account;
+    const open = a.positions().find((x) => x.id === p.id)!;
+    expect(open.stop).toBe(100);
+    expect(lockedOf(open)).toBe(0); // shown as "BE"
+    const said = (await db.activity(50)).map((r) => r.text);
+    expect(said.some((t) => t === "Break-even: BUY on XAU/USD went 50% of the way to its target (best 103.2, target 106); its stop moved from 98 to the entry, 100.")).toBe(true);
+    // The price comes all the way back: closed at the entry, nothing lost.
+    feeds["XAUUSD@1m"] = minutes(10, { ...up, 7: [100.6, 100.7, 99.2, 99.4], 8: [99.4, 99.5, 97.5, 97.6] });
+    await bot.tick(true);
+    a = (await account()).account;
+    const t = a.trades().find((x) => x.id === p.id)!;
+    expect(t.reason).toBe("break_even");
+    expect(t.exit).toBe(100);
+    expect(t.pnl).toBeCloseTo(0, 9); // instead of -2 at the first stop, 98
+    const story = report.storyOf(t, "XAU/USD", false);
+    expect(story.reasonText).toBe("stopped at break-even");
+    expect(story.events.filter((e) => e.kind === "stop").map((e) => e.price)).toEqual([100]);
+    expect(await settings.changeSetting("risk", "trail_r", 1)).toBe("");
+  });
+
+  it("a target nearer than 1R is covered (the 1:1 lock never starts there), and a trade that goes on still reaches its target", async () => {
+    const p = await buyTo("EURUSD", 101.5); // halfway: 100.75; the 1:1 lock would need 102, past the target
+    const half = { 4: [100.2, 100.8, 100.1, 100.7], 5: [100.7, 100.78, 100.5, 100.6] } as Record<number, [number, number, number, number]>;
+    feeds["EURUSD@1m"] = minutes(6, half);
+    await bot.tick(true);
+    expect((await account()).account.positions().find((x) => x.id === p.id)!.stop).toBe(100);
+    feeds["EURUSD@1m"] = minutes(8, { ...half, 6: [100.6, 101.6, 100.55, 101.5] });
+    await bot.tick(true);
+    const t = (await account()).account.trades().find((x) => x.id === p.id)!;
+    expect(t.reason).toBe("take_profit");
+    expect(t.exit).toBe(101.5);
+  });
+
+  it("a minute that reaches the halfway price and the old stop is a stop: the minute is checked first, as it stood", async () => {
+    const p = await buyTo("GBPUSD", 104); // halfway: 102
+    feeds["GBPUSD@1m"] = minutes(6, { 4: [100, 102.5, 97.9, 99] });
+    await bot.tick(true);
+    const t = (await account()).account.trades().find((x) => x.id === p.id)!;
+    expect(t.reason).toBe("stop_loss");
+    expect(t.exit).toBe(98);
+  });
+
+  it("with the 1:1 lock on too, break-even comes first and the lock takes over at 1R", async () => {
+    const p = await buyTo("XAGUSD", 110); // 10 % of the way: 101; the 1:1 lock at 102
+    expect(await settings.changeSetting("risk", "breakeven_pct", 10)).toBe("");
+    const first = { 4: [100.3, 101.2, 100.2, 101.1], 5: [101.1, 101.15, 100.9, 101] } as Record<number, [number, number, number, number]>;
+    feeds["XAGUSD@1m"] = minutes(6, first);
+    await bot.tick(true);
+    expect((await account()).account.positions().find((x) => x.id === p.id)!.stop).toBe(100);
+    feeds["XAGUSD@1m"] = minutes(8, { ...first, 6: [101, 102.6, 100.95, 102.5], 7: [102.5, 102.55, 102.3, 102.4] });
+    await bot.tick(true);
+    const open = (await account()).account.positions().find((x) => x.id === p.id)!;
+    expect(open.stop).toBeCloseTo(102, 9);
+    expect(lockedOf(open)).toBe(1);
+    expect(await settings.changeSetting("risk", "breakeven_pct", 0)).toBe(""); // off again for the tests after this
   });
 });
 
