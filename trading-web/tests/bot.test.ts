@@ -74,6 +74,7 @@ beforeAll(async () => {
   expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");
   await settings.saveSettings({ ...(await settings.loadSettings()), interval: "1m" }); // the engine on one-minute candles (a choice of 5m or 15m only on the site)
   expect(await settings.changeSetting("sbt", "validation", false)).toBe("");
+  expect(await settings.changeSetting("sbt", "zone", "wick")).toBe(""); // the prices below are for the whole candle (tests/level2-zone.test.ts: its body)
   for (const m of ["model2", "model3", "model4", "model5", "model7a", "model7b", "model8a", "model8b", "model9", "model10"])
     expect(await settings.changeSetting("sbt", m, false)).toBe("");
 });

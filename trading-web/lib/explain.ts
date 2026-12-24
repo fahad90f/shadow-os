@@ -70,7 +70,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   switch (m) {
     case 1:
       add("The Level 2 zone (shaded box)", `${zone}: the ${bull ? "lowest bearish" : "highest bullish"} candle between Level 1 and the BOS `
-        + `(${stamp(s.zone.time)}). That candle's range is the zone, and it is Model 1's.`);
+        + `(${stamp(s.zone.time)}). The zone goes from its ${bull ? "low" : "high"} to the ${bull ? "top" : "bottom"} of its body, its ${bull ? "upper" : "lower"} wick left out (or the whole candle, by Settings → Strategy), and it is Model 1's.`);
       break;
     case 2:
       add("The area of 1 (shaded box)", `${zone}: ${area1}.`);

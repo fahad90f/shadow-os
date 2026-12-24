@@ -217,10 +217,10 @@ export default function SettingsPage() {
           <Setting title="Also require a PD array" sub="An extra filter, not one of the 7 rules (off by default): a fair value gap, order block or demand zone at or below Level 2 (bearish: supply above it) must also confirm the retest.">
             {sw("require_pd_array", "Also require a PD array")}
           </Setting>
-          <Setting title="Level 2 zone" sub="The marked candle's whole range, or from its low (bearish: high) to its body only.">
+          <Setting title="Level 2 zone" sub="Models 1, 7A, 7B and 10. Low to body (the default): from the marked candle's low to the top of its body, without the upper wick (bearish: from its high to the bottom of its body). Whole candle: both wicks.">
             <div className="tabs">
               <button className={sbt.zone === "wick" ? "on" : ""} onClick={() => setSetting("sbt", "zone", "wick")}>Whole candle</button>
-              <button className={sbt.zone === "body" ? "on" : ""} onClick={() => setSetting("sbt", "zone", "body")}>Body</button>
+              <button className={sbt.zone === "body" ? "on" : ""} onClick={() => setSetting("sbt", "zone", "body")}>Low to body</button>
             </div>
           </Setting>
           <Setting title="Stop loss in pips"

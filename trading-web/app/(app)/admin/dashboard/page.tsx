@@ -520,7 +520,7 @@ function SettingsCard({ accounts, current, toast, onLogin }: {
               {Object.entries(meta.sbt).map(([k, r]) => (
                 <Num key={k} label={LABEL[k] ?? human(k)} value={Number(s.sbt[k])} range={r} busy={busy} onCommit={(n) => void change("sbt", k, n)} />
               ))}
-              <Pick label="Zone" value={String(s.sbt.zone)} options={[["wick", "Whole wick"], ["body", "Body only"]]} busy={busy} onChange={(v) => void change("sbt", "zone", v)} />
+              <Pick label="Zone" value={String(s.sbt.zone)} options={[["body", "Low to body"], ["wick", "Whole candle"]]} busy={busy} onChange={(v) => void change("sbt", "zone", v)} />
             </div>
             <div className="row wrap" style={{ gap: "8px 20px" }}>
               {boolKeys.map((k) => <Toggle key={k} label={LABEL[k] ?? human(k)} on={Boolean(s.sbt[k])} busy={busy} onChange={(v) => void change("sbt", k, v)} />)}
