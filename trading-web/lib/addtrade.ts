@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A trade another account of the site made, added to this account's history
+// because its owner asks for it (scripts/add-trade.ts): the bot did not take it
+// here. It is that trade, not a new one: the same entry, exit, times and stop
+// moves; only the size is this account's own (its balance and its risk per
+// trade). It is marked everywhere as added by hand: in the trade's story, the
+// log and the setup's record, with the reason on record why the bot had not
+// taken it. No alert is sent: nothing is placed at a broker for it.
+import { Action, makeSignal, PaperAccount, rewardRisk, type Trade } from "./core";
+import { log, withLock } from "./db";
+import { usdRateOfSetup } from "./alerts";
+import { afterAccountChange, forDevice, frameView, loadAccount, marketState, onMarket, otherFramesOnly, saveMarketState, scanList, weigh } from "./bot";
+import { lotText } from "./lots";
+import { displayName, inverseOf, lotUnits } from "./market";
+import { modelOfReasoning } from "./report";
+import { loadSettings } from "./settings";
+
+export interface Added {
+  symbol: string;
+  interval: string;
+  model: string;
+  side: "BUY" | "SELL";
+  entry: number;
+  exit: number;
+  openedAt: number;
+  closedAt: number;
+  reason: string;
+  lots: string;
+  quantity: number;
+  riskAmount: number;
+  pnl: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  why: string; // the setup's record on this account: why the bot had not taken it ("" none)
+  tradeId: number;
+  committed: boolean;
+}
+
+const num = (x: number) => +x.toPrecision(8);
+const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+export async function addTrade(t: Trade, from: string, commit = false): Promise<{ error: string; added: Added | null }> {
+  const refuse = (error: string) => ({ error, added: null as Added | null });
+  const result = await withLock("tick", 55_000, async () => {
+    const now = Date.now();
+    const base = forDevice(await loadSettings(), t.interval);
+    const name = `${displayName(t.symbol)} ${t.interval}`;
+    if (base.interval !== t.interval) return refuse(`This account does not trade the ${t.interval} timeframe.`);
+    if (!scanList(base).includes(t.symbol)) return refuse(`${displayName(t.symbol)} is not on this account's watchlist.`);
+    if (!(t.closedAt > t.openedAt) || t.closedAt > now) return refuse("Only a closed trade can be added.");
+    if (PaperAccount.dayNumber(t.openedAt) !== PaperAccount.dayNumber(now)) return refuse(`That trade was opened on ${utc(t.openedAt)}: only one of today (UTC) can be added, sized by the account as it is.`);
+    const settings = onMarket(base, t.symbol);
+    const acc = await loadAccount(settings);
+    const here = (x: { symbol: string; interval: string }) => x.symbol === t.symbol && (x.interval === "" || x.interval === t.interval);
+    const open = acc.account.positions().find((x) => here(x) && x.openedAt < t.closedAt);
+    if (open) return refuse(`The account was in a trade on ${name} then (position ${open.id}, since ${utc(open.openedAt)}). One position per market and timeframe.`);
+    const other = acc.account.trades().find((x) => here(x) && x.openedAt < t.closedAt && x.closedAt > t.openedAt);
+    if (other) return refuse(`The account was in a trade on ${name} then (trade ${other.id}, ${utc(other.openedAt)} to ${utc(other.closedAt)}). One position per market and timeframe.`);
+
+    let story: Record<string, unknown> = {};
+    try { story = (JSON.parse(t.setup || "{}") as Record<string, unknown>) ?? {}; } catch { story = {}; }
+    const setupId = String(story.setupId ?? "");
+    const state = setupId ? await marketState(settings) : null;
+    const why = state?.outcomes[setupId] ?? "";
+    const firstStop = Number(story.firstStop) > 0 ? Number(story.firstStop) : t.stop;
+
+    // ---- the size: this account's own ----
+    const action = t.isLong ? Action.Buy : Action.Sell;
+    const signal = makeSignal({ action, leaning: action });
+    signal.entry = t.entry;
+    signal.stop = firstStop;
+    signal.takeProfit = t.takeProfit;
+    signal.rewardRisk = rewardRisk(action, t.entry, firstStop, t.takeProfit);
+    signal.confidence = 100;
+    signal.voters = 1;
+    signal.agreeing = 1;
+    const usdRate = usdRateOfSetup(t.setup);
+    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    if (!decision.allowed) return refuse(`By this account's risk rules it is not allowed: ${decision.reason}`);
+
+    // ---- that trade, on this account ----
+    const balanceBefore = acc.account.balance();
+    const placed = acc.account.open(t.symbol, t.isLong, decision.quantity, t.entry, firstStop, t.takeProfit, t.openedAt, t.confidence, t.lead, t.reasoning,
+                                    inverseOf(t.symbol), otherFramesOnly(acc.account, t.symbol, t.interval));
+    if (!placed.ok) return refuse(placed.error);
+    const id = placed.position.id;
+    const note = `Added by hand on ${utc(now)}, at the owner's request: the bot had not taken it on this account${why ? ` (${why})` : ""}. It is the trade the account "${from}" made, sized by this account's own risk.`;
+    story.addedAfterwards = note;
+    acc.account.describe(id, t.interval, JSON.stringify(story));
+    if (!acc.account.close(id, t.exit, t.closedAt, t.reason)) return refuse("The account did not take the trade.");
+    const s = acc.account.state();
+    const mine = s.trades.find((x) => x.id === id)!;
+    Object.assign(mine, { stop: t.stop, high: t.high, low: t.low, highAt: t.highAt, lowAt: t.lowAt });
+    s.trades.sort((a, b) => a.closedAt - b.closedAt);
+    if (!acc.account.restore(s)) return refuse("The account did not take the trade.");
+
+    const model = modelOfReasoning(t.reasoning);
+    const lots = lotText(t.symbol, mine.quantity / usdRate / lotUnits(t.symbol));
+    const added: Added = {
+      symbol: t.symbol, interval: t.interval, model: model ? `SBT Model ${model}` : "", side: t.isLong ? "BUY" : "SELL", entry: mine.entry, exit: mine.exit,
+      openedAt: mine.openedAt, closedAt: mine.closedAt, reason: mine.reason, lots, quantity: mine.quantity, riskAmount: decision.riskAmount, pnl: mine.pnl,
+      balanceBefore, balanceAfter: acc.account.balance(), why, tradeId: id, committed: commit,
+    };
+    if (!commit) return { error: "", added };
+
+    await afterAccountChange(acc, settings, true, now);
+    if (state && setupId) {
+      if (!state.traded.includes(setupId)) state.traded.push(setupId);
+      if (!state.placed.includes(setupId)) state.placed.push(setupId);
+      state.outcomes[setupId] = note;
+      await saveMarketState(settings, state);
+    }
+    await log("trade", `Added by hand: ${added.model ? `${added.model} ` : ""}${added.side} on ${name}, ${lots}, ${num(added.entry)} (${utc(added.openedAt)}) to ${num(added.exit)} (${utc(added.closedAt)}): `
+      + `${added.pnl >= 0 ? "+" : ""}${added.pnl.toFixed(2)} USD. ${note}`);
+    return { error: "", added };
+  });
+  return result ?? refuse("The bot is busy; try again in a moment.");
+}
