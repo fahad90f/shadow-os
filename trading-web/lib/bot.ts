@@ -37,7 +37,7 @@ import { history } from "./history";
 import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
-import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
+import { dropTrades, minutesBetween, removedText, removeListed, repairCloses, undoClose } from "./repair";
 import { moveStop, nextStop, relabel, startTrail, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
@@ -1449,6 +1449,52 @@ export async function missedEntries(symbol: string, strategy?: string): Promise<
     .sort((a, b) => a.entryTime - b.entryTime);
 }
 
+// A position followed over the minutes given, as runTick() follows one: each
+// minute against the stop as it stood, then its high or low may move the stop
+// (break-even, the trailing stop: lib/trail.ts). 'when' is the end of the
+// minute (of the one forming: now). Stops at the minute that closes it.
+// 'tag' says in the log why it is followed afterwards ("taken afterwards").
+interface MinuteSeen { when: number; open: number; last: number; high: number; low: number }
+
+function followMinutes(account: PaperAccount, p: { id: number; isLong: boolean; entry: number; stop: number; takeProfit: number; symbol: string; reasoning: string },
+                       minutes: readonly MinuteSeen[], settings: Settings, tag: string): { closed: Trade | null; stop: number; trail: Trail | null; moves: string[] } {
+  const trailR = settings.risk.trail_r;
+  const bePct = settings.risk.breakeven_pct;
+  const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
+  const buy = p.isLong;
+  const name = `${buy ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)} (${tag})`;
+  const p8 = (x: number) => +x.toPrecision(8);
+  const trail = startTrail(p);
+  const moves: string[] = [];
+  let stop = p.stop;
+  let closed: Trade | null = null;
+  for (const minute of minutes) {
+    const when = minute.when;
+    // The minute against the stop as it stood, then its high or low may move the stop.
+    const done = account.onPriceFor(p.id, stopCheckPrice(buy, stop, minute), minute.high, minute.low, when);
+    if (done.length) {
+      closed = done[0];
+      const moved = trail && trail.locked >= 0 && closed.reason === "stop_loss";
+      if (moved && relabel(account, closed.id, trail.locked > 0 ? "trailing_stop" : "break_even"))
+        closed.reason = trail.locked > 0 ? "trailing_stop" : "break_even";
+      break;
+    }
+    if (!trail || !(trailR > 0 || bePct > 0)) continue;
+    const was = trail.locked;
+    const step = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
+    if (step.stop === stop) continue;
+    const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
+      : step.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
+    if (!moveStop(account, p.id, step.stop, trail.first, when, note)) { trail.locked = was; continue; }
+    stop = step.stop;
+    if (step.event === "break-even")
+      moves.push(`Break-even: ${name} had gone ${bePct}% of the way to its target by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to the entry, ${p8(p.entry)}.`);
+    if (step.event === "locked")
+      moves.push(`Trailing stop: ${name} had gone ${((buy ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2)}R its way by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to ${p8(stop)}, +${trail.locked}R locked.`);
+  }
+  return { closed, stop, trail, moves };
+}
+
 // 'setupId': which one, when more than one entry is on record as missed on the
 // market. 'commit' false: a dry run; everything is worked out and nothing is
 // written (the account, the bot's state, the chart, the log and the alerts stay as they are).
@@ -1550,38 +1596,9 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     // ---- followed from its entry, minute by minute (as runTick() follows a position) ----
     const trailR = settings.risk.trail_r;
     const bePct = settings.risk.breakeven_pct;
-    const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
-    const trail = startTrail(p);
-    const moves: string[] = [];
-    let stop = p.stop;
-    let closed: Trade | null = null;
-    for (const c of minutes) {
-      const when = Math.min(now, c.openTime + 60_000); // the end of the minute; of the one forming, now
-      const minute = { open: c.open, last: c.close, high: c.high, low: c.low };
-      // The minute against the stop as it stood, then its high or low may move the stop.
-      const done = acc.account.onPriceFor(p.id, stopCheckPrice(buy, stop, minute), minute.high, minute.low, when);
-      if (done.length) {
-        closed = done[0];
-        const moved = trail && trail.locked >= 0 && closed.reason === "stop_loss";
-        if (moved && relabel(acc.account, closed.id, trail.locked > 0 ? "trailing_stop" : "break_even"))
-          closed.reason = trail.locked > 0 ? "trailing_stop" : "break_even";
-        break;
-      }
-      if (!trail || !(trailR > 0 || bePct > 0)) continue;
-      const was = trail.locked;
-      const step = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
-      if (step.stop === stop) continue;
-      const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
-        : step.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
-      if (!moveStop(acc.account, p.id, step.stop, trail.first, when, note)) { trail.locked = was; continue; }
-      stop = step.stop;
-      if (step.event === "break-even")
-        moves.push(`Break-even: ${side}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(symbol)} (taken afterwards) had gone `
-          + `${bePct}% of the way to its target by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to the entry, ${p8(p.entry)}.`);
-      if (step.event === "locked")
-        moves.push(`Trailing stop: ${side}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(symbol)} (taken afterwards) had gone `
-          + `${((buy ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2)}R its way by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to ${p8(stop)}, +${trail.locked}R locked.`);
-    }
+    const followed = followMinutes(acc.account, p, minutes.map((c) => ({ when: Math.min(now, c.openTime + 60_000), open: c.open, last: c.close, high: c.high, low: c.low })),
+                                   settings, "taken afterwards");
+    const { closed, trail, moves, stop } = followed;
     const newest = minutes[minutes.length - 1];
     const lots = p.quantity / usdRate / lotUnits(symbol);
     const how = !closed ? `It reached neither its stop nor its target: it is open (last ${p8(newest.close)}), and the bot follows it from here.`
@@ -1633,6 +1650,172 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     const key = marketKey(settings);
     await setJson(`view:${key}`, buildView(engine, settings, state, acc.account, acc.halted, candles[candles.length - 1].close, candles.length, now, key));
     return { error: "", taken };
+  });
+  return result ?? refuse("The bot is busy; try again in a moment.");
+}
+
+// A trade the bot closed at its stop, opened again with its stop where you say
+// it should have been (apexforex reopen-stopped, scripts/reopen-stopped.ts).
+// The close is undone on the paper account (the trade comes off the history
+// and the balance gets back what the stop took), and the trade goes on from
+// its own entry, the same size, with the new stop: followed minute by minute
+// on the one-minute prices as the bot follows every position, so it is open
+// again when the price reached neither the new stop nor the target since, or
+// closed where it reached its target (or the trailing stop) first. It is
+// refused when the price reached the new stop too: that would only be a
+// larger loss. Marked in the trade's story, the log and the setup's record;
+// its alert carries the entry's time, so the MT5 bridge and the cTrader copier
+// do not place it late. 'commit' false: a dry run, nothing is written.
+export interface Reopened {
+  symbol: string;
+  interval: string;
+  model: string;
+  side: "BUY" | "SELL";
+  tradeId: number;
+  entry: number;
+  entryTime: number;
+  oldStop: number;
+  oldExit: number;
+  oldClosedAt: number;
+  oldPnl: number;
+  newStop: number;
+  target: number;
+  quantity: number;
+  lots: string;
+  riskAmount: number; // what the new stop loses, in the account's dollars
+  lowest: number; // the extremes since the entry
+  highest: number;
+  result: string; // "open", or why it closed since: take_profit, trailing_stop, break_even
+  exit: number;
+  closedAt: number;
+  pnl: number; // closed: what it made; open: what it stands at, at the last price
+  last: number;
+  followedTo: number;
+  stopNow: number;
+  committed: boolean;
+  log: string[];
+}
+
+// 'opts' say which trade when it is not simply the newest stop on that market
+// and timeframe: its number, its model ("3"), its side, its entry price, and
+// 'closedAfter' (only a stop since then: never an old trade by mistake).
+export async function reopenStopped(symbol: string, strategy: string | undefined, newStop: number,
+                                    opts: { tradeId?: number; model?: string; side?: "buy" | "sell"; entry?: number; closedAfter?: number } = {},
+                                    commit = false): Promise<{ error: string; reopened: Reopened | null }> {
+  const refuse = (error: string) => ({ error, reopened: null as Reopened | null });
+  const result = await withLock("tick", 55_000, async () => {
+    const base = forDevice(await loadSettings(), strategy);
+    if (strategy && base.interval !== strategy) return refuse(`This account does not trade the ${strategy} timeframe.`);
+    const settings = onMarket(base, symbol);
+    const name = `${displayName(symbol)} ${settings.interval}`;
+    const now = Date.now();
+    const acc = await loadAccount(settings);
+    const here = (x: { symbol: string; interval: string }) => onFrame(x, symbol, settings.interval);
+    const plain = (x: string) => x.replace(/[^0-9a-z]/gi, "").toLowerCase();
+    const wanted = plain(opts.model ?? "");
+    const t = acc.account.trades()
+      .filter((x) => here(x) && x.reason === "stop_loss" && (!opts.tradeId || x.id === opts.tradeId) && (!wanted || plain(modelOfReasoning(x.reasoning)) === wanted)
+        && (!opts.side || x.isLong === (opts.side === "buy")) && (!opts.closedAfter || x.closedAt >= opts.closedAfter)
+        && (!opts.entry || Math.abs(x.entry - opts.entry) <= Math.abs(opts.entry) * 1e-6))
+      .sort((a, b) => b.closedAt - a.closedAt)[0];
+    if (!t) return refuse(`No ${wanted ? `Model ${opts.model} ` : ""}trade closed at its stop is on record on ${name}${opts.tradeId ? ` with the number ${opts.tradeId}` : ""}.`);
+    const buy = t.isLong;
+    const side = buy ? "BUY" : "SELL";
+    const model = modelOfReasoning(t.reasoning);
+    const what = `${model ? `SBT Model ${model} ` : ""}${side} on ${name} (trade ${t.id}, entry ${p8(t.entry)} at ${utcText(t.openedAt)})`;
+    if (!Number.isFinite(newStop) || !(newStop > 0)) return refuse(`${what}: the new stop is not a price.`);
+    if (buy ? newStop >= t.entry : newStop <= t.entry) return refuse(`${what}: the stop of a ${side} is ${buy ? "below" : "above"} its entry; ${p8(newStop)} is not.`);
+    if (buy ? newStop >= t.stop : newStop <= t.stop)
+      return refuse(`${what}: it closed at its stop ${p8(t.stop)}; a stop at ${p8(newStop)} is not beyond that, so it would have been stopped all the same.`);
+    if (t.takeProfit > 0 && (buy ? newStop >= t.takeProfit : newStop <= t.takeProfit)) return refuse(`${what}: the new stop is on the wrong side of its target.`);
+    const inTrade = acc.account.positions().find(here);
+    if (inTrade) return refuse(`${what}: the account is in a trade on ${name} now (position ${inTrade.id}). One position per market and timeframe.`);
+    const since = acc.account.trades().find((x) => here(x) && x.id !== t.id && x.closedAt > t.openedAt);
+    if (since) return refuse(`${what}: the account has traded ${name} again since that stop (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One position per market and timeframe.`);
+
+    // ---- the one-minute prices from its entry on ----
+    const src = sourceFor(settings.source);
+    const read = await minutesBetween(src, symbol, t.openedAt - 2 * 60_000, now + 60_000, 6);
+    if (!read.length || read[0].openTime > t.openedAt) return refuse(`${what}: the one-minute prices of ${displayName(symbol)} no longer reach back to its entry.`);
+    const minutes: MinuteSeen[] = [];
+    let lowest = t.entry, highest = t.entry, lowestAt = t.openedAt, highestAt = t.openedAt;
+    for (const c of read) {
+      if (c.openTime + 60_000 <= t.openedAt) continue; // before the entry
+      const when = Math.min(now, c.openTime + 60_000);
+      // The minute of the entry counts only by its close: its high and low may be from before the entry.
+      const m = c.openTime <= t.openedAt ? { when, open: NaN, last: c.close, high: c.close, low: c.close } : { when, open: c.open, last: c.close, high: c.high, low: c.low };
+      minutes.push(m);
+      if (m.low < lowest) { lowest = m.low; lowestAt = when; }
+      if (m.high > highest) { highest = m.high; highestAt = when; }
+    }
+    if (!minutes.length) return refuse(`${what}: no one-minute price since its entry.`);
+    const newest = read[read.length - 1];
+
+    // ---- the close undone, the position back with the new stop, and followed from its entry ----
+    const open = { reason: "" as const, price: 0, at: 0, last: t.entry, high: t.entry, low: t.entry, highAt: t.openedAt, lowAt: t.openedAt };
+    if (!undoClose(acc.account, { ...t, stop: newStop }, open)) return refuse(`${what}: the account did not take the trade back.`);
+    const p = acc.account.positions().find((x) => x.id === t.id);
+    if (!p) return refuse(`${what}: the account did not take the trade back.`);
+    let story: Record<string, unknown> = {};
+    try { story = (JSON.parse(t.setup || "{}") as Record<string, unknown>) ?? {}; } catch { story = {}; }
+    delete story.firstStop;
+    delete story.stopMoves;
+    story.reopened = { at: now, stop: t.stop, exit: t.exit, closedAt: t.closedAt, pnl: t.pnl, newStop };
+    acc.account.describe(p.id, t.interval, JSON.stringify(story));
+    const followed = followMinutes(acc.account, p, minutes, settings, "opened again");
+    const closed = followed.closed;
+    const far = buy ? `lowest ${p8(lowest)} in the minute to ${utcText(lowestAt)}` : `highest ${p8(highest)} in the minute to ${utcText(highestAt)}`;
+    if (closed && closed.reason === "stop_loss")
+      return refuse(`${what}: with its stop at ${p8(newStop)} it would have been stopped too, in the minute to ${utcText(closed.closedAt)} (${far}): ${closed.pnl.toFixed(2)} USD instead of ${t.pnl.toFixed(2)}. Nothing was changed.`);
+
+    const usdRate = usdRateOfSetup(t.setup);
+    const lots = p.quantity / usdRate / lotUnits(symbol);
+    const riskAmount = Math.abs(moveValue(inverseOf(symbol), t.entry, newStop, p.quantity));
+    const was = `It was closed at its stop ${p8(t.stop)} at ${utcText(t.closedAt)} (${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(2)} USD).`;
+    const how = !closed
+      ? `Since its entry the price has reached neither that stop nor the target ${p8(t.takeProfit)} (${far}): the close is undone and the trade is open again (last ${p8(newest.close)}); the bot follows it from here.`
+      : `With that stop it went on and reached its ${closed.reason === "take_profit" ? "target" : closed.reason === "trailing_stop" ? "trailing stop" : "break-even stop"} in the minute to ${utcText(closed.closedAt)}: `
+        + `${closed.pnl >= 0 ? "+" : ""}${closed.pnl.toFixed(2)} USD instead.`;
+    const lines = [
+      `Opened again: ${what}. ${was} Its stop is set to ${p8(newStop)} by hand (where it should have stood), ${lotText(symbol, lots)} as before, ${riskAmount.toFixed(2)} USD at risk at the new stop. ${how}`,
+      ...followed.moves,
+    ];
+    const still = acc.account.positions().find((x) => x.id === p.id);
+    const reopened: Reopened = {
+      symbol, interval: settings.interval, model: model ? `SBT Model ${model}` : "", side, tradeId: t.id, entry: t.entry, entryTime: t.openedAt,
+      oldStop: t.stop, oldExit: t.exit, oldClosedAt: t.closedAt, oldPnl: t.pnl, newStop, target: t.takeProfit, quantity: p.quantity, lots: lotText(symbol, lots), riskAmount,
+      lowest, highest, result: closed ? closed.reason : "open", exit: closed ? closed.exit : 0, closedAt: closed ? closed.closedAt : 0,
+      pnl: closed ? closed.pnl : moveValue(inverseOf(symbol), t.entry, newest.close, buy ? p.quantity : -p.quantity),
+      last: newest.close, followedTo: newest.openTime, stopNow: still ? still.stop : followed.stop, committed: commit, log: lines,
+    };
+    if (!commit) return { error: "", reopened };
+
+    // ---- written: the account first, then where the bot goes on from, the setup's record, the alert, the log ----
+    await afterAccountChange(acc, settings, true, now);
+    if (!closed) {
+      const checked = await getJson<Record<string, Seen>>("bot:checked", {});
+      checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low };
+      await setJson("bot:checked", checked);
+      if (followed.trail) {
+        const trails = await getJson<Record<string, Trail>>("bot:trail", {});
+        trails[p.id] = followed.trail;
+        await setJson("bot:trail", trails);
+      }
+    }
+    const setupId = String(story.setupId ?? "");
+    const state = setupId ? await marketState(settings) : null;
+    if (state && setupId) {
+      state.outcomes[setupId] = `Opened again by hand (${utcText(now)}): its stop is ${p8(newStop)} now; the stop at ${p8(t.stop)} was undone.`;
+      await saveMarketState(settings, state);
+    }
+    await pushAlert({
+      time: t.openedAt, type: "open", ref: p.id, symbol, side: buy ? "buy" : "sell", lots, units: p.quantity / usdRate,
+      entry: t.entry, sl: newStop, tp: t.takeProfit, riskUsd: riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+      trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: model ? `SBT Model ${model}` : "", interval: settings.interval,
+    }).catch(() => {});
+    for (const line of lines) await log("trade", line);
+    if (closed) await recordClosed([closed]);
+    return { error: "", reopened };
   });
   return result ?? refuse("The bot is busy; try again in a moment.");
 }
