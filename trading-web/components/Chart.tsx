@@ -411,6 +411,14 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       // trailing stop): before it starts, at +rR (the stop jumps to that price);
       // after, at the best price so far, past which the stop follows rR behind.
       // A target closer than that comes first: the line is dimmed and says so.
+      // Where break-even moves the stop to the entry (Risk Manager → Break-even):
+      // a share of the way to the target. Gone once the stop is at the entry.
+      if (p.breakEven) {
+        priceLines.push(s.createPriceLine({
+          price: p.breakEven.at, color: TRAIL, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true,
+          title: `BE at ${+p.breakEven.pct.toFixed(0)}% to TP: SL moves to entry`,
+        }));
+      }
       if (p.trail) {
         const r = `${+p.trail.r.toFixed(2)}R`;
         priceLines.push(s.createPriceLine({

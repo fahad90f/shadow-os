@@ -362,7 +362,7 @@ interface USettings {
 const LABEL: Record<string, string> = {
   risk_per_trade_pct: "Risk per trade (%)", max_daily_loss_pct: "Daily loss limit (%)", max_drawdown_pct: "Max drawdown (%)",
   min_reward_risk: "Min reward / risk", min_confidence: "Min AI confidence", min_agreeing: "Min agreeing analysts",
-  max_open_positions: "Max open trades", cooldown_minutes: "Cooldown (min)", trail_r: "Trailing stop (R)",
+  max_open_positions: "Max open trades", cooldown_minutes: "Cooldown (min)", trail_r: "Trailing stop (R)", breakeven_pct: "Break-even (% of the way to TP)",
   starting_balance: "Starting balance ($)", fee_pct: "Fee (%)", slippage_pct: "Slippage (%)", leverage: "Leverage (1:N)",
   before_minutes: "Before news (min)", after_minutes: "After news (min)",
   swing_strength: "Swing strength", stop_buffer_atr: "Stop buffer (ATR)", pd_distance_atr: "PD distance (ATR)",

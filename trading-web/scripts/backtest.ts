@@ -62,7 +62,7 @@ import { makePaperSettings, moveValue, PaperAccount } from "../lib/core";
 import { accountViewOf, drawdownReached } from "../lib/core/risk";
 import { Action, rewardRisk } from "../lib/core/signal";
 import { Engine, modelLabel, type Event as SbtEvent } from "../lib/sbt";
-import { moveStop, relabel, startTrail, trailStop, type Trail } from "../lib/trail";
+import { moveStop, nextStop, relabel, startTrail, type Trail } from "../lib/trail";
 import { hoursHold } from "../lib/hours";
 import { intervalMs, inverseOf, sourceFor, type Candle } from "../lib/market";
 
@@ -218,6 +218,7 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
   const trails: Record<number, Trail> = {};
   const opened = new Map<number, Opened>(); // each trade as it opened (the stop moves later)
   const trailR = settings.risk.trail_r;
+  const bePct = settings.risk.breakeven_pct;
   const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
   let halted = false;
 
@@ -246,10 +247,11 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
       markHalt(M.m.symbol, at);
       return;
     }
-    if (!trail || !(trailR > 0)) return;
-    const stepMove = trailStop(p.isLong, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+    if (!trail || !(trailR > 0 || bePct > 0)) return;
+    const stepMove = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
     if (stepMove.stop === stop) return;
-    const note = stepMove.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+    const note = stepMove.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
+      : stepMove.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
     moveStop(account, p.id, stepMove.stop, trail.first, at, note);
   };
 
@@ -492,7 +494,7 @@ async function main() {
   applySbt(settings, args.sbt); // try a strategy rule on or off
   applyRisk(settings, args.risk); // and a risk setting
   const startBalance = args.balance > 0 ? args.balance : settings.paper.starting_balance;
-  console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R${args.trailR !== null ? " (overridden for this run)" : ""}.`);
+  console.log(`Strategy: ${settings.interval} on ${settings.source}; risk ${settings.risk.risk_per_trade_pct}% / trade, R/R ≥ ${settings.risk.min_reward_risk}, trail ${settings.risk.trail_r}R, break-even ${settings.risk.breakeven_pct > 0 ? `at ${settings.risk.breakeven_pct}% of the way to the target` : "off"}${args.trailR !== null ? " (overridden for this run)" : ""}.`);
 
   // 3) run it.
   const { account, halted, firstAt, lastAt, markets, opened } = await runBacktest(settings, args);
@@ -515,9 +517,9 @@ async function main() {
     await setJson("account", { account: account.toJSON(), halted, lastCurve: lastAt });
     await clearEquity();
     for (const p of equityCurve(account, firstAt, startBalance, lastAt)) await addEquity(p.time, p.value);
-    await log("info", `Simulated history: a ${args.days}-day backtest of the strategy on real past prices (${account.tradeCount()} paper trades, trail ${settings.risk.trail_r}R). Not live trading.`, lastAt);
+    await log("info", `Simulated history: a ${args.days}-day backtest of the strategy on real past prices (${account.tradeCount()} paper trades, trail ${settings.risk.trail_r}R, break-even ${settings.risk.breakeven_pct > 0 ? `at ${settings.risk.breakeven_pct}% of the way to the target` : "off"}). Not live trading.`, lastAt);
   });
-  console.log(`\nSaved ${account.tradeCount()} simulated trades and the equity curve to "${args.user}" (settings applied: ${settings.interval}, trail ${settings.risk.trail_r}R). Marked as a backtest.`);
+  console.log(`\nSaved ${account.tradeCount()} simulated trades and the equity curve to "${args.user}" (settings applied: ${settings.interval}, trail ${settings.risk.trail_r}R, break-even ${settings.risk.breakeven_pct > 0 ? `at ${settings.risk.breakeven_pct}% of the way to the target` : "off"}). Marked as a backtest.`);
 }
 
 main().catch((e) => { console.error(`\nBacktest failed: ${(e as Error).message}`); process.exit(1); });

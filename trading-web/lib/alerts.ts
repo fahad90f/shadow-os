@@ -28,6 +28,7 @@ export interface Alert {
   riskUsd: number; // what the stop loses on the website's paper account
   riskPct: number; // the risk per trade, percent of the account
   trailR: number; // at this many R the stop to +this many R (the 1:1 lock), then this many R behind the best price; 0: off
+  bePct?: number; // break-even: at this many percent of the way to the target the stop moves to the entry; 0 or missing: off
   model: string; // "SBT Model 7A" …
   interval: string;
   exit?: number; // a close: its price, why, and what it made
@@ -135,8 +136,9 @@ export async function noteBridge(seen: BridgeSeen): Promise<void> {
 
 // Plain text, one line each, fields split by "|" (MQL5 has no JSON reader):
 //   OK|<last id>|<server time ms>
-//   A|<id>|<time ms>|<open or close>|<ref>|<symbol>|<buy or sell>|<lots>|<units>|<entry>|<sl>|<tp>|<risk USD>|<risk %>|<trail R>|<model>|<interval>|<exit>|<reason>
-// or ERR|<message>.
+//   A|<id>|<time ms>|<open or close>|<ref>|<symbol>|<buy or sell>|<lots>|<units>|<entry>|<sl>|<tp>|<risk USD>|<risk %>|<trail R>|<model>|<interval>|<exit>|<reason>|<break-even %>
+// or ERR|<message>. New fields go at the end: an Expert Advisor made before a
+// field existed reads the ones it knows and ignores the rest.
 const field = (v: unknown) => String(v ?? "").replace(/[|\r\n]/g, " ");
 const num = (v: number | undefined) => (Number.isFinite(v) ? String(+(v as number).toPrecision(12)) : "0");
 
@@ -144,7 +146,7 @@ export function mt5Text(alerts: readonly Alert[], last: number, now: number): st
   const lines = [`OK|${last}|${now}`];
   for (const a of alerts) {
     lines.push(["A", a.id, a.time, a.type, a.ref, field(a.symbol), a.side, num(a.lots), num(a.units), num(a.entry), num(a.sl), num(a.tp),
-      num(a.riskUsd), num(a.riskPct), num(a.trailR), field(a.model), field(a.interval), num(a.exit), field(a.reason)].join("|"));
+      num(a.riskUsd), num(a.riskPct), num(a.trailR), field(a.model), field(a.interval), num(a.exit), field(a.reason), num(a.bePct)].join("|"));
   }
   return lines.join("\n") + "\n";
 }

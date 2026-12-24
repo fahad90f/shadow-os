@@ -221,6 +221,22 @@ as before.)
   and its R is counted from its first stop. The MT5 EA does the same; a stop
   its broker cannot take yet (too near the price) it keeps itself and closes
   the trade at market when the price reaches it.
+- **Break-even** (*Risk Manager → Break-even*, off by default; `lib/trail.ts`).
+  A second, separate rule, measured by the target and not by R: when a trade
+  has gone the set share of the way from its entry to its target (50: halfway),
+  its stop moves to the entry. A trade that turns back from there ends with
+  nothing lost (but for costs) instead of at its stop; it is listed as
+  *break-even*, the open positions show **BE** by the stop, and the chart draws
+  the price where the stop will move ("BE at 50% to TP"). It also covers a
+  target nearer than 1R, where the 1:1 lock never starts; further out the
+  trailing stop takes over where it locks more. The same minute-by-minute
+  order applies: a minute is checked against the stop as it stood before it
+  may move it. What it costs: a trade that only dips back to its entry before
+  going on to its target is closed at the entry too. Try it on past prices
+  before switching it on (`--risk breakeven_pct=50` on a backtest). A cTrader
+  copy follows the moved stop; the MT5 EA does not move its own stop for this
+  rule yet, and closes its copy when the website closes the trade (the alert
+  carries the setting as its last field for a later EA).
 - **Alerts and the MT5 bridge** (*Alerts* page; `lib/alerts.ts`,
   `public/mt5/ApexForexBridge.mq5`). Every trade the bot opens or closes on
   an account is kept as an alert: the pair, buy or sell, the lots (and the

@@ -59,6 +59,12 @@ export default function RiskPage() {
                        : "Off: every trade keeps the stop it opened with. Set 1 to lock the full 1:1 at 1R, then a stop 1R behind the best price."}>
               <NumberField label="Lock 1:1, then trailing stop" value={r.trail_r} onSave={set("trail_r")} step={0.5} min={0} max={10} unit="R" />
             </Setting>
+            <Setting title="Break-even"
+                     sub={r.breakeven_pct > 0
+                       ? `When a trade has gone ${r.breakeven_pct}% of the way from its entry to its target, its stop moves to the entry: if the price turns back from there, the trade ends with nothing lost (but for costs) instead of at its stop. It is measured by the target, so it also covers a target nearer than ${r.trail_r > 0 ? `${r.trail_r}R, where the lock above never starts` : "1R"}. A trade that only dips back to its entry before going on to its target is closed there too.`
+                       : "Off. Set 50 to move a trade's stop to its entry once it is halfway to its target."}>
+              <NumberField label="Break-even" value={r.breakeven_pct} onSave={set("breakeven_pct")} step={5} min={0} max={95} unit="%" />
+            </Setting>
           </Card>
           <div className="col" style={{ gap: 16 }}>
             <Card title="For trades placed by hand from an AI signal">

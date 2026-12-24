@@ -38,7 +38,7 @@ import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { dropTrades, removedText, removeListed, repairCloses } from "./repair";
-import { moveStop, relabel, startTrail, trailStop, type Trail } from "./trail";
+import { moveStop, nextStop, relabel, startTrail, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { hoursHold } from "./hours";
@@ -616,6 +616,7 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
   // Break-even and the trailing stop (lib/trail.ts), by position.
   const trails = await getJson<Record<string, Trail>>("bot:trail", {});
   const trailR = settings.risk.trail_r;
+  const bePct = settings.risk.breakeven_pct;
   const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
   for (const p of acc.account.positions()) {
     if (!mine(p.symbol)) continue;
@@ -642,16 +643,19 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
           await recordClosed(closed);
           break;
         }
-        if (!trail || !(trailR > 0)) continue;
+        if (!trail || !(trailR > 0 || bePct > 0)) continue;
         const was = trail.locked;
-        const step = trailStop(p.isLong, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+        const step = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
         if (step.stop === stop) continue;
         const name = `${p.isLong ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)}`;
-        const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+        const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
+          : step.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
         if (!moveStop(acc.account, p.id, step.stop, trail.first, now, note)) { trail.locked = was; continue; }
         stop = step.stop;
         closedAny = true; // saved with the account
         const reached = ((p.isLong ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2);
+        if (step.event === "break-even")
+          await log("trade", `Break-even: ${name} went ${bePct}% of the way to its target (best ${+trail.best.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to the entry, ${+p.entry.toPrecision(8)}.`);
         if (step.event === "locked")
           await log("trade", was < 0
             ? `Trailing stop: ${name} went ${reached}R its way (best ${+trail.best.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to ${+stop.toPrecision(8)}, +${trail.locked}R locked (the full ${trailR}:1; the entry was ${+p.entry.toPrecision(8)}). It now follows the best price ${trailR}R behind; the target stays at ${+p.takeProfit.toPrecision(8)}.`
@@ -994,7 +998,7 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
   await pushAlert({
     time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
     entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
-    trailR: settings.risk.trail_r, model: modelName(s), interval: settings.interval,
+    trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: modelName(s), interval: settings.interval,
   }).catch(() => {});
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
@@ -1130,7 +1134,7 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
   await pushAlert({
     time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
     entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
-    trailR: settings.risk.trail_r, model: "QML model", interval: settings.interval,
+    trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: "QML model", interval: settings.interval,
   }).catch(() => {});
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
@@ -1545,6 +1549,7 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
 
     // ---- followed from its entry, minute by minute (as runTick() follows a position) ----
     const trailR = settings.risk.trail_r;
+    const bePct = settings.risk.breakeven_pct;
     const costPct = 2 * settings.paper.fee_pct + settings.paper.slippage_pct;
     const trail = startTrail(p);
     const moves: string[] = [];
@@ -1562,13 +1567,17 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
           closed.reason = trail.locked > 0 ? "trailing_stop" : "break_even";
         break;
       }
-      if (!trail || !(trailR > 0)) continue;
+      if (!trail || !(trailR > 0 || bePct > 0)) continue;
       const was = trail.locked;
-      const step = trailStop(buy, p.entry, stop, trail, minute.high, minute.low, trailR, costPct);
+      const step = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
       if (step.stop === stop) continue;
-      const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked` : "";
+      const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
+        : step.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
       if (!moveStop(acc.account, p.id, step.stop, trail.first, when, note)) { trail.locked = was; continue; }
       stop = step.stop;
+      if (step.event === "break-even")
+        moves.push(`Break-even: ${side}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(symbol)} (taken afterwards) had gone `
+          + `${bePct}% of the way to its target by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to the entry, ${p8(p.entry)}.`);
       if (step.event === "locked")
         moves.push(`Trailing stop: ${side}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(symbol)} (taken afterwards) had gone `
           + `${((buy ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2)}R its way by ${utcText(when)} (best ${p8(trail.best)}); its stop moved to ${p8(stop)}, +${trail.locked}R locked.`);
@@ -1616,7 +1625,7 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     await pushAlert({
       time: at, type: "open", ref: p.id, symbol, side: buy ? "buy" : "sell", lots, units: p.quantity / usdRate,
       entry: p.entry, sl: s.stop, tp: target, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
-      trailR, model: modelName(s), interval: settings.interval,
+      trailR, bePct, model: modelName(s), interval: settings.interval,
     }).catch(() => {});
     for (const line of lines) await log("trade", line);
     if (closed) await recordClosed([closed]);
