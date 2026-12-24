@@ -42,6 +42,7 @@ import { moveStop, nextStop, relabel, startTrail, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { hoursHold } from "./hours";
+import { sameEntry, samePrices, withSharedPrices } from "./sameprices";
 import { loadSettings, type Settings } from "./settings";
 import type { QmlDraw, ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
@@ -377,7 +378,8 @@ function checksOf(decision: RiskDecision) {
 export interface TickResult { ran: boolean; error: string }
 
 // The minute a position was last looked at, as it was then.
-export interface Seen { time: number; high: number; low: number }
+// 'at': when those prices were read, where they were shared by a run (lib/sameprices.ts).
+export interface Seen { time: number; high: number; low: number; at?: number }
 
 // The price now and the extremes it reached since the last look: candles
 // newer than the one seen count whole; the one seen only beyond its high and
@@ -496,13 +498,14 @@ export async function strategyIntervals(settings: Settings, now = Date.now()): P
 const ACCOUNTS_AT_ONCE = 3;
 
 // For a scheduler (/api/tick): every account, each on its own data, one run
-// on every timeframe it trades.
+// on every timeframe it trades. Every account is run on the same prices, each
+// market read once (lib/sameprices.ts).
 export async function tickScheduled(): Promise<TickResult & { intervals: string[]; accounts: string[] }> {
   const accounts = await botAccounts();
   const all = new Set<string>();
   let ran = false;
   let error = "";
-  await pool(accounts, ACCOUNTS_AT_ONCE, (user) => asUser(user, async () => {
+  await withSharedPrices(() => pool(accounts, ACCOUNTS_AT_ONCE, (user) => asUser(user, async () => {
     try {
       const intervals = await strategyIntervals(await loadSettings());
       for (const interval of intervals) {
@@ -514,7 +517,7 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
     } catch (e) {
       if (!error) error = `${user}: ${(e as Error).message}`; // the other accounts still run
     }
-  }));
+  })));
   return { ran, error, intervals: [...all], accounts };
 }
 
@@ -574,7 +577,7 @@ export async function tick(force = false, strategy?: string, market = ""): Promi
 
 async function runTick(settings: Settings, market = ""): Promise<TickResult> {
   const now = Date.now();
-  const src = sourceFor(settings.source);
+  const src = samePrices(sourceFor(settings.source));
   const step = intervalMs(settings.interval);
   // One market only (a timer in pieces): its own open positions; the first
   // market's piece also takes the account's chores and the positions on markets
@@ -626,7 +629,12 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
       const recent = (await candlesSince(src, p.symbol, since)).filter((c) => c.openTime + 60_000 > since);
       if (!recent.length) continue;
       const newest = recent[recent.length - 1];
-      checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low };
+      // Prices shared by the run, read before this account's own last look (an
+      // open page ran it meanwhile) or before the trade opened: older than what
+      // it was checked on, so they say nothing new. The next run goes on.
+      const at = src.readAt(p.symbol, "1m");
+      if (at && ((seen?.at ?? 0) > at || p.openedAt > at)) continue;
+      checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low, at: at || Date.now() };
       let trail = trails[p.id] ?? startTrail(p);
       if (trail) trails[p.id] = trail;
       let stop = p.stop;
@@ -919,8 +927,11 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
                           acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number) {
   state.traded.push(s.id);
   const signal = signalFor(engine, s);
-  // The order is filled at the price now.
-  signal.entry = price;
+  // The order is filled at the price now; the same entry on another account a
+  // moment ago, at the price it got (lib/sameprices.ts).
+  const buys = signal.action === Action.Buy;
+  signal.entry = sameEntry(`${settings.source}:${settings.symbol}:${settings.interval}|${s.id}|${s.entryTime}|${s.entry}`, price,
+    (x) => (buys ? signal.stop < x && x < signal.takeProfit : signal.takeProfit < x && x < signal.stop), now);
   signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
   const symbol = settings.symbol;
   const inverse = inverseOf(symbol);
@@ -1058,7 +1069,8 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
         state.outcomes[q.id] = release ? heldText(release, settings.symbol, settings.news) : closed!;
         await log("risk", `${qmlName(q)} on ${name}: ${state.outcomes[q.id]}`);
       } else if (inTime) {
-        await executeQml(q, settings, state, acc, price, now);
+        await executeQml(q, settings, state, acc, sameEntry(`${settings.source}:${settings.symbol}:${settings.interval}|${q.id}|${q.entryTime}`, price,
+          (x) => (q.bullish ? q.stop < x && x < q.target : q.target < x && x < q.stop), now), now);
       } else {
         state.traded.push(q.id);
         state.outcomes[q.id] = "Missed: the entry came in a candle that closed before the bot looked again; not traded late.";
@@ -1821,7 +1833,7 @@ export async function reopenStopped(symbol: string, strategy: string | undefined
 }
 
 async function priceNow(settings: Settings, symbol: string): Promise<number> {
-  const src = sourceFor(settings.source);
+  const src = samePrices(sourceFor(settings.source));
   const c = await src.candles(symbol, "1m", 2);
   return c.length ? c[c.length - 1].close : 0;
 }
