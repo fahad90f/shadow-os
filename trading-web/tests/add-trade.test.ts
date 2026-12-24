@@ -70,3 +70,28 @@ it("is the same trade at this account's own size, marked as added, and only once
   });
   expect((await db.asUser("one", account)).trades()).toHaveLength(1);
 });
+
+it("passes over the daily loss limit only when told to, and says so", async () => {
+  const t = (await db.asUser("one", account)).trades()[0];
+  await db.accountCreate({ username: "three", passwordHash: "x", createdAt: 1, lastLogin: 0 });
+  await db.asUser("three", async () => {
+    expect(await settings.changeSetting("paper", "starting_balance", 200)).toBe("");
+    expect(await settings.changeSetting("risk", "risk_per_trade_pct", 5)).toBe("");
+    expect(await settings.changeSetting("risk", "max_daily_loss_pct", 3)).toBe("");
+    expect(await bot.resetAccount()).toBe("");
+    const s = await settings.loadSettings();
+    const acc = await bot.loadAccount(s);
+    const p = acc.account.open("GBPUSD", true, 100, 1.3, 1.2, 1.5, IN - 40, 100, "sbt", "[SBT Model 1] a loss").position;
+    acc.account.describe(p.id, s.interval, "{}");
+    acc.account.close(p.id, 1.2, IN - 20, "stop_loss"); // -10 of 200: 5 %
+    await bot.saveAccount(acc.account, false, 0);
+    expect((await add.addTrade(t, "one", true)).error).toMatch(/Daily loss limit: 5\.00 % lost today, limit 3\.0 %/);
+    expect((await account()).trades()).toHaveLength(1);
+    const done = await add.addTrade(t, "one", true, true);
+    expect(done.error).toBe("");
+    expect(done.added!.overLimit).toMatch(/^Daily loss limit: /);
+    expect(done.added!.riskAmount).toBeCloseTo(9.5, 6); // 5 % of what is left
+    expect(JSON.parse((await account()).trades().at(-1)!.setup).addedAfterwards).toMatch(/over its daily loss limit \(Daily loss limit: 5\.00 %/);
+    expect((await settings.loadSettings()).risk.max_daily_loss_pct).toBe(3); // the rule stays as it was
+  });
+});

@@ -3,7 +3,9 @@
 // Add to an account's history a closed trade another account of the site made
 // today and this one did not (lib/addtrade.ts): the same entry, exit and times,
 // this account's own size, marked as added by hand. Prints why the bot had not
-// taken it. Without --commit it changes nothing (a dry run).
+// taken it. Without --commit it changes nothing (a dry run). A trade the
+// account's daily loss limit refuses is added only with --over-daily-limit, on
+// its owner's word.
 //
 // Run it ON THE SERVER (as `apexforex take-missed` is run).
 //
@@ -34,12 +36,13 @@ async function main() {
   if (!t) throw new Error(`${from} has no closed trade ${id}`);
   await asUser(user, async () => {
     for (let tries = 0; ; tries++) {
-      const { error, added: a } = await addTrade(t, from, commit);
+      const { error, added: a } = await addTrade(t, from, commit, process.argv.includes("--over-daily-limit"));
       if (a) {
         console.log(`${a.committed ? "ADDED" : "DRY RUN (nothing written)"}  ${user}: ${a.model} ${a.side} on ${displayName(a.symbol)} ${a.interval}, trade ${a.tradeId}`);
         console.log(`  entry:    ${num(a.entry)} at ${utc(a.openedAt)}, ${a.lots}, ${a.riskAmount.toFixed(2)} USD at risk`);
         console.log(`  exit:     ${num(a.exit)} at ${utc(a.closedAt)} (${a.reason}): ${money(a.pnl)}`);
         console.log(`  balance:  ${a.balanceBefore.toFixed(2)} -> ${a.balanceAfter.toFixed(2)}`);
+        if (a.overLimit) console.log(`  over the account's own rule: ${a.overLimit}`);
         console.log(`  the bot had not taken it: ${a.why || "no reason on record"}`);
         return;
       }
