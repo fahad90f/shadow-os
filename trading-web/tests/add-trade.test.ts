@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A trade of one account added to another's history by hand (lib/addtrade.ts).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { MarketSource } from "@/lib/market/types";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-add-"));
+process.env.DATABASE_FILE = path.join(dir, "test.json");
+delete process.env.OANDA_TOKEN;
+delete process.env.MARKET_SOURCE;
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const source: MarketSource = {
+  name: "oanda", label: "Scripted", markets: () => ["XAUUSD", "EURUSD"], candles: async () => [],
+  ticker: async (symbol) => ({ symbol, price: 0, high: 0, low: 0, changePct: 0 }),
+};
+let bot: typeof import("@/lib/bot");
+let db: typeof import("@/lib/db");
+let settings: typeof import("@/lib/settings");
+let add: typeof import("@/lib/addtrade");
+let alerts: typeof import("@/lib/alerts");
+// Two times of one UTC day, before now.
+const day = Math.floor(Date.now() / 86_400_000) * 86_400_000;
+const OUT = Math.max(day + 120, Date.now() - 60_000), IN = Math.max(day + 60, OUT - 20 * 60_000);
+const account = async () => (await bot.loadAccount(await settings.loadSettings())).account;
+
+beforeAll(async () => {
+  (await import("@/lib/market")).setTestSource(source);
+  [bot, db, settings, add, alerts] = await Promise.all([import("@/lib/bot"), import("@/lib/db"), import("@/lib/settings"), import("@/lib/addtrade"), import("@/lib/alerts")]);
+  for (const [user, balance, risk] of [["one", 10000, 1], ["two", 200, 5]] as const) {
+    await db.accountCreate({ username: user, passwordHash: "x", createdAt: 1, lastLogin: 0 });
+    await db.asUser(user, async () => {
+      expect(await settings.changeSetting("paper", "starting_balance", balance)).toBe("");
+      expect(await settings.changeSetting("risk", "risk_per_trade_pct", risk)).toBe("");
+      expect(await bot.resetAccount()).toBe("");
+    });
+  }
+});
+
+it("is the same trade at this account's own size, marked as added, and only once", async () => {
+  const t = await db.asUser("one", async () => {
+    const s = await settings.loadSettings();
+    const acc = await bot.loadAccount(s);
+    const p = acc.account.open("EURUSD", true, 10, 3650, 3640, 3660, IN, 100, "sbt", "[SBT Model 2] test").position;
+    acc.account.describe(p.id, s.interval, JSON.stringify({ setupId: "S", firstStop: 3640 }));
+    acc.account.close(p.id, 3660, OUT, "take_profit");
+    await bot.saveAccount(acc.account, false, 0);
+    return acc.account.trades()[0];
+  });
+  await db.asUser("two", async () => {
+    const before = JSON.stringify([(await account()).toJSON(), await db.activity(50)]);
+    const dry = await add.addTrade(t, "one");
+    expect(dry.error).toBe("");
+    expect(dry.added).toMatchObject({ committed: false, model: "SBT Model 2", side: "BUY", entry: 3650, exit: 3660, reason: "take_profit", balanceBefore: 200 });
+    expect(dry.added!.riskAmount).toBeCloseTo(10, 6); // 5 % of 200
+    expect(dry.added!.pnl).toBeCloseTo(10, 6); // a target as far as the stop
+    expect(JSON.stringify([(await account()).toJSON(), await db.activity(50)])).toBe(before);
+
+    expect((await add.addTrade(t, "one", true)).error).toBe("");
+    const a = await account();
+    expect(a.positions()).toEqual([]);
+    expect(a.trades()).toMatchObject([{ symbol: "EURUSD", entry: 3650, exit: 3660, openedAt: IN, closedAt: OUT, reason: "take_profit", interval: t.interval }]);
+    expect(a.balance()).toBeCloseTo(210, 6);
+    expect(JSON.parse(a.trades()[0].setup).addedAfterwards).toMatch(/^Added by hand .* the account "one" made/);
+    expect((await db.activity(5)).some((x) => /^Added by hand: SBT Model 2 BUY on EUR\/USD/.test(x.text))).toBe(true);
+    expect((await alerts.alertBox()).list).toEqual([]); // nothing for a broker
+    expect((await add.addTrade(t, "one", true)).error).toMatch(/was in a trade on EUR\/USD/);
+  });
+  expect((await db.asUser("one", account)).trades()).toHaveLength(1);
+});
