@@ -331,6 +331,9 @@ int main(int argc, char **argv)
         QStringLiteral("With --speed-test: ask for an action, with the assistant's own instructions and tools."));
     QCommandLineOption speedThinkOpt(QStringLiteral("speed-test-think"),
         QStringLiteral("With --speed-test: let the models think first, as \"Think hard\" does."));
+    QCommandLineOption speedAskOpt(QStringLiteral("speed-test-ask"),
+        QStringLiteral("With --speed-test: send this message instead of the built-in one, and show the replies."),
+        QStringLiteral("text"));
     QCommandLineOption speedExtraOpt(QStringLiteral("speed-test-extra"),
         QStringLiteral("With --speed-test: add these fields to every request (<json>)."), QStringLiteral("json"));
     QCommandLineOption setKeyOpt(QStringLiteral("set-api-key"),
@@ -366,7 +369,7 @@ int main(int argc, char **argv)
     QCommandLineOption backgroundOpt(QStringLiteral("background"),
         QStringLiteral("Start without a window and listen for the wake word."));
     app.parser().addOptions({selftestOpt, sessionOpt, outOpt, timeoutOpt, actionsOpt, speechTextOpt, backgroundOpt,
-                             askOpt, askTimeoutOpt, askThinkOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
+                             askOpt, askTimeoutOpt, askThinkOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedAskOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
     if (!app.processArguments())
         return 0;
 
@@ -383,6 +386,7 @@ int main(int argc, char **argv)
         speed.models = app.parser().value(speedOpt);
         speed.tools = app.parser().isSet(speedToolsOpt);
         speed.think = app.parser().isSet(speedThinkOpt);
+        speed.ask = app.parser().value(speedAskOpt);
         if (app.parser().isSet(speedExtraOpt)) {
             speed.extra = QJsonDocument::fromJson(app.parser().value(speedExtraOpt).toUtf8()).object();
             if (speed.extra.isEmpty()) {

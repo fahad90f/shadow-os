@@ -49,11 +49,20 @@ STEP = "stepfun-ai/step-5-preview"
 GLM = "z-ai/glm-5.3-flash"
 MUSE = "meta/muse-glimmer-30b"
 
-# The built-in groups (assistantconfig.cpp), lead first where it matters.
+# The groups these tests work with, lead first where it matters. They are
+# written into every test's conf file (Run.conf), so the built-in lists can
+# follow what NVIDIA offers without touching the tests.
 CODING = [KIMI, MINIMAX, SUPER_VL, LAGUNA, ULTRA, GEMMA]
 AGENTS = [KIMI, BOLT, MINIMAX, SUPER_VL, LIGHTNING, LAGUNA, ULTRA, GEMMA]
 CHAT = [MISTRAL, BOLT, SUPER_VL, STEP, GLM, MUSE, LAGUNA, ULTRA]
 VISION_FIRST4 = [SUPER_VL, KIMI, STEP, GLM]
+VISION = VISION_FIRST4 + [MISTRAL, MUSE, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "nvidia/cosmos-reason2-8b"]
+GROUPS = {
+    "coding": CODING, "agents": AGENTS, "chat": CHAT, "vision": VISION,
+    "lead_coding": [KIMI, ULTRA, MINIMAX, LAGUNA, SUPER_VL],
+    "lead_agents": [ULTRA, KIMI, MINIMAX, SUPER_VL, LAGUNA],
+    "lead_chat": [MISTRAL, ULTRA, GLM, STEP, SUPER_VL],
+}
 
 CHAT_Q = "What is the capital of France?"
 CODE_Q = "Write a python function that reverses a string"
@@ -136,12 +145,19 @@ class Run:
         self.cache_path = os.path.join(self.home, ".cache", "shadow", "assistant-models.json")
         self.mock = MockNvidia(behaviour or Behaviour()).start() if service else None
         self.n = 0
+        self.conf("")
 
     def close(self):
         if self.mock:
             self.mock.stop()
 
     def conf(self, text):
+        """Write the conf file: 'text', and GROUPS where it does not name its own."""
+        lines = [f"{k}={', '.join(v)}" for k, v in GROUPS.items() if f"\n{k}=" not in "\n" + text]
+        if "[team]\n" in text:
+            text = text.replace("[team]\n", "[team]\n" + "\n".join(lines) + "\n", 1)
+        else:
+            text += "\n[team]\n" + "\n".join(lines) + "\n"
         with open(self.conf_path, "w") as f:
             f.write(text)
 
@@ -201,6 +217,14 @@ class Run:
         return [r for r in self.chats() if not r["advisor"] and not r["images"]]
 
 
+class TeamRun(Run):
+    """A run with [team] mode=team: the others contribute before the answer."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.conf("[team]\nmode=team\n")
+
+
 TESTS = []
 
 
@@ -213,13 +237,215 @@ def names(models):
     return sorted(short(m) for m in models)
 
 
+# ----------------------------------------------------------------------------- answering fast
+@test
+def quick_model_answers_alone(suite):
+    """As installed: one request, to one model, told not to think at length first; nobody is waited for."""
+    r = Run(suite, "fast")
+    try:
+        d = r.ask(CHAT_Q).done
+        chats = r.chats()
+        check(d["error"] == "" and d["model"] == MISTRAL and d["reply"].startswith("LEAD "), f"{d}")
+        check(len(chats) == 1 and not chats[0]["advisor"], f"{[(c['model'], c['advisor']) for c in chats]}")
+        check("run_shell_command" in chats[0]["tools"], "it cannot act")
+        check((chats[0]["template_args"] or {}).get("enable_thinking") is False, f"{chats[0]['template_args']}")
+        check(d["t"] < 1.5, f"took {d['t']} s")
+        check(r.dump("config")["team"]["mode"] == "fast", "fast is not the default")
+    finally:
+        r.close()
+
+
+@test
+def stuck_model_is_overtaken(suite):
+    """The preferred model shows nothing: the next is asked too, its answer is used, and it goes first from then on."""
+    b = Behaviour()
+    b.delays = {MISTRAL: 25}
+    r = Run(suite, "stuck", b)
+    try:
+        res = r.ask(CHAT_Q, "And of Italy?")
+        first, second = res.turns
+        check(first["error"] == "" and first["model"] == ULTRA and 1.5 < first["t"] < 4, f"{first['model']} after {first['t']} s")
+        check(res.state(MISTRAL, first) == "late", f"{first['team']}")
+        check(second["model"] == ULTRA and second["t"] - first["t"] < 1.5, f"the next message: {second['model']}, {second['t'] - first['t']} s")
+        # Kept for the next start of the app.
+        d = r.ask(CHAT_Q).done
+        check(d["model"] == ULTRA and d["t"] < 1.5, f"after a restart: {d['model']}, {d['t']} s")
+    finally:
+        r.close()
+
+
+@test
+def two_stuck_models(suite):
+    """Two in a row are stuck: still an answer within seconds."""
+    b = Behaviour()
+    b.delays = {ULTRA: 25, KIMI: 25}
+    r = Run(suite, "stuck_two", b)
+    try:
+        res = r.ask(TOOL_Q)
+        d = res.done
+        check(d["error"] == "" and d["model"] == MINIMAX and "team-ok" in d["reply"], f"{d['model']} {d['error']}")
+        check(d["t"] < 7, f"took {d['t']} s")
+        # The second step of the turn went straight to the one that answered.
+        check([l["model"] for l in r.leads() if l["roles"][-1] == "tool"] == [MINIMAX], "the next step was a race again")
+    finally:
+        r.close()
+
+
+@test
+def failing_model_costs_no_time(suite):
+    """An error is not waited out: the next model is asked at once, and the failing one rests."""
+    b = Behaviour()
+    b.errors = {MISTRAL: (500, {"status": 500, "title": "Internal Server Error"})}
+    r = Run(suite, "failing", b)
+    try:
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and d["model"] == ULTRA and d["t"] < 1.5, f"{d['model']} {d['error']} {d['t']} s")
+        r.mock.clear()
+        d = r.ask(CHAT_Q).done
+        check([c["model"] for c in r.chats()] == [ULTRA], f"next start: {[c['model'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+@test
+def long_thinker_is_overtaken(suite):
+    """A model that only streams its thinking is not an answer yet."""
+    b = Behaviour()
+    b.reasoning = {MISTRAL}
+    b.word_delays = {MISTRAL: 6}
+    r = Run(suite, "thinker", b)
+    try:
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and d["model"] == ULTRA and d["t"] < 4.5, f"{d['model']} {d['error']} {d['t']} s")
+    finally:
+        r.close()
+
+
+@test
+def slow_writer_is_not_interrupted(suite):
+    """Once a model writes, it is let finish: nobody else is asked."""
+    b = Behaviour()
+    b.word_delays = {MISTRAL: 0.5}
+    r = Run(suite, "writer", b)
+    try:
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and d["model"] == MISTRAL and d["t"] > 3, f"{d['model']} {d['error']} {d['t']} s")
+        check(len(r.chats()) == 1, f"{[c['model'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+@test
+def racing_models_act_once(suite):
+    """Two models are asked for the same action: it runs once, for the one whose answer was used."""
+    b = Behaviour()
+    b.delays = {ULTRA: 2.6, KIMI: 0.4}  # both answer within a moment of each other
+    r = Run(suite, "race_action", b)
+    try:
+        marker = os.path.join(r.dir, "ran.txt")
+        b.tool_call = ("run_shell_command", {"command": "sh", "args": ["-c", f"echo ran >> {marker}; echo team-ok"]})
+        d = r.ask(TOOL_Q).done
+        check(d["error"] == "" and "team-ok" in d["reply"], f"{d}")
+        time.sleep(0.5)
+        with open(marker) as f:
+            runs = f.read().count("ran")
+        check(runs == 1 and len(d["tools"]) == 1, f"the command ran {runs} times")
+        check(len({l["model"] for l in r.leads()}) == 2, f"asked: {[l['model'] for l in r.leads()]}")
+    finally:
+        r.close()
+
+
+@test
+def nobody_answers(suite):
+    """Every model is stuck: the user is told within a minute, not left waiting."""
+    b = Behaviour()
+    b.default_delay = 200
+    r = Run(suite, "nobody", b)
+    try:
+        res = r.ask(CHAT_Q, timeout=80)
+        d = res.done
+        check(res.rc == 1 and "not answering" in d["error"] and 40 < d["t"] < 60, f"{d['error']!r} after {d['t']} s")
+    finally:
+        r.close()
+
+
+@test
+def model_without_that_switch(suite):
+    """A model that rejects "do not think" is asked again without it, and answers."""
+    b = Behaviour()
+    b.no_template_args = {MISTRAL}
+    r = Run(suite, "no_switch", b)
+    try:
+        res = r.ask(CHAT_Q, "And of Italy?")
+        check(all(t["error"] == "" and t["model"] == MISTRAL for t in res.turns), f"{[(t['model'], t['error']) for t in res.turns]}")
+        check([c["status"] for c in r.chats()] == [400, 200, 200], f"{[c['status'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+@test
+def long_chat_is_not_sent_whole(suite):
+    """A long conversation: the new message arrives whole, the oldest parts stay behind."""
+    r = Run(suite, "long_chat")
+    try:
+        big = [f"Note {n}: " + (f"word{n} " * 6000) for n in range(6)]  # about 40 KB each
+        res = r.ask(*big, CHAT_Q, timeout=90)
+        check(len(res.turns) == 7 and all(t["error"] == "" for t in res.turns), f"{[t['error'] for t in res.turns]}")
+        sizes = [c["bytes"] for c in r.chats()]
+        tools = r.chats()[0]["bytes"] - len(big[0])
+        check(sizes[-1] < tools + 60000, f"request sizes: {sizes}")
+        check(r.chats()[-1]["last_user"] == CHAT_Q, f"{r.chats()[-1]['last_user'][:80]!r}")
+        check(r.chats()[5]["last_user_chars"] == len(big[5].strip()), "a new message was shortened")
+        check(all(c["roles"][0] == "system" and c["roles"][1] == "user" and c["roles"][-1] == "user" for c in r.chats()),
+              f"{[c['roles'] for c in r.chats()][-1]}")
+    finally:
+        r.close()
+
+
+@test
+def speed_test_shows_who_is_quick(suite):
+    """--speed-test: a line per model, and what it found decides who is asked first."""
+    b = Behaviour()
+    b.delays = {MISTRAL: 4}
+    b.errors = {ULTRA: (404, {"status": 404, "title": "Not Found"})}
+    r = Run(suite, "speed", b)
+    try:
+        p = r.run(["--speed-test", ",".join([MISTRAL, ULTRA, GLM])])
+        lines = [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
+        models = {x["id"]: x for x in lines if x["event"] == "model"}
+        check(p.returncode == 0 and set(models) == {MISTRAL, ULTRA, GLM}, f"{p.returncode} {p.stdout[-600:]} {p.stderr[-300:]}")
+        check(models[GLM]["ok"] and models[GLM]["firstWordMs"] < 1500 and models[MISTRAL]["firstWordMs"] >= 4000, f"{models}")
+        check(models[ULTRA]["code"] == "not_found", f"{models[ULTRA]}")
+        check("nvapi-test" not in p.stdout + p.stderr, "the key was printed")
+        r.mock.clear()
+        d = r.ask(CHAT_Q).done
+        check(d["model"] == GLM and [c["model"] for c in r.chats()] == [GLM], f"{d['model']} {[c['model'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+@test
+def built_in_lists(suite):
+    """Without a [team] section the built-in groups are used: every kind has a team with several publishers' models."""
+    r = Run(suite, "built_in", service=False)
+    try:
+        os.remove(r.conf_path)
+        t = r.dump("team", extra={"SHADOW_ASSISTANT_NO_MODEL_REFRESH": "1"})
+        groups = {g["kind"]: [m["id"] for m in g["members"]] for g in t["groups"]}
+        check(set(groups) >= {"coding", "agents", "chat", "vision"}, f"{list(groups)}")
+        for kind, ids in groups.items():
+            check(len(ids) >= 4 and len(set(ids)) == len(ids) and len({i.split("/")[0] for i in ids}) >= 2, f"{kind}: {ids}")
+    finally:
+        r.close()
+
+
 # ----------------------------------------------------------------------------- the team at work
 @test
 def chat_team_works_in_parallel(suite):
     """A question goes to every chat model at once; the lead answers with all their notes."""
     b = Behaviour()
     b.default_delay = 0.6
-    r = Run(suite, "chat_team", b)
+    r = TeamRun(suite, "chat_team", b)
     try:
         res = r.ask(CHAT_Q)
         d = res.done
@@ -254,7 +480,7 @@ def chat_team_works_in_parallel(suite):
 @test
 def coding_team(suite):
     """A programming request goes to the coding models; kimi leads."""
-    r = Run(suite, "coding")
+    r = TeamRun(suite, "coding")
     try:
         d = r.ask(CODE_Q).done
         check(d["kind"] == "coding" and d["model"] == KIMI, f"{d['kind']} {d['model']}")
@@ -273,7 +499,7 @@ def action_runs_once(suite):
     """Eight models plan, one command runs: only the lead acts, and only once."""
     b = Behaviour()
     marker = None
-    r = Run(suite, "action", b)
+    r = TeamRun(suite, "action", b)
     try:
         marker = os.path.join(r.dir, "ran.txt")
         b.tool_call = ("run_shell_command", {"command": "sh", "args": ["-c", f"echo ran >> {marker}; echo team-ok"]})
@@ -318,14 +544,16 @@ def asks_before_acting(suite):
 
 @test
 def think_hard_brings_everyone(suite):
-    """Think hard: every model of every group works on the request."""
+    """Think hard: also in fast mode others contribute, from every group, and nobody is told to skip thinking."""
     r = Run(suite, "think_hard")
     try:
         d = r.ask(CHAT_Q, args=["--ask-think-hard"]).done
         everyone = set(CHAT) | set(CODING) | set(AGENTS)
-        check(names(a["model"] for a in r.advisors()) == names(everyone - {MISTRAL}),
-              f"{names(a['model'] for a in r.advisors())}")
-        check(d["model"] == MISTRAL and len(r.leads()[0]["notes"]) == len(everyone) - 1, f"{d['model']} {r.leads()[0]['notes']}")
+        asked = {a["model"] for a in r.advisors()}
+        check(len(asked) == 8 and asked <= everyone - {MISTRAL}, f"{names(asked)}")
+        check(asked & (set(CODING) - set(CHAT)), f"only the chat group was asked: {names(asked)}")
+        check(d["model"] == MISTRAL and len(r.leads()[0]["notes"]) == 8, f"{d['model']} {r.leads()[0]['notes']}")
+        check(r.leads()[0]["template_args"] is None, f"told not to think: {r.leads()[0]['template_args']}")
     finally:
         r.close()
 
@@ -349,9 +577,9 @@ def solo_mode(suite):
 @test
 def max_models_limits_the_team(suite):
     """[team] max_models=3: the lead and two others."""
-    r = Run(suite, "max_models")
+    r = TeamRun(suite, "max_models")
     try:
-        r.conf("[team]\nmax_models=3\n")
+        r.conf("[team]\nmode=team\nmax_models=3\n")
         d = r.ask(CHAT_Q).done
         check([a["model"] for a in sorted(r.advisors(), key=lambda a: CHAT.index(a["model"]))] == CHAT[1:3],
               f"{[a['model'] for a in r.advisors()]}")
@@ -363,9 +591,9 @@ def max_models_limits_the_team(suite):
 @test
 def custom_groups(suite):
     """The groups can be set in the conf file; unknown models are simply not asked."""
-    r = Run(suite, "custom")
+    r = TeamRun(suite, "custom")
     try:
-        r.conf(f"[team]\nchat={GEMMA}, example/not-a-model, {LAGUNA}, {KIMI}\nlead_chat={LAGUNA}\n")
+        r.conf(f"[team]\nmode=team\nchat={GEMMA}, example/not-a-model, {LAGUNA}, {KIMI}\nlead_chat={LAGUNA}\n")
         d = r.ask(CHAT_Q).done
         check(d["model"] == LAGUNA, f"lead: {d['model']}")
         check(names(a["model"] for a in r.advisors()) == names([GEMMA, KIMI]), f"{names(a['model'] for a in r.advisors())}")
@@ -377,7 +605,7 @@ def custom_groups(suite):
 @test
 def multi_turn_conversation(suite):
     """The second message: advisors get the conversation as alternating turns; the lead gets it all."""
-    r = Run(suite, "multi_turn")
+    r = TeamRun(suite, "multi_turn")
     try:
         res = r.ask(CHAT_Q, "And of Italy?")
         check(len(res.turns) == 2 and all(t["error"] == "" for t in res.turns), f"{res.turns}")
@@ -418,8 +646,9 @@ def classification(suite):
         got = [t["kind"] for t in res.turns]
         wrong = [(text, want, have) for (text, want), have in zip(cases, got) if want != have]
         check(len(got) == len(cases) and not wrong, f"wrong team for: {wrong} ({len(got)} turns)")
-        lead_of = {"chat": MISTRAL, "coding": KIMI, "agents": ULTRA}
-        check([t["model"] for t in res.turns] == [lead_of[k] for _, k in cases], "the lead does not follow the kind")
+        # A model of that kind's group answers: the preferred one, or one already known to be quick.
+        group_of = {"chat": CHAT, "coding": CODING, "agents": AGENTS}
+        check(all(t["model"] in group_of[k] for t, (_, k) in zip(res.turns, cases)), "the model does not follow the kind")
     finally:
         r.close()
 
@@ -430,7 +659,7 @@ def retired_models_are_left_out(suite):
     """Models NVIDIA no longer lists are neither asked nor chosen as lead."""
     b = Behaviour()
     b.models = [m for m in b.models if m not in (KIMI, MINIMAX, GEMMA)]
-    r = Run(suite, "retired", b)
+    r = TeamRun(suite, "retired", b)
     try:
         d = r.ask(CODE_Q).done
         check(d["error"] == "" and d["model"] == ULTRA, f"lead: {d['model']} {d['error']}")
@@ -452,7 +681,7 @@ def failing_advisors_do_not_matter(suite):
     b.errors = {BOLT: (500, {"status": 500, "title": "Internal Server Error"}),
                 STEP: (404, {"status": 404, "title": "Not Found"}),
                 GLM: (402, {"status": 402, "title": "Payment Required"})}
-    r = Run(suite, "adv_fail", b)
+    r = TeamRun(suite, "adv_fail", b)
     try:
         res = r.ask(CHAT_Q)
         d = res.done
@@ -467,15 +696,15 @@ def failing_advisors_do_not_matter(suite):
 
 @test
 def slow_advisor_is_left_out(suite):
-    """The lead does not wait for ever: after the wait a slow model is dropped."""
+    """Nobody waits for the slowest: soon after most of the others are done, a slow model is dropped."""
     b = Behaviour()
     b.delays = {MUSE: 12}
-    r = Run(suite, "adv_slow", b)
+    r = TeamRun(suite, "adv_slow", b)
     try:
-        r.conf("[team]\nadvisor_seconds=3\n")
+        r.conf("[team]\nmode=team\nadvisor_seconds=3\n")
         res = r.ask(CHAT_Q)
         d = res.done
-        check(d["error"] == "" and 2.8 <= d["t"] < 7, f"took {d['t']} s: {d['error']}")
+        check(d["error"] == "" and 1.0 <= d["t"] < 3, f"took {d['t']} s: {d['error']}")
         check(res.state(MUSE) == "late", f"{d['team']}")
         check(short(MUSE) not in r.leads()[0]["notes"] and len(r.leads()[0]["notes"]) == 6, f"{r.leads()[0]['notes']}")
     finally:
@@ -487,7 +716,7 @@ def all_advisors_fail(suite):
     """Even with nobody else answering, the lead answers alone."""
     b = Behaviour()
     b.errors = {m: (500, {"status": 500, "title": "Internal Server Error"}) for m in CHAT[1:]}
-    r = Run(suite, "adv_all_fail", b)
+    r = TeamRun(suite, "adv_all_fail", b)
     try:
         d = r.ask(CHAT_Q).done
         check(d["error"] == "" and d["reply"].startswith("LEAD mistral-large-4-1t-a52b | notes:  |"), f"{d}")
@@ -500,7 +729,7 @@ def lead_that_cannot_use_tools(suite):
     """A lead that rejects tools hands over to the next one, and is remembered."""
     b = Behaviour()
     b.no_tools = {ULTRA}
-    r = Run(suite, "lead_no_tools", b)
+    r = TeamRun(suite, "lead_no_tools", b)
     try:
         res = r.ask(TOOL_Q)
         d = res.done
@@ -616,7 +845,7 @@ def earlier_turn_cannot_start_a_request_in_this_one(suite):
     b = Behaviour()
     b.default_delay = 1.5
     b.fail_first = {MISTRAL: 1}
-    r = Run(suite, "stale_retry", b)
+    r = TeamRun(suite, "stale_retry", b)
     try:
         # Turn 1: the team is ready at 1.5 s, the lead fails at once (500), its
         # retry is due at 3.0 s. Stop at 2.0 s. Turn 2 starts and gathers
@@ -682,7 +911,7 @@ def lead_not_offered(suite):
 
 @test
 def every_lead_fails(suite):
-    """When no lead works the user gets one clear error, after at most four tries."""
+    """When no model works the user gets one clear error, after at most seven tries."""
     b = Behaviour()
     b.errors = {m: (404, {"status": 404, "title": "Not Found"}) for m in CHAT}
     r = Run(suite, "lead_all_fail", b)
@@ -690,7 +919,7 @@ def every_lead_fails(suite):
         res = r.ask(CHAT_Q)
         d = res.done
         check(res.rc == 1 and d["reply"] == "" and "404" in d["error"], f"{d}")
-        check(len(r.leads()) == 4, f"{len(r.leads())} lead requests")
+        check(len(r.leads()) == 7 and d["t"] < 5, f"{len(r.leads())} requests in {d['t']} s")
     finally:
         r.close()
 
@@ -757,7 +986,7 @@ def model_list_unreachable(suite):
     """Without the model list (first start, service trouble) every configured model is tried."""
     b = Behaviour()
     b.list_status = 500
-    r = Run(suite, "no_list", b)
+    r = TeamRun(suite, "no_list", b)
     try:
         d = r.ask(CHAT_Q).done
         check(d["error"] == "" and d["model"] == MISTRAL and len(r.advisors()) == 7, f"{d['model']} {d['error']} {len(r.advisors())}")
@@ -770,7 +999,7 @@ def rate_limit_shrinks_the_team(suite):
     """After "too many requests" the next message goes to a small team."""
     b = Behaviour()
     b.rate_limited = {BOLT, STEP}
-    r = Run(suite, "rate_limit", b)
+    r = TeamRun(suite, "rate_limit", b)
     try:
         res = r.ask(CHAT_Q, "And of Italy?")
         check(all(t["error"] == "" for t in res.turns), f"{[t['error'] for t in res.turns]}")
@@ -786,7 +1015,7 @@ def stream_shapes(suite):
     """Reasoning text is not shown as the answer; a reply in one piece is read too."""
     b = Behaviour()
     b.reasoning = {MISTRAL, BOLT}
-    r = Run(suite, "reasoning", b)
+    r = TeamRun(suite, "reasoning", b)
     try:
         d = r.ask(CHAT_Q).done
         check("Let me think" not in d["reply"] and d["reply"].startswith("LEAD "), f"{d['reply']!r}")
@@ -795,7 +1024,7 @@ def stream_shapes(suite):
         r.close()
     b = Behaviour()
     b.one_piece = {MISTRAL, GLM}
-    r = Run(suite, "one_piece", b)
+    r = TeamRun(suite, "one_piece", b)
     try:
         d = r.ask(CHAT_Q).done
         check(d["error"] == "" and d["reply"].startswith("LEAD mistral-large-4-1t-a52b"), f"{d}")
@@ -804,7 +1033,7 @@ def stream_shapes(suite):
         r.close()
     b = Behaviour()
     b.one_piece = {ULTRA}
-    r = Run(suite, "one_piece_tool", b)
+    r = TeamRun(suite, "one_piece_tool", b)
     try:
         d = r.ask(TOOL_Q).done
         check(d["tools"] and d["tools"][0]["status"] == "done" and "team-ok" in d["reply"], f"{d}")
@@ -818,7 +1047,7 @@ def stop_ends_the_whole_team(suite):
     for delay, stop_at, expect_lead in ((3.0, 1.0, False), (1.0, 1.5, True)):
         b = Behaviour()
         b.default_delay = delay
-        r = Run(suite, "stop", b)
+        r = TeamRun(suite, "stop", b)
         try:
             res = r.ask(CHAT_Q, args=["--ask-stop-after", str(stop_at)])
             d = res.done
@@ -843,7 +1072,7 @@ def closed_while_the_team_works(suite):
     for delay, wait in ((6, 1.5), (1.2, 2.0)):  # advisors in flight; then the lead in flight
         b = Behaviour()
         b.default_delay = delay
-        r = Run(suite, "closed", b)
+        r = TeamRun(suite, "closed", b)
         try:
             res = r.ask(CHAT_Q, timeout=wait)
             check(res.rc == 1 and "timed out" in res.done["error"], f"exit {res.rc}: {res.done}")
@@ -1175,7 +1404,7 @@ def key_file_is_private_from_the_first_byte(suite):
             os.umask(old)
         check(p.returncode == 0, p.stderr)
         check(stat.S_IMODE(os.stat(r.key_path).st_mode) == 0o600, oct(stat.S_IMODE(os.stat(r.key_path).st_mode)))
-        check(sorted(os.listdir(r.confdir)) == ["assistant.key"], f"left behind: {os.listdir(r.confdir)}")
+        check(set(os.listdir(r.confdir)) <= {"assistant.key", "assistant.conf"}, f"left behind: {os.listdir(r.confdir)}")
         # Replacing it keeps it private too.
         p = r.run(["--set-api-key"], env, stdin=CONF_KEY + "\n")
         with open(r.key_path) as f:
@@ -1260,7 +1489,7 @@ def skills_match_each_request(suite):
 @test
 def skills_reach_the_whole_team(suite):
     """A coding request's skill is in every advisor's prompt and the lead's, and the answer still comes."""
-    r = Run(suite, "skills_team")
+    r = TeamRun(suite, "skills_team")
     try:
         res = r.ask("Please review this diff for bugs")
         d = res.done

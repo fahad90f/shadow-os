@@ -31,75 +31,65 @@ const QString kDefaultOmni = QStringLiteral("claude-sonnet-4-6");
 const QString kDefaultBaseUrl = QStringLiteral("https://api.anthropic.com/v1");
 
 // NVIDIA's hosted models: one OpenAI-compatible endpoint, one key ("nvapi-…")
-// for every model. The groups below are the models that work on a request
-// together; each list is in the order the models are shown, and the "lead"
-// lists name the models preferred to combine the others' work and run the
-// tools, best first. Models the service does not list (GET /models) are
-// skipped at run time, so a retired model never breaks the assistant. All of
-// it can be changed in the [team] section of the conf file.
+// for every model. Each list is in the order the models are preferred for that
+// kind of request. Among the models that answer quickly at the moment the
+// first of the list is taken (ModelCatalog), so the order decides when nothing
+// is known yet and between equals. It is the order of a measurement from a
+// home connection (shadow-assistant --speed-test all, 2026-12-26): first those
+// that answered within a second or two and could use the tools, best first,
+// then the larger ones that were too crowded to answer at all that day.
+// Models the service does not list (GET /models) are skipped at run time, so
+// a retired model never breaks the assistant. All of it can be changed in the
+// [team] section of the conf file.
 const QString kNvidiaBaseUrl = QStringLiteral("https://integrate.api.nvidia.com/v1");
 const QStringList kTeamCoding = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("minimaxai/minimax-m3.1-flash"),
+    QStringLiteral("z-ai/glm-5.3-flash"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("google/gemma-4-31b-it"),
 };
 const QStringList kTeamAgents = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
     QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("minimaxai/minimax-m3.1-flash"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
+    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("google/gemma-4-31b-it"),
 };
 const QStringList kTeamChat = {
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    QStringLiteral("stepfun-ai/step-5-preview"),
-    QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("meta/muse-glimmer-30b"),
+    QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("z-ai/glm-5.3-flash"),
+    QStringLiteral("stepfun-ai/step-5-preview"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
+    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
 };
 // Models that accept images (used by the look_at_screen / look_at_image tools).
 const QStringList kTeamVision = {
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("moonshotai/kimi-k3.1-pro"),
     QStringLiteral("stepfun-ai/step-5-preview"),
     QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("meta/muse-glimmer-30b"),
-    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
     QStringLiteral("nvidia/cosmos3-nano-reasoner"),
     QStringLiteral("nvidia/cosmos-reason2-8b"),
     QStringLiteral("google/paligemma"),
     QStringLiteral("nvidia/ising-calibration-1.5-31b"),
-};
-const QStringList kLeadCoding = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
-    QStringLiteral("poolside/laguna-xs-2.1"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-};
-const QStringList kLeadAgents = {
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    QStringLiteral("poolside/laguna-xs-2.1"),
-};
-const QStringList kLeadChat = {
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("stepfun-ai/step-5-preview"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
 };
 
 // [team] mode, the first as installed.
@@ -370,8 +360,8 @@ QStringList AssistantConfig::teamGroup(const QString &kind) const
 
 QStringList AssistantConfig::teamLeads(const QString &kind) const
 {
-    // The preferred leads first, then the rest of the group: any member can
-    // lead when the preferred ones are unavailable.
+    // The leads named in the conf file first, then the group in its order: any
+    // member can answer when the preferred ones are unavailable.
     QStringList out = kind == QLatin1String("coding") ? m_leadCoding
                     : kind == QLatin1String("agents") ? m_leadAgents : m_leadChat;
     for (const QString &m : teamGroup(kind))
@@ -515,9 +505,9 @@ void AssistantConfig::reload()
     m_groupAgents = groupOr(ini, QStringLiteral("team/agents"), kTeamAgents);
     m_groupChat = groupOr(ini, QStringLiteral("team/chat"), kTeamChat);
     m_groupVision = groupOr(ini, QStringLiteral("team/vision"), kTeamVision);
-    m_leadCoding = groupOr(ini, QStringLiteral("team/lead_coding"), kLeadCoding);
-    m_leadAgents = groupOr(ini, QStringLiteral("team/lead_agents"), kLeadAgents);
-    m_leadChat = groupOr(ini, QStringLiteral("team/lead_chat"), kLeadChat);
+    m_leadCoding = groupOr(ini, QStringLiteral("team/lead_coding"), {});
+    m_leadAgents = groupOr(ini, QStringLiteral("team/lead_agents"), {});
+    m_leadChat = groupOr(ini, QStringLiteral("team/lead_chat"), {});
     bool secsOk = false;
     const int secs = readString(ini, QStringLiteral("team/advisor_seconds")).toInt(&secsOk);
     m_advisorSeconds = secsOk ? qBound(3, secs, 180) : 0;
@@ -839,24 +829,28 @@ QString AssistantConfig::configTemplate() const
         "; local_base_url=http://127.0.0.1:11434/v1\n"
         "\n"
         "[team]\n"
-        "; team: every model of a group works on a request at the same time and a\n"
-        "; lead model combines their work.  solo: one model answers.\n"
-        "mode=team\n"
-        "; The groups, as comma-separated model ids from https://build.nvidia.com/models\n"
-        "; (unset = the built-in lists; models the service does not offer are skipped):\n"
-        "; coding=moonshotai/kimi-k3.1-pro, minimaxai/minimax-m3.1-flash\n"
+        "; fast: the model that answers quickest at the moment answers; when it shows\n"
+        "; nothing for a couple of seconds the next one is asked too (the default).\n"
+        "; team: the models of a group work on a request together and one combines\n"
+        "; their work: more thorough, and slower.  solo: one model, the preferred one.\n"
+        "mode=fast\n"
+        "; The groups, as comma-separated model ids from https://build.nvidia.com/models,\n"
+        "; the preferred first (unset = the built-in lists; models the service does not\n"
+        "; offer are skipped). shadow-assistant --speed-test all shows how quickly each\n"
+        "; model answers from this computer:\n"
+        "; coding=nvidia/nemotron-3.5-super-vl-120b-a12b, poolside/laguna-xs-2.1\n"
         "; agents=\n"
         "; chat=\n"
         "; vision=\n"
-        "; The models preferred as lead, best first:\n"
+        "; Models to try before the others of the group:\n"
         "; lead_coding=\n"
         "; lead_agents=\n"
         "; lead_chat=\n"
-        "; How long the lead waits for the others, in seconds (default: 15 for chat,\n"
-        "; 20 for actions, 45 for code; 10 when you asked by voice):\n"
-        "; advisor_seconds=20\n"
-        "; The most models that work on one request, the lead included (unset = the\n"
-        "; whole group). A smaller team makes fewer requests per message:\n"
+        "; mode=team: the longest the answer waits for the others, in seconds\n"
+        "; (default: 10, 15 for code, 6 when you asked by voice):\n"
+        "; advisor_seconds=10\n"
+        "; The most models that work on one request together, the lead included\n"
+        "; (unset = the whole group). A smaller team makes fewer requests:\n"
         "; max_models=4\n"
         "\n"
         "[models]\n"

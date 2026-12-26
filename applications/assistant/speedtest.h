@@ -16,6 +16,7 @@ struct Options
     QString models = QStringLiteral("team"); // "team", "all" or ids separated by commas
     bool tools = false;                      // a request for an action, as the assistant sends it
     bool think = false;                      // let reasoning models think first
+    QString ask;                             // this message instead of the built-in one; the replies are shown
     QJsonObject extra;                       // further fields for every request
     int timeoutMs = 20000;                   // per model
 };

@@ -35,6 +35,7 @@ struct Probe
     QElapsedTimer clock;
     qint64 firstSign = -1, firstWord = -1;
     qsizetype chars = 0;
+    QString text;
     bool tool = false;
 };
 
@@ -69,7 +70,8 @@ int SpeedTest::run(const Options &options)
 
     const QString system = options.tools ? agent.instructions()
                                          : QStringLiteral("You are a helpful assistant. Answer briefly.");
-    const QString ask = options.tools ? QStringLiteral("Use your shell tool to run the command: uname -r")
+    const QString ask = !options.ask.isEmpty() ? options.ask
+                      : options.tools ? QStringLiteral("Use your shell tool to run the command: uname -r")
                                       : QStringLiteral("What is the capital of Japan? Answer in one word.");
     const QJsonArray messages{
         QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), system}},
@@ -113,6 +115,8 @@ int SpeedTest::run(const Options &options)
                           {QStringLiteral("totalMs"), total},
                           {QStringLiteral("chars"), probe->chars},
                           {QStringLiteral("toolCall"), probe->tool}};
+            if (!options.ask.isEmpty())
+                o.insert(QStringLiteral("reply"), probe->text);
             if (!code.isEmpty()) {
                 o.insert(QStringLiteral("code"), code);
                 o.insert(QStringLiteral("error"), message.left(300));
@@ -133,6 +137,7 @@ int SpeedTest::run(const Options &options)
         });
         QObject::connect(client, &ChatClient::delta, &agent, [probe](const QString &text) {
             probe->chars += text.size();
+            probe->text += text;
             if (probe->firstWord < 0 && !text.trimmed().isEmpty())
                 probe->firstWord = probe->clock.elapsed();
         });

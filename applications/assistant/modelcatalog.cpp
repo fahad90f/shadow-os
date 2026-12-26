@@ -288,11 +288,7 @@ void ModelCatalog::checkKey()
     }
     // The model list is public, so it says nothing about the key. One reply
     // of a single token from a small model does.
-    QStringList candidates = members(QStringLiteral("chat"));
-    const QString small = QStringLiteral("nvidia/nemotron-3.5-bolt-e4b");
-    if (candidates.contains(small))
-        candidates.move(candidates.indexOf(small), 0);
-    const QString model = candidates.value(0, small);
+    const QString model = lead(QStringLiteral("chat")); // the quickest known
     QNetworkRequest req(QUrl(m_config->baseUrl() + QStringLiteral("/chat/completions")));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Authorization", "Bearer " + m_config->apiKey().toUtf8());

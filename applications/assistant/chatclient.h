@@ -97,6 +97,8 @@ private:
     void processEvent(const QByteArray &event);          // OpenAI SSE
     void processAnthropicEvent(const QByteArray &event); // Anthropic SSE
     void emitHttpError(QNetworkReply *reply);
+    void post(const QJsonObject &body);
+    bool retryThinking(int status, const QString &apiMessage);
 
     // OpenAI <-> Anthropic translation (used only on the cloud path).
     static QJsonArray toAnthropicMessages(const QJsonArray &messages, QString *systemOut);
@@ -108,6 +110,9 @@ private:
     // and may be destroyed before this client (at exit, in mid-request).
     QPointer<QNetworkReply> m_reply;
     QString m_model;
+    QNetworkRequest m_request;  // the request in flight, for sending it again
+    QJsonObject m_body;         // (kept only while m_sentThinkingOff)
+    bool m_sentThinkingOff = false; // it asks the model not to think at length
     bool m_sentTools = false;   // the request in flight carries tools
     bool m_sentImages = false;  // … or an image
     bool m_sentToolHistory = false; // … or earlier tool calls and their results
