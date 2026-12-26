@@ -316,7 +316,7 @@ int main(int argc, char **argv)
     QCommandLineOption askTimeoutOpt(QStringLiteral("ask-timeout"),
         QStringLiteral("With --ask: give up after <seconds> (default 180)."), QStringLiteral("seconds"));
     QCommandLineOption askThinkOpt(QStringLiteral("ask-think-hard"),
-        QStringLiteral("With --ask: as with \"Think hard\" switched on (every model of every group takes part)."));
+        QStringLiteral("With --ask: as with \"Think hard\" switched on (models of every group take part)."));
     QCommandLineOption askStopOpt(QStringLiteral("ask-stop-after"),
         QStringLiteral("With --ask: press Stop <seconds> after the first request was sent."), QStringLiteral("seconds"));
     QCommandLineOption askApproveOpt(QStringLiteral("ask-approve"),

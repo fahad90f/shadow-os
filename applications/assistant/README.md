@@ -13,8 +13,9 @@ spoken "I'd like to run a command. Shall I go ahead?" answered with yes or no.
 - **Backend:** **NVIDIA's hosted models** (<https://build.nvidia.com/>) through
   one OpenAI-compatible endpoint, `https://integrate.api.nvidia.com/v1`
   (`/chat/completions`, SSE streaming, QtNetwork), with one key for every
-  model. Several models work on each request **at the same time** and one of
-  them writes the answer — see [The model team](#the-model-team). Two other
+  model. The model that answers quickest at the moment answers, and another
+  takes over within seconds when it gets stuck — see
+  [Who answers](#who-answers). Two other
   backends remain: a Claude key (`sk-ant-…`) makes the assistant talk to
   Anthropic's Messages API with one model, as before; and an OpenAI-compatible
   local server (ollama) runs it fully offline (`[api] local=true`).
@@ -58,21 +59,24 @@ input, never from the command line) and `shadow-assistant --remove-api-key`.
 ; nvidia_base_url=https://integrate.api.nvidia.com/v1
 
 [team]
-; team: several models work on a request at the same time and a lead model
-; combines their work.  solo: one model answers.
-mode=team
-; The groups, as comma-separated model ids (unset = the built-in lists):
-; coding=moonshotai/kimi-k3.1-pro, minimaxai/minimax-m3.1-flash
+; fast: the model that answers quickest at the moment answers; when it shows
+; nothing for a couple of seconds the next one is asked too (the default).
+; team: the models of a group work on a request together and one combines
+; their work.  solo: one model, the preferred one.
+mode=fast
+; The groups, as comma-separated model ids, the preferred first (unset = the
+; built-in lists):
+; coding=nvidia/nemotron-3.5-super-vl-120b-a12b, poolside/laguna-xs-2.1
 ; agents=
 ; chat=
 ; vision=
-; The models preferred as lead, best first:
+; Models to try before the others of the group:
 ; lead_coding=
 ; lead_agents=
 ; lead_chat=
-; How long the lead waits for the others, in seconds:
-; advisor_seconds=20
-; The most models per request, the lead included (unset = the whole group):
+; mode=team: the longest the answer waits for the others, in seconds:
+; advisor_seconds=10
+; mode=team: the most models per request, the lead included (unset = the group):
 ; max_models=4
 
 [models]
@@ -125,53 +129,76 @@ If no key is configured the app shows the welcome page with the key field (it
 never crashes). The endpoint can be overridden for development with
 `SHADOW_ASSISTANT_BASE_URL`.
 
-## The model team
+## Who answers
 
-With NVIDIA's models, a request is not answered by one model. It goes to a
-**team**, chosen by what was asked:
+NVIDIA's hosted models are free and shared, and on some days half of them do
+not answer at all. So the assistant does not depend on any one of them. What
+was asked decides the **group**:
 
-| Request | Team (default) | Lead |
-|---|---|---|
-| **Code** — writing, fixing, explaining code | kimi-k3.1-pro, minimax-m3.1-flash, nemotron-3.5-super-vl, laguna-xs-2.1, nemotron-3-ultra, gemma-4-31b-it | kimi-k3.1-pro |
-| **Actions** — doing things on this computer with tools | kimi-k3.1-pro, nemotron-3.5-bolt, minimax-m3.1-flash, nemotron-3.5-super-vl, nemotron-3.5-lightning, laguna-xs-2.1, nemotron-3-ultra, gemma-4-31b-it | nemotron-3-ultra |
-| **Conversation** — questions and everyday talk | mistral-large-4, nemotron-3.5-bolt, nemotron-3.5-super-vl, step-5-preview, glm-5.3-flash, muse-glimmer-30b, laguna-xs-2.1, nemotron-3-ultra | mistral-large-4 |
-| **Seeing** — a picture or the screen (`look_at_image`) | nemotron-3.5-super-vl, kimi-k3.1-pro, step-5-preview, glm-5.3-flash, … (the first four that take pictures) | — |
+| Request | Models, the preferred first |
+|---|---|
+| **Code** — writing, fixing, explaining code | nemotron-3.5-super-vl, laguna-xs-2.1, nemotron-3.5-lightning, inkling-2-mini, kimi-k3.1-pro, minimax-m3.1-flash, glm-5.3-flash, qwen4-35b, nemotron-3-ultra |
+| **Actions** — doing things on this computer with tools | nemotron-3.5-super-vl, nemotron-3.5-lightning, inkling-2-mini, nemotron-3-nano-omni, laguna-xs-2.1, kimi-k3.1-pro, minimax-m3.1-flash, qwen4-35b, nemotron-3.5-bolt, nemotron-3-ultra |
+| **Conversation** — questions and everyday talk | nemotron-3.5-super-vl, nemotron-3.5-lightning, inkling-2-mini, nemotron-3-nano-omni, laguna-xs-2.1, glm-5.3-flash, step-5-preview, kimi-k3.1-pro, qwen4-35b, nemotron-3.5-bolt, nemotron-3-ultra |
+| **Seeing** — a picture or the screen (`look_at_image`) | nemotron-3.5-super-vl, nemotron-3-nano-omni, kimi-k3.1-pro, step-5-preview, … (the first four that take pictures and are not resting) |
 
-How a turn runs (`council.cpp`):
+**Fast** (the default, `leadrace.cpp`):
 
-1. **Everyone but the lead works at once.** Each of these *advisors* gets the
-   conversation and writes its own answer, code or step-by-step plan, in
-   parallel. None of them can run a tool — an action that changes the
-   computer must happen once, not once per model — but they are told which
-   tools the lead has, so a plan can name exact steps.
-2. **The lead combines.** When all advisors are done, or the wait is over
-   (15 s for conversation, 20 s for actions, 45 s for code; 10 s / 20 s when
-   you asked by voice), the lead gets their notes with its instructions,
-   writes the reply you see, and is the only one that calls tools. Further
-   rounds of the same turn (after a tool's result) are the lead's alone.
-3. **Nothing depends on one model.** An advisor that fails or is too slow is
-   left out. A lead that cannot be used (not offered to the key, rejects
-   tools, refuses) hands the same request, notes included, to the next model
-   of the group, up to four. A rejected key stops at once with one message.
+1. **One model is asked**: the preferred one among those that answered within
+   2.5 s lately; when none did, one nothing is known about; then the slower
+   ones. It is told to answer without thinking at length first.
+2. **When it shows nothing for a moment, the next is asked as well** — after
+   one and a half times what it usually needs, 1.2 to 3.5 s, or 2 s when
+   nothing is known about it — and so on, three at a time and seven at most.
+   The first to show a word or start an action wins; the others are cancelled.
+   Only the winner's action runs, so nothing happens twice. An error (not
+   offered, overloaded, cannot use tools) is not waited out: the next model is
+   asked at once. A rejected key stops at once with one message.
+3. **What happened is remembered** (`modelcatalog.cpp`): how quickly each
+   model answered (believed for a day), and a rest of 2 minutes to an hour for
+   one that failed or got stuck. While the app is open the models are also
+   measured in the background, with a three-word request to each every three
+   hours at most.
+4. When no model shows anything for 45 s, the assistant says so.
 
-**Think hard** brings in every model of every group. **Settings → Models**
-shows the teams, which model leads, and a switch to turn the team off (one
-model answers alone: quicker, fewer requests). While a request is worked on,
-a strip above the prompt shows one dot per model and what is happening.
+The next steps of the same turn (after a tool's result) go to the model that
+took the first one.
+
+**Team** (Settings → Models, or `mode=team`; `council.cpp`): up to eight other
+models of the group first write their own answer, code or plan, all at the same
+time and without being able to run a tool; the answering model gets their notes
+with its instructions and combines them. Nobody waits for the slowest: once
+half of them are done the rest have another 1.5 s, and after 10 s (15 s for
+code, 6 s when you asked by voice, `advisor_seconds=`) the answer is written
+with what is there. **Think hard** does the same for one request in any mode,
+with models from every group, more time, and thinking switched on. **One model**
+(`mode=solo`) always starts with the preferred model and gives it more time.
+
+Settings → Models shows the groups, who is asked first, how quickly each model
+answered and which are resting; *Check again* measures them now. While several
+models are at work, a strip above the prompt shows one dot per model.
+
+**Long conversations** are not sent whole with every message (`contextfit.cpp`):
+the current request and its latest steps are, older tool output is shortened,
+and of the earlier conversation as much as fits in 24,000 characters. The model
+is told when something was left out, and can look again with a tool.
 
 The list of models is not fixed in the program: NVIDIA adds and retires
 models, so the assistant reads what the service offers (`GET /models`, on
-start and from Settings → Models → *Read again*) and leaves out what is not
-there. A model that turns out to reject tools or pictures is remembered and
-not asked that way again (`~/.cache/shadow/assistant-models.json`). That is
-a conclusion from the wording of an error, so it is kept for a week and for
-one endpoint only, *Read again* forgets it, and it never leaves a kind of
-request without a lead.
+start and from Settings) and leaves out what is not there. A model that turns
+out to reject tools or pictures is remembered and not asked that way again
+(`~/.cache/shadow/assistant-models.json`). That is a conclusion from the
+wording of an error, so it is kept for a week and for one endpoint only,
+*Check again* forgets it, and it never leaves a kind of request without
+anybody to ask.
 
-A team makes one request per model for every message (eight for a question).
-If NVIDIA answers "too many requests", the next messages go to the lead and
-two others for a minute and a half; `max_models=` under `[team]` limits the
-team for good.
+If NVIDIA answers "too many requests", the next messages go to a small team
+for a minute and a half; `max_models=` under `[team]` limits it for good.
+
+`shadow-assistant --speed-test team` (or `all`, or model ids) shows how soon
+each model answers from this computer; with `--speed-test-tools` the request is
+one for an action, with the assistant's own instructions and tools. The
+built-in order is the result of such a test on 2026-12-26.
 
 **Seeing.** `look_at_image` looks at a picture file, or at the screen as it is
 now. Up to four vision models get the picture at the same time (made small
@@ -182,8 +209,8 @@ other. Sending a picture is asked about first unless autonomy is `autopilot`
 Stop ends it: a picture not yet sent stays on the computer.
 
 Without a window: `shadow-assistant --ask "…"` sends one request (give it
-several times for several turns) and prints the team's progress and the reply
-as JSON lines; `--dump team` prints the teams.
+several times for several turns) and prints the progress and the reply as JSON
+lines; `--dump team` prints the groups, the order and the speeds.
 
 ## Skills
 
@@ -192,7 +219,7 @@ do one kind of task well — reviewing a change, finding a bug, writing tests,
 or (in Pentest mode) running an authorized security assessment. For each
 message the assistant picks the skills whose triggers best match what was
 asked and adds their text to the models' instructions for that turn, so the
-**whole team** works the same way; when nothing fits, nothing is added.
+every model works the same way; when nothing fits, nothing is added.
 
 The built-in skills (in `skills/`, compiled into the binary and installed to
 `/usr/share/shadow/assistant/skills`):
@@ -251,7 +278,7 @@ the pentest tools.
    `run_in_terminal`, `type_text`, `take_screenshot`, `look_at_image`.
    Destructive targets (filesystem root, `$HOME`, bare top-level system dirs)
    are refused at every autonomy level.
-4. **Settings** — the API key (paste, save, test, remove), the model teams,
+4. **Settings** — the API key (paste, save, test, remove), who answers,
    autonomy, per-tool switches, and a
    Voice panel (status, privacy mute, wake toggle, speak-replies, speech
    output Auto/Natural/eSpeak, detected capabilities) plus an Activity log.
@@ -329,7 +356,8 @@ Ctrl+L prompt.
 
 ```
 shadow-assistant --dump config    # key configured? where from, service, endpoint, team, autonomy, voice (never the key)
-shadow-assistant --dump team      # the model teams: members, which are offered now, who leads
+shadow-assistant --dump team      # the groups: members, which are offered now, their speed, who is asked first
+shadow-assistant --speed-test all # how soon each model NVIDIA offers answers from here (JSON lines)
 shadow-assistant --dump skills    # the skills, and (with SHADOW_ASSISTANT_SKILL_TEXT) which a message picks
 shadow-assistant --dump models    # the four model-role IDs + base URL (Claude key)
 shadow-assistant --dump tools     # enabled tools, changesSystem/risky flags
@@ -393,8 +421,11 @@ pocketsphinx, speech-dispatcher and piper are no longer used.
 - `tests/team_tests.py [--bin build/bin/shadow-assistant]` — the model team,
   against the real binary and `tests/mock_nvidia.py` (a stand-in for NVIDIA's
   API that records every request; `python3 tests/mock_nvidia.py --port 8910`
-  runs it by hand). 53 tests: all advisors asked at the same moment and the
-  lead after them with every note; code / actions / conversation go to their
+  runs it by hand). 67 tests: a quick model is asked alone; a stuck, failing
+  or long-thinking one is overtaken and not asked first the next time; two
+  racing models act once; a slow writer is left to finish; nobody answers;
+  long chats are cut; `--speed-test`. In team mode all advisors are asked at
+  the same moment and the lead after them with every note; code / actions / conversation go to their
   teams; a tool runs once however many models planned it; yes/no before
   acting; Think hard; solo; `max_models`; custom groups; several turns;
   retired models left out; failing, slow or rate-limited advisors; a lead
@@ -419,16 +450,13 @@ pocketsphinx, speech-dispatcher and piper are no longer used.
 - Live microphone capture, wake-word latency, recognition accuracy and
   playback depend on the user's audio hardware; the app side is tested with
   the fake helper, the helper itself in `voice/`.
-- **NVIDIA's real service was not used in any test**: no key was available
-  in the test environment. The model ids and the shape of the model list were
-  read from the real service (the list needs no key); everything that needs a
-  key — streaming, tool calls, pictures, error answers, request limits — is
-  verified against `tests/mock_nvidia.py` only. Which of the listed models
-  really accept tools or pictures is not known in advance; the assistant
-  learns it from their answers and moves on to the next model.
-- A team of eight makes eight requests per message. Whether a given NVIDIA
-  account allows that rate was not measured (see `max_models`, and the
-  automatic smaller team after "too many requests").
+- **NVIDIA's real service is not used by the tests**, which run against
+  `tests/mock_nvidia.py`. It was tried by hand from a home connection on
+  2026-12-26 (streaming, tool calls, error answers): of the 33 models listed,
+  5 answered within a few seconds, 9 not within 20 s and the rest were not
+  chat models or not available to the account. That changes from day to day;
+  it is why the order follows what is measured. Pictures were not tried.
+- How many requests a minute an account may make was not measured.
 - The live Claude Messages endpoint was never reached from the test
   environment either; that path is verified against `tests/mock_api.py`.
 

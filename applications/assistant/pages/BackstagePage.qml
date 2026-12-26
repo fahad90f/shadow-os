@@ -614,7 +614,7 @@ Item {
                 id: secModels
                 number: "02"; title: qsTr("Models")
                 lead: page.stage.localMode ? qsTr("The mind behind her: a model on this computer.")
-                    : page.stage.nvidia ? qsTr("The mind behind her: NVIDIA's hosted models. Several work on each request at the same time, and one combines their work into the answer.")
+                    : page.stage.nvidia ? qsTr("The mind behind her: NVIDIA's hosted models. The quickest one answers, and another takes over when it gets stuck.")
                     : qsTr("The mind behind her: Claude, from Anthropic.")
             }
             SettingRow {

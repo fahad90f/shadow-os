@@ -453,10 +453,23 @@ QStringList ToolRegistry::resolvedArgv(const ToolInvocation &call) const
     const QJsonArray argsArr = call.args.value(QStringLiteral("args")).toArray();
     QStringList argv;
     if (!argsArr.isEmpty()) {
-        // Model supplied program + explicit argument list: use verbatim.
-        argv << command;
+        QStringList args;
         for (const QJsonValue &v : argsArr)
-            argv << v.toString();
+            args << v.toString();
+        // Program + explicit argument list: used as it is. Some models put the
+        // whole line into 'command' and list the arguments as well ("df -h /"
+        // with ["-h", "/"]): the line is split then, and what it already ends
+        // with is not added a second time. (A program whose path has a space
+        // in it stays whole.)
+        argv << command;
+        if (command.contains(u' ') && !QFileInfo::exists(command)) {
+            const QStringList line = QProcess::splitCommand(command);
+            if (!line.isEmpty())
+                argv = line;
+            if (argv.size() > args.size() && argv.mid(argv.size() - args.size()) == args)
+                args.clear();
+        }
+        argv << args;
     } else {
         // Model supplied a single command line: split into an argv WITHOUT a
         // shell (no variable/glob/redirection interpretation).

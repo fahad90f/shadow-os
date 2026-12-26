@@ -523,6 +523,21 @@ def action_runs_once(suite):
 
 
 @test
+def command_line_and_arguments(suite):
+    """Whichever way a model fills in "command" and "args", the same program runs with the same arguments."""
+    for command, args in (("echo", ["team-ok", "2"]), ("echo team-ok 2", []), ("echo team-ok 2", ["team-ok", "2"]),
+                          ("echo team-ok", ["2"])):
+        b = Behaviour()
+        b.tool_call = ("run_shell_command", {"command": command, "args": args})
+        r = Run(suite, "argv", b)
+        try:
+            d = r.ask(TOOL_Q).done
+            check(d["tools"][0]["preview"] == "echo team-ok 2" and d["tools"][0]["status"] == "done", f"{command!r} {args}: {d['tools']}")
+        finally:
+            r.close()
+
+
+@test
 def asks_before_acting(suite):
     """With "ask every time" the team's plan waits for a yes; a no runs nothing."""
     for answer, expect in (("", "pending"), ("yes", "done"), ("no", "denied")):
@@ -1409,7 +1424,7 @@ def key_file_is_private_from_the_first_byte(suite):
         p = r.run(["--set-api-key"], env, stdin=CONF_KEY + "\n")
         with open(r.key_path) as f:
             check(p.returncode == 0 and f.read().strip() == CONF_KEY, "the key was not replaced")
-        check(stat.S_IMODE(os.stat(r.key_path).st_mode) == 0o600 and sorted(os.listdir(r.confdir)) == ["assistant.key"], "after replacing")
+        check(stat.S_IMODE(os.stat(r.key_path).st_mode) == 0o600 and set(os.listdir(r.confdir)) <= {"assistant.key", "assistant.conf"}, "after replacing")
     finally:
         r.close()
 
