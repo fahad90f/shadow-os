@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QHash>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -10,7 +10,7 @@
 #include <QVariantMap>
 
 #include "assistantconfig.h"
-#include "chatclient.h"
+#include "leadrace.h"
 #include "council.h"
 #include "skilllibrary.h"
 #include "visionteam.h"
@@ -81,12 +81,12 @@ public:
     QString phase() const { return m_phase; }
     QString orbState() const;
     QString activeId() const { return m_activeId; }
-    bool busy() const { return m_client->busy() || m_executing > 0 || m_council->working() || m_restartPending; }
+    bool busy() const { return m_race->busy() || m_executing > 0 || m_council->working() || m_restartPending; }
     ModelCatalog *catalog() { return m_catalog; }
     SkillLibrary *skills() { return m_skills; }
     // The skills chosen for the current turn (names), for the UI and tests.
     QStringList activeSkills() const { return m_turnSkills; }
-    QVariantList team() const { return m_council->members(); }
+    QVariantList team() const;
     QString teamKind() const { return m_council->kind(); }
     bool teamGathering() const { return m_council->working(); }
     QString activeModel() const;
@@ -124,6 +124,15 @@ public:
     Q_INVOKABLE bool retry();
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
     Q_INVOKABLE void reloadConfig();
+    // The window is there (or the wake word is listened for): connect to the
+    // service and find out which models are quick today, before it is needed.
+    Q_INVOKABLE void prepare();
+    // The user begins to type or speak: have the connection ready.
+    Q_INVOKABLE void warmUp();
+    // The instructions and tools a request carries (the speed test sends the
+    // same, so it measures the same).
+    QString instructions() const { return systemPrompt(); }
+    QJsonArray toolsForRequests() const;
 
     // Action history (file-changing tool calls) and undo.
     Q_INVOKABLE QVariantList actionLog() const;
@@ -165,9 +174,6 @@ private:
     void beginTurn(const QString &userText, bool spoken);
     // The text of the last user message of the conversation.
     QString lastUserText() const;
-    // The lead could not be used (not offered, cannot use tools, refused):
-    // continue the request with the next one. False when there is none.
-    bool tryNextLead(const QString &code);
     void startCompletion();
     void restartLater(int delayMs);
     void saveActive();
@@ -193,13 +199,11 @@ private:
     // lead, the continuation after a tool — finds the number changed and
     // stands down instead of starting a request in the middle of this one.
     int m_turn = 0;
-    // A retry or the next lead is scheduled: still busy, nothing can be sent.
+    // A retry is scheduled: still busy, nothing can be sent.
     bool m_restartPending = false;
-    QStringList m_leadsTried;  // … and the ones already tried for it
-    // NVIDIA: the longest reply a model accepted being asked for, learnt when
-    // it rejects the default ("max_tokens must be at most …").
-    QHash<QString, int> m_replyLimit;
-    ChatClient *m_client;
+    LeadRace *m_race;
+    QElapsedTimer m_requestClock; // since the request was first sent (retries do not reset it)
+    bool m_prepared = false;
     ConversationStore *m_store;
     MessageModel *m_messages;
     ToolRegistry *m_registry;

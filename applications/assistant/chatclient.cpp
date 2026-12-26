@@ -16,6 +16,10 @@ namespace {
 // stream keeps bytes flowing well inside it, and only a genuinely stalled
 // connection trips it.
 constexpr int kTimeoutMs = 600000; // 10 min idle budget
+// NVIDIA's models stream from the first moment, their thinking included, and
+// there is always another model to ask: one that sends nothing for this long
+// is stuck.
+constexpr int kNvidiaTimeoutMs = 45000;
 // Streaming, so a generous cap is safe (no HTTP timeout concern); replies are
 // usually short but tool-use turns need headroom.
 constexpr int kMaxTokens = 8192;
@@ -254,6 +258,7 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
     m_content.clear();
     m_calls.clear();
     m_lastCall = -1;
+    m_toolSeen = false;
     m_blocks.clear();
     m_finishReason.clear();
     m_sawData = false;
@@ -280,7 +285,9 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "text/event-stream");
-    req.setTransferTimeout(options.idleTimeoutMs > 0 ? options.idleTimeoutMs : kTimeoutMs);
+    req.setTransferTimeout(options.idleTimeoutMs > 0 ? options.idleTimeoutMs
+                           : m_config->nvidia()      ? kNvidiaTimeoutMs
+                                                     : kTimeoutMs);
 
     QJsonObject body;
     if (m_anthropic) {
@@ -338,6 +345,8 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
             body.insert(QStringLiteral("tools"), tools);
             body.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
         }
+        for (auto it = options.extra.constBegin(); it != options.extra.constEnd(); ++it)
+            body.insert(it.key(), it.value());
         // A local server needs no key; a remote OpenAI-compatible one may.
         if (!m_config->apiKey().isEmpty())
             req.setRawHeader("Authorization", "Bearer " + m_config->apiKey().toUtf8());
@@ -367,7 +376,9 @@ void ChatClient::onReadyRead()
     if (status != 0 && status != 200)
         return;
 
-    m_buffer += m_reply->readAll();
+    // Events end with an empty line; a server may write its lines with CR LF.
+    // (Inside the JSON a CR is always escaped, so none is lost here.)
+    m_buffer += m_reply->readAll().replace('\r', QByteArray());
     int sep;
     while ((sep = m_buffer.indexOf("\n\n")) != -1) {
         const QByteArray event = m_buffer.left(sep);
@@ -474,6 +485,7 @@ void ChatClient::processEvent(const QByteArray &event)
             continue;
         m_sawData = true;
         const QJsonObject o = doc.object();
+        Q_EMIT alive();
         // A failure reported inside the stream.
         if (o.contains(QStringLiteral("error")) && !o.contains(QStringLiteral("choices"))) {
             const QString msg = errorText(payload);
@@ -499,6 +511,10 @@ void ChatClient::processEvent(const QByteArray &event)
 
         const QJsonArray toolCalls = delta.value(QStringLiteral("tool_calls")).toArray();
         const bool whole = !choice.contains(QStringLiteral("delta")); // a reply in one piece
+        if (!toolCalls.isEmpty() && !m_toolSeen) {
+            m_toolSeen = true;
+            Q_EMIT toolStarted();
+        }
         for (const QJsonValue &tcv : toolCalls) {
             const QJsonObject tc = tcv.toObject();
             // Which call a fragment belongs to. Streams number them ("index").

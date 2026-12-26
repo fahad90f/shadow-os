@@ -63,6 +63,9 @@ Item {
             implicitHeight: Math.min(132, field.implicitHeight)
             TextArea {
                 id: field
+                // the first letter: have the connection ready by the time it is sent
+                readonly property bool writing: text !== ""
+                onWritingChanged: if (writing) bar.stage.agent.warmUp()
                 textFormat: TextEdit.PlainText
                 wrapMode: TextArea.Wrap
                 background: null

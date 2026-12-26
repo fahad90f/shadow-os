@@ -666,14 +666,19 @@ Item {
             SettingRow {
                 visible: page.stage.nvidia
                 Layout.fillWidth: true
-                title: qsTr("Work as a team")
-                note: page.cfg.teamMode ? qsTr("On — every request goes to several models at once. Each writes its own answer or plan; the lead model combines them, replies, and is the only one that runs tools.")
-                                        : qsTr("Off — one model answers on its own: quicker, less thorough.")
-                PeSwitch {
+                title: qsTr("How she answers")
+                note: page.cfg.teamStyle === "team"
+                      ? qsTr("Several models write down their ideas first, then one of them answers and runs the tools. Thorough, but every answer takes some seconds longer.")
+                      : page.cfg.teamStyle === "solo"
+                        ? qsTr("The first model below answers. Another one is asked only when it fails or is stuck.")
+                        : qsTr("The model that is quickest right now answers at once; when it gets stuck the next one takes over within seconds. “Think hard” still brings in the whole team.")
+                PeSegmented {
                     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                    text: qsTr("Work as a team")
-                    checked: page.cfg.teamMode
-                    onToggled: page.cfg.teamMode = checked
+                    accessibleName: qsTr("How she answers")
+                    model: [{ value: "fast", label: qsTr("Fast") }, { value: "team", label: qsTr("Team") },
+                            { value: "solo", label: qsTr("One model") }]
+                    value: page.cfg.teamStyle
+                    onPicked: (v) => page.cfg.teamStyle = v
                 }
             }
             Repeater {
@@ -682,7 +687,7 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     group: modelData
-                    teamMode: page.cfg.teamMode
+                    solo: page.cfg.teamStyle === "solo"
                 }
             }
             SettingRow {
@@ -698,8 +703,8 @@ Item {
                     compact: true
                     kind: "secondary"
                     iconName: "refresh"
-                    text: page.catalog.refreshing ? qsTr("Reading…") : qsTr("Read again")
-                    enabled: !page.catalog.refreshing
+                    text: page.catalog.refreshing || page.catalog.measuring ? qsTr("Checking…") : qsTr("Check again")
+                    enabled: !page.catalog.refreshing && !page.catalog.measuring
                     onClicked: page.catalog.readAgain()
                 }
             }
@@ -943,12 +948,13 @@ Item {
         { value: "autopilot", label: qsTr("Autopilot") }
     ]
 
-    // One team: what it is for, and its models. The lead is marked; a model the
-    // service does not offer right now is dimmed.
+    // One group: what it is for, and its models with the time each takes to
+    // begin its answer. The one asked first is marked; one that is not offered,
+    // or did not answer lately, is dimmed.
     component TeamGroup: Item {
         id: tg
         property var group: ({})
-        property bool teamMode: true
+        property bool solo: false
         readonly property var members: group.members !== undefined ? group.members : []
         implicitHeight: tgCol.implicitHeight + 24
         Accessible.role: Accessible.Grouping
@@ -984,8 +990,11 @@ Item {
                         id: chip
                         required property var modelData
                         readonly property bool lead: modelData.lead === true
-                        // with the team off only the lead works
-                        readonly property bool idle: !modelData.available || (!tg.teamMode && !lead && tg.group.kind !== "vision")
+                        // left alone for now: with "One model" all but the first; one that failed or was stuck lately
+                        readonly property bool idle: !modelData.available || modelData.resting === true
+                                                     || (tg.solo && !lead && tg.group.kind !== "vision")
+                        readonly property string pace: modelData.available && modelData.resting !== true && modelData.ms > 0
+                                                       ? qsTr("%1 s").arg((modelData.ms / 1000).toFixed(1)) : ""
                         height: 24
                         width: chipRow.implicitWidth + 18
                         radius: 12
@@ -994,8 +1003,10 @@ Item {
                         border.color: lead ? Pe.alpha(Pe.violet, 0.55) : Pe.lineStrong
                         opacity: idle ? 0.45 : 1
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: modelData.name + (lead ? qsTr(", leads") : "")
-                                         + (!modelData.available ? qsTr(", not offered right now") : "")
+                        Accessible.name: modelData.name + (lead ? qsTr(", asked first") : "")
+                                         + (pace !== "" ? ", " + pace : "")
+                                         + (!modelData.available ? qsTr(", not offered right now")
+                                            : modelData.resting === true ? qsTr(", not answering lately") : "")
                         Row {
                             id: chipRow
                             anchors.centerIn: parent
@@ -1010,9 +1021,17 @@ Item {
                             }
                             Text {
                                 textFormat: Text.PlainText
+                                visible: chip.pace !== ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: chip.pace
+                                font.family: Pe.sans; font.pixelSize: 11
+                                color: Pe.inkMute
+                            }
+                            Text {
+                                textFormat: Text.PlainText
                                 visible: chip.lead
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("LEADS")
+                                text: qsTr("FIRST")
                                 font.family: Pe.sans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.8
                                 color: Pe.her
                             }
@@ -1021,7 +1040,9 @@ Item {
                         ToolTip.visible: chipHover.hovered
                         ToolTip.delay: 400
                         ToolTip.text: chip.modelData.id + (!chip.modelData.available ? "\n" + qsTr("NVIDIA does not offer this model right now")
-                                                           : chip.lead ? "\n" + qsTr("Combines the team's work, answers, and runs the tools") : "")
+                                                           : chip.modelData.resting === true ? "\n" + qsTr("It did not answer lately; it is tried again in a while")
+                                                           : (chip.lead ? "\n" + qsTr("Asked first") : "")
+                                                             + (chip.pace !== "" ? "\n" + qsTr("Begins to answer after %1").arg(chip.pace) : ""))
                     }
                 }
             }

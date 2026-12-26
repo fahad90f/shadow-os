@@ -15,25 +15,30 @@ class ModelCatalog;
 class QNetworkAccessManager;
 class QTimer;
 
-// The model team: several models work on one request at the same time, and
-// one of them — the lead — reads what the others wrote, combines it and
-// answers the user or runs the tools.
+// The model team: for a request that deserves it, several models write down
+// what they think before one of them — the lead — answers the user or runs
+// the tools.
 //
-// A turn has two steps:
-//   1. begin(): every other model of the request's group (the advisors) gets
-//      the conversation and writes its own answer or plan, all in parallel.
+// How a request is answered depends on the settings ([team] mode):
+//   fast  (as installed)  no waiting: the lead starts at once, chosen by who
+//                         answers quickly today (LeadRace). Only with "Think
+//                         hard" does the team contribute first.
+//   team                  the team contributes to every request.
+//   solo                  never.
+//
+// A contribution has two steps:
+//   1. begin(): the other models of the request's group (the advisors) get
+//      the conversation and write their own answer or plan, all in parallel.
 //      None of them can run a tool: a tool that changes the computer must run
 //      once, not once per model. They are told which tools the lead has, so a
 //      plan can name the exact steps.
-//   2. ready(): when all advisors are done — or the wait is over, whichever
-//      comes first — the caller starts the lead with notes() added to its
-//      system prompt. The lead streams the reply and makes the tool calls;
-//      further rounds of the same turn (after tool results) are the lead's
-//      alone, with the same notes.
+//   2. ready(): the caller starts the lead with notes() added to its system
+//      prompt. Nobody waits for the slowest: once half of the advisors are
+//      done the rest get a moment more, and there is a deadline for all.
 //
 // An advisor that fails or is too slow is simply left out; a turn never fails
-// because of an advisor. Which models take part is decided per request from
-// the configured groups and what the service offers (ModelCatalog).
+// because of an advisor. Models that failed or got stuck lately are not asked
+// (ModelCatalog::resting).
 class Council : public QObject
 {
     Q_OBJECT
@@ -47,10 +52,10 @@ public:
     struct Plan
     {
         QString kind;          // "coding" | "agents" | "chat"
-        QString lead;          // model id; "" when the service offers none of the group
-        QStringList advisors;  // the other models, in group order
+        QStringList leads;     // who may answer, best first; empty when the service offers none of the group
+        QStringList advisors;  // who contributes first; often nobody
     };
-    // Who works on a request. 'thorough' (Think hard) brings in every model of
+    // Who works on a request. 'thorough' (Think hard) brings in the models of
     // every group, not only the request's own.
     Plan plan(const QString &userText, bool thorough) const;
 
@@ -61,6 +66,8 @@ public:
     // the lead gets it through the system prompt.
     void begin(const Plan &plan, const QJsonArray &conversation, const QJsonArray &tools, const QString &skills,
                bool voice, bool thorough);
+    // A request nobody contributes to: only its kind is kept.
+    void note(const Plan &plan) { m_plan = plan; }
     // Stop the advisors (the user pressed Stop). No ready() follows.
     void cancel();
     // Forget the turn (a new conversation, or the turn is over).
@@ -68,17 +75,12 @@ public:
 
     bool working() const { return m_working; }
     QString kind() const { return m_plan.kind; }
-    QString lead() const { return m_plan.lead; }
-    // The lead was replaced (the first choice could not be used).
-    void setLead(const QString &id);
-    // "working" | "done" | "failed": shown next to the lead's name.
-    void setLeadState(const QString &state);
 
     // What the advisors wrote, as a block for the lead's system prompt; ""
     // when nobody contributed.
     QString notes() const;
-    // For the UI: [{id, name, publisher, role: "lead"|"advisor", state:
-    // "waiting"|"working"|"done"|"failed"|"late", seconds}].
+    // For the UI: [{id, name, publisher, role: "advisor", state:
+    // "working"|"done"|"failed"|"late", seconds, error}].
     QVariantList members() const;
     // How many advisors contributed.
     int contributed() const;
@@ -106,6 +108,7 @@ private:
 
     QJsonArray advisorMessages(const QJsonArray &conversation, const QJsonArray &tools) const;
     QString m_skills; // the skill block for the current turn
+    void leaveOutTheRest();
     void finishMember(int index, int generation, const QString &state, const QString &text, const QString &error);
     void maybeReady();
 
@@ -120,9 +123,9 @@ private:
     // at once whatever protocol the service speaks.
     QList<QNetworkAccessManager *> m_nets;
     QTimer *m_deadline;
+    QTimer *m_grace; // half are done: the rest have this long
     Plan m_plan;
     QList<Member> m_members; // the advisors
-    QString m_leadState;
     QElapsedTimer m_clock;
     bool m_working = false;
     int m_generation = 0; // replies of an abandoned turn are ignored

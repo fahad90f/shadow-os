@@ -3,6 +3,7 @@
 #include "council.h"
 #include "skilllibrary.h"
 #include "assistantconfig.h"
+#include "speedtest.h"
 #include "speechtext.h"
 #include "toolregistry.h"
 #include "voicecontroller.h"
@@ -34,6 +35,7 @@ bool isHeadlessVoiceMode(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         const QByteArray a(argv[i]);
         for (const char *opt : {"--voice-session", "--voice-selftest", "--voice-speech-text", "--ask",
+                                "--speed-test",
                                 "--set-api-key", "--remove-api-key"})
             if (a == opt || a.startsWith(QByteArray(opt) + '='))
                 return true;
@@ -320,6 +322,17 @@ int main(int argc, char **argv)
     QCommandLineOption askApproveOpt(QStringLiteral("ask-approve"),
         QStringLiteral("With --ask: answer \"may I do this?\" questions with <yes|no> instead of stopping there."),
         QStringLiteral("yes|no"));
+    QCommandLineOption speedOpt(QStringLiteral("speed-test"),
+        QStringLiteral("Ask every model of the team (or the given ones, separated by commas; \"all\": every model the "
+                       "service offers) one short question and print how soon each answered, as JSON lines. The "
+                       "assistant uses what it finds."),
+        QStringLiteral("models"), QStringLiteral("team"));
+    QCommandLineOption speedToolsOpt(QStringLiteral("speed-test-tools"),
+        QStringLiteral("With --speed-test: ask for an action, with the assistant's own instructions and tools."));
+    QCommandLineOption speedThinkOpt(QStringLiteral("speed-test-think"),
+        QStringLiteral("With --speed-test: let the models think first, as \"Think hard\" does."));
+    QCommandLineOption speedExtraOpt(QStringLiteral("speed-test-extra"),
+        QStringLiteral("With --speed-test: add these fields to every request (<json>)."), QStringLiteral("json"));
     QCommandLineOption setKeyOpt(QStringLiteral("set-api-key"),
         QStringLiteral("Save the API key read from standard input, as the Settings page does."));
     QCommandLineOption removeKeyOpt(QStringLiteral("remove-api-key"),
@@ -353,7 +366,7 @@ int main(int argc, char **argv)
     QCommandLineOption backgroundOpt(QStringLiteral("background"),
         QStringLiteral("Start without a window and listen for the wake word."));
     app.parser().addOptions({selftestOpt, sessionOpt, outOpt, timeoutOpt, actionsOpt, speechTextOpt, backgroundOpt,
-                             askOpt, askTimeoutOpt, askThinkOpt, askApproveOpt, askStopOpt, setKeyOpt, removeKeyOpt});
+                             askOpt, askTimeoutOpt, askThinkOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
     if (!app.processArguments())
         return 0;
 
@@ -364,6 +377,20 @@ int main(int argc, char **argv)
         config.removeSavedApiKey();
         printJson({{QStringLiteral("removed"), true}, {QStringLiteral("apiKeyConfigured"), config.apiKeyConfigured()}});
         return 0;
+    }
+    if (app.parser().isSet(speedOpt)) {
+        SpeedTest::Options speed;
+        speed.models = app.parser().value(speedOpt);
+        speed.tools = app.parser().isSet(speedToolsOpt);
+        speed.think = app.parser().isSet(speedThinkOpt);
+        if (app.parser().isSet(speedExtraOpt)) {
+            speed.extra = QJsonDocument::fromJson(app.parser().value(speedExtraOpt).toUtf8()).object();
+            if (speed.extra.isEmpty()) {
+                std::fprintf(stderr, "--speed-test-extra needs a JSON object\n");
+                return 2;
+            }
+        }
+        return SpeedTest::run(speed);
     }
     if (app.parser().isSet(askOpt)) {
         AskOptions ask;
@@ -471,16 +498,19 @@ int main(int argc, char **argv)
             if (config.nvidia())
                 catalog.refreshSync(15000);
             Council council(&config, &catalog);
-            QJsonObject leads;
-            for (const char *kind : {"coding", "agents", "chat"})
+            QJsonObject leads, order;
+            for (const char *kind : {"coding", "agents", "chat"}) {
                 leads.insert(QLatin1String(kind), catalog.lead(QLatin1String(kind)));
+                order.insert(QLatin1String(kind), QJsonArray::fromStringList(catalog.candidates(QLatin1String(kind))));
+            }
             return app.finishDump(QJsonObject{
                 {QStringLiteral("provider"), config.localMode() ? QStringLiteral("local") : config.provider()},
-                {QStringLiteral("mode"), config.teamMode() ? QStringLiteral("team") : QStringLiteral("solo")},
+                {QStringLiteral("mode"), config.teamStyle()},
                 {QStringLiteral("listKnown"), catalog.known()},
                 {QStringLiteral("listError"), catalog.error()},
                 {QStringLiteral("modelsOffered"), catalog.count()},
                 {QStringLiteral("leads"), leads},
+                {QStringLiteral("order"), order},
                 {QStringLiteral("groups"), QJsonArray::fromVariantList(catalog.groups())},
             });
         }

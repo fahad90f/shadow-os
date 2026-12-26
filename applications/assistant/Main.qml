@@ -121,6 +121,7 @@ ApplicationWindow {
             agent.selectConversation(agent.conversations.data(agent.conversations.index(0, 0), 257 /* id */))
         else
             agent.newConversation()
+        agent.prepare()
         // Env-gated screenshot/test hooks (no effect in normal use):
         // SHADOW_ASSISTANT_TEST_VIEW = settings[-voice|-models|-behaviour|-tools|-activity]
         // | history | conversations | stage | chat

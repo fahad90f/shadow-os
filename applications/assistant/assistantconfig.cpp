@@ -102,6 +102,9 @@ const QStringList kLeadChat = {
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
 };
 
+// [team] mode, the first as installed.
+const QStringList kTeamStyles = {QStringLiteral("fast"), QStringLiteral("team"), QStringLiteral("solo")};
+
 // A key somebody copied from a template without replacing it.
 bool isPlaceholderKey(const QString &key)
 {
@@ -348,13 +351,12 @@ QString AssistantConfig::keyHelpUrl() const
 
 // ---- the model team ----------------------------------------------------------
 
-void AssistantConfig::setTeamMode(bool on)
+void AssistantConfig::setTeamStyle(const QString &style)
 {
-    if (on == m_teamMode)
+    if (style == m_teamStyle || !kTeamStyles.contains(style))
         return;
-    m_teamMode = on;
-    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("team/mode"),
-                                                        on ? QStringLiteral("team") : QStringLiteral("solo"));
+    m_teamStyle = style;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("team/mode"), style);
     Q_EMIT changed();
 }
 
@@ -382,11 +384,11 @@ int AssistantConfig::advisorWaitMs(const QString &kind, bool voice, bool thoroug
 {
     int secs = m_advisorSeconds;
     if (secs <= 0) {
-        // Code is worth waiting for; a spoken question is not.
-        secs = kind == QLatin1String("coding") ? 45 : kind == QLatin1String("vision") ? 30
-             : kind == QLatin1String("agents") ? 20 : 15;
+        // Code is worth waiting for; a spoken question is not. (These are
+        // limits: the wait ends soon after half of the models are done.)
+        secs = kind == QLatin1String("coding") ? 15 : 10;
         if (voice)
-            secs = kind == QLatin1String("coding") ? 20 : 10;
+            secs = 6;
     }
     if (thorough)
         secs = qMin(secs * 2, 180);
@@ -506,7 +508,9 @@ void AssistantConfig::reload()
     if (m_omni.isEmpty()) m_omni = kDefaultOmni;
 
     // --- the model team (NVIDIA) ---
-    m_teamMode = readString(ini, QStringLiteral("team/mode"), QStringLiteral("team")).toLower() != QLatin1String("solo");
+    m_teamStyle = readString(ini, QStringLiteral("team/mode")).toLower();
+    if (!kTeamStyles.contains(m_teamStyle))
+        m_teamStyle = kTeamStyles.first();
     m_groupCoding = groupOr(ini, QStringLiteral("team/coding"), kTeamCoding);
     m_groupAgents = groupOr(ini, QStringLiteral("team/agents"), kTeamAgents);
     m_groupChat = groupOr(ini, QStringLiteral("team/chat"), kTeamChat);
@@ -917,7 +921,7 @@ QJsonObject AssistantConfig::toJson() const
         {QStringLiteral("apiKeyHint"), apiKeyHint()},
         {QStringLiteral("provider"), m_localMode ? QStringLiteral("local") : m_provider},
         {QStringLiteral("team"), QJsonObject{
-            {QStringLiteral("mode"), m_teamMode ? QStringLiteral("team") : QStringLiteral("solo")},
+            {QStringLiteral("mode"), m_teamStyle},
             {QStringLiteral("maxModels"), m_teamMaxModels},
             {QStringLiteral("coding"), QJsonArray::fromStringList(m_groupCoding)},
             {QStringLiteral("agents"), QJsonArray::fromStringList(m_groupAgents)},

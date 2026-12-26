@@ -43,9 +43,10 @@ class AssistantConfig : public QObject
     Q_PROPERTY(QString providerName READ providerName NOTIFY changed)
     // Where a key for the service is created.
     Q_PROPERTY(QString keyHelpUrl READ keyHelpUrl NOTIFY changed)
-    // true: every model of the request's group works on it at the same time
-    // and a lead model combines their work. false: one model answers.
-    Q_PROPERTY(bool teamMode READ teamMode WRITE setTeamMode NOTIFY changed)
+    // How NVIDIA's models answer: "fast" — the quickest good one at once, the
+    // next ones when it gets stuck; "team" — several contribute first, then one
+    // answers; "solo" — one model, another only when it fails.
+    Q_PROPERTY(QString teamStyle READ teamStyle WRITE setTeamStyle NOTIFY changed)
     Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY changed)
     Q_PROPERTY(bool baseUrlOverridden READ baseUrlOverridden NOTIFY changed)
     // Local, offline model (an OpenAI-compatible server on this machine, e.g.
@@ -109,8 +110,8 @@ public:
     bool anthropic() const { return !m_localMode && m_provider == QLatin1String("anthropic"); }
 
     // --- the model team (NVIDIA) ---
-    bool teamMode() const { return m_teamMode; }
-    void setTeamMode(bool on);
+    QString teamStyle() const { return m_teamStyle; }
+    void setTeamStyle(const QString &style);
     // The models of a group, in order: "coding" | "agents" | "chat" | "vision".
     QStringList teamGroup(const QString &kind) const;
     // The most models that work on one request, the lead included; 0 = every
@@ -118,7 +119,7 @@ public:
     int teamMaxModels() const { return m_teamMaxModels; }
     // The models preferred as lead for a kind, best first.
     QStringList teamLeads(const QString &kind) const;
-    // How long the lead waits for the other models' work, in milliseconds.
+    // How long the lead waits for the other models' work at most, in ms.
     int advisorWaitMs(const QString &kind, bool voice, bool thorough) const;
     // The key itself is never exposed to QML; only the network layer reads it.
     QString apiKey() const { return m_apiKey; }
@@ -197,7 +198,7 @@ private:
     QString m_apiKey, m_apiKeySource;
     bool m_apiKeySaved = false;
     QString m_provider;
-    bool m_teamMode = true;
+    QString m_teamStyle = QStringLiteral("fast");
     QStringList m_groupCoding, m_groupAgents, m_groupChat, m_groupVision;
     QStringList m_leadCoding, m_leadAgents, m_leadChat;
     int m_advisorSeconds = 0;

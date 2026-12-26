@@ -459,13 +459,13 @@ Item {
     // ---- what she is doing, in words ------------------------------------------------------------
     readonly property string modelName: {
         if (nvidia)
-            return cfg.teamMode ? qsTr("Model team") : shortModel(agent.activeModel)
+            return cfg.teamStyle === "team" ? qsTr("Model team") : shortModel(agent.activeModel)
         const id = localMode ? cfg.localModel : (thinkHard ? cfg.plannerModel : cfg.brainModel)
         const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id)
         return m ? "Claude " + m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + "." + m[3] : id
     }
 
-    // ---- the model team (NVIDIA): several models work on a request at the same time -------------
+    // ---- NVIDIA's models: one answers; others contribute before it, or were asked as well -------
     readonly property bool nvidia: cfg.provider === "nvidia" && !localMode
     // Skills added to the current message (empty when none fit or they are off).
     readonly property var activeSkills: working ? agent.activeSkillNames : []
@@ -478,26 +478,33 @@ Item {
     readonly property bool teamGathering: agent.teamGathering
     readonly property string teamKind: agent.teamKind
     readonly property var teamCounts: {
-        let advisors = 0, done = 0
+        let advisors = 0, done = 0, asked = 0
         let lead = ""
         for (let i = 0; i < team.length; ++i) {
-            if (team[i].role === "lead") {
-                lead = team[i].name
-            } else {
+            if (team[i].role === "advisor") {
                 ++advisors
                 if (team[i].state === "done")
                     ++done
+            } else {
+                if (team[i].role === "lead")
+                    lead = team[i].name
+                if (team[i].state === "working")
+                    ++asked
             }
         }
-        return { advisors: advisors, done: done, lead: lead }
+        return { advisors: advisors, done: done, lead: lead, asked: asked }
     }
-    // shown while the team works on the request in front of the user
-    readonly property bool teamVisible: nvidia && team.length > 1 && (phase === "thinking" || phase === "streaming")
-                                        && !hasPending
+    // Shown while others contribute, and when the first model took too long
+    // and more were asked. One quick answer needs no explanation.
+    readonly property bool teamVisible: nvidia && !hasPending
+                                        && ((phase === "thinking" && (teamCounts.advisors > 0 || team.length > 1))
+                                            || (phase === "streaming" && teamCounts.advisors > 0))
     readonly property string teamText: {
         const c = teamCounts
         if (teamGathering)
-            return qsTr("%1 models are working on this · %2 of %3 ready").arg(team.length).arg(c.done).arg(c.advisors)
+            return qsTr("%1 models are thinking about this · %2 ready").arg(c.advisors).arg(c.done)
+        if (c.asked > 1)
+            return qsTr("Asking %1 models — the first answer counts").arg(c.asked)
         if (c.done > 0)
             return qsTr("%1 answers, with the work of %2 others").arg(c.lead).arg(c.done)
         return qsTr("%1 answers").arg(c.lead)
@@ -527,7 +534,7 @@ Item {
         case "speaking": return voice.resolvedTtsEngine === "espeak" ? qsTr("Speaking · Basic voice")
                                                                      : qsTr("Speaking · %1").arg(voiceName)
         case "asking": return qsTr("Waiting for your answer")
-        case "thinking": return teamVisible && teamGathering ? qsTr("%1 models working together…").arg(team.length)
+        case "thinking": return teamVisible && teamGathering ? qsTr("%1 models working together…").arg(teamCounts.advisors + 1)
                               : thinkHard ? qsTr("Thinking hard · %1").arg(modelName) : qsTr("Thinking…")
         case "writing": return qsTr("Writing…")
         case "concerned": return qsTr("Something went wrong")

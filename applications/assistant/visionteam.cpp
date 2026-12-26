@@ -17,7 +17,8 @@
 namespace {
 const int kMaxSide = 1280;          // longest side sent, in pixels
 const int kMaxImageBytes = 180000;  // JPEG bytes sent (before base64)
-const int kWaitMs = 40000;          // how long the slowest model may take
+const int kWaitMs = 25000;          // how long the first answer may take
+const int kGraceMs = 2500;          // ... and the others after it
 const int kMaxAnswerChars = 2500;   // per model, in the tool result
 const int kMaxLookers = 4;          // models that look at one picture
 }
@@ -159,8 +160,12 @@ bool VisionTeam::start(const Job &job)
 {
     QStringList models;
     for (const QString &id : m_catalog->members(QStringLiteral("vision")))
-        if (m_catalog->supportsImages(id) && models.size() < kMaxLookers)
+        if (m_catalog->supportsImages(id) && !m_catalog->resting(id) && models.size() < kMaxLookers)
             models << id;
+    if (models.isEmpty()) // all of them failed lately: better one of those than none
+        for (const QString &id : m_catalog->members(QStringLiteral("vision")))
+            if (m_catalog->supportsImages(id) && models.size() < kMaxLookers)
+                models << id;
     if (!m_config->nvidia() || m_config->localMode()) {
         job.done(false, tr("Looking at pictures needs the NVIDIA service."));
         return false;
@@ -195,6 +200,7 @@ bool VisionTeam::start(const Job &job)
     ChatClient::Options options;
     options.maxTokens = 700;
     options.temperature = 0.2;
+    options.think = false;
     options.idleTimeoutMs = kWaitMs + 5000;
 
     m_done = job.done;
@@ -218,6 +224,8 @@ bool VisionTeam::start(const Job &job)
             m_members[i].text = text.size() > kMaxAnswerChars ? text.left(kMaxAnswerChars) + QStringLiteral(" […]") : text;
             if (text.isEmpty())
                 m_members[i].error = tr("an empty answer");
+            else if (m_deadline->remainingTime() > kGraceMs)
+                m_deadline->start(kGraceMs); // one has seen it: the others get a moment, not the full wait
             finishIfComplete(generation);
         });
         connect(client, &ChatClient::failed, this, [this, i, generation](const QString &code, const QString &message) {

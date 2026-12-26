@@ -54,6 +54,10 @@ public:
         int maxTokens = 0;         // 0 = the client's default
         double temperature = -1.0; // < 0 = the client's default
         int idleTimeoutMs = 0;     // 0 = the client's default
+        // NVIDIA: false asks a reasoning model to answer without thinking at
+        // length first, where it can be told to.
+        bool think = true;
+        QJsonObject extra;         // further body fields (OpenAI protocol only)
     };
 
     // Start a streaming completion. 'messages' and 'tools' are OpenAI-format
@@ -67,8 +71,13 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void started();
+    // The model sent something, shown or not (a reasoning model streams its
+    // thinking first): it is at work, not stuck.
+    void alive();
     // A chunk of assistant text.
     void delta(const QString &text);
+    // The first piece of a tool call arrived; completed() brings the calls.
+    void toolStarted();
     // The model finished. 'toolCalls' is the assembled OpenAI tool_calls array
     // (empty if none). 'thinking' is the raw Anthropic thinking blocks for this
     // turn (empty in local/OpenAI mode, or when the model did not think), to be
@@ -110,6 +119,7 @@ private:
     struct PartialCall { QString id; QString name; QString arguments; };
     QHash<int, PartialCall> m_calls;
     int m_lastCall = -1; // the highest call number seen in this reply
+    bool m_toolSeen = false; // toolStarted() was sent for this reply
 
     // --- Anthropic streaming: content blocks assembled by their index ---
     struct Block {
