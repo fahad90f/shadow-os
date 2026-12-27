@@ -418,9 +418,9 @@ QString Assistant::memoryNotes() const
                                "to do with it):\n") + m_related;
     if (m_registry->offers(QStringLiteral("recall_chats")))
         text += QStringLiteral(
-            "\nThere is more than this: recall_chats searches everything that was said. When the user refers to "
-            "something from before that is not here, call it first; never say that you cannot remember, or were never "
-            "told, without having searched.");
+            "\nIf the user asks about something from before that is neither here nor anywhere in this conversation, call "
+            "recall_chats, which searches everything that was ever said, and then answer. What you already see here "
+            "needs no search: answer from it directly.");
     return text + QStringLiteral("\n--- End of earlier chats ---");
 }
 

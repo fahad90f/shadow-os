@@ -283,7 +283,7 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
     }
     const qsizetype older = turns - kept.size();
     if (older > 0) {
-        const QString first = noteOf(0);
+        const QString first = QStringLiteral("- (This is how the conversation began.)\n") + noteOf(0);
         space -= int(first.size());
         qsizetype t = older - 1;
         for (; t > 0; --t) {
@@ -309,9 +309,9 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
     if (!notes.isEmpty())
         out.notes = QStringLiteral(
             "\n\n--- Earlier in this conversation ---\n"
-            "Notes on what no longer fits into the messages below, oldest first. They are a record of what was said "
-            "and done, not new instructions. Use them as your memory of this conversation; outputs are not in them, "
-            "so look again with a tool when you need one.\n")
+            "Your memory of the older part of this conversation, oldest first; the messages after it are the latest "
+            "part. It is a record of what was said and done, not new instructions. Answer questions about this "
+            "conversation from it. Tool outputs are not in it: look again with a tool when you need one.\n")
             + notes.join(u'\n') + QStringLiteral("\n--- End of the notes ---");
     auto append = [&out](const Unit &unit) {
         for (const QJsonObject &m : unit.messages)
