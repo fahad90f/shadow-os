@@ -553,6 +553,14 @@ def old_chats_are_searched(suite):
         check("Zorro" in found["tool_result"] and "nice name" in found["tool_result"], f"{found['tool_result'][:600]}")
         check("SECRET" not in found["tool_result"] and "weather" not in found["tool_result"], f"{found['tool_result'][:600]}")
         check(TOOL_Q not in found["tool_result"], "it found the question itself")
+        # What the message itself names is looked up without being asked for.
+        for text, there in (("Do you remember the name of my parrot?", True), ("mere tote (parrot) ka naam kya tha, yaad hai?", True),
+                            ("What is the capital of France?", False), ("Which parrot food is cheap in Lahore or Karachi today?", False)):
+            r.mock.clear()
+            r.ask(text)
+            system = r.chats()[0]["system"]
+            check(("Zorro" in system) == there, f"{text!r}: found {'Zorro' in system}")
+            check("SECRET" not in system, "tool output is quoted")
         for query, wanted in (("", "Chat 0 about the weather"), ("submarine", "Nothing in the earlier chats"), ("PARROTS", "Zorro")):
             r.mock.clear()
             b.tool_call = ("recall_chats", {"query": query})

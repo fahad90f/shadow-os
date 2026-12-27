@@ -197,6 +197,10 @@ private:
     QString m_turnLead;        // NVIDIA: the model answering this turn
     QStringList m_turnSkills;  // the skills chosen for this turn
     QString m_turnSkillText;   // ... rendered for the models' instructions
+    // What the earlier chats have on the request, and which request that is.
+    mutable QString m_related;
+    mutable QString m_relatedRequest;
+    mutable int m_relatedTurn = -1;
     // Counts the turns (a new message, Stop, another conversation). Whatever
     // was scheduled for an earlier turn — a retry after a pause, the next
     // lead, the continuation after a tool — finds the number changed and

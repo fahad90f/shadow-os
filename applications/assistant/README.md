@@ -187,13 +187,14 @@ you asked, what was done, what the answer was. So a chat of several days still
 knows how it began, and the request stays small enough for a quick answer.
 
 **Earlier chats** (`chatmemory.cpp`). A new chat is told in a few lines what the
-latest six others were about, and the model can search all of them with
-`recall_chats` ("what was the name of the script from last week?"). Both read
-the saved chats; nothing is stored a second time, tool output is never quoted,
-and a chat you delete is forgotten. What is recalled goes to the service that
+latest six others were about. The words of every message are also looked up in
+all saved chats, on this computer, and up to three matching passages go along:
+models often say "I don't remember" without looking. For anything else they can
+search with `recall_chats`. All of it reads the saved chats; nothing is stored a
+second time, tool output is never quoted, and a chat you delete is forgotten. What is recalled goes to the service that
 answers, so with a hosted model this includes lines from chats you had with a
 local one. Settings → Behaviour → *Remember earlier chats* (`memory=false`
-under `[behaviour]`) switches both off.
+under `[behaviour]`) switches all of it off.
 
 The list of models is not fixed in the program: NVIDIA adds and retires
 models, so the assistant reads what the service offers (`GET /models`, on
