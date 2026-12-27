@@ -28,6 +28,10 @@ constexpr int kNoteAnsweredChars = 350;
 constexpr int kNoteActionChars = 90;
 constexpr int kNoteActions = 6;
 constexpr int kNoteCurrentActions = 25;
+// When there is no room for that any more: only what was asked, this short,
+// in this much extra room.
+constexpr int kShortNoteChars = 90;
+constexpr int kShortNotesChars = 4000;
 
 const QString kRole = QStringLiteral("role");
 const QString kContent = QStringLiteral("content");
@@ -162,7 +166,10 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
     QList<Unit> units;
     QList<qsizetype> asked; // where each user message is, the current request last
     for (const QJsonValue &v : messages) {
-        const QJsonObject m = v.toObject();
+        QJsonObject m = v.toObject();
+        // The thoughts of a Claude model, kept to be given back to it: no use
+        // to another one, and often more than all the rest.
+        m.remove(QStringLiteral("thinking"));
         const QString role = m.value(kRole).toString();
         if (role == QLatin1String("tool") && !units.isEmpty() && !units.last().user) {
             units.last().messages.append(m);
@@ -281,6 +288,13 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
         qsizetype t = older - 1;
         for (; t > 0; --t) {
             const QString note = noteOf(t);
+            if (space < note.size())
+                break;
+            space -= int(note.size());
+            notes.prepend(note);
+        }
+        for (space = kShortNotesChars; t > 0; --t) {
+            const QString note = QStringLiteral("- The user: ") + oneLine(textOf(units.at(asked.at(t))), kShortNoteChars);
             if (space < note.size())
                 break;
             space -= int(note.size());

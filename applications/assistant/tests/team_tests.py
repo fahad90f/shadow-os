@@ -455,7 +455,10 @@ def long_chat_remembers_every_request(suite):
     """A chat full of tool output: what was asked, done and answered in it reaches the model, and it stays small."""
     r = Run(suite, "remembers")
     try:
-        r.save_chat("work", busy_chat(turns=14, steps=30))
+        messages = busy_chat(turns=14, steps=30)
+        # What a Claude model thought in an old chat is of no use to these models.
+        messages[-1]["thinkingJson"] = json.dumps([{"type": "thinking", "thinking": "hm " * 40000, "signature": "x"}])
+        r.save_chat("work", messages)
         r.ask(CHAT_Q, args=["--ask-chat", "latest"])
         c = r.chats()[0]
         spoken = c["system"] + "\n".join(t for _, t in c["texts"])
@@ -482,6 +485,9 @@ def very_long_chat_keeps_its_beginning(suite):
         r.save_chat("talk", messages)
         r.ask(CHAT_Q, args=["--ask-chat", "talk"])
         c = r.chats()[0]
+        everything = c["system"] + "".join(t for _, t in c["texts"])
+        lost = [t for t in range(150, 200) if f"Question {t} " not in everything]
+        check(not lost, f"of the last 50 requests these are lost: {lost}")
         check(NOTES in c["system"] and "Falcon-77" in c["system"], "the beginning is lost")
         check("more requests are not listed" in c["system"], "it does not say that something is missing")
         check(any(t.startswith("Question 199 ") for _, t in c["texts"]), "the latest exchange is lost")
