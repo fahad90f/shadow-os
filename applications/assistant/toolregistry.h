@@ -10,6 +10,7 @@
 #include "undojournal.h"
 
 class AssistantConfig;
+class ChatMemory;
 class VisionTeam;
 
 // Describes one capability the model may invoke. Execution that changes the
@@ -75,6 +76,10 @@ public:
 
     // The vision models, for look_at_image. Without them the tool is not offered.
     void setVision(VisionTeam *vision) { m_vision = vision; }
+    // The other chats, for recall_chats. The same.
+    void setMemory(ChatMemory *memory) { m_memory = memory; }
+    // Whether the model can call this tool now.
+    bool offers(const QString &name) const;
 
 private:
     // Whether a tool is offered to the model now: enabled, and (for the
@@ -83,6 +88,7 @@ private:
 
     AssistantConfig *m_config;
     VisionTeam *m_vision = nullptr;
+    ChatMemory *m_memory = nullptr;
     QList<ToolSpec> m_specs;
     UndoJournal m_journal;
 };

@@ -131,6 +131,7 @@ void printJsonLine(const QJsonObject &o)
 struct AskOptions
 {
     QStringList texts;
+    QString chat; // the id of a saved chat to go on with, or "latest"
     double timeoutSecs = 180;
     bool thinkHard = false;
     QString approve;
@@ -144,6 +145,16 @@ int runAsk(const AskOptions &options)
     if (agent.config()->nvidia() && !agent.config()->localMode())
         agent.catalog()->refreshSync(15000);
     agent.setThinkHard(options.thinkHard);
+    if (!options.chat.isEmpty()) {
+        ConversationStore *store = agent.conversations();
+        const QString id = options.chat != QLatin1String("latest") ? options.chat
+            : store->rowCount() > 0 ? store->data(store->index(0), ConversationStore::IdRole).toString() : QString();
+        if (store->indexOfId(id) < 0) {
+            std::fprintf(stderr, "there is no such chat\n");
+            return 2;
+        }
+        agent.selectConversation(id);
+    }
 
     QElapsedTimer clock;
     clock.start();
@@ -317,6 +328,9 @@ int main(int argc, char **argv)
         QStringLiteral("With --ask: give up after <seconds> (default 180)."), QStringLiteral("seconds"));
     QCommandLineOption askThinkOpt(QStringLiteral("ask-think-hard"),
         QStringLiteral("With --ask: as with \"Think hard\" switched on (models of every group take part)."));
+    QCommandLineOption askChatOpt(QStringLiteral("ask-chat"),
+        QStringLiteral("With --ask: go on with a saved chat (its id, or \"latest\") instead of starting a new one."),
+        QStringLiteral("id"));
     QCommandLineOption askStopOpt(QStringLiteral("ask-stop-after"),
         QStringLiteral("With --ask: press Stop <seconds> after the first request was sent."), QStringLiteral("seconds"));
     QCommandLineOption askApproveOpt(QStringLiteral("ask-approve"),
@@ -369,7 +383,7 @@ int main(int argc, char **argv)
     QCommandLineOption backgroundOpt(QStringLiteral("background"),
         QStringLiteral("Start without a window and listen for the wake word."));
     app.parser().addOptions({selftestOpt, sessionOpt, outOpt, timeoutOpt, actionsOpt, speechTextOpt, backgroundOpt,
-                             askOpt, askTimeoutOpt, askThinkOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedAskOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
+                             askOpt, askTimeoutOpt, askThinkOpt, askChatOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedAskOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
     if (!app.processArguments())
         return 0;
 
@@ -400,6 +414,7 @@ int main(int argc, char **argv)
         AskOptions ask;
         ask.texts = app.parser().values(askOpt);
         ask.thinkHard = app.parser().isSet(askThinkOpt);
+        ask.chat = app.parser().value(askChatOpt);
         ask.approve = app.parser().value(askApproveOpt);
         if (!ask.approve.isEmpty() && ask.approve != QLatin1String("yes") && ask.approve != QLatin1String("no")) {
             std::fprintf(stderr, "--ask-approve needs yes or no\n");

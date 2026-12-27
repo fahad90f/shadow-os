@@ -18,7 +18,7 @@ namespace {
 // What one earlier message may take of an advisor's prompt, and how many
 // earlier messages it sees: the latest request matters most.
 constexpr int kMaxMessageChars = 6000;
-constexpr int kMaxMessages = 16;
+constexpr int kMaxMessages = 64; // (the conversation comes cut to size, see ContextFit)
 // What one advisor's contribution may take of the lead's prompt.
 constexpr int kMaxNoteChars = 7000;
 constexpr int kMaxToolsListed = 30;

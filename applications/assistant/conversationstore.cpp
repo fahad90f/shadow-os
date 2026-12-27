@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QJsonDocument>
+#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QUuid>
@@ -331,6 +332,9 @@ QJsonArray MessageModel::apiMessages(const QString &systemPrompt) const
                 if (!think.isEmpty())
                     o.insert(QStringLiteral("thinking"), think);
             }
+            // A reply that was stopped before its first word says nothing.
+            if (m.content.trimmed().isEmpty() && !o.contains(QStringLiteral("tool_calls")))
+                continue;
             out.append(o);
         } else if (m.kind == QLatin1String("tool")) {
             // Drop a result whose call isn't being sent (orphaned / unpaired),
@@ -454,17 +458,21 @@ QString ConversationStore::createConversation()
 
 void ConversationStore::writeMeta(const Conversation &c, const QJsonArray &messages)
 {
-    QFile f(pathFor(c.id));
     QJsonObject o{
         {QStringLiteral("id"), c.id},
         {QStringLiteral("title"), c.title},
         {QStringLiteral("updated"), c.updated.toString(Qt::ISODate)},
         {QStringLiteral("messages"), messages},
     };
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    }
+    // Written beside the old file and put in its place when it is complete:
+    // a full disk or a crash in the middle must not cost the conversation.
+    QSaveFile f(pathFor(c.id));
+    if (!f.open(QIODevice::WriteOnly))
+        return;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
+    if (!f.commit())
+        qWarning("shadow-assistant: could not save the conversation: %s", qPrintable(f.errorString()));
 }
 
 void ConversationStore::renameConversation(const QString &id, const QString &title)

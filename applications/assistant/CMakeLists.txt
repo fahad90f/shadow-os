@@ -22,6 +22,7 @@ shadow_add_app(shadow-assistant
         council.cpp council.h
         leadrace.cpp leadrace.h
         contextfit.cpp contextfit.h
+        chatmemory.cpp chatmemory.h
         speedtest.cpp speedtest.h
         visionteam.cpp visionteam.h
         modelcatalog.cpp modelcatalog.h

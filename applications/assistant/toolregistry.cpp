@@ -2,6 +2,7 @@
 #include "toolregistry.h"
 
 #include "assistantconfig.h"
+#include "chatmemory.h"
 #include "visionteam.h"
 
 #include <command.h>
@@ -255,6 +256,21 @@ ToolRegistry::ToolRegistry(AssistantConfig *config, QObject *parent)
             true, false,
         },
         {
+            QStringLiteral("recall_chats"),
+            QStringLiteral("Search what was said in all earlier chats with the user, and in the older parts of this one. "
+                           "Use it whenever the user refers to something from before that you do not see (\"what did I "
+                           "tell you about …\", \"the script from yesterday\"), before saying that you do not know or "
+                           "remember. Returns the best matching passages with the chat they are from."),
+            obj({{QStringLiteral("type"), QStringLiteral("object")},
+                 {QStringLiteral("properties"), obj({
+                      {QStringLiteral("query"), strProp(QStringLiteral("The words to look for: names and telling words, in the "
+                                                                      "language the user used then, with alternatives. "
+                                                                      "Empty: a list of the latest chats."))},
+                  })},
+                 {QStringLiteral("required"), QJsonArray{QStringLiteral("query")}}}),
+            false, false,
+        },
+        {
             QStringLiteral("look_at_image"),
             QStringLiteral("Look at a picture file, or at the screen as it is now, and get back a description of what is "
                            "visible. Several vision models examine the picture at the same time. Use it when the user "
@@ -416,7 +432,15 @@ bool ToolRegistry::toolAvailable(const ToolSpec &s) const
     // Only with a service that has models which can see.
     if (s.name == QLatin1String("look_at_image") && !(m_vision && m_vision->usable()))
         return false;
+    if (s.name == QLatin1String("recall_chats") && !(m_memory && m_config->memory()))
+        return false;
     return true;
+}
+
+bool ToolRegistry::offers(const QString &name) const
+{
+    const ToolSpec *s = spec(name);
+    return s && toolAvailable(*s);
 }
 
 QJsonArray ToolRegistry::apiTools() const
@@ -516,6 +540,8 @@ QString ToolRegistry::summarize(const ToolInvocation &call) const
     if (call.name == QLatin1String("look_at_image"))
         return call.args.value(QStringLiteral("path")).toString().trimmed().isEmpty() ? tr("Look at the screen")
                                                                                      : tr("Look at a picture");
+    if (call.name == QLatin1String("recall_chats"))
+        return tr("Look through earlier chats");
     if (call.name == QLatin1String("pentest_scan"))
         return tr("Run an Nmap scan");
     if (call.name == QLatin1String("web_enum"))
@@ -553,7 +579,7 @@ QString ToolRegistry::preview(const ToolInvocation &call) const
         return call.args.value(QStringLiteral("desktop_id")).toString();
     if (call.name == QLatin1String("open_url"))
         return call.args.value(QStringLiteral("url")).toString();
-    if (call.name == QLatin1String("web_search"))
+    if (call.name == QLatin1String("web_search") || call.name == QLatin1String("recall_chats"))
         return call.args.value(QStringLiteral("query")).toString();
     if (call.name == QLatin1String("make_directory"))
         return call.args.value(QStringLiteral("path")).toString();
@@ -995,6 +1021,16 @@ void ToolRegistry::execute(const ToolInvocation &call, Done done)
             else
                 done({false, r.errText().isEmpty() ? QObject::tr("Screenshot failed (exit %1).").arg(r.exitCode) : r.errText()});
         }, 70000);
+        return;
+    }
+
+    if (call.name == QLatin1String("recall_chats")) {
+        if (!m_memory || !m_config->memory()) {
+            done({false, tr("Looking through earlier chats is switched off in Settings.")});
+            return;
+        }
+        m_memory->search(call.args.value(QStringLiteral("query")).toString(),
+                         [done](const QString &text) { done({true, text}); });
         return;
     }
 

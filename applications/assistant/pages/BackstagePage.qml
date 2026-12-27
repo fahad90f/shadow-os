@@ -767,7 +767,6 @@ Item {
             }
             SettingRow {
                 Layout.fillWidth: true
-                divider: content.width < 640
                 title: qsTr("Autonomy")
                 note: page.stage.autonomy === "autopilot"
                       ? qsTr("Runs every action with no confirmation, however risky. Use with care.")
@@ -791,6 +790,19 @@ Item {
                 model: page.autonomyChoices
                 value: page.stage.autonomy
                 onPicked: (v) => page.cfg.autonomy = v
+            }
+            SettingRow {
+                Layout.fillWidth: true
+                divider: false
+                title: qsTr("Remember earlier chats")
+                note: page.cfg.memory ? qsTr("On — a new chat knows what the latest ones were about, and she can look through all of them. A chat you delete is forgotten.")
+                                      : qsTr("Off — every chat stands alone.")
+                PeSwitch {
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    text: qsTr("Remember earlier chats")
+                    checked: page.cfg.memory
+                    onToggled: page.cfg.memory = checked
+                }
             }
 
             // ================= 04 TOOLS =================

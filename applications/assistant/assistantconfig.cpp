@@ -140,6 +140,8 @@ const QStringList kAllTools = {
     QStringLiteral("type_text"),         QStringLiteral("take_screenshot"),
     // Seeing: the vision models look at a picture or at the screen.
     QStringLiteral("look_at_image"),
+    // Remembering: what was said in earlier chats.
+    QStringLiteral("recall_chats"),
     // Pentest-specific tools (active only when role == "pentest").
     QStringLiteral("pentest_scan"),      QStringLiteral("web_enum"),
     QStringLiteral("search_exploits"),   QStringLiteral("run_sqlmap"),
@@ -520,6 +522,8 @@ void AssistantConfig::reload()
     if (m_autonomy != QLatin1String("ask_every") && m_autonomy != QLatin1String("ask_risky"))
         m_autonomy = QStringLiteral("autopilot");
 
+    m_memory = readBool(ini, QStringLiteral("behaviour/memory"), true);
+
     // --- role ---
     m_role = readString(ini, QStringLiteral("behaviour/role"), QStringLiteral("general"));
     if (m_role != QLatin1String("pentest"))
@@ -573,6 +577,7 @@ void AssistantConfig::save()
 {
     QSettings ini(iniPath(), QSettings::IniFormat);
     ini.setValue(QStringLiteral("behaviour/autonomy"), m_autonomy);
+    ini.setValue(QStringLiteral("behaviour/memory"), m_memory);
     ini.setValue(QStringLiteral("behaviour/role"), m_role);
     ini.setValue(QStringLiteral("tools/disabled"), m_disabledTools);
     ini.setValue(QStringLiteral("skills/enabled"), m_skillsEnabled);
@@ -642,6 +647,15 @@ void AssistantConfig::setAutonomy(const QString &value)
     if (v == m_autonomy)
         return;
     m_autonomy = v;
+    save();
+    Q_EMIT changed();
+}
+
+void AssistantConfig::setMemory(bool on)
+{
+    if (on == m_memory)
+        return;
+    m_memory = on;
     save();
     Q_EMIT changed();
 }
@@ -866,6 +880,9 @@ QString AssistantConfig::configTemplate() const
         "; autopilot: run everything without asking (the default)\n"
         "; ask_risky: ask before changing the system   ask_every: ask every time\n"
         "autonomy=autopilot\n"
+        "; A new chat knows what the latest other chats were about, and all of them\n"
+        "; can be searched (recall_chats). false: every chat stands alone.\n"
+        "memory=true\n"
         "\n"
         "[tools]\n"
         "; Comma-separated tool names to turn off, e.g. run_shell_command\n"
@@ -934,6 +951,7 @@ QJsonObject AssistantConfig::toJson() const
             {QStringLiteral("omni"), m_omni},
         }},
         {QStringLiteral("autonomy"), m_autonomy},
+        {QStringLiteral("memory"), m_memory},
         {QStringLiteral("enabledTools"), QJsonArray::fromStringList(m_enabledTools)},
         {QStringLiteral("disabledTools"), QJsonArray::fromStringList(m_disabledTools)},
         {QStringLiteral("skillsEnabled"), m_skillsEnabled},

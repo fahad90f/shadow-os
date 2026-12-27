@@ -179,9 +179,21 @@ answered and which are resting; *Check again* measures them now. While several
 models are at work, a strip above the prompt shows one dot per model.
 
 **Long conversations** are not sent whole with every message (`contextfit.cpp`):
-the current request and its latest steps are, older tool output is shortened,
-and of the earlier conversation as much as fits in 24,000 characters. The model
-is told when something was left out, and can look again with a tool.
+the current request and its latest steps are, and of the earlier conversation
+first what was *said* (your messages and the replies, the newest first, 24,000
+characters with the latest steps), because the output of the tools is nearly
+all of the bulk. Everything else becomes short notes in the instructions: what
+you asked, what was done, what the answer was. So a chat of several days still
+knows how it began, and the request stays small enough for a quick answer.
+
+**Earlier chats** (`chatmemory.cpp`). A new chat is told in a few lines what the
+latest six others were about, and the model can search all of them with
+`recall_chats` ("what was the name of the script from last week?"). Both read
+the saved chats; nothing is stored a second time, tool output is never quoted,
+and a chat you delete is forgotten. What is recalled goes to the service that
+answers, so with a hosted model this includes lines from chats you had with a
+local one. Settings → Behaviour → *Remember earlier chats* (`memory=false`
+under `[behaviour]`) switches both off.
 
 The list of models is not fixed in the program: NVIDIA adds and retires
 models, so the assistant reads what the service offers (`GET /models`, on
@@ -275,7 +287,8 @@ the pentest tools.
    `run_shell_command`, `read_file`, `write_file`, `search_files`,
    `open_application`, `get_system_info`, `open_url`, `web_search`,
    `make_directory`, `move_path`, `copy_path`, `delete_path`, `write_code`,
-   `run_in_terminal`, `type_text`, `take_screenshot`, `look_at_image`.
+   `run_in_terminal`, `type_text`, `take_screenshot`, `look_at_image`,
+   `recall_chats`.
    Destructive targets (filesystem root, `$HOME`, bare top-level system dirs)
    are refused at every autonomy level.
 4. **Settings** — the API key (paste, save, test, remove), who answers,
@@ -421,10 +434,12 @@ pocketsphinx, speech-dispatcher and piper are no longer used.
 - `tests/team_tests.py [--bin build/bin/shadow-assistant]` — the model team,
   against the real binary and `tests/mock_nvidia.py` (a stand-in for NVIDIA's
   API that records every request; `python3 tests/mock_nvidia.py --port 8910`
-  runs it by hand). 67 tests: a quick model is asked alone; a stuck, failing
+  runs it by hand). 73 tests: a quick model is asked alone; a stuck, failing
   or long-thinking one is overtaken and not asked first the next time; two
   racing models act once; a slow writer is left to finish; nobody answers;
-  long chats are cut; `--speed-test`. In team mode all advisors are asked at
+  long chats are cut but every request in them is remembered; a new chat
+  knows the others, `recall_chats` finds what was said, a deleted chat is
+  forgotten; `--speed-test`. In team mode all advisors are asked at
   the same moment and the lead after them with every note; code / actions / conversation go to their
   teams; a tool runs once however many models planned it; yes/no before
   acting; Think hard; solo; `max_models`; custom groups; several turns;

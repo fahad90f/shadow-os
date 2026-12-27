@@ -20,6 +20,7 @@ import concurrent.futures
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -145,6 +146,7 @@ class Run:
         self.cache_path = os.path.join(self.home, ".cache", "shadow", "assistant-models.json")
         self.mock = MockNvidia(behaviour or Behaviour()).start() if service else None
         self.n = 0
+        self.chats_dir = os.path.join(self.home, ".local", "share", "shadow", "assistant")
         self.conf("")
 
     def close(self):
@@ -160,6 +162,14 @@ class Run:
             text += "\n[team]\n" + "\n".join(lines) + "\n"
         with open(self.conf_path, "w") as f:
             f.write(text)
+
+    def save_chat(self, name, messages, days_ago=0):
+        """A conversation as an earlier session left it on disk."""
+        os.makedirs(self.chats_dir, exist_ok=True)
+        when = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - days_ago * 86400))
+        title = next((m["content"][:60] for m in messages if m["kind"] == "user"), "New conversation")
+        with open(os.path.join(self.chats_dir, name + ".json"), "w") as f:
+            json.dump({"id": name, "title": title, "updated": when, "messages": messages}, f)
 
     def env(self, key="nvapi-test", base=None, extra=None):
         e = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": self.home, "XDG_RUNTIME_DIR": self.rt,
@@ -398,6 +408,173 @@ def long_chat_is_not_sent_whole(suite):
         check(r.chats()[5]["last_user_chars"] == len(big[5].strip()), "a new message was shortened")
         check(all(c["roles"][0] == "system" and c["roles"][1] == "user" and c["roles"][-1] == "user" for c in r.chats()),
               f"{[c['roles'] for c in r.chats()][-1]}")
+    finally:
+        r.close()
+
+
+# ----------------------------------------------------------------------------- remembering
+NOTES = "--- Earlier in this conversation ---"
+OTHER_CHATS = "--- Earlier chats ---"
+
+
+def said(text):
+    return {"kind": "user", "content": text}
+
+
+def replied(text):
+    return {"kind": "assistant", "content": text}
+
+
+def acted(n, command, output):
+    """A step of a turn: a command and its output."""
+    call = {"id": f"call-{n}", "name": "run_shell_command", "argumentsJson": json.dumps({"command": command}),
+            "summary": "Run a command", "preview": command, "status": "done", "result": output}
+    return [{"kind": "assistant", "content": "", "toolCalls": [call]},
+            {"kind": "tool", "content": output, "toolCallId": call["id"], "toolName": "run_shell_command"}]
+
+
+def busy_chat(turns, steps):
+    """What a few days of real work leave behind: short messages, and a lot of output between them."""
+    messages, n = [], 0
+    for t in range(turns):
+        messages.append(said(f"Request number {t}: please build part-{t}"))
+        for s in range(steps):
+            n += 1
+            messages += acted(n, f"make part-{t} step-{s}", f"output {n} " * 400)
+        messages.append(replied(f"Part-{t} is ready in /srv/part-{t}"))
+    return messages
+
+
+def alternates(request):
+    roles = [r for r in request["roles"][1:] if r != "tool"]
+    return roles[0] == "user" and all(not (a == b == "user") for a, b in zip(roles, roles[1:]))
+
+
+@test
+def long_chat_remembers_every_request(suite):
+    """A chat full of tool output: what was asked, done and answered in it reaches the model, and it stays small."""
+    r = Run(suite, "remembers")
+    try:
+        r.save_chat("work", busy_chat(turns=14, steps=30))
+        r.ask(CHAT_Q, args=["--ask-chat", "latest"])
+        c = r.chats()[0]
+        spoken = c["system"] + "\n".join(t for _, t in c["texts"])
+        lost = [t for t in range(14) if f"please build part-{t}" not in spoken or f"ready in /srv/part-{t}" not in spoken]
+        check(not lost, f"requests the model knows nothing of: {lost}")
+        real = [t for role, t in c["texts"] if role == "user"]
+        check(len(real) >= 8, f"only {len(real)} of the user's messages were sent as they are")
+        check("make part-13 step-28" in c["system"] or any("output" in t for role, t in c["texts"] if role == "tool"),
+              "nothing of the last steps")
+        check(c["last_user"] == CHAT_Q and alternates(c), f"{c['roles']}")
+        check(c["bytes"] < 80000, f"{c['bytes']} bytes")
+    finally:
+        r.close()
+
+
+@test
+def very_long_chat_keeps_its_beginning(suite):
+    """Hundreds of long messages: the latest are sent, the older ones noted, and how it began is never lost."""
+    r = Run(suite, "beginning")
+    try:
+        messages = [said("My project is called Falcon-77, remember it"), replied("Noted.")]
+        for t in range(200):
+            messages += [said(f"Question {t} " + "about the details " * 60), replied(f"Answer {t} " + "with the details " * 80)]
+        r.save_chat("talk", messages)
+        r.ask(CHAT_Q, args=["--ask-chat", "talk"])
+        c = r.chats()[0]
+        check(NOTES in c["system"] and "Falcon-77" in c["system"], "the beginning is lost")
+        check("more requests are not listed" in c["system"], "it does not say that something is missing")
+        check(any(t.startswith("Question 199 ") for _, t in c["texts"]), "the latest exchange is lost")
+        check(c["bytes"] < 80000 and alternates(c), f"{c['bytes']} bytes, {c['roles']}")
+    finally:
+        r.close()
+
+
+@test
+def short_chat_is_sent_as_it_is(suite):
+    """Nothing is noted, shortened or left out while all of it fits; a request without an answer does not break the order."""
+    r = Run(suite, "short_chat")
+    try:
+        r.save_chat("talk", [said("One"), replied("First"), said("Two"), {"kind": "error", "content": "failed"},
+                             said("Three"), *acted(1, "echo three", "three"), replied("Third"),
+                             said("Four"), replied("")])
+        r.ask(CHAT_Q, args=["--ask-chat", "talk"])
+        c = r.chats()[0]
+        check(NOTES not in c["system"], "notes on a chat that fits")
+        check([t for role, t in c["texts"] if role == "user"] == ["One", "Two\n\nThree", f"Four\n\n{CHAT_Q}"], f"{c['texts'][1:]}")
+        check(("tool", "three") in [tuple(t) for t in c["texts"]] and alternates(c), f"{c['texts'][1:]}")
+    finally:
+        r.close()
+
+
+@test
+def new_chat_knows_the_others(suite):
+    """A new chat is told what the latest ones were about; a deleted one is forgotten; switched off, nothing is told."""
+    r = Run(suite, "other_chats")
+    try:
+        r.ask("My parrot is called Zorro")
+        r.ask(CHAT_Q)
+        first, second = r.chats()
+        check(OTHER_CHATS not in first["system"], "notes on chats that do not exist")
+        check(OTHER_CHATS in second["system"] and "Zorro" in second["system"], "the new chat does not know the old one")
+        check("recall_chats" in second["tools"], f"{second['tools']}")
+        check(CHAT_Q not in second["system"], "the current chat is listed as another one")
+        r.mock.clear()
+        r.conf("[behaviour]\nmemory=false\n")
+        r.ask(CHAT_Q)
+        c = r.chats()[0]
+        check(OTHER_CHATS not in c["system"] and "recall_chats" not in c["tools"], "switched off, it still remembers")
+        r.conf("")
+        r.mock.clear()
+        for f in os.listdir(r.chats_dir):
+            if f.endswith(".json"):
+                os.remove(os.path.join(r.chats_dir, f))
+        r.ask(CHAT_Q)
+        check("Zorro" not in r.chats()[0]["system"], "a deleted chat is remembered")
+    finally:
+        r.close()
+
+
+@test
+def old_chats_are_searched(suite):
+    """recall_chats finds what was said long ago, in other chats and in this one, and never quotes tool output."""
+    b = Behaviour()
+    b.tool_call = ("recall_chats", {"query": "what was the parrot's name, parrots, tota ka naam"})
+    r = Run(suite, "recall", b)
+    try:
+        r.save_chat("pets", [said("Hello"), replied("Hi"), said("Mera tota hai, uska naam Zorro hai (my parrot)"),
+                             replied("What a nice name for a parrot!"), *acted(1, "echo parrot", "SECRET parrot output")], days_ago=90)
+        for n in range(10):
+            r.save_chat(f"other-{n}", [said(f"Chat {n} about the weather"), replied("It is sunny")], days_ago=n + 1)
+        d = r.ask(TOOL_Q).done
+        check([t["name"] for t in d["tools"]] == ["recall_chats"] and d["tools"][0]["status"] == "done", f"{d['tools']}")
+        ask, found = r.chats()
+        check("Zorro" not in ask["system"], "the test proves nothing: the chat is among the latest")
+        check("Zorro" in found["tool_result"] and "nice name" in found["tool_result"], f"{found['tool_result'][:600]}")
+        check("SECRET" not in found["tool_result"] and "weather" not in found["tool_result"], f"{found['tool_result'][:600]}")
+        check(TOOL_Q not in found["tool_result"], "it found the question itself")
+        for query, wanted in (("", "Chat 0 about the weather"), ("submarine", "Nothing in the earlier chats"), ("PARROTS", "Zorro")):
+            r.mock.clear()
+            b.tool_call = ("recall_chats", {"query": query})
+            r.ask(TOOL_Q)
+            check(wanted in r.chats()[-1]["tool_result"], f"{query!r}: {r.chats()[-1]['tool_result'][:400]}")
+    finally:
+        r.close()
+
+
+@test
+def saved_chat_survives_a_full_disk(suite):
+    """A chat that cannot be written is left as it was, not emptied."""
+    r = Run(suite, "full_disk")
+    try:
+        r.save_chat("talk", [said("One"), replied("First")])
+        path = os.path.join(r.chats_dir, "talk.json")
+        before = open(path).read()
+        argv = ["bash", "-c", 'ulimit -f 0; exec "$@"', "ask", suite.bin, "--ask", CHAT_Q, "--ask-chat", "talk", "--ask-timeout", "20"]
+        subprocess.run(argv, env=r.env(), capture_output=True, text=True, timeout=60, preexec_fn=lambda: signal.signal(signal.SIGXFSZ, signal.SIG_IGN))
+        check(open(path).read() == before, "the saved chat was damaged")
+        r.ask(CHAT_Q, args=["--ask-chat", "talk"])
+        check(len(json.load(open(path))["messages"]) == 4 and (os.stat(path).st_mode & 0o777) == 0o600, "it was not saved afterwards")
     finally:
         r.close()
 

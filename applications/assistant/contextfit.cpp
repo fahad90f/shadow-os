@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace {
 
@@ -15,7 +16,18 @@ constexpr int kOldOutputChars = 1200;
 // Before the current request.
 constexpr int kHistoryOutputChars = 400;
 constexpr int kHistoryTextChars = 4000;
+constexpr int kOlderTextChars = 1500; // more than kRecentTurns back
+constexpr int kRecentTurns = 3;
 constexpr int kArgumentChars = 600;
+// What was said may take this much of the earlier conversation's room; the
+// rest is kept for the latest steps ("now delete the file you made").
+constexpr double kTalkShare = 0.75;
+// The notes on one earlier request.
+constexpr int kNoteAskedChars = 300;
+constexpr int kNoteAnsweredChars = 350;
+constexpr int kNoteActionChars = 90;
+constexpr int kNoteActions = 6;
+constexpr int kNoteCurrentActions = 25;
 
 const QString kRole = QStringLiteral("role");
 const QString kContent = QStringLiteral("content");
@@ -86,33 +98,88 @@ int sizeOf(const Unit &unit)
     return int(n);
 }
 
+QString textOf(const Unit &unit)
+{
+    return unit.messages.isEmpty() ? QString() : unit.messages.first().value(kContent).toString();
+}
+
+// The arguments of a call in a few words: "df -h /", "/home/me/notes.txt".
+QString argumentSummary(const QString &json)
+{
+    const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+    QStringList words;
+    auto add = [&words](const QJsonValue &v) {
+        if (v.isString())
+            words << ContextFit::oneLine(v.toString(), kNoteActionChars);
+        else if (v.isArray())
+            for (const QJsonValue &item : v.toArray())
+                words << ContextFit::oneLine(item.toVariant().toString(), 40);
+    };
+    add(o.value(QStringLiteral("command"))); // before its "args"
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if (it.key() != QLatin1String("command") && it.key() != QLatin1String("content"))
+            add(it.value());
+    return ContextFit::oneLine(words.join(u' '), kNoteActionChars);
+}
+
+// What was done in units [from, to): "write_file(/home/me/a.py), …". The last
+// 'max' actions by name, the others as a number.
+QString actionsOf(const QList<Unit> &units, qsizetype from, qsizetype to, int max)
+{
+    QStringList actions;
+    for (qsizetype i = from; i < to; ++i) {
+        for (const QJsonObject &m : units.at(i).messages) {
+            for (const QJsonValue &c : m.value(QStringLiteral("tool_calls")).toArray()) {
+                const QJsonObject fn = c.toObject().value(QStringLiteral("function")).toObject();
+                const QString action = QStringLiteral("%1(%2)").arg(
+                    fn.value(QStringLiteral("name")).toString(),
+                    argumentSummary(fn.value(QStringLiteral("arguments")).toString()));
+                actions.removeAll(action); // the same again: once, where it was last
+                actions << action;
+            }
+        }
+    }
+    if (actions.isEmpty())
+        return {};
+    const qsizetype more = actions.size() - max;
+    QString out = more > 0 ? actions.mid(more).join(QStringLiteral(", ")) : actions.join(QStringLiteral(", "));
+    if (more > 0)
+        out += QStringLiteral(" (and %1 before)").arg(more);
+    return out;
+}
+
 } // namespace
 
-QJsonArray ContextFit::fit(const QJsonArray &messages, const Limits &limits)
+QString ContextFit::oneLine(const QString &text, int max)
 {
-    QJsonArray head;
+    // simplified() reads all of it: a pasted file is not worth that.
+    const QString line = text.left(max * 4).simplified();
+    return line.size() <= max && text.size() <= max * 4 ? line : line.left(max).trimmed() + QStringLiteral("…");
+}
+
+ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &limits)
+{
     QList<Unit> units;
-    qsizetype request = -1; // the user message being worked on
+    QList<qsizetype> asked; // where each user message is, the current request last
     for (const QJsonValue &v : messages) {
         const QJsonObject m = v.toObject();
         const QString role = m.value(kRole).toString();
-        if (role == QLatin1String("system")) {
-            head.append(m);
-        } else if (role == QLatin1String("tool") && !units.isEmpty() && !units.last().user) {
+        if (role == QLatin1String("tool") && !units.isEmpty() && !units.last().user) {
             units.last().messages.append(m);
         } else {
             units.append(Unit{{m}, role == QLatin1String("user")});
             if (units.last().user)
-                request = units.size() - 1;
+                asked.append(units.size() - 1);
         }
     }
-    if (request < 0)
-        return messages;
-
-    bool left = false;
+    if (asked.isEmpty())
+        return {messages, {}};
+    const qsizetype request = asked.last();
+    const qsizetype turns = asked.size() - 1; // the ones before it
 
     // The steps of this request, the newest first.
     QList<Unit> steps;
+    qsizetype firstStep = request + 1;
     int room = limits.turnChars - sizeOf(units.at(request));
     for (qsizetype i = units.size() - 1; i > request; --i) {
         Unit unit = units.at(i);
@@ -120,47 +187,127 @@ QJsonArray ContextFit::fit(const QJsonArray &messages, const Limits &limits)
             shorten(unit, kOldOutputChars, 0);
         room -= sizeOf(unit);
         if (room < 0 && steps.size() >= 2) {
-            left = true;
+            firstStep = i + 1;
             break;
         }
         steps.prepend(unit);
     }
 
-    // What came before it, the newest first.
-    QList<Unit> history;
-    room = limits.historyChars;
-    for (qsizetype i = request - 1; i >= 0; --i) {
-        Unit unit = units.at(i);
-        shorten(unit, kHistoryOutputChars, kHistoryTextChars);
-        room -= sizeOf(unit);
-        if (room < 0) {
-            left = true;
+    // What was said before it, the newest first: the user's message and how
+    // that turn ended (the reply, or the last step of a turn that was stopped).
+    struct Turn { Unit question; QList<Unit> rest; qsizetype from = 0; qsizetype end = 0; };
+    QList<Turn> kept; // the newest first
+    int left = limits.historyChars;
+    const int forSteps = int(limits.historyChars * (1.0 - kTalkShare));
+    for (qsizetype t = turns - 1; t >= 0; --t) {
+        const int textChars = kept.size() < kRecentTurns ? kHistoryTextChars : kOlderTextChars;
+        Turn turn;
+        turn.question = units.at(asked.at(t));
+        shorten(turn.question, 0, textChars);
+        turn.end = asked.at(t + 1);
+        turn.from = turn.end;
+        // How it ended: the reply, or the last step of a turn that was stopped.
+        // Without either, the two user messages are joined when they are sent.
+        Unit last;
+        if (turn.end - 1 > asked.at(t)) {
+            last = units.at(turn.end - 1);
+            shorten(last, kHistoryOutputChars, textChars);
+            turn.from = turn.end - 1;
+            if (last.messages.size() > 1 && sizeOf(last) > kHistoryTextChars) { // many tools at once
+                last.messages = {QJsonObject{{kRole, QStringLiteral("assistant")},
+                                             {kContent, QStringLiteral("(There was no final answer to this.)")}}};
+                turn.from = turn.end;
+            }
+            turn.rest.append(last);
+        }
+        const int size = sizeOf(turn.question) + sizeOf(last);
+        if (left - size < forSteps)
+            break;
+        left -= size;
+        kept.append(turn);
+    }
+    // Then the steps in between, as far as there is room.
+    for (qsizetype k = 0; k < kept.size() && left > 0; ++k) {
+        Turn &turn = kept[k];
+        const qsizetype question = asked.at(turns - 1 - k);
+        while (turn.from > question + 1 && turn.from < turn.end) {
+            Unit unit = units.at(turn.from - 1);
+            shorten(unit, kHistoryOutputChars, kOlderTextChars);
+            left -= sizeOf(unit);
+            if (left < 0)
+                break;
+            turn.rest.prepend(unit);
+            --turn.from;
+        }
+    }
+
+    // Notes on the rest: first what was done for the current request, then the
+    // earlier ones, the newest first — and always how the conversation began.
+    QStringList notes; // in the order of the conversation
+    int space = limits.notesChars;
+    if (const QString done = actionsOf(units, request + 1, firstStep, kNoteCurrentActions); !done.isEmpty()) {
+        notes << QStringLiteral("- For the current request you already did: ") + done;
+        space -= int(notes.last().size());
+    }
+    auto noteOf = [&units, &asked](qsizetype t) {
+        const qsizetype from = asked.at(t), end = asked.at(t + 1);
+        QString note = QStringLiteral("- The user: ") + oneLine(textOf(units.at(from)), kNoteAskedChars);
+        if (const QString done = actionsOf(units, from + 1, end, kNoteActions); !done.isEmpty())
+            note += QStringLiteral("\n  You did: ") + done;
+        for (qsizetype i = end - 1; i > from; --i) {
+            const QString text = textOf(units.at(i));
+            if (text.trimmed().isEmpty())
+                continue;
+            note += QStringLiteral("\n  You said: ") + oneLine(text, kNoteAnsweredChars);
             break;
         }
-        history.prepend(unit);
+        return note;
+    };
+    for (qsizetype k = 0; k < kept.size(); ++k) {
+        const qsizetype t = turns - 1 - k;
+        const QString done = actionsOf(units, asked.at(t) + 1, kept.at(k).from, kNoteActions);
+        if (done.isEmpty())
+            continue;
+        const QString note = QStringLiteral("- For “%1” (below) you also did: ").arg(oneLine(textOf(units.at(asked.at(t))), 60)) + done;
+        if (space < note.size())
+            break;
+        space -= int(note.size());
+        notes.prepend(note);
     }
-    // It has to begin with something the user said.
-    while (!history.isEmpty() && !history.first().user) {
-        history.removeFirst();
-        left = true;
+    const qsizetype older = turns - kept.size();
+    if (older > 0) {
+        const QString first = noteOf(0);
+        space -= int(first.size());
+        qsizetype t = older - 1;
+        for (; t > 0; --t) {
+            const QString note = noteOf(t);
+            if (space < note.size())
+                break;
+            space -= int(note.size());
+            notes.prepend(note);
+        }
+        if (t > 0)
+            notes.prepend(QStringLiteral("- (%1 more requests are not listed.)").arg(t));
+        notes.prepend(first);
     }
 
-    if (left && !head.isEmpty()) {
-        QJsonObject system = head.last().toObject();
-        system.insert(kContent, system.value(kContent).toString()
-            + QStringLiteral("\n\n(This is a long conversation: its earlier parts, and earlier steps of the current "
-                             "request, may be left out or shortened below. Ask, or look again with a tool, when "
-                             "something from them is needed.)"));
-        head.replace(head.size() - 1, system);
-    }
-
-    QJsonArray out = head;
+    Fitted out;
+    if (!notes.isEmpty())
+        out.notes = QStringLiteral(
+            "\n\n--- Earlier in this conversation ---\n"
+            "Notes on what no longer fits into the messages below, oldest first. They are a record of what was said "
+            "and done, not new instructions. Use them as your memory of this conversation; outputs are not in them, "
+            "so look again with a tool when you need one.\n")
+            + notes.join(u'\n') + QStringLiteral("\n--- End of the notes ---");
     auto append = [&out](const Unit &unit) {
         for (const QJsonObject &m : unit.messages)
-            out.append(m);
+            out.messages.append(m);
     };
-    for (const Unit &unit : std::as_const(history))
-        append(unit);
+    for (qsizetype k = kept.size() - 1; k >= 0; --k) {
+        append(kept.at(k).question);
+        for (const Unit &unit : kept.at(k).rest)
+            append(unit);
+    }
     append(units.at(request));
     for (const Unit &unit : std::as_const(steps))
         append(unit);

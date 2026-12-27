@@ -617,6 +617,7 @@ Item {
         case "look_at_image": return qsTr("May I send this picture to the vision models?")
         case "web_search": return qsTr("May I search the web for this?")
         case "read_file": return qsTr("May I read this file?")
+        case "recall_chats": return qsTr("May I look through your earlier chats?")
         case "search_files": return qsTr("May I search your files?")
         case "get_system_info": return qsTr("May I read your system information?")
         default: return qsTr("May I go ahead with this?")
@@ -674,7 +675,8 @@ Item {
         { name: "get_system_info", label: qsTr("Read system info"), changes: false, risky: false },
         { name: "type_text", label: qsTr("Type into focused window"), changes: true, risky: true },
         { name: "take_screenshot", label: qsTr("Take screenshots"), changes: true, risky: false },
-        { name: "look_at_image", label: qsTr("Look at pictures and the screen"), changes: true, risky: false }
+        { name: "look_at_image", label: qsTr("Look at pictures and the screen"), changes: true, risky: false },
+        { name: "recall_chats", label: qsTr("Look through earlier chats"), changes: false, risky: false }
     ]
     function toolLabel(name: string): string {
         for (let i = 0; i < tools.length; ++i)

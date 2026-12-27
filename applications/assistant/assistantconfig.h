@@ -61,6 +61,8 @@ class AssistantConfig : public QObject
     Q_PROPERTY(QString omniModel READ omniModel NOTIFY changed)
     // "ask_every" | "ask_risky" | "autopilot"
     Q_PROPERTY(QString autonomy READ autonomy WRITE setAutonomy NOTIFY changed)
+    // A chat knows what the other chats were about (ChatMemory).
+    Q_PROPERTY(bool memory READ memory WRITE setMemory NOTIFY changed)
     // "general" | "pentest"  — changes the system prompt and available tools
     Q_PROPERTY(QString role READ role WRITE setRole NOTIFY changed)
     Q_PROPERTY(QStringList enabledTools READ enabledTools NOTIFY changed)
@@ -143,6 +145,8 @@ public:
 
     QString autonomy() const { return m_autonomy; }
     void setAutonomy(const QString &value);
+    bool memory() const { return m_memory; }
+    void setMemory(bool on);
     QString role() const { return m_role; }
     void setRole(const QString &value);
 
@@ -211,6 +215,7 @@ private:
     QString m_localModel;
     QString m_brain, m_planner, m_fast, m_omni;
     QString m_autonomy;
+    bool m_memory = true;
     QString m_role;
     QStringList m_enabledTools;
     bool m_skillsEnabled = true;

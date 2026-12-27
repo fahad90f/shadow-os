@@ -251,7 +251,8 @@ class MockNvidia:
                       "tool_result": str(tool_results[-1].get("content", ""))[:6000] if tool_results else "",
                       "roles": roles, "max_tokens": req.get("max_tokens"), "bytes": length,
                       "template_args": req.get("chat_template_kwargs"), "last_user_chars": len(str(question)),
-                      "system_chars": len(system),
+                      "system_chars": len(system), "system": system,
+                      "texts": [(m.get("role"), str(m.get("content", ""))[:300]) for m in messages],
                       "skills": skills, "has_skill_block": SKILL_MARK in system})
 
         def finish(status):

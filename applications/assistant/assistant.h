@@ -178,6 +178,8 @@ private:
     void restartLater(int delayMs);
     void saveActive();
     QString systemPrompt() const;
+    // What the instructions say about the other chats (empty: none, or off).
+    QString memoryNotes() const;
     bool needsConfirmation(const QString &toolName) const;
     void executeCall(int row, const ToolCallEntry &call);
     void maybeContinue(int row);
@@ -190,6 +192,7 @@ private:
     ModelCatalog *m_catalog;
     SkillLibrary *m_skills;
     Council *m_council;
+    ChatMemory *m_memory = nullptr;
     VisionTeam *m_vision;
     QString m_turnLead;        // NVIDIA: the model answering this turn
     QStringList m_turnSkills;  // the skills chosen for this turn
