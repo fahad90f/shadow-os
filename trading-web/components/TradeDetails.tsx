@@ -47,7 +47,7 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
               <h3>{story.name} · {story.interval}</h3>
               <span className="spacer" />
               <span className={`badge ${story.open ? "accent" : story.status === "target" ? "up" : story.status === "stop" ? "down" : ""}`}>
-                {story.open ? "OPEN" : story.status === "target" ? "TARGET" : story.status === "stop" ? "STOP" : "CLOSED"}
+                {story.open ? "OPEN" : story.reason === "break_even" ? "BREAK-EVEN" : story.status === "target" ? "TARGET" : story.status === "stop" ? "STOP" : "CLOSED"}
               </span>
             </div>
             <p className="small muted">

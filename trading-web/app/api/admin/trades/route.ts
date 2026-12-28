@@ -2,9 +2,8 @@
 // The admin dashboard's trade history of one account (?user=): every closed
 // trade (GET), and taking trades off it (POST { ids }). Only with the admin cookie (ADMIN_PASSWORD).
 import { NextResponse } from "next/server";
-import { ADMIN_COOKIE, ADMIN_UNSET, adminPassword, cookieOf, isAdmin } from "@/lib/admin";
+import { denied, whose } from "@/lib/adminapi";
 import { loadAccount, removeTrades } from "@/lib/bot";
-import { accountExists, botAccounts } from "@/lib/accounts";
 import { asUser, saveNow } from "@/lib/db";
 import { loadSettings } from "@/lib/settings";
 import { tradeViewOf } from "@/lib/state";
@@ -12,19 +11,6 @@ import { tradeViewOf } from "@/lib/state";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-async function denied(req: Request): Promise<NextResponse | null> {
-  if (!adminPassword()) return NextResponse.json({ error: ADMIN_UNSET }, { status: 503 });
-  if (!(await isAdmin(cookieOf(req, ADMIN_COOKIE)))) return NextResponse.json({ error: "Sign in with the admin password first." }, { status: 401 });
-  return null;
-}
-
-// Whose trades: the account named in ?user= (the first account without one).
-async function whose(req: Request): Promise<string> {
-  const asked = (new URL(req.url).searchParams.get("user") ?? "").trim().toLowerCase();
-  if (asked && (await accountExists(asked))) return asked;
-  return (await botAccounts())[0];
-}
 
 async function history() {
   const settings = await loadSettings();

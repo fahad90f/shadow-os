@@ -21,14 +21,28 @@
 // The bot follows each open trade on one-minute candles (lib/bot.ts): each
 // minute is checked against the stop as it stood, and only then may that
 // minute's high or low move the stop for the next ones (the cautious order).
+//
+// Set by hand (the admin dashboard, lib/bot.ts changeStop): one trade's stop can
+// be put at its first stop, at the entry, or made to follow the price at a
+// chosen distance. That holds for the trade until it is changed again or given
+// back to the account's own rules ("auto"): the two rules above leave it alone.
 import type { PaperAccount } from "./core";
+
+export type StopMode = "auto" | "sl" | "be" | "trail"; // the account's rules, the first stop, the entry, a trailing stop
+export const STOP_MODES: readonly StopMode[] = ["auto", "sl", "be", "trail"];
+export const TRAIL_R_MIN = 0.1, TRAIL_R_MAX = 10; // how far behind a trailing stop set by hand may follow, in R
 
 export interface Trail {
   first: number; // the stop the trade opened with
   risk: number; // R, in price: |entry - first|
   best: number; // the best price since the entry (a buy: the highest high)
   locked: number; // whole R locked beyond break-even, for the log (-1: not at break-even yet)
+  mode?: Exclude<StopMode, "auto">; // set by hand; missing: the account's rules
+  r?: number; // mode "trail": this many R behind the best price...
+  peak?: number; // ...since it was set
 }
+
+export const modeOf = (t: Trail | null | undefined): StopMode => t?.mode ?? "auto";
 
 export function startTrail(p: { entry: number; stop: number }): Trail | null {
   const risk = Math.abs(p.entry - p.stop);
@@ -83,6 +97,74 @@ export function nextStop(p: { isLong: boolean; entry: number; takeProfit: number
   const be = breakEvenStop(p.isLong, p.entry, stop, p.takeProfit, t, high, low, rules.bePct);
   const trail = trailStop(p.isLong, p.entry, be.stop, t, high, low, rules.trailR, costPct);
   return { stop: trail.stop, event: trail.event || be.event };
+}
+
+// A trailing stop set by hand: 'r' R behind the best price since it was set,
+// from that moment on (it does not wait for r R), never back.
+export function handTrailStop(isLong: boolean, entry: number, stop: number, t: Trail, high: number, low: number): { stop: number; event: TrailEvent } {
+  const r = t.r ?? 1;
+  t.best = isLong ? Math.max(t.best, high) : Math.min(t.best, low);
+  const peak = isLong ? Math.max(t.peak ?? high, high) : Math.min(t.peak ?? low, low);
+  t.peak = peak;
+  const behind = isLong ? peak - r * t.risk : peak + r * t.risk;
+  const next = isLong ? Math.max(stop, behind) : Math.min(stop, behind);
+  const gain = (isLong ? next - entry : entry - next) / t.risk;
+  const locked = gain < -1e-9 ? -1 : Math.floor(gain + 1e-9);
+  const event: TrailEvent = locked > t.locked ? "locked" : "";
+  t.locked = Math.max(t.locked, locked);
+  return { stop: next, event };
+}
+
+// One minute of an open trade, by how its stop is set: by hand, or by the account's rules.
+export function stepStop(p: { isLong: boolean; entry: number; takeProfit: number }, stop: number, t: Trail, high: number, low: number,
+                         rules: { trailR: number; bePct: number }, costPct: number): { stop: number; event: TrailEvent } {
+  if (t.mode === "trail") return handTrailStop(p.isLong, p.entry, stop, t, high, low);
+  if (t.mode) {
+    t.best = p.isLong ? Math.max(t.best, high) : Math.min(t.best, low);
+    return { stop, event: "" }; // it stays where it was put
+  }
+  return nextStop(p, stop, t, high, low, rules, costPct);
+}
+
+// Where a stop set by hand goes at the price now. Gives the new stop and the
+// trade's new record, or says why not: a stop on the wrong side of the price
+// would close the trade at once.
+export function handStop(p: { isLong: boolean; entry: number; stop: number; takeProfit: number }, t: Trail, mode: StopMode, price: number, r = 1):
+  { error: string; stop: number; trail: Trail } {
+  const refuse = (error: string) => ({ error, stop: p.stop, trail: t });
+  const p6 = (x: number) => +x.toPrecision(6);
+  const behindPrice = (stop: number) => (p.isLong ? stop < price : stop > price);
+  const lockedAt = (stop: number) => {
+    const gain = (p.isLong ? stop - p.entry : p.entry - stop) / t.risk;
+    return gain < -1e-9 ? -1 : Math.floor(gain + 1e-9);
+  };
+  const plain: Trail = { first: t.first, risk: t.risk, best: t.best, locked: t.locked };
+  if (!(price > 0)) return refuse("There is no price for this market now; try again in a moment.");
+  if (mode === "sl") {
+    if (!behindPrice(t.first)) return refuse(`The price, ${p6(price)}, is past the first stop, ${p6(t.first)}: the trade would close at once.`);
+    return { error: "", stop: t.first, trail: { ...plain, locked: -1, mode: "sl" } };
+  }
+  if (mode === "be") {
+    if (!behindPrice(p.entry))
+      return refuse(`Not in profit yet: the price is ${p6(price)}, the entry ${p6(p.entry)}.`);
+    return { error: "", stop: p.entry, trail: { ...plain, locked: 0, mode: "be" } };
+  }
+  if (mode === "trail") {
+    if (!(r >= TRAIL_R_MIN && r <= TRAIL_R_MAX)) return refuse(`The trailing distance is between ${TRAIL_R_MIN} and ${TRAIL_R_MAX} R.`);
+    const behind = p.isLong ? price - r * t.risk : price + r * t.risk;
+    const stop = p.isLong ? Math.max(p.stop, behind) : Math.min(p.stop, behind); // never further from the price than it is
+    if (!behindPrice(stop)) return refuse(`The price, ${p6(price)}, is past the stop, ${p6(stop)}: the trade is closing.`);
+    return { error: "", stop, trail: { ...plain, locked: lockedAt(stop), mode: "trail", r, peak: price } };
+  }
+  // The account's rules again, from the price now: what the price did while the stop was set by hand does not count.
+  return { error: "", stop: p.stop, trail: { ...plain, best: price, locked: lockedAt(p.stop) } };
+}
+
+// Why a trade that reached its stop, 'stop', closed: by how that stop came to be there.
+export function stoppedAs(t: Trail | null | undefined, stop: number): "stop_loss" | "break_even" | "trailing_stop" {
+  if (!t) return "stop_loss";
+  if (t.mode === "trail") return stop === t.first ? "stop_loss" : "trailing_stop";
+  return t.locked < 0 ? "stop_loss" : t.locked > 0 ? "trailing_stop" : "break_even";
 }
 
 // The price at which break-even will move an open trade's stop to its entry,
@@ -145,6 +227,7 @@ export interface TrailLine {
 }
 
 export function trailLine(p: { isLong: boolean; entry: number; stop: number; takeProfit: number; setup: string }, t: Trail | null | undefined, r: number): TrailLine | null {
+  if (t?.mode) return t.mode === "trail" ? { at: t.peak ?? t.best, active: true, r: t.r ?? 1, beyondTarget: false } : null; // set by hand
   if (!(r > 0)) return null;
   const first = t?.first ?? (firstStopOf(p.setup) || p.stop);
   const risk = Math.abs(p.entry - first);

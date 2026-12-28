@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one state object the browser reads (GET /api/state).
-import { breakEvenLine, lockedOf, trailLine, type Trail } from "./trail";
+import { breakEvenLine, firstStopOf, lockedOf, modeOf, trailLine, type Trail } from "./trail";
 import { signInRequired } from "./auth";
 import { activity, currentUser, databaseKind, databaseStatus, equityPoints, getJson } from "./db";
 import { accountViewOf, drawdownPct, moveValue, notionalOf } from "./core";
@@ -9,10 +9,10 @@ import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { hoursUntil } from "./hours";
 import { modelOfReasoning } from "./report";
-import { loadSettings } from "./settings";
+import { loadSettings, type Settings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
-import type { Position, Trade } from "./core/paper";
+import type { PaperAccount, Position, Trade } from "./core/paper";
 import type { AppState, ChartFrame, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
 
 // A market priced in another currency (XAU/GBP): the account holds the units
@@ -56,9 +56,27 @@ export function qmlOfStory(setup: string | undefined): QmlDraw | null {
 export function tradeViewOf(t: Trade): TradeView {
   return {
     id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity / usdRateOfStory(t.setup), entry: t.entry,
-    exit: t.exit, stop: t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
+    exit: t.exit, stop: t.stop, firstStop: firstStopOf(t.setup) || t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
     fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval, qml: qmlOfStory(t.setup),
   };
+}
+
+// The open trades. 'trails': the bot's record of each one's stop (bot:trail).
+export function positionViewsOf(account: PaperAccount, trails: Record<string, Trail>, settings: Settings): PositionView[] {
+  return account.positions().map((p) => {
+    const price = p.lastPrice > 0 ? p.lastPrice : p.entry;
+    const pnl = moveValue(p.inverse, p.entry, price, p.quantity) * (p.isLong ? 1 : -1);
+    const value = notionalOf(p.inverse, p.entry, p.quantity);
+    const trail = trails[p.id];
+    return {
+      id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
+      price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
+      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning,
+      firstStop: trail?.first ?? (firstStopOf(p.setup) || p.stop), stopMode: modeOf(trail), locked: lockedOf(p), qml: qmlOfStory(p.setup),
+      trail: trailLine(p, trail, settings.risk.trail_r),
+      breakEven: modeOf(trail) === "auto" ? breakEvenLine(p, settings.risk.breakeven_pct) : null,
+    };
+  });
 }
 
 export function hasNvidiaKey(): boolean {
@@ -85,18 +103,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   const trails = account.positions().length ? await getJson<Record<string, Trail>>("bot:trail", {}) : {};
   const stats = account.stats();
   const accView = accountViewOf(account, settings.symbol, now, { halted: acc.halted });
-  const positions: PositionView[] = account.positions().map((p) => {
-    const price = p.lastPrice > 0 ? p.lastPrice : p.entry;
-    const pnl = moveValue(p.inverse, p.entry, price, p.quantity) * (p.isLong ? 1 : -1);
-    const value = notionalOf(p.inverse, p.entry, p.quantity);
-    return {
-      id: p.id, symbol: p.symbol, name: displayName(p.symbol), side: p.isLong ? "buy" : "sell", quantity: p.quantity / usdRateOfStory(p.setup), entry: p.entry,
-      price, stop: p.stop, takeProfit: p.takeProfit, value, pnl, pnlPct: value > 0 ? (pnl / value) * 100 : 0, openedAt: p.openedAt,
-      model: modelOfReasoning(p.reasoning), interval: p.interval, reasoning: p.reasoning, locked: lockedOf(p), qml: qmlOfStory(p.setup),
-      trail: trailLine(p, trails[p.id], settings.risk.trail_r),
-      breakEven: breakEvenLine(p, settings.risk.breakeven_pct),
-    };
-  });
+  const positions = positionViewsOf(account, trails, settings);
   // An open trade on this market made on another strategy timeframe (each
   // browser trades its own), or one whose setup is not this view's entered
   // one: the chart and the SBT panel show it, from the setup kept with it.

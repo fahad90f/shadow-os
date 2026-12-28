@@ -15,6 +15,7 @@ export const RULES = {
   review: { perMinute: 60, inFlight: 8 }, // one review asks about 20 models, 6 at a time
   models: { perMinute: 30, inFlight: 3 }, // testing the panel's models
   candles: { perMinute: 240 }, // a chart asks every 5 seconds; several charts and tabs fit
+  replay: { perMinute: 60, inFlight: 4 }, // the setups of a bar replay: the strategy read over thousands of candles
   forcedRun: { perMinute: 6 }, // a bot run asked for by a settings change
 } satisfies Record<string, Rule>;
 

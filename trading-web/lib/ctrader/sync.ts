@@ -155,9 +155,9 @@ async function syncNow(keys: AppKeys, deps: SyncDeps): Promise<{ handled: number
         symbols ??= await session.symbols();
         trader ??= await session.trader();
         await copyOpen(session, s, a, symbols, trader, now, say);
-      } else {
+      } else if (a.type === "close") {
         await copyClose(session, s, a, now, say);
-      }
+      } // a "stop": the copies' stops follow the website's below
     }
     for (const c of s.open) {
       const p = paper.find((x) => x.id === c.ref);
@@ -167,7 +167,7 @@ async function syncNow(keys: AppKeys, deps: SyncDeps): Promise<{ handled: number
       try {
         await session.amend(c.positionId, sl, c.tp);
         c.sl = sl;
-        note(s, "trade", `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} moved to ${sl} with the website's (break-even or trailing stop).`, now);
+        note(s, "trade", `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} moved to ${sl} with the website's.`, now);
       } catch (e) {
         const text = `${accountName(s)}: the stop of the ${c.side} ${displayName(c.symbol)} could not be moved to ${sl}: ${(e as Error).message}`;
         note(s, "error", text, now);

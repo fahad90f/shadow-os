@@ -19,6 +19,7 @@
 // application keeps in paper.json (TradingEngine::save/load).
 
 import { stdMax, stdMin, usable } from "./cstd";
+import { isWin } from "./win";
 
 export interface PaperSettings {
   startingBalance: number; // 10000.0: quote currency (USDT)
@@ -172,7 +173,7 @@ export function makeTrade(init: Partial<Trade> = {}): Trade {
 export interface PaperStats {
   trades: number;
   wins: number;
-  losses: number; // pnl <= 0
+  losses: number; // the others (win.ts isWin)
   winRatePct: number; // 0 with no trades
   totalPnl: number; // realized, net
   grossProfit: number;
@@ -373,7 +374,7 @@ export class PaperAccount {
     for (const t of this.mTrades) {
       ++s.trades;
       s.totalPnl += t.pnl;
-      if (t.pnl > 0) {
+      if (isWin(t)) {
         ++s.wins;
         s.grossProfit += t.pnl;
       } else {

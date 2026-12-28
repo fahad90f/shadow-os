@@ -195,7 +195,12 @@ const DUST_FRAGMENT = /* glsl */ `
   }
 `;
 
+// The admin dashboard is plain: no scene behind its tables.
 export function Backdrop() {
+  return usePathname().startsWith("/admin") ? null : <Scene />;
+}
+
+function Scene() {
   const host = useRef<HTMLDivElement>(null);
   const path = usePathname();
   const hero = path === "/login";

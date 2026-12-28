@@ -403,6 +403,39 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .chart-reset.on { border-color: var(--gold); color: var(--gold); background: rgba(212, 168, 76, 0.16); }
 /* The measure tool is on: a crosshair cursor, and a drag measures instead of scrolling the page. */
 .chart-canvas.measuring { cursor: crosshair; touch-action: none; }
+/* Bar replay: the buttons under the chart, the state in its header, and the line that chooses the start. */
+.chart-canvas.with-replay { bottom: 44px; }
+.chart-canvas.picking { cursor: crosshair; }
+.replay-status { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 9px; border-radius: 6px; background: rgba(60, 130, 255, 0.16); color: #9cc2ff; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.replay-status b { color: #fff; font-weight: 600; }
+.replay-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; z-index: 8; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid var(--line); background: #061138; }
+.replay-group { display: inline-flex; align-items: center; gap: 2px; flex: none; padding-right: 7px; border-right: 1px solid var(--line); }
+.replay-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background 0.15s, color 0.15s; }
+.replay-btn.icon { width: 34px; justify-content: center; padding: 0; }
+.replay-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.replay-btn.on { background: rgba(212, 168, 76, 0.16); color: var(--gold); }
+.replay-btn:disabled { opacity: 0.38; cursor: default; }
+.replay-btn:focus-visible, .replay-menu button:focus-visible, .replay-note button:focus-visible, .replay-first:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 1px; }
+.replay-note { flex: 1; min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.replay-note button, .replay-first { padding: 0; border: 0; background: none; color: var(--gold); cursor: pointer; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.replay-pop { position: relative; display: inline-flex; }
+.replay-menu { position: absolute; left: 0; bottom: 38px; z-index: 12; display: flex; flex-direction: column; min-width: 150px; padding: 5px; border-radius: 10px; border: 1px solid var(--line-strong); background: #07143f; box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.9); }
+.replay-menu button { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; font-size: 12.5px; text-align: left; white-space: nowrap; }
+.replay-menu button:hover { background: rgba(255, 255, 255, 0.07); }
+.replay-menu button.on { color: var(--gold); }
+.replay-menu b { min-width: 34px; font-weight: 600; }
+.replay-menu button span { color: var(--muted); font-size: 11.5px; }
+.replay-line { position: absolute; top: 0; bottom: 26px; z-index: 5; width: 0; border-left: 1.5px solid #3f8cff; pointer-events: none; }
+.replay-line::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 4000px; background: rgba(2, 8, 32, 0.45); }
+.replay-line svg { position: absolute; z-index: 1; top: 42%; left: -14px; padding: 4px; width: 28px; height: 28px; border-radius: 50%; background: #1f63d8; color: #fff; }
+.replay-dialog { width: min(380px, calc(100vw - 32px)); padding: 20px; border-radius: 14px; border: 1px solid var(--line-strong); background: #07143f; color: var(--text); }
+.replay-dialog::backdrop { background: rgba(1, 5, 22, 0.66); }
+.replay-dialog h3 { margin: 0 0 14px; font-size: 16px; }
+.replay-dialog .label { display: block; margin-bottom: 7px; font-size: 12.5px; color: var(--muted); }
+.replay-dialog .input { width: 100%; color-scheme: dark; }
+.replay-first { display: block; margin: 12px 0 0; font-size: 12.5px; }
+.replay-first:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.replay-dialog-end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 /* Under the price on the price scale: the time the candle has left. */
 .axis-countdown { position: absolute; right: 0; z-index: 6; height: 17px; line-height: 15px; text-align: center; font-size: 10.5px; color: #fbeec4; background: #06143f; border: 1px solid rgba(212, 168, 76, 0.45); border-radius: 2px; pointer-events: none; }
 .ctx-menu { position: fixed; z-index: 100; min-width: 220px; padding: 6px; border-radius: 12px; background: rgba(4, 15, 52, 0.98); border: 1px solid rgba(212, 168, 76, 0.4); box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.95), 0 0 34px -14px var(--gold-glow); animation: pop-in 0.16s var(--ease) backwards; }
@@ -551,6 +584,18 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radi
   .gyro-value { font-size: 14px; }
   .chart-box { height: 400px; }
   .countdown-label, .countdown-bar, .chart-reset span { display: none; }
+  .chart-head:has(.replay-status) .chart-legend { display: none; }
+  .replay-status span, .replay-btn span:not(.mono) { display: none; }
+  .chart-canvas.with-replay { bottom: 78px; }
+  .replay-bar { height: 78px; flex-wrap: wrap; align-content: center; gap: 2px; padding: 0 5px; }
+  .replay-bar::after { content: ""; order: 1; flex: 0 0 100%; height: 0; }
+  .replay-live { margin-left: auto; }
+  .replay-group { padding-right: 4px; margin-right: 2px; }
+  .replay-group:nth-of-type(2) { border-right: 0; }
+  .replay-all { order: 2; height: 28px; font-size: 11.5px; }
+  .replay-note { order: 3; line-height: 28px; }
+  .replay-pop { position: static; }
+  .replay-menu { left: 6px; bottom: 76px; }
   .card { padding: 14px; }
   .card-title { margin: -14px -14px 12px; padding: 10px 14px; }
   .carousel { height: 184px; }

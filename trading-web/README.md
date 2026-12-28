@@ -238,7 +238,21 @@ as before.)
   before switching it on (`--risk breakeven_pct=50` on a backtest). A cTrader
   copy follows the moved stop; the MT5 EA does not move its own stop for this
   rule yet, and closes its copy when the website closes the trade (the alert
-  carries the setting as its last field for a later EA).
+  carries the setting as its last field for a later EA). A trade closed at
+  break-even counts as **won** in the win rate and the won / lost counts
+  (`lib/core/win.ts`); its profit or loss is still what it made.
+- **A trade's stop set by hand** (admin dashboard → *Open trades*;
+  `lib/bot.ts` `changeStop`, `POST /api/admin/positions`). The stop of an open
+  trade can go back to its **first stop**, to **break-even** (the entry; only
+  while the trade is in profit), or **trail** the price at a distance in R from
+  then on. That holds for the trade until it is changed again or given back to
+  the account's own rules (*Automatic*): the 1:1 lock, the trailing stop and
+  break-even above leave it alone. The same trade can be changed on several
+  accounts at once, all at one reading of the price. Before the change, the
+  minutes since the bot's last look are checked: a trade whose stop or target
+  was reached in them is not changed (the bot closes it). A cTrader copy
+  follows at once; the MT5 EA from version 1.03 on (a `stop` alert); an older
+  EA ignores it and closes its copy when the website closes the trade.
 - **Alerts and the MT5 bridge** (*Alerts* page; `lib/alerts.ts`,
   `public/mt5/ApexForexBridge.mq5`). Every trade the bot opens or closes on
   an account is kept as an alert: the pair, buy or sell, the lots (and the
@@ -812,7 +826,14 @@ there.
 6. **Edit the trade history (admin).** Set `ADMIN_PASSWORD` in *Settings →
    Environment Variables* (all environments), redeploy, then open
    `https://<your-project>.vercel.app/trading/admin/dashboard` and sign in
-   with it. It lists every closed trade; *Remove* (one trade, or the ticked
+   with it. The dashboard has five pages: *Overview*, *Open trades*, *Trade
+   history*, *Accounts* and *Settings*. *Open trades* lists every account's
+   open trades with where each stop stands; *Change stop* moves it for one
+   trade, the ticked ones or the same trade on every account: back to the
+   first stop, to break-even (only while the trade is in profit), to a
+   trailing stop at a distance in R, or back to the account's own rules
+   (*Automatic*). A stop set by hand stays as set until it is changed again.
+   *Trade history* lists every closed trade; *Remove* (one trade, or the ticked
    ones together) takes trades off the history as if they had not been made:
    the balance gives back what each made, or gets back what it lost, and the
    activity log names each one. Trade History itself is read-only. The page
@@ -880,7 +901,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
-| `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in and edits the trade history |
+| `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in, changes the stops of open trades and edits the trade history; its pages are in `components/admin/` |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
@@ -898,6 +919,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `components/Hud.tsx`, `components/fx.tsx` | The Live page's instruments: the watchlist as a 3D carousel of market cards (the chart's market in front; click, arrows or keys to turn it), the win rate as a gyroscope of rings, the account value's line; readouts that tilt toward the pointer and count to their new values |
 | `components/Backdrop.tsx`, `app/globals.css` | The look: a three.js backdrop behind every page (made-up candles scrolling over a grid; decoration, not market data; one still frame when the browser asks for reduced motion, the CSS gradient without WebGL), in the look of the academy site apexacademypk.com: deep navy, gold and white, glass panels with a gold edge, pill buttons, the fonts (Montserrat, JetBrains Mono for numbers, bundled) |
 | `components/Chart.tsx` | The strategy chart; its header shows the candle's values, the time the newest candle has left (also under the price on the price scale) and Reset view; right-click: reset the view (Alt+R), go to the newest candle, copy the price |
+| `components/replay.ts`, `components/ReplayBar.tsx`, `lib/replay.ts` | Bar replay, as on TradingView: *Replay* in the chart's header, a click on a candle (or a date, the first day there is, a random candle) and the chart goes back to that moment; play and pause (Shift+↓), one candle forward (Shift+→), nine speeds from 10 candles a second to one in ten seconds, *Real time*, and the last session of a market can be continued. Several timeframes on the page replay the same moment (or one chart alone). The setups are the ones the account's own rules saw at each candle (`/api/replay`), and the trades stand as they did then: nothing of the later candles shows. The bot, its trades and the quotes go on in real time |
 | `parity/` | The differential test against the C++ engine |
 | `tests/` | Vitest: the ported C++ unit tests and fixture-based parity |
 

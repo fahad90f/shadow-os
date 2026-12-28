@@ -197,7 +197,7 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   list.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.order - b.order));
   s.events = list.map(({ order: _order, ...e }) => e);
   if (!open && (t.reason === "take_profit" || t.reason === "stop_loss" || t.reason === "break_even" || t.reason === "trailing_stop"))
-    s.status = t.reason === "take_profit" ? "target" : "stop";
+    s.status = t.reason === "take_profit" || t.reason === "break_even" ? "target" : "stop"; // break-even counts with the targets (core/win.ts)
   return s;
 }
 
