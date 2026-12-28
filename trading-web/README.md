@@ -553,6 +553,11 @@ What then runs:
   GitHub. A new version is built beside the running one and switched to only
   when it answers; otherwise the old one keeps running, and that version is
   not tried again until a newer one arrives.
+- A switch takes a moment. The updater waits until the minute's bot run is over;
+  the old version then answers what is still under way, closes the connections
+  the web server keeps to it (`lib/shutdown.ts`; without that systemd killed it
+  after 90 seconds) and ends. A run that falls due while the new version starts
+  waits up to 40 seconds for it.
 - Caddy: serves `https://trading.apexacademypk.com` behind Cloudflare's proxy.
   The zone's SSL mode is *Full*, and Caddy has its own certificate (`tls
   internal`), so the site works the moment the DNS record points at the
@@ -935,6 +940,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
 | `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in, changes the stops of open trades, and removes closed trades or changes their result; its pages are in `components/admin/` |
+| `lib/shutdown.ts` | Ending quickly when the service is stopped (`instrumentation.ts` starts it): requests under way get their whole answer, then kept connections are closed |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |

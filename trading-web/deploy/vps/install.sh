@@ -590,6 +590,14 @@ healthy() { # waits up to 90 s for the sign-in page
   return 1
 }
 
+between_runs() { # waits until the minute's run is over (at most 60 s): the bot ends one before it stops, and meanwhile the site would be away
+  local _
+  for _ in $(seq 1 60); do
+    [ "$(systemctl show -p ActiveState --value apexforex-tick.service 2>/dev/null)" = activating ] || return 0
+    sleep 1
+  done
+}
+
 point() { # name target: an atomic symlink switch
   ln -sfn "$2" "$APP/.$1.tmp"
   mv -Tf "$APP/.$1.tmp" "$APP/$1"
@@ -598,6 +606,7 @@ point() { # name target: an atomic symlink switch
 switch_to() { # release folder -> 0 when it runs; otherwise back to the old one
   local rel=$1 old=""
   [ -L "$APP/current" ] && old=$(readlink -f "$APP/current")
+  between_runs
   point current "$rel"
   systemctl restart apexforex-bot
   if healthy; then
@@ -718,6 +727,7 @@ cmd_rollback() {
   [ -n "$prev" ] && [ -d "$prev" ] || die "There is no previous version."
   local cur
   cur=$(readlink -f "$APP/current")
+  between_runs
   point current "$prev"
   point previous "$cur"
   systemctl restart apexforex-bot
@@ -727,8 +737,15 @@ cmd_rollback() {
 }
 
 cmd_tick() { # one run of the bot (the timer's job)
-  local out code
-  out=$(curl -sS -m 170 -H @"$TICK_HEADER" -w '\n%{http_code}' "http://127.0.0.1:$PORT$BASE/api/tick") || { echo "tick: no answer from the bot"; return 1; }
+  local out code left=40
+  # While a new version starts, nothing listens for a moment (curl's 7: not
+  # connected, so nothing was asked): the minute's run then waits for it.
+  until out=$(curl -sS -m 170 -H @"$TICK_HEADER" -w '\n%{http_code}' "http://127.0.0.1:$PORT$BASE/api/tick" 2>&1); do
+    code=$?
+    if [ "$code" != 7 ] || [ "$left" = 0 ]; then echo "tick: no answer from the bot (curl: $code)"; return 1; fi
+    left=$((left - 1))
+    sleep 1
+  done
   code=${out##*$'\n'}
   echo "HTTP $code ${out%$'\n'*}" | cut -c1-400
   [ "$code" = 200 ]
