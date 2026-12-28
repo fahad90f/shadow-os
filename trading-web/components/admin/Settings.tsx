@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One account's settings, with the limits of its own Settings page: each
 // change is saved at once, and its bot uses it on its next look at the market.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Switch } from "../ui";
+import { useCallback, useEffect, useState } from "react";
+import { DiscordAlerts } from "./DiscordAlerts";
+import { Line, PickLine, SwitchLine } from "./lines";
 import { AccountSelect, callAdmin, Panel, type AdminAccount, type Say } from "./parts";
 
 type Range = [number, number, boolean];
@@ -17,7 +18,7 @@ interface UserSettings {
 }
 type Change = (group: string, name: string, value: unknown) => void;
 
-const TABS = [["trading", "Trading"], ["risk", "Risk"], ["times", "News and hours"], ["strategy", "Strategy rules"]] as const;
+const TABS = [["trading", "Trading"], ["risk", "Risk"], ["times", "News and hours"], ["strategy", "Strategy rules"], ["discord", "Discord alerts"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 // The name of each setting, its unit, and a line on what it does.
@@ -47,9 +48,6 @@ const nameOf = (k: string) => ABOUT[k]?.[0]
 
 const isModel = (k: string) => /^model\d/.test(k);
 
-function Line({ name, hint, children }: { name: string; hint?: ReactNode; children: ReactNode }) {
-  return <div className="adm-line"><div><b>{name}</b>{hint && <small>{hint}</small>}</div><div className="adm-line-control">{children}</div></div>;
-}
 function NumberLine({ k, value, range, save, busy }: { k: string; value: number; range: Range; save: (n: number) => void; busy: boolean }) {
   const [low, high, whole] = range;
   const [, unit, hint] = ABOUT[k] ?? [];
@@ -61,18 +59,6 @@ function NumberLine({ k, value, range, save, busy }: { k: string; value: number;
                onBlur={(e) => { const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n) && n !== value) save(n); else e.target.value = String(value); }} />
         <span className="unit">{unit}</span>
       </label>
-    </Line>
-  );
-}
-function SwitchLine({ name, hint, on, save, busy }: { name: string; hint?: string; on: boolean; save: (v: boolean) => void; busy: boolean }) {
-  return <Line name={name} hint={hint}><Switch label={name} checked={on} disabled={busy} onChange={save} /></Line>;
-}
-function PickLine({ name, hint, value, options, save, busy }: { name: string; hint?: string; value: string; options: [string, string][]; save: (v: string) => void; busy: boolean }) {
-  return (
-    <Line name={name} hint={hint}>
-      <select className="adm-input" aria-label={name} value={value} disabled={busy} onChange={(e) => save(e.target.value)}>
-        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-      </select>
     </Line>
   );
 }
@@ -116,13 +102,14 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
   return (
     <>
       <div className="adm-toolbar">
-        <AccountSelect accounts={accounts} value={user} onChange={setWho} />
+        {tab !== "discord" && <AccountSelect accounts={accounts} value={user} onChange={setWho} />}
         <div className="adm-seg" role="tablist" aria-label="Settings">
           {TABS.map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{text}</button>)}
         </div>
         <span className="adm-space" />
         <span className="adm-note">Each change is saved at once.</span>
       </div>
+      {tab === "discord" ? <DiscordAlerts accounts={accounts} expired={expired} toast={toast} /> : <>
       {error && <p className="adm-error" role="alert">{error}</p>}
       {!s || !meta ? (error ? null : <Panel><div className="adm-empty"><span className="spin" /></div></Panel>) : (
         <div className="adm-lines-wrap" key={user}>
@@ -184,6 +171,7 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
           )}
         </div>
       )}
+      </>}
     </>
   );
 }
