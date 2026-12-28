@@ -25,7 +25,7 @@ import { addEquity, asUser, clearEquity, currentUser, databaseKind, flush, getJs
 import { botAccounts, botOnly } from "./accounts";
 import {
   Action, accountViewOf, drawdownPct, drawdownReached, evaluate, makeRiskSettings, makeSignal, PaperAccount,
-  makePaperSettings, moveValue, rewardRisk, sbtRisk, type AccountView, type RiskDecision, type Signal, type Trade,
+  makePaperSettings, moveValue, rewardRisk, sbtRisk, type AccountView, type Position, type RiskDecision, type Signal, type Trade,
 } from "./core";
 import { lotText } from "./lots";
 import { ctraderSync } from "./ctrader/sync";
@@ -36,6 +36,7 @@ import {
 import { history } from "./history";
 import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
+import { discordWants, noteSetup, sendDiscord, sendNoted, type SetupAlert } from "./discord";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { editedOf } from "./edited";
 import { dropTrades, minutesBetween, removedText, removeListed, repairCloses, undoClose } from "./repair";
@@ -515,12 +516,12 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
       const intervals = await strategyIntervals(await loadSettings());
       for (const interval of intervals) {
         all.add(interval);
-        let r = await tick(true, interval);
+        let r = await tick(true, interval, "", false);
         // Its own open page is running it just now: after that, so that no
         // account misses the minute the others are weighed on.
         for (let i = 0; i < BUSY_TRIES && !r.ran && !r.error; i++) {
           await new Promise((done) => setTimeout(done, 250));
-          r = await tick(true, interval);
+          r = await tick(true, interval, "", false);
         }
         ran ||= r.ran;
         if (r.error && !error) error = accounts.length > 1 ? `${user}: ${r.error}` : r.error;
@@ -529,6 +530,8 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
       if (!error) error = `${user}: ${(e as Error).message}`; // the other accounts still run
     }
   })));
+  // After every account has traded, so that Discord never holds an entry up.
+  await sendDiscord().catch((e) => log("error", `Discord: ${(e as Error).message}`));
   return { ran, error, intervals: [...all], accounts };
 }
 
@@ -571,7 +574,8 @@ async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<voi
 // 'strategy': the timeframe of the browser that asked (its own); the site's
 // default without one. Each timeframe has its own markets' states and runs.
 // 'market': one market of the watchlist only (a timer in pieces, tickOne).
-export async function tick(force = false, strategy?: string, market = ""): Promise<TickResult> {
+// 'send': post the setup alerts it noted (the scheduler does so after them all).
+export async function tick(force = false, strategy?: string, market = "", send = true): Promise<TickResult> {
   // An account left out of BOT_ACCOUNTS is not run, not even by its own open page.
   const only = botOnly();
   if (only && !only.includes(currentUser().toLowerCase())) return { ran: false, error: "" };
@@ -583,6 +587,8 @@ export async function tick(force = false, strategy?: string, market = ""): Promi
   await flush();
   // The trade copier (Broker page): what this run opened, closed or moved, on cTrader.
   if (result?.ran) await ctraderSync().catch(async (e) => log("error", `cTrader: ${(e as Error).message}`));
+  // The setup alerts in the Discord channel (lib/discord.ts).
+  if (send && result?.ran) await sendNoted().catch(async (e) => log("error", `Discord: ${(e as Error).message}`));
   return result ?? { ran: false, error: "" };
 }
 
@@ -706,6 +712,7 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
   await setJson("bot:trail", trails);
 
   // ---- the strategy on every market: entries placed whatever chart is open ----
+  const discord = await discordWants(settings.interval); // the setup alerts of the Discord channel follow this account (null: no)
   let error = "";
   let scanned = false;
   for (const symbol of markets) {
@@ -745,8 +752,11 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
     const forming = newest.closed ? newest.openTime + step : newest.openTime;
     state.usdRate = await usdRateOf(m, symbol, fetched);
     // The account's strategy: the SBT models, or the QML model alone (lib/qmlmodel.ts).
-    const qml = m.strategy === "qml" ? await handleQml(got.candles, m, state, acc, price, now, forming, news) : null;
-    if (qml === null) await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
+    const qml = m.strategy === "qml" ? await handleQml(got.candles, m, state, acc, price, now, forming, news, discord) : null;
+    if (qml === null) {
+      const made = await handleEvents(handled, engine, m, state, acc, price, now, forming, news, got.candles);
+      if (discord) noteSetups(engine, m, state, discord, made, newest, now, news);
+    }
     let view = buildView(engine, m, state, acc.account, acc.halted, price, got.candles.length, now, key);
     if (qml !== null) {
       const qmlNote = qml.note;
@@ -784,12 +794,14 @@ async function noteCalendar(calendar: Calendar): Promise<void> {
 
 async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settings, state: MarketState,
                             acc: { account: PaperAccount; halted: boolean; lastCurve: number }, price: number, now: number,
-                            forming: number, news: NewsEvent[], candles: Candle[] = []) {
+                            forming: number, news: NewsEvent[], candles: Candle[] = []): Promise<Setup[]> {
+  const made: Setup[] = []; // the setups said for the first time now
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
   const logged = new Set(state.logged);
   const once = async (e: SbtEvent, kind: string, text: string) => {
     const k = eventKey(e);
     if (logged.has(k)) return;
+    if (e.kind === "armed") made.push(e.setup);
     logged.add(k);
     state.logged.push(k);
     await log(kind, text);
@@ -868,6 +880,82 @@ async function handleEvents(events: SbtEvent[], engine: Engine, settings: Settin
         : "the stop was reached";
       await once(e, "info", `${modelName(s)}, ${name} ${dir} setup: ${what}.`);
     }
+  }
+  return made;
+}
+
+// ---- the setup alerts of the Discord channel (lib/discord.ts) ----
+
+// Is the price at the setup's testing point now ('c': the newest candle)? The
+// candle forming reached the zone (Models 9 and 10: the previous PD array, or
+// Model 10's mitigation) as a test the model would take; or the candle that
+// tested it has closed and the entry is next.
+export function atTestPoint(s: Setup, c: Candle, conditions = true): boolean {
+  if (s.status === "triggered") return true;
+  if (s.status !== "armed" || c.closed) return false;
+  const bull = s.direction === "bullish";
+  if (s.model === 9 || s.model === 10) {
+    if (bull ? c.high > s.level3.price : c.low < s.level3.price) return false; // a new extreme: not a test
+    const pd = s.gapTop > s.gapBottom && !s.pdMitigated && (s.pdTouched || (bull ? c.low <= s.gapTop : c.high >= s.gapBottom));
+    return pd || (s.model === 10 && s.mitigation > 0 && (s.swept || (bull ? c.low < s.mitigation : c.high > s.mitigation)));
+  }
+  if (!s.intrabar) return false;
+  // A test that ends the setup instead: a second one (Models 1 to 5), before
+  // Level 3 (Model 3), before the inducement (Models 7 and 8).
+  if (conditions && s.model <= 5 && s.testedOnce) return false;
+  if (s.model === 3 && s.level3.index <= s.bos.index) return false;
+  return !(s.model >= 71 && s.model <= 82 && !s.induced);
+}
+
+function testZone(s: Setup): SetupAlert["zone"] {
+  const label = "Testing point";
+  if (s.model !== 9 && s.model !== 10) return { bottom: s.zoneBottom, top: s.zoneTop, label };
+  if (s.gapTop > s.gapBottom && !s.pdMitigated) return { bottom: s.gapBottom, top: s.gapTop, label };
+  return s.mitigation > 0 ? { bottom: s.mitigation, top: s.mitigation, label: s.direction === "bullish" ? "Testing point (below)" : "Testing point (above)" } : null;
+}
+
+// Setups on one structure (one BOS), the one the price comes to first at the
+// head: several models read the same 1-2-3, and it is said once.
+function byStructure(setups: readonly Setup[]): Map<string, Setup[]> {
+  const out = new Map<string, Setup[]>();
+  const edge = (s: Setup) => { const z = testZone(s); return !z ? Infinity : s.direction === "bullish" ? -z.top : z.bottom; };
+  for (const s of setups) {
+    const key = `${s.direction}|${s.bos.time}`;
+    out.set(key, [...(out.get(key) ?? []), s]);
+  }
+  for (const list of out.values()) list.sort((a, b) => edge(a) - edge(b));
+  return out;
+}
+
+function noteSetups(engine: Engine, settings: Settings, state: MarketState, wants: { made: boolean; test: boolean }, made: readonly Setup[],
+                    newest: Candle, now: number, news: NewsEvent[]): void {
+  if (hoursHold(settings.symbol, settings.hours, now)) return; // the bot does not trade now
+  const alert = (kind: "made" | "test", [s, ...rest]: Setup[], text: string) => {
+    const sig = signalFor(engine, s);
+    const others = rest.map((x) => ({ model: modelName(x), zone: testZone(x) }));
+    noteSetup({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: s.direction === "bullish", model: modelName(s), zone: testZone(s),
+                others, entry: 0, now: newest.close, stop: sig.stop, target: sig.takeProfit, rewardRisk: sig.rewardRisk, note: text });
+  };
+  const setups = engine.setups();
+  // One that ended, or entered, in the same look is no news as a new setup.
+  if (wants.made) {
+    const fresh = new Set(byStructure(made).keys());
+    for (const [structure, list] of byStructure(setups.filter((s) => s.status === "armed" || s.status === "triggered"))) {
+      const key = `made|${structure}`;
+      if (!fresh.has(structure) || state.logged.includes(key)) continue;
+      state.logged.push(key);
+      alert("made", list, "Waiting for the price to come to the testing point. The target can still move until then.");
+    }
+  }
+  // Around news the bot would not enter: said when that is over, if the price is still there.
+  if (!wants.test || newsNear(news, settings.symbol, settings.news, now)) return;
+  // Behind another model's trade on the structure a setup waits: no test of its own.
+  const held = (s: Setup) => s.status === "armed" && setups.some((x) => x !== s && x.direction === s.direction && x.level1.time === s.level1.time
+    && (x.status === "triggered" || x.status === "entered"));
+  const keyOf = (s: Setup) => `tested|${s.id}${s.shiftedFrom > 0 ? `|${s.shiftedFrom}` : ""}`;
+  for (const list of byStructure(setups.filter((s) => !state.logged.includes(keyOf(s)) && !held(s) && atTestPoint(s, newest, settings.sbt.conditions))).values()) {
+    state.logged.push(...list.map(keyOf));
+    alert("test", list, "When this candle closes and the test holds, the bot enters at the next candle's open.");
   }
 }
 
@@ -1037,11 +1125,19 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
     entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
     trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: modelName(s), interval: settings.interval,
   }).catch(() => {});
+  await noteExecuted(p, modelName(s), settings, now);
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
+}
+
+// A trade was placed: said in the Discord channel, when it follows this account.
+async function noteExecuted(p: Position, model: string, settings: Settings, now: number): Promise<void> {
+  if (!(await discordWants(settings.interval).catch(() => null))?.executed) return;
+  noteSetup({ kind: "executed", time: now, symbol: p.symbol, interval: settings.interval, buy: p.isLong, model, zone: null, others: [], entry: p.entry, now: p.entry,
+              stop: p.stop, target: p.takeProfit, rewardRisk: rewardRisk(p.isLong ? Action.Buy : Action.Sell, p.entry, p.stop, p.takeProfit), note: "" });
 }
 
 // ---- the QML model (lib/qmlmodel.ts): an account's own strategy -------------------
@@ -1055,7 +1151,8 @@ const zoneLabel = { breaker: "breaker block", qml: "QML", double: "double top/bo
 // entry traded once, at the candle after the correction candle. Returns what
 // the panel says.
 async function handleQml(candles: Candle[], settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
-                         price: number, now: number, forming: number, news: NewsEvent[]): Promise<{ note: string; draw: QmlDraw | null }> {
+                         price: number, now: number, forming: number, news: NewsEvent[],
+                         discord: { made: boolean; test: boolean } | null = null): Promise<{ note: string; draw: QmlDraw | null }> {
   const step = intervalMs(settings.interval);
   const setups = findQmlSetups(candles, { k: settings.sbt.swing_strength, depthAtr: settings.sbt.min_correction_atr, bufferAtr: settings.sbt.stop_buffer_atr, maxWait: settings.sbt.max_wait_candles, step });
   const name = `${displayName(settings.symbol)} ${settings.interval}`;
@@ -1071,6 +1168,7 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
   for (const q of setups) {
     if (q.shiftTime + step <= state.liveSince) continue; // history: never acted on or listed
     if (q.status === "waiting" || q.status === "entered") draw = qmlDraw(q);
+    if (discord && q.status === "waiting") noteQml(q, settings, state, discord, candles[candles.length - 1], now, news);
     const dir = q.bullish ? "bullish" : "bearish";
     const zones = q.zones.map((z) => `${zoneLabel[z.kind]} ${p8(z.bottom)} – ${p8(z.top)}`).join(", ");
     await once(`${q.id}|shift`, "signal", `QML model, ${name} ${dir}: ${q.bullish ? "a down-trend" : "an up-trend"} confirmed by a break of structure, then the MSS: a close `
@@ -1106,6 +1204,24 @@ async function handleQml(candles: Candle[], settings: Settings, state: MarketSta
     }
   }
   return { note, draw };
+}
+
+// The Discord alerts of a QML setup: made with the MSS; at its testing point
+// when the pullback is in the breaker inside the Fib zone.
+function noteQml(q: QmlSetup, settings: Settings, state: MarketState, wants: { made: boolean; test: boolean }, newest: Candle, now: number, news: NewsEvent[]): void {
+  if (hoursHold(settings.symbol, settings.hours, now)) return;
+  const alert = (kind: "made" | "test", note: string) => {
+    const entry = q.aligned ? (q.bullish ? q.aligned.top : q.aligned.bottom) : 0;
+    noteSetup({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: q.bullish, model: "QML model",
+                zone: q.aligned ? { bottom: q.aligned.bottom, top: q.aligned.top, label: "Testing point" } : null, others: [], entry: 0, now: newest.close, stop: q.head, target: q.extreme,
+                rewardRisk: entry > 0 ? rewardRisk(q.bullish ? Action.Buy : Action.Sell, entry, q.head, q.extreme) : 0, note });
+  };
+  if (wants.made && !state.logged.includes(`${q.id}|shift`)) alert("made", "Waiting for the price to come to the testing point. The target can still move until then.");
+  const key = `tested|${q.id}`;
+  const there = q.touched || (!newest.closed && !!q.aligned && (q.bullish ? newest.low <= q.aligned.top : newest.high >= q.aligned.bottom));
+  if (!wants.test || !there || state.logged.includes(key) || newsNear(news, settings.symbol, settings.news, now)) return;
+  state.logged.push(key);
+  alert("test", `When a candle closes back ${q.bullish ? "above" : "below"} the zone, the bot enters at the next candle's open.`);
 }
 
 async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number },
@@ -1174,6 +1290,7 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
     entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
     trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: "QML model", interval: settings.interval,
   }).catch(() => {});
+  await noteExecuted(p, "QML model", settings, now);
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
     + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${p8(p.entry)}, stop ${p8(p.stop)}, target ${p8(p.takeProfit)} (paper, QML model).`);

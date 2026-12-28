@@ -255,6 +255,21 @@ as before.)
   was reached in them is not changed (the bot closes it). A cTrader copy
   follows at once; the MT5 EA from version 1.03 on (a `stop` alert); an older
   EA ignores it and closes its copy when the website closes the trade.
+- **Setup alerts in a Discord channel** (admin dashboard → *Settings* →
+  *Discord alerts*; `lib/discord.ts`, `POST /api/admin/discord`). Three
+  messages, each with an `@everyone` ping and each once: *Setup made* (pair,
+  side, timeframe, model, testing point, planned stop and target), *Be ready*
+  when the price is at the testing point, and *Trade executed* with the entry,
+  stop and target. A structure that several models read is said once, with the
+  other models listed. They follow one account (`fahad` at first), all its
+  timeframes or only those chosen; each message and the ping can be switched
+  off. Nothing is posted in the hours the account does not trade, and *Be
+  ready* waits while news holds new trades back. The channel is connected with
+  a webhook made in Discord (channel settings → Integrations → Webhooks): it
+  can only post in that channel. Its address is kept encrypted with
+  `SESSION_SECRET` and never shown or logged. The messages go out after the
+  bot's run, so Discord being slow or down never holds a trade up; what could
+  not be sent goes with the next run, unless it is too old by then.
 - **A closed trade's result changed** (admin dashboard → *Trade history* →
   *Change*; `lib/edittrade.ts`, `POST /api/admin/trades`). A closed trade can
   be given the result it would have had with its **first stop loss** left
