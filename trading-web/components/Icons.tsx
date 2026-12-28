@@ -16,3 +16,8 @@ export const IconSettings = (p: P) => (<svg {...base} {...p}><path d="M4 7h10M18
 export const IconAlerts = (p: P) => (<svg {...base} {...p}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></svg>);
 export const IconBroker = (p: P) => (<svg {...base} {...p}><path d="M9 15l6-6" /><path d="M10.5 6.5l1.8-1.8a4 4 0 0 1 5.7 5.7l-1.8 1.8" /><path d="M13.5 17.5l-1.8 1.8a4 4 0 0 1-5.7-5.7l1.8-1.8" /></svg>);
 export const IconAbout = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8v.2" /></svg>);
+export const IconGrid = (p: P) => (<svg {...base} {...p}><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>);
+export const IconUsers = (p: P) => (<svg {...base} {...p}><circle cx="9" cy="8.5" r="3.5" /><path d="M2.8 19.5c.6-3.4 3-5.2 6.2-5.2s5.6 1.8 6.2 5.2" /><path d="M15.5 5.3a3.5 3.5 0 0 1 0 6.4M17.8 14.6c1.9.7 3.1 2.3 3.5 4.9" /></svg>);
+export const IconExit = (p: P) => (<svg {...base} {...p}><path d="M14 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H14" /><path d="M10.5 12h10M17 8.5l3.5 3.5-3.5 3.5" /></svg>);
+export const IconClose = (p: P) => (<svg {...base} {...p}><path d="M6 6l12 12M18 6L6 18" /></svg>);
+export const IconMore = (p: P) => (<svg {...base} {...p}><path d="M6 12v.1M12 12v.1M18 12v.1" strokeWidth={2.8} /></svg>);

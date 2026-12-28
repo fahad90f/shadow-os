@@ -42,6 +42,11 @@ export async function withSharedPrices<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+// The same for a change made by hand on several accounts at once (it is not a run of the scheduler).
+export function withPricesOnce<T>(work: () => Promise<T>): Promise<T> {
+  return run.run(new Map(), work);
+}
+
 // Whether a scheduler runs the accounts together (its last run was just now).
 export function sharedLately(now = Date.now()): boolean {
   return Math.abs(now - (world.apexSharedRun ?? 0)) < SCHEDULER_GONE_MS;

@@ -12,6 +12,13 @@ const inLots = (symbol: string, q: number) => `${(q / lotUnits(symbol)).toFixed(
 // "7.6285 oz", "261,488.6 EUR": the same quantity in the market's units.
 const inUnits = (symbol: string, q: number) => `${quantity(q)} ${lotUnitName(symbol)}`;
 
+// A stop set by hand on the admin dashboard.
+const HAND: Record<string, string> = {
+  sl: "The stop was put back to its first place by hand, and stays there",
+  be: "The stop was put at the entry by hand, and stays there",
+  trail: "The stop was made to follow the price by hand, at this distance",
+};
+
 export function PositionsTable({ positions, onPick }: { positions: PositionView[]; onPick: (id: number) => void }) {
   const { act, toast } = useApp();
   if (!positions.length) return <div className="empty">No open positions.</div>;
@@ -34,6 +41,8 @@ export function PositionsTable({ positions, onPick }: { positions: PositionView[
                 <span className="badge up" style={{ marginLeft: 6 }} title="The stop moved: BE is the entry (Risk Manager → Break-even); +R is locked by the 1:1 lock and the trailing stop">
                   {p.locked === 0 ? "BE" : `+${p.locked}R`}
                 </span>
+              )}{p.stopMode !== "auto" && (
+                <span className="badge warn" style={{ marginLeft: 6 }} title={HAND[p.stopMode]}>{p.stopMode === "trail" ? `TRAIL ${p.trail?.r ?? 1}R` : "SET"}</span>
               )}</td>
               <td className="num">{price(p.takeProfit)}</td>
               <td className={`num ${p.pnl >= 0 ? "up" : "down"}`}>{signedMoney(p.pnl)} <span className="small">({signedPct(p.pnlPct)})</span></td>

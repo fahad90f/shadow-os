@@ -17,7 +17,11 @@
 //     trade's way, the stop goes straight to +R (the full 1:1), not to the
 //     entry; from then on it follows the best price R behind and never moves
 //     back. The target stays. A stop the broker cannot take yet (too near the
-//     price) is kept by the EA, which closes the trade when the price reaches it.
+//     price) is kept by the EA, which closes the trade when the price reaches it;
+//  5. a STOP alert (a trade's stop set by hand on the website's admin
+//     dashboard): this trade's stop goes back to its first stop, to its entry,
+//     or follows the price at the distance chosen there, and it stays so until
+//     the website changes it again (FollowSiteStops).
 //
 // Setup (also on the website's Alerts page):
 //  - Tools -> Options -> Expert Advisors: tick "Allow algorithmic trading"
@@ -47,7 +51,7 @@
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.02"
+#property version   "1.03"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
@@ -80,6 +84,7 @@ input double         FixedLots            = 0.01;      // Lots (only: fixed lots
 input ENUM_APX_STOPS StopsMode            = APX_STOPS_PRICES; // Stop loss and take profit
 input bool           CloseWithSite        = true;      // Close when the website closes the trade
 input bool           ManageBreakEven      = true;      // Lock 1:1 at 1R, then trailing stop, like the website
+input bool           FollowSiteStops      = true;      // Follow a stop changed by hand on the website
 input double         TrailROverride       = 0;         // R for the lock and the trailing (0: the website's setting)
 input int            MaxAlertAgeSec       = 120;       // Do not trade an alert older than this
 input int            MaxSlippagePoints    = 50;        // Slippage allowed, in points
@@ -182,7 +187,7 @@ void SaveLast(const long id)
 void Poll()
   {
    string url = BaseUrl() + "/api/mt5?key=" + UrlEncode(AlertKey) + "&after=" + IntegerToString(g_last)
-                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.02";
+                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.03";
    char   data[];
    char   result[];
    string headers = "";
@@ -263,6 +268,9 @@ void Poll()
       else
          if(f[3] == "close")
             CloseRef(StringToInteger(f[4]), f[18]);
+         else
+            if(f[3] == "stop")
+               StopRef(StringToInteger(f[4]), f[18], StringToDouble(f[14]));
       SaveLast(id);
      }
   }
@@ -627,6 +635,7 @@ void Forget(const long ref, const ulong ticket)
    GlobalVariableDel("APX_R_" + t);
    GlobalVariableDel("APX_B_" + t);
    GlobalVariableDel("APX_V_" + t);
+   GlobalVariableDel("APX_M_" + t);
   }
 
 void CloseRef(const long ref, const string reason)
@@ -646,12 +655,111 @@ void CloseRef(const long ref, const string reason)
   }
 
 //+------------------------------------------------------------------+
+//| A stop set by hand on the website                                |
+//+------------------------------------------------------------------+
+// APX_M_<ticket>: 0 (or missing) the website's rule (ManagePositions), 1 the
+// stop stays where it was put, 2 a trailing stop APX_R_ R behind the price.
+void StopRef(const long ref, const string mode, const double r)
+  {
+   ulong ticket = PositionOf(ref);
+   if(ticket == 0)
+      return; // never placed, or closed already
+   if(!FollowSiteStops)
+      return;
+   string t = IntegerToString((long)ticket);
+   string sym = PositionGetString(POSITION_SYMBOL);
+   bool   buy = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+   double open = PositionGetDouble(POSITION_PRICE_OPEN);
+   double sl = PositionGetDouble(POSITION_SL);
+   double first = GV("APX_FS_" + t, sl);
+   double risk = MathAbs(open - first);
+   double now = buy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
+   if(first <= 0 || risk <= 0 || now <= 0)
+     {
+      Print("Apex bridge: the stop of website #", ref, " could not be changed: no first stop or no price.");
+      return;
+     }
+   if(mode == "auto")
+     {
+      GlobalVariableSet("APX_M_" + t, 0);
+      GlobalVariableSet("APX_R_" + t, r);
+      GlobalVariableSet("APX_B_" + t, now); // from the price now
+      Print("Apex bridge: ", sym, " (website #", ref, ") follows the website's rule for stops again.");
+      return;
+     }
+   double next = 0;
+   string what = "";
+   if(mode == "sl")
+     {
+      next = first;
+      what = "back to its first stop";
+     }
+   if(mode == "be")
+     {
+      next = open;
+      what = "at break-even";
+     }
+   if(mode == "trail" && r > 0)
+     {
+      next = buy ? MathMax(sl, now - r * risk) : (sl > 0 ? MathMin(sl, now + r * risk) : now + r * risk);
+      what = "trailing " + DoubleToString(r, 2) + "R behind the price";
+     }
+   if(next <= 0)
+      return;
+   if(buy ? next >= now : next <= now)
+     {
+      // This broker's price or fill differs from the website's: a stop there would close the trade at once.
+      Print("Apex bridge: ", sym, " (website #", ref, "): the stop stays where it is, the price here is not past ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)),
+            " yet (", what, "). It still closes when the website closes it.");
+      return;
+     }
+   GlobalVariableSet("APX_M_" + t, mode == "trail" ? 2 : 1);
+   if(mode == "trail")
+     {
+      GlobalVariableSet("APX_R_" + t, r);
+      GlobalVariableSet("APX_B_" + t, now);
+     }
+   GlobalVariableDel("APX_V_" + t);
+   MoveStop(ticket, sym, buy, RoundToTick(sym, next), what);
+  }
+
+// The stop of a trade to 'next': at the broker, or (too near the price for the
+// broker) kept by the EA, which closes the trade when the price reaches it.
+void MoveStop(const ulong ticket, const string sym, const bool buy, const double next, const string what)
+  {
+   if(!PositionSelectByTicket(ticket))
+      return;
+   string t = IntegerToString((long)ticket);
+   int    digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+   double sl = PositionGetDouble(POSITION_SL);
+   double tp = PositionGetDouble(POSITION_TP);
+   if(sl > 0 && MathAbs(next - sl) < point * 0.5)
+      return; // there already
+   long   stopsLevel = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   long   freezeLevel = SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
+   double gap = (double)(stopsLevel > freezeLevel ? stopsLevel : freezeLevel) * point;
+   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   if(buy ? next > bid - gap : next < ask + gap)
+     {
+      GlobalVariableSet("APX_V_" + t, next);
+      Print("Apex bridge: ", sym, " stop ", DoubleToString(next, digits), " (", what, ") kept by the EA (too near the price for the broker).");
+      return;
+     }
+   if(trade.PositionModify(ticket, next, tp))
+     {
+      GlobalVariableDel("APX_V_" + t);
+      Print("Apex bridge: ", sym, " stop moved to ", DoubleToString(next, digits), " (", what, ").");
+     }
+   else
+      Print("Apex bridge: ", sym, " stop to ", DoubleToString(next, digits), " (", what, ") failed: ", trade.ResultRetcodeDescription(), ".");
+  }
+
+//+------------------------------------------------------------------+
 //| The 1:1 lock and the trailing stop (the website's rule)          |
 //+------------------------------------------------------------------+
 void ManagePositions()
   {
-   if(!ManageBreakEven)
-      return;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
@@ -671,9 +779,12 @@ void ManagePositions()
          first = sl;
          GlobalVariableSet("APX_FS_" + t, first);
         }
-      double r = TrailROverride > 0 ? TrailROverride : GV("APX_R_" + t, 1.0);
+      int    mode = (int)GV("APX_M_" + t, 0); // set by hand on the website (StopRef)
+      if(mode == 0 && !ManageBreakEven)
+         continue;
+      double r = (mode == 0 && TrailROverride > 0) ? TrailROverride : GV("APX_R_" + t, 1.0);
       double risk = MathAbs(open - first);
-      if(r <= 0 || risk <= 0)
+      if(risk <= 0 || (r <= 0 && mode != 1))
          continue;
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
       if(bid <= 0 || ask <= 0)
@@ -690,9 +801,18 @@ void ManagePositions()
         {
          if(trade.PositionClose(ticket))
            {
-            Print("Apex bridge: ", sym, " closed at its trailing stop ", DoubleToString(virt, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (kept by the EA).");
+            Print("Apex bridge: ", sym, " closed at its stop ", DoubleToString(virt, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (kept by the EA).");
             GlobalVariableDel("APX_V_" + t);
            }
+         continue;
+        }
+      if(mode == 1)
+         continue; // it stays where the website put it
+      if(mode == 2)
+        {
+         double follow = RoundToTick(sym, buy ? best - r * risk : best + r * risk);
+         if(virt > 0 ? (buy ? follow > virt : follow < virt) : (buy ? (sl <= 0 || follow > sl + point * 0.5) : (sl <= 0 || follow < sl - point * 0.5)))
+            MoveStop(ticket, sym, buy, follow, "trailing " + DoubleToString(r, 2) + "R behind the price");
          continue;
         }
       double gain = buy ? best - open : open - best;
@@ -745,6 +865,7 @@ void Cleanup()
             GlobalVariableDel("APX_R_" + t);
             GlobalVariableDel("APX_B_" + t);
             GlobalVariableDel("APX_V_" + t);
+            GlobalVariableDel("APX_M_" + t);
            }
         }
       else

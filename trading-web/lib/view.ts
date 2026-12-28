@@ -4,7 +4,7 @@
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
 import type { TimerView } from "./timer";
-import type { BreakEvenLine, TrailLine } from "./trail";
+import type { BreakEvenLine, StopMode, TrailLine } from "./trail";
 
 export interface PointView { price: number; time: number }
 
@@ -168,11 +168,17 @@ export interface PositionView {
   model: string;
   interval: string;
   reasoning: string;
+  firstStop: number; // the stop it opened with
+  stopMode: StopMode; // how its stop is set: "auto" (the account's rules), or by hand (lib/trail.ts)
   locked: number | null; // the stop moved: 0 at break-even, else the R it locks (lib/trail.ts); null: where it opened
   trail?: TrailLine | null; // where the trailing stop next moves the stop (lib/trail.ts trailLine)
   breakEven?: BreakEvenLine | null; // where break-even will move the stop to the entry (lib/trail.ts breakEvenLine)
   qml?: QmlDraw | null; // a QML model trade: its structure, for the chart
 }
+
+// The chart's bar replay (lib/replay.ts): the setup in play as it stood once the
+// candle that closed at 'at' had closed, until the next point.
+export interface ReplayPoint { at: number; sbt: SetupView | null; qml: QmlDraw | null }
 
 export interface TradeView {
   id: number;
@@ -182,7 +188,8 @@ export interface TradeView {
   quantity: number;
   entry: number;
   exit: number;
-  stop: number;
+  stop: number; // where it stood at the end
+  firstStop: number; // the stop it opened with
   takeProfit: number;
   openedAt: number;
   closedAt: number;

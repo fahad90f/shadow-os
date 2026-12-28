@@ -38,7 +38,7 @@ import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { dropTrades, minutesBetween, removedText, removeListed, repairCloses, undoClose } from "./repair";
-import { moveStop, nextStop, relabel, startTrail, type Trail } from "./trail";
+import { firstStopOf, handStop, moveStop, nextStop, relabel, startTrail, stepStop, stoppedAs, type StopMode, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { hoursHold } from "./hours";
@@ -58,7 +58,7 @@ const TICKERS_EVERY_MS = 30_000;
 
 // ---- what is kept between ticks -----------------------------------------------
 
-interface MarketState {
+export interface MarketState {
   liveSince: number; // candles that closed before this are history
   lastTick: number;
   traded: string[]; // setups whose entry was handled (never twice)
@@ -658,18 +658,26 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
         if (closed.length) {
           closedAny = true;
           for (const t of closed) {
-            const moved = trail && trail.locked >= 0 && t.reason === "stop_loss";
-            if (moved && relabel(acc.account, t.id, trail!.locked > 0 ? "trailing_stop" : "break_even"))
-              t.reason = trail!.locked > 0 ? "trailing_stop" : "break_even";
+            const as = stoppedAs(trail, stop);
+            if (t.reason === "stop_loss" && as !== "stop_loss" && relabel(acc.account, t.id, as)) t.reason = as;
           }
           await recordClosed(closed);
           break;
         }
-        if (!trail || !(trailR > 0 || bePct > 0)) continue;
+        if (!trail || !(trail.mode || trailR > 0 || bePct > 0)) continue;
         const was = trail.locked;
-        const step = nextStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
+        const step = stepStop(p, stop, trail, minute.high, minute.low, { trailR, bePct }, costPct);
         if (step.stop === stop) continue;
-        const name = `${p.isLong ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)}`;
+        const name = tradeName(p);
+        if (trail.mode === "trail") {
+          // Set by hand: it follows the price at the distance chosen (each whole R it locks is said).
+          const locked = trail.locked > 0 ? `+${trail.locked}R locked` : "at the entry or better";
+          if (!moveStop(acc.account, p.id, step.stop, trail.first, now, step.event ? `Trailing stop (set by hand): ${locked}` : "")) { trail.locked = was; continue; }
+          stop = step.stop;
+          closedAny = true;
+          if (step.event) await log("trade", `Trailing stop: ${name}, set by hand to follow ${trail.r}R behind the price; its stop is now ${+stop.toPrecision(8)}, ${locked}.`);
+          continue;
+        }
         const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
           : step.event === "break-even" ? `Break-even: ${bePct}% of the way to the target, the stop moved to the entry` : "";
         if (!moveStop(acc.account, p.id, step.stop, trail.first, now, note)) { trail.locked = was; continue; }
@@ -1872,6 +1880,82 @@ export async function closeByHand(id: number): Promise<string> {
   });
   return result ?? "The bot is busy; try again in a moment.";
 }
+
+// "SELL 7A on XAU/USD": a trade, in the log.
+const tradeName = (p: { isLong: boolean; reasoning: string; symbol: string }) =>
+  `${p.isLong ? "BUY" : "SELL"}${modelOfReasoning(p.reasoning) ? ` ${modelOfReasoning(p.reasoning)}` : ""} on ${displayName(p.symbol)}`;
+
+// The record of a trade's stop: the bot's, or a new one from the stop it opened with.
+const trailOf = (p: { id: number; entry: number; stop: number; setup: string }, trails: Record<string, Trail>): Trail | null =>
+  trails[p.id] ?? startTrail({ entry: p.entry, stop: firstStopOf(p.setup) || p.stop });
+
+// The stop of an open trade, set by hand (the admin dashboard): back at the
+// stop it opened with ("sl"), at the entry ("be"), following the price 'r' R
+// behind ("trail"), or by the account's own rules again ("auto"). It holds for
+// this trade until it is changed again (lib/trail.ts). The minutes since the
+// bot's last look are weighed first: a trade that has reached its stop or
+// target meanwhile is left for the bot to close. The MT5 bridge is told with an
+// alert; the cTrader copier follows the stop by itself.
+export async function changeStop(id: number, mode: StopMode, r = 1): Promise<string> {
+  const result = await withLock("tick", 55_000, async () => {
+    const settings = await loadSettings();
+    const acc = await loadAccount(settings);
+    const p = acc.account.positions().find((x) => x.id === id);
+    if (!p) return "This trade is no longer open.";
+    const trails = await getJson<Record<string, Trail>>("bot:trail", {});
+    const trail = trailOf(p, trails);
+    if (!trail) return "This trade has no stop to measure from.";
+    const checked = await getJson<Record<string, Seen>>("bot:checked", {});
+    const seen = checked[p.id];
+    const since = seen ? seen.time : p.openedAt;
+    const src = samePrices(sourceFor(settings.source));
+    let recent: Candle[];
+    try {
+      recent = (await candlesSince(src, p.symbol, since)).filter((c) => c.openTime + 60_000 > since);
+    } catch (e) {
+      return e instanceof MarketError ? e.message : `The price of ${displayName(p.symbol)} could not be read; try again in a moment.`;
+    }
+    if (!recent.length) return `There is no price for ${displayName(p.symbol)} now; try again in a moment.`;
+    for (const m of minutesSince(recent, seen, p.openedAt)) {
+      if ((p.stop > 0 && (p.isLong ? m.low <= p.stop : m.high >= p.stop)) || (p.takeProfit > 0 && (p.isLong ? m.high >= p.takeProfit : m.low <= p.takeProfit)))
+        return "The price has just reached this trade's stop or target; the bot is closing it.";
+      trail.best = p.isLong ? Math.max(trail.best, m.high) : Math.min(trail.best, m.low);
+    }
+    const now = Date.now();
+    const newest = recent[recent.length - 1];
+    const price = newest.close;
+    if (mode === "auto" && !trail.mode) return "";
+    const next = handStop(p, trail, mode, price, r);
+    if (next.error) return next.error;
+    const p8 = (x: number) => +x.toPrecision(8);
+    const to = mode === "sl" ? `back to the first stop, ${p8(next.stop)}` : mode === "be" ? `to the entry (break-even), ${p8(next.stop)}`
+      : mode === "trail" ? `to a trailing stop ${r}R behind the price, now ${p8(next.stop)}` : "";
+    const note = mode === "sl" ? "Set by hand: back to the first stop" : mode === "be" ? "Set by hand: break-even, at the entry"
+      : mode === "trail" ? `Set by hand: trailing stop, ${r}R behind the price` : "";
+    if (note && !moveStop(acc.account, p.id, next.stop, trail.first, now, note)) return "The stop cannot be moved there: it would be past the target.";
+    acc.account.reprice(p.id, price);
+    trails[p.id] = next.trail;
+    // What this minute has done so far was weighed against the old stop, not the new one.
+    checked[p.id] = { time: newest.openTime, high: newest.high, low: newest.low, at: src.readAt(p.symbol, "1m") || now };
+    await setJson("bot:trail", trails);
+    await setJson("bot:checked", checked);
+    await afterAccountChange(acc, settings, false, now);
+    markUrgent();
+    const units = p.quantity / usdRateOfSetup(p.setup);
+    const model = modelOfReasoning(p.reasoning);
+    await pushAlert({
+      time: now, type: "stop", ref: p.id, symbol: p.symbol, side: p.isLong ? "buy" : "sell", lots: units / lotUnits(p.symbol), units,
+      entry: p.entry, sl: next.stop, tp: p.takeProfit, riskUsd: 0, riskPct: 0, trailR: mode === "trail" ? r : mode === "auto" ? settings.risk.trail_r : 0,
+      bePct: mode === "auto" ? settings.risk.breakeven_pct : 0, model: model ? (model === "QML" ? "QML model" : `SBT Model ${model}`) : "", interval: p.interval, reason: mode,
+    }).catch(() => {});
+    await log("trade", mode === "auto" ? `Stop: ${tradeName(p)} ${p.interval} follows the account's own rules again; its stop is ${p8(p.stop)}.`
+      : `Stop moved by the admin: ${tradeName(p)} ${p.interval}, from ${p8(p.stop)} ${to}. It stays so until it is changed again.`);
+    return "";
+  });
+  return result ?? BUSY;
+}
+
+export const BUSY = "The bot is busy; try again in a moment.";
 
 // Closed trades taken off the history by you (on the admin dashboard), as if
 // they had not been made: the balance gives back what each made, or gets

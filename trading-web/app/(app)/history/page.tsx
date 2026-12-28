@@ -9,12 +9,13 @@ import { TradeDetails } from "@/components/TradeDetails";
 import { Card, Notices, Stat, TopBar } from "@/components/ui";
 import { money, number, pct, signedMoney } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
+import { isWin } from "@/lib/core/win";
 
 export default function HistoryPage() {
   const { state } = useApp();
   const [picked, setPicked] = useState<number | null>(null);
   const trades = state?.trades ?? [];
-  const wins = trades.filter((t) => t.pnl > 0), losses = trades.filter((t) => t.pnl <= 0);
+  const wins = trades.filter(isWin), losses = trades.filter((t) => !isWin(t));
   const won = wins.reduce((a, t) => a + t.pnl, 0), lost = -losses.reduce((a, t) => a + t.pnl, 0);
   return (
     <>

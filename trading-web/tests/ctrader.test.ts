@@ -277,6 +277,21 @@ describe("cTrader: copying the bot's trades", () => {
     expect(s.activity.at(-1)?.text).toContain("closed the sell XAU/USD copy");
   });
 
+  it("a stop set by hand moves the copy's stop, further away too, and does not close it", async () => {
+    await connected();
+    const a = await open();
+    await sync.ctraderSync(deps());
+    await db.setJson("account", { account: { positions: [{ id: 98, stop: 3668.385, take_profit: 3657.745 }] } });
+    await alerts.pushAlert({ ...a, time: Date.now(), type: "stop", sl: 3668.385, reason: "be" } as Omit<import("@/lib/alerts").Alert, "id">);
+    await sync.ctraderSync(deps());
+    await db.setJson("account", { account: { positions: [{ id: 98, stop: 3683.96, take_profit: 3657.745 }] } });
+    await alerts.pushAlert({ ...a, time: Date.now(), type: "stop", sl: 3683.96, reason: "sl" } as Omit<import("@/lib/alerts").Alert, "id">);
+    await sync.ctraderSync(deps());
+    expect(server.of(2111)).toEqual([]); // not closed
+    expect(server.of(2110).map((m) => m.stopLoss)).toEqual([3668.39, 3683.96]);
+    expect((await store.loadState()).open).toHaveLength(1);
+  });
+
   it("converts the risk to the account's currency through cTrader's conversion symbols", async () => {
     await connected();
     // EUR/JPY: the stop 0.500 JPY away; JPY -> USD through USDJPY at 150.000.

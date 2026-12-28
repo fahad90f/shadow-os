@@ -200,6 +200,11 @@ function Dock() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  // The admin dashboard has its own sign-in and its own frame (components/admin).
+  return usePathname().startsWith("/admin") ? <>{children}</> : <Frame>{children}</Frame>;
+}
+
+function Frame({ children }: { children: ReactNode }) {
   // A soft light follows the pointer across the page.
   useEffect(() => {
     if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;

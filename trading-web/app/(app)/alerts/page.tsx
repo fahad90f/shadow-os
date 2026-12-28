@@ -14,6 +14,8 @@ import type { Alert, BridgeSeen, KeyInfo } from "@/lib/alerts";
 interface Data { alerts: Alert[]; key: KeyInfo; bridge: BridgeSeen | null; now: number }
 
 const REASON: Record<string, string> = { take_profit: "target", stop_loss: "stop", break_even: "break-even", trailing_stop: "trailing stop", manual: "by hand", signal_flip: "reversed", risk_halt: "halt" };
+// A stop set by hand (lib/bot.ts changeStop), by its mode.
+const STOP_SET: Record<string, string> = { sl: "to the first stop", be: "to break-even", trail: "trailing", auto: "by the account's rules again" };
 const EA_FILE = "ApexForexBridge.mq5";
 
 export default function AlertsPage() {
@@ -60,7 +62,8 @@ export default function AlertsPage() {
             <p className="small muted" style={{ lineHeight: 1.6 }}>
               The Expert Advisor reads this account&apos;s alerts every few seconds and places the same trades on your MT5 account, with the
               same stop loss and take profit. It closes its copy when the website closes the trade, and moves the stop by the website&apos;s
-              rule: at 1R the stop goes to +1R (the full 1:1), then 1R behind the best price (Risk Manager).
+              rule: at 1R the stop goes to +1R (the full 1:1), then 1R behind the best price (Risk Manager). A stop changed by hand on the
+              admin dashboard is followed too (EA 1.03 or newer).
             </p>
             {bridge && (
               <p className="small" style={{ marginTop: 8 }}>
@@ -100,7 +103,7 @@ export default function AlertsPage() {
             <ul className="small" style={{ lineHeight: 1.8, paddingLeft: 18 }}>
               <li><b>SizeBy</b>: <i>the risk per trade of this MT5 account</i> (default: <b>RiskPercent</b> of your MT5 account&apos;s equity is what a trade loses at its stop loss, whatever the website&apos;s paper account risks; never more than your free margin covers), <i>same size as the website</i> (its position in units, turned into your broker&apos;s lots by its contract size, times <b>LotMultiplier</b>), or <i>fixed lots</i>. The Experts tab says what every trade risks.</li>
               <li><b>StopsMode</b>: the website&apos;s SL and TP prices (default), or the same distances from your fill. Broker prices differ a little from the website&apos;s (OANDA).</li>
-              <li><b>ManageBreakEven</b>: the 1:1 lock and the trailing stop as on the website (on). <b>CloseWithSite</b>: close when the website closes the trade (on).</li>
+              <li><b>ManageBreakEven</b>: the 1:1 lock and the trailing stop as on the website (on). <b>CloseWithSite</b>: close when the website closes the trade (on). <b>FollowSiteStops</b>: follow a stop changed by hand on the website (on).</li>
               <li><b>MaxAlertAgeSec</b>: an alert older than this (120 s) is not traded late. A new EA starts from the newest alert: it never places old trades.</li>
               <li><b>SymbolSuffix</b> / <b>SymbolMap</b>: when your broker names a market differently, e.g. suffix <code className="mono">.m</code>, or <code className="mono">NAS100=USTEC,US30=DJ30</code>. Common names are found by themselves.</li>
             </ul>
@@ -121,7 +124,7 @@ export default function AlertsPage() {
                   {data.alerts.map((a) => (
                     <tr key={a.id}>
                       <td className="small muted">{stamp(a.time)}</td>
-                      <td><span className={`badge ${a.type === "open" ? "accent" : ""}`}>{a.type === "open" ? "OPEN" : "CLOSE"}</span></td>
+                      <td><span className={`badge ${a.type === "open" ? "accent" : a.type === "stop" ? "warn" : ""}`}>{a.type === "open" ? "OPEN" : a.type === "stop" ? "STOP MOVED" : "CLOSE"}</span></td>
                       <td>{displayName(a.symbol)}</td>
                       <td><SideBadge side={a.side} /></td>
                       <td className="num">{a.lots.toFixed(2)}</td>
@@ -131,6 +134,7 @@ export default function AlertsPage() {
                       <td className="small">{a.model.replace("ATM Model ", "")} <span className="muted">{a.interval}</span></td>
                       <td className={`num ${(a.pnl ?? 0) >= 0 ? "up" : "down"}`}>
                         {a.type === "close" ? <>{signedMoney(a.pnl ?? 0)} <span className="small muted">{REASON[a.reason ?? ""] ?? a.reason} at {price(a.exit)}</span></>
+                          : a.type === "stop" ? <span className="small muted">{STOP_SET[a.reason ?? ""] ?? "set by hand"}{a.reason === "trail" ? ` (${a.trailR}R)` : ""}</span>
                           : <span className="small muted">risk {a.riskUsd.toFixed(2)} ({a.riskPct} %)</span>}
                       </td>
                     </tr>

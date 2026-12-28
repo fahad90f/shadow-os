@@ -4,7 +4,7 @@
 // candles the strategy reads, the setup in play (1, 2 with its zone, BOS, 3
 // and the entry) and the paper trades made on live prices (BUY 1, SELL 7A …).
 // No history: the strategy's entries in older candles are not shown.
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, LineSeries, LineStyle,
@@ -12,14 +12,19 @@ import {
 } from "lightweight-charts";
 import type { Candle } from "@/lib/market/types";
 import { displayName, intervalMs } from "@/lib/market/types";
-import type { PositionView, QmlDraw, SetupView, TradeView } from "@/lib/view";
+import type { PositionView, QmlDraw, ReplayPoint, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
+import { isWin } from "@/lib/core/win";
 import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
 import { MeasureBox, measure, measureLines, type MeasurePoint } from "./measure";
+import { candlesAfter, closedBy, firstCandles, pointAt, randomCandle, replay, replayTime, tradesThen, useReplay } from "./replay";
+import { ReplayBar, ReplayIcon, StartLine } from "./ReplayBar";
 
 const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c", TRAIL_DIM = "#8a7a52";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
+const barOf = (c: Candle) => ({ time: sec(c.openTime), open: c.open, high: c.high, low: c.low, close: c.close });
+const PAGE = 1000; // candles in one answer of /api/candles
 
 // A time's position among the loaded candles (the chart's logical index):
 // a candle's own index, and beyond the oldest or the newest one, counted on in
@@ -111,7 +116,7 @@ function Countdown({ interval, newest, series, chart }: {
   );
 }
 
-export function Chart({ symbol, interval, setup, trades, positions, touchEntry = false, wickTest = false, onPick, qml = null }: Props) {
+export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, positions: livePositions, touchEntry = false, wickTest = false, onPick, qml: liveQml = null }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -120,12 +125,15 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
   const zones = useRef<ZoneBoxes | null>(null);
   const ruler = useRef<MeasureBox | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
-  const data = useRef<Candle[]>([]);
+  const data = useRef<Candle[]>([]); // the candles shown
+  // Every candle loaded, and of which market and timeframe: while replaying, also those after the moment shown.
+  const all = useRef<Candle[]>([]);
+  const loadedFor = useRef("");
   const loadingOlder = useRef(false);
   const noOlder = useRef(false);
   const [error, setError] = useState("");
   const [hover, setHover] = useState<Candle | null>(null);
-  const [count, setCount] = useState(0);
+  const [version, redraw] = useReducer((n: number) => n + 1, 0); // of the candles shown
   const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
   const hovering = useRef(false);
   // The measure tool: on for one measurement from the button (Shift + drag needs no button).
@@ -136,6 +144,13 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
   stepRef.current = intervalMs(interval);
   const symbolRef = useRef(symbol);
   symbolRef.current = symbol;
+  // Bar replay (components/replay.ts): 'at' is the moment shown, 0 on the live chart.
+  const session = useReplay();
+  const replaying = session.on && replay.takesPart(interval);
+  const at = replaying ? session.at : 0;
+  const atRef = useRef(at);
+  atRef.current = at;
+  const live = at === 0;
 
   // ---- the chart itself ----
   useEffect(() => {
@@ -184,33 +199,44 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
 
   const precision = useCallback((p: number) => (p >= 100 ? 2 : p >= 10 ? 3 : 5), []);
 
-  const show = useCallback((list: Candle[], keepView: boolean) => {
+  // 'older': how many of them were put in front of the ones shown (the view stays on the same candles).
+  const show = useCallback((list: Candle[], keepView: boolean, older = 0) => {
     const s = candles.current;
     if (!s) return;
+    const range = keepView ? chart.current?.timeScale().getVisibleLogicalRange() : null;
     data.current = list;
     const last = list[list.length - 1];
     if (last) {
       const d = precision(last.close);
       s.applyOptions({ priceFormat: { type: "price", precision: d, minMove: Math.pow(10, -d) } });
     }
-    const range = keepView ? chart.current?.timeScale().getVisibleLogicalRange() : null;
-    s.setData(list.map((c) => ({ time: sec(c.openTime), open: c.open, high: c.high, low: c.low, close: c.close })));
-    if (range && keepView) chart.current?.timeScale().setVisibleLogicalRange(range);
-    setCount(list.length);
+    s.setData(list.map(barOf));
+    if (range) chart.current?.timeScale().setVisibleLogicalRange({ from: range.from + older, to: range.to + older });
+    redraw();
   }, [precision]);
 
-  // ---- candles: all at a market change, then the newest ones ----
+  const key = `${symbol}|${interval}`;
+  // Up to 'count' candles that opened before 'before' (none: the newest).
+  const read = useCallback(async (count: number, before = 0): Promise<Candle[]> => {
+    const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=${count}${before ? `&before=${before}` : ""}`, { cache: "no-store" });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.error || `error ${r.status}`);
+    return body.candles as Candle[];
+  }, [symbol, interval]);
+
+  // ---- live candles: all at a market change, then the newest ones ----
   useEffect(() => {
+    if (!live) return;
     let stopped = false;
     noOlder.current = false;
     const load = async () => {
       try {
-        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=1000`, { cache: "no-store" });
-        const body = await r.json();
+        const list = await read(PAGE);
         if (stopped) return;
-        if (!r.ok) throw new Error(body.error || `error ${r.status}`);
         setError("");
-        show(body.candles as Candle[], false);
+        all.current = list;
+        loadedFor.current = key;
+        show(list, false);
         chart.current?.timeScale().scrollToRealTime();
       } catch (e) {
         if (!stopped) setError((e as Error).message);
@@ -220,32 +246,30 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     const tail = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try {
-        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=3`, { cache: "no-store" });
-        const body = await r.json();
-        if (stopped || !r.ok) return;
-        const fresh = body.candles as Candle[];
+        const fresh = await read(3);
         const s = candles.current;
-        if (!s || !data.current.length) return;
+        if (stopped || !s || !data.current.length || loadedFor.current !== key) return;
         const list = data.current.slice();
         let changedOlder = false;
         for (const c of fresh) {
-          const at = list.findIndex((x) => x.openTime === c.openTime);
-          if (at >= 0) {
-            const o = list[at];
+          const i = list.findIndex((x) => x.openTime === c.openTime);
+          if (i >= 0) {
+            const o = list[i];
             const same = o.open === c.open && o.high === c.high && o.low === c.low && o.close === c.close && o.closed === c.closed;
             if (!same) {
-              changedOlder = changedOlder || at < list.length - 1;
-              list[at] = c;
+              changedOlder = changedOlder || i < list.length - 1;
+              list[i] = c;
             }
           } else if (c.openTime > list[list.length - 1].openTime) list.push(c);
         }
+        all.current = list;
         if (changedOlder) {
           show(list, true); // a candle before the newest one changed (it closed): draw them again
         } else {
+          const longer = list.length !== data.current.length;
           data.current = list;
-          const newest = list[list.length - 1];
-          s.update({ time: sec(newest.openTime), open: newest.open, high: newest.high, low: newest.low, close: newest.close });
-          setCount(list.length);
+          s.update(barOf(list[list.length - 1]));
+          if (longer) redraw();
         }
       } catch {
         /* the next one */
@@ -255,29 +279,206 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       stopped = true;
       clearInterval(tail);
     };
-  }, [symbol, interval, show]);
+  }, [key, live, read, show]);
 
   // ---- older candles when the chart reaches its left edge ----
   useEffect(() => {
     const c = chart.current;
     if (!c) return;
     const handler = async (range: { from: number; to: number } | null) => {
-      if (!range || range.from > 10 || loadingOlder.current || noOlder.current || !data.current.length) return;
+      if (!range || range.from > 10 || loadingOlder.current || noOlder.current || !data.current.length || loadedFor.current !== key) return;
       loadingOlder.current = true;
       try {
-        const first = data.current[0].openTime;
-        const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=1000&before=${first}`, { cache: "no-store" });
-        const body = await r.json();
-        const older = ((body.candles ?? []) as Candle[]).filter((x) => x.openTime < first);
+        const first = all.current[0].openTime;
+        const older = (await read(PAGE, first)).filter((x) => x.openTime < first);
+        if (loadedFor.current !== key || all.current[0]?.openTime !== first) return; // other candles were loaded meanwhile
         if (!older.length) noOlder.current = true;
-        else show([...older, ...data.current], true);
+        else {
+          all.current = [...older, ...all.current];
+          show([...older, ...data.current], true, older.length);
+        }
+      } catch {
+        /* at the next move of the chart */
       } finally {
         loadingOlder.current = false;
       }
     };
     c.timeScale().subscribeVisibleLogicalRangeChange(handler);
     return () => c.timeScale().unsubscribeVisibleLogicalRangeChange(handler);
-  }, [symbol, interval, show]);
+  }, [key, read, show]);
+
+  // ---- bar replay: the candles up to the moment replayed ----
+  // Closed candles only. More are read ahead of the moment before it gets
+  // there; 'newest': when there were none after the last one loaded.
+  const newest = useRef(0);
+  const ahead = useRef({ busy: false, failed: 0 });
+  const readAhead = useCallback(async () => {
+    const last = all.current[all.current.length - 1];
+    const now = Date.now();
+    if (ahead.current.busy || !last || loadedFor.current !== key || now - ahead.current.failed < 3000 || now - newest.current < stepRef.current) return;
+    ahead.current.busy = true;
+    try {
+      const fresh = await candlesAfter(read, last, intervalMs(interval), now);
+      if (loadedFor.current !== key || all.current[all.current.length - 1] !== last) return;
+      if (fresh.length) all.current = [...all.current, ...fresh];
+      else newest.current = now;
+    } catch {
+      ahead.current.failed = Date.now();
+    } finally {
+      ahead.current.busy = false;
+    }
+  }, [key, read, interval]);
+
+  const reveal = useCallback((until: number, keepView: boolean) => {
+    const s = candles.current, c = chart.current;
+    if (!s || !c) return;
+    const then = closedBy(all.current, until, stepRef.current), now = data.current;
+    const n = then.length, m = now.length;
+    const goesOn = keepView && m > 0 && n >= m && then[0].openTime === now[0].openTime && then[m - 1] === now[m - 1];
+    if (goesOn && n === m + 1) {
+      data.current = then;
+      s.update(barOf(then[m]));
+      redraw();
+    } else if (!goesOn || n !== m) {
+      // The candle chosen stays where it was; one that is out of view (or nearly) comes to the right with those
+      // before it. Measured before the candles change: the chart applies a new range only at its next frame.
+      const range = c.timeScale().getVisibleLogicalRange();
+      const wide = range ? range.to - range.from : 120;
+      const stays = keepView && range !== null && n - 1 >= range.from + wide * 0.1 && n - 1 <= range.to;
+      show(then, stays);
+      if (n && !stays) c.timeScale().setVisibleLogicalRange({ from: n - 1 - wide * 0.75, to: n - 1 + wide * 0.25 });
+    }
+    if (all.current.length - n < 100) void readAhead();
+  }, [show, readAhead]);
+
+  useEffect(() => {
+    if (!at) return;
+    const step = intervalMs(interval);
+    if (loadedFor.current === key && all.current.length && !all.current[all.current.length - 1].closed) all.current = all.current.filter((c) => c.closed);
+    const list = loadedFor.current === key ? all.current : [];
+    if (list.length && list[0].openTime + step <= at && at - (list[list.length - 1].openTime + step) <= 900 * step) {
+      setError("");
+      reveal(at, true);
+      return;
+    }
+    // Another market, timeframe or time than what is loaded: the candles around it.
+    let gone = false;
+    const around = async () => {
+      let got = (await read(PAGE, Math.min(Date.now(), at + (PAGE / 2) * step))).filter((c) => c.closed);
+      const none = !got.length || got[0].openTime + step > at;
+      const leads = replay.owner() === interval;
+      if (none && leads && !gone) got = await firstCandles(read, step, Date.now());
+      if (gone) return;
+      all.current = got;
+      loadedFor.current = key;
+      noOlder.current = none;
+      newest.current = 0;
+      if (none && leads && got.length) {
+        data.current = [];
+        replay.start(got[0].openTime + Math.max(step, 86_400_000), `There are no ${interval} candles that far back: this is the first day there is.`);
+        return;
+      }
+      setError(none ? `There are no ${interval} candles that far back.` : "");
+      reveal(at, false);
+    };
+    around().catch((e) => { if (!gone) setError((e as Error).message); });
+    return () => { gone = true; };
+  }, [at, key, interval, read, reveal]);
+
+  // This chart takes part in the page's replay: it says when its next candle closed.
+  useEffect(() => replay.join(interval, {
+    symbol, step: intervalMs(interval),
+    next: (from) => {
+      if (loadedFor.current !== key) return "loading";
+      const step = intervalMs(interval);
+      const c = all.current[closedBy(all.current, from, step).length];
+      if (c?.closed) return c.openTime + step;
+      if (Date.now() - newest.current < step) return "end";
+      void readAhead();
+      return "loading";
+    },
+  }), [key, symbol, interval, readAhead]);
+
+  // The setups as they stood then (/api/replay), read ahead too.
+  const points = useRef<{ key: string; from: number; until: number; list: ReplayPoint[] } | null>(null);
+  const asking = useRef({ busy: false, failed: 0 });
+  useEffect(() => {
+    if (!at) { points.current = null; return; }
+    const step = intervalMs(interval);
+    const p = points.current;
+    const held = p !== null && p.key === key && at >= p.from && at <= p.until;
+    if (held && (p.until - at > 80 * step || Date.now() - p.until < 2 * step)) return;
+    if (asking.current.busy || Date.now() - asking.current.failed < 5000) return;
+    asking.current.busy = true;
+    const from = held ? p.until : at;
+    void (async () => {
+      try {
+        const r = await fetch(`${BASE_PATH}/api/replay?symbol=${symbol}&interval=${interval}&at=${from}`, { cache: "no-store" });
+        const body = await r.json() as { points: ReplayPoint[]; until: number };
+        if (!r.ok) throw new Error();
+        points.current = held ? { ...p, until: body.until, list: [...p.list, ...body.points] } : { key, from, until: body.until, list: body.points };
+      } catch {
+        asking.current.failed = Date.now(); // the candles play on without them
+      } finally {
+        asking.current.busy = false;
+        redraw();
+      }
+    })();
+  }, [at, version, key, symbol, interval]);
+
+  // Choosing the starting point: the line follows the pointer; a click on a candle starts there.
+  const picking = replaying && session.picking;
+  useEffect(() => {
+    const c = chart.current;
+    if (!picking || !c) return;
+    const step = intervalMs(interval);
+    const closeAt = (logical: number | undefined): number => {
+      const closed = closedBy(data.current, Infinity, step);
+      if (logical === undefined || !closed.length) return 0;
+      return closed[Math.max(0, Math.min(closed.length - 1, Math.round(logical)))].openTime + step;
+    };
+    const move = (p: { point?: unknown; logical?: number }) => replay.point(p.point ? closeAt(p.logical) : 0, interval);
+    const click = (p: { logical?: number }) => {
+      const start = closeAt(p.logical);
+      if (start) replay.start(start);
+    };
+    c.subscribeCrosshairMove(move);
+    c.subscribeClick(click);
+    return () => {
+      c.unsubscribeCrosshairMove(move);
+      c.unsubscribeClick(click);
+      replay.point(0, interval);
+    };
+  }, [picking, interval]);
+  const lineAt = useCallback((time: number, bring: boolean): number | null => {
+    const c = chart.current;
+    const i = closedBy(data.current, time, stepRef.current).length - 1;
+    if (!c || i < 0) return null;
+    const range = c.timeScale().getVisibleLogicalRange();
+    if (bring && range && (i < range.from || i > range.to)) {
+      const wide = range.to - range.from;
+      c.timeScale().setVisibleLogicalRange({ from: i - wide * 0.6, to: i + wide * 0.4 });
+    }
+    return c.timeScale().logicalToCoordinate(i as Logical);
+  }, []);
+  const randomBar = useCallback(() => {
+    const c = randomCandle(all.current);
+    if (c) replay.start(c.openTime + stepRef.current);
+  }, []);
+  const firstDay = useCallback(async () => {
+    try {
+      const list = await firstCandles(read, intervalMs(interval), Date.now());
+      if (!list.length) return;
+      all.current = list;
+      loadedFor.current = key;
+      noOlder.current = true;
+      newest.current = 0;
+      data.current = [];
+      replay.start(list[0].openTime + Math.max(intervalMs(interval), 86_400_000));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [read, key, interval]);
 
   // ---- the setup and the trades on top ----
   useEffect(() => {
@@ -286,6 +487,11 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     for (const line of overlay.current) c.removeSeries(line);
     overlay.current = [];
     const step = intervalMs(interval);
+    // While replaying: the setup and the trades as they were at the newest candle shown.
+    const then = at && data.current.length ? data.current[data.current.length - 1].openTime + step : at;
+    const { trades, positions } = at ? tradesThen(liveTrades, livePositions, then) : { trades: liveTrades, positions: livePositions };
+    const point = at && points.current?.key === key && at >= points.current.from && at <= points.current.until ? pointAt(points.current.list, then) : null;
+    const setup = at ? point?.sbt ?? null : liveSetup, qml = at ? point?.qml ?? null : liveQml;
     const lastTime = data.current.length ? data.current[data.current.length - 1].openTime : Date.now();
     const segment = (from: number, to: number, value: number, color: string, style = LineStyle.Solid, width: 1 | 2 = 1) => {
       if (!(value > 0) || !(to > from)) return;
@@ -378,8 +584,9 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
       // trade's marker shows a traded one): never read as a second trade.
       if (setup.entryTime > 0 && onChart(setup.entryTime) && !setup.traded) {
         const why = setup.outcome.startsWith("Missed") ? "missed" : "not traded";
-        marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
-                     text: `${bull ? "BUY" : "SELL"} ${setup.label} entry · ${why}` });
+        const taken = at > 0 && [...trades, ...positions].some((t) => t.symbol === symbol && t.interval === interval && Math.abs(t.openedAt - setup.entryTime) < step);
+        if (!taken) marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
+                                 text: `${bull ? "BUY" : "SELL"} ${setup.label} entry${at ? "" : ` · ${why}`}` });
       }
     }
     // The paper trades on this market, made on live prices.
@@ -391,7 +598,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
         marks.push({ time: sec(bar(t.openedAt)), position: buy ? "belowBar" : "aboveBar", color: buy ? UP : DOWN, shape: buy ? "arrowUp" : "arrowDown",
                      text: `${buy ? "BUY" : "SELL"}${t.model ? ` ${t.model}` : ""}`, id: `t${t.id}` });
       if (onChart(bar(t.closedAt)))
-        marks.push({ time: sec(bar(t.closedAt)), position: buy ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? UP : DOWN, shape: "circle",
+        marks.push({ time: sec(bar(t.closedAt)), position: buy ? "aboveBar" : "belowBar", color: t.pnl >= 0 || isWin(t) ? UP : DOWN, shape: "circle",
                      text: t.reason === "take_profit" ? "TP" : t.reason === "stop_loss" ? "SL" : t.reason === "break_even" ? "BE" : t.reason === "trailing_stop" ? "TS" : "exit", id: `x${t.id}` });
     }
     const priceLines: ReturnType<typeof s.createPriceLine>[] = [];
@@ -480,7 +687,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     return () => {
       for (const l of priceLines) s.removePriceLine(l);
     };
-  }, [setup, trades, positions, qml, symbol, interval, count, touchEntry, wickTest, precision]);
+  }, [liveSetup, liveTrades, livePositions, liveQml, symbol, interval, key, version, at, touchEntry, wickTest, precision]);
 
   // ---- the measure tool (as on TradingView) ----
   // Shift + drag, or drag after "Measure": a box from the first point to the
@@ -587,6 +794,7 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     const c = chart.current;
     if (!c || !onPick) return;
     const handler = (p: { hoveredObjectId?: unknown; time?: Time }) => {
+      if (replay.get().picking) return; // the click chooses the replay's start
       const id = String(p.hoveredObjectId ?? "");
       if (/^[tx]\d+$/.test(id)) onPick({ kind: "trade", id: Number(id.slice(1)) });
       else if (/^p\d+$/.test(id)) onPick({ kind: "position", id: Number(id.slice(1)) });
@@ -634,7 +842,8 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
     const at = r && candles.current ? candles.current.coordinateToPrice(e.clientY - r.top) : null;
     setMenu({ x: Math.min(e.clientX, window.innerWidth - 230), y: Math.min(e.clientY, window.innerHeight - 170), price: at ?? null });
   };
-  const newest = useCallback(() => data.current[data.current.length - 1], []);
+  const newestShown = useCallback(() => data.current[data.current.length - 1], []);
+  const barShown = session.on && replay.owner() === interval;
 
   const last = hover ?? data.current[data.current.length - 1];
   return (
@@ -645,21 +854,29 @@ export function Chart({ symbol, interval, setup, trades, positions, touchEntry =
           {last ? <><b>O</b> {price(last.open)} <b>H</b> {price(last.high)} <b>L</b> {price(last.low)} <b>C</b> <span className={last.close >= last.open ? "up" : "down"}>{price(last.close)}</span></> : "Loading candles…"}
         </span>
         <span className="spacer" />
-        {count > 0 && <Countdown key={`${symbol}-${interval}`} interval={interval} newest={newest} series={candles} chart={chart} />}
+        {at > 0
+          ? <span className="replay-status" title="The chart shows this moment, not the market now (UTC, as on its time axis)"><ReplayIcon /><span>Replay</span> <b className="mono">{data.current.length ? replayTime(data.current[data.current.length - 1].openTime) : "…"}</b></span>
+          : data.current.length > 0 && <Countdown key={`${symbol}-${interval}`} interval={interval} newest={newestShown} series={candles} chart={chart} />}
+        <button className={`chart-reset${replaying ? " on" : ""}`} aria-label="Bar replay" aria-pressed={replaying} onClick={() => (replaying ? replay.close() : replay.open(interval))}
+                title="Bar replay: go back to a past candle and play the market again from there">
+          <ReplayIcon /><span>Replay</span>
+        </button>
         <button className={`chart-reset${measuring ? " on" : ""}`} aria-pressed={measuring} onClick={() => setMeasuring((m) => !m)}
                 title="Measure price, pips, bars and time: drag on the chart (or hold Shift and drag, without this button). Esc removes it.">
           <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><path d="M2.5 11.5 11.5 2.5l2 2-9 9zM5 9l1.2 1.2M7 7l1.2 1.2M9 5l1.2 1.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
           <span>Measure</span>
         </button>
-        <button className="chart-reset" onClick={resetView} title="Reset the chart's view (Alt+R; also on the right-click menu)">
+        <button className="chart-reset" aria-label="Reset view" onClick={resetView} title="Reset the chart's view (Alt+R; also on the right-click menu)">
           <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.3h2.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          Reset view
+          <span>Reset view</span>
         </button>
       </div>
-      <div ref={canvas} className={`chart-canvas${measuring ? " measuring" : ""}`}>
+      <div ref={canvas} className={`chart-canvas${measuring ? " measuring" : ""}${barShown ? " with-replay" : ""}${picking ? " picking" : ""}`}>
         {error && <div className="notice error" style={{ position: "absolute", top: 8, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
         <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
+        {picking && <StartLine name={interval} x={lineAt} />}
       </div>
+      {barShown && <ReplayBar symbol={symbol} last={data.current[data.current.length - 1]?.openTime ?? 0} onRandom={randomBar} onFirst={firstDay} />}
       {menu && createPortal(
         <div className="ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
           <div className="ctx-title">{displayName(symbol)} · {interval}</div>

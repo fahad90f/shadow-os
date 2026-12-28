@@ -7,7 +7,7 @@
 // an account is made.
 import { NextResponse } from "next/server";
 import { accountExists, createAccount, deleteAccount, ensureFirstAccount, listAccounts, setPassword } from "@/lib/accounts";
-import { ADMIN_COOKIE, ADMIN_UNSET, adminPassword, cookieOf, isAdmin } from "@/lib/admin";
+import { denied } from "@/lib/adminapi";
 import { endAllSessions, mfaEnabled, removeMfa } from "@/lib/authstore";
 import { databaseKind, DEFAULT_USER, importStatus } from "@/lib/db";
 
@@ -22,12 +22,6 @@ function optNum(v: unknown): number | undefined {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-async function denied(req: Request): Promise<NextResponse | null> {
-  if (!adminPassword()) return NextResponse.json({ error: ADMIN_UNSET }, { status: 503 });
-  if (!(await isAdmin(cookieOf(req, ADMIN_COOKIE)))) return NextResponse.json({ error: "Sign in with the admin password first." }, { status: 401 });
-  return null;
-}
 
 async function listing() {
   await ensureFirstAccount();

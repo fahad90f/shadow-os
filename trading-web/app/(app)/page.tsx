@@ -81,7 +81,7 @@ export default function LivePage() {
                           {i === frames.length - 1 && (
                             <p className="tiny muted" style={{ marginTop: 8 }}>
                               {view === "strategy"
-                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades, and a setup on each is traded on its own. " : ""}The candles the ATM models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Charting by TradingView.`
+                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades, and a setup on each is traded on its own. " : ""}The candles the ATM models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Replay goes back to a past candle and plays the market again from there. Charting by TradingView.`
                                 : "TradingView's chart of the broker's prices. The ATM setup and trades are on the Strategy chart."}
                             </p>
                           )}

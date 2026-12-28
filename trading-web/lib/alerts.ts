@@ -16,7 +16,7 @@ import { getJson, setJson } from "./db";
 export interface Alert {
   id: number; // in order, per account
   time: number;
-  type: "open" | "close";
+  type: "open" | "close" | "stop"; // "stop": an open trade's stop, set by hand on the admin dashboard
   ref: number; // the paper position's id: the open and the close of one trade share it
   symbol: string; // the website's name (XAUUSD, NAS100 …); the EA maps it to the broker's
   side: "buy" | "sell";
@@ -32,7 +32,7 @@ export interface Alert {
   model: string; // "SBT Model 7A" …
   interval: string;
   exit?: number; // a close: its price, why, and what it made
-  reason?: string;
+  reason?: string; // a "stop": how it is set now (sl, be, trail, auto: lib/trail.ts StopMode); 'sl' is the new stop
   pnl?: number;
 }
 
@@ -136,9 +136,12 @@ export async function noteBridge(seen: BridgeSeen): Promise<void> {
 
 // Plain text, one line each, fields split by "|" (MQL5 has no JSON reader):
 //   OK|<last id>|<server time ms>
-//   A|<id>|<time ms>|<open or close>|<ref>|<symbol>|<buy or sell>|<lots>|<units>|<entry>|<sl>|<tp>|<risk USD>|<risk %>|<trail R>|<model>|<interval>|<exit>|<reason>|<break-even %>
+//   A|<id>|<time ms>|<open, close or stop>|<ref>|<symbol>|<buy or sell>|<lots>|<units>|<entry>|<sl>|<tp>|<risk USD>|<risk %>|<trail R>|<model>|<interval>|<exit>|<reason>|<break-even %>
 // or ERR|<message>. New fields go at the end: an Expert Advisor made before a
-// field existed reads the ones it knows and ignores the rest.
+// field existed reads the ones it knows and ignores the rest. The third kind,
+// "stop" (an open trade's stop set by hand: <sl> the new stop, <reason> sl, be,
+// trail or auto, <trail R> how far behind a trailing one follows), is passed
+// over by an Expert Advisor before 1.03.
 const field = (v: unknown) => String(v ?? "").replace(/[|\r\n]/g, " ");
 const num = (v: number | undefined) => (Number.isFinite(v) ? String(+(v as number).toPrecision(12)) : "0");
 
