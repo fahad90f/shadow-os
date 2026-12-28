@@ -7,9 +7,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { candlesAfter, closedBy, firstCandles, pointAt, randomCandle, ReplaySession, speedText, tradesThen, type ReplayChart } from "@/components/replay";
+import { candlesAfter, closedBy, firstCandles, joinTrades, pointAt, randomCandle, ReplaySession, setupsThen, speedText, tradesThen, type ReplayChart } from "@/components/replay";
 import type { Candle, MarketSource } from "@/lib/market/types";
-import type { PositionView, TradeView } from "@/lib/view";
+import type { PositionView, ReplayTrade, TradeView } from "@/lib/view";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-replay-"));
 process.env.DATABASE_FILE = path.join(dir, "test.json");
@@ -45,25 +45,59 @@ describe("what the strategy saw then", () => {
 
   for (const strategy of ["sbt", "qml"] as const) {
     it(`${strategy}: at every candle, the same as when the later candles did not exist yet`, async () => {
-      const { replayPoints } = await import("@/lib/replay");
+      const { readReplay } = await import("@/lib/replay");
       const s = await settings(strategy);
       const closed = feed.filter((c) => c.closed);
       const at = closed[2400].openTime + STEP;
-      const whole = replayPoints(s, closed, at);
+      const { points: whole, trades } = readReplay(s, closed, at);
       expect(whole.length).toBeGreaterThan(10);
       expect(whole[0].at).toBe(at);
       let drawn = 0;
       for (let i = 2400; i < closed.length; i += 23) {
         const then = closed[i].openTime + STEP;
-        const alone = replayPoints(s, closed.slice(0, i + 1), then); // the run that ended with this candle
+        const run = readReplay(s, closed.slice(0, i + 1), then), alone = run.points; // the run that ended with this candle
         expect(alone.length).toBe(1);
+        // The setups entered by then, as the chart draws them: none of what came of them later.
+        const shown = closed.slice(1500, i + 1);
+        expect(setupsThen(trades, shown, STEP)).toEqual(setupsThen(run.trades, shown, STEP));
         const seen = pointAt(whole, then)!;
-        const plain = (p: typeof seen) => ({ sbt: p.sbt && { ...p.sbt, updated: 0 }, qml: p.qml });
+        const plain = (p: typeof seen) => ({ sbt: p.sbt && { ...p.sbt, updated: 0 }, qml: p.qml, plan: p.plan });
         expect(plain(seen)).toEqual(plain(alone[0]));
         if (seen.sbt || seen.qml) drawn++;
         expect(seen.sbt?.entryTime ?? 0).toBeLessThanOrEqual(then);
       }
       expect(drawn).toBeGreaterThan(5);
+    });
+
+    it(`${strategy}: every setup that became a trade, with its entry, stop, target and end`, async () => {
+      const { readReplay } = await import("@/lib/replay");
+      const closed = feed.filter((c) => c.closed);
+      const at = closed[2000].openTime + STEP;
+      const { points, trades } = readReplay(await settings(strategy), closed, at);
+      expect(trades.length).toBeGreaterThan(strategy === "qml" ? 3 : 20); // the QML model trades rarely
+      expect(trades.some((t) => t.entryTime < at) && trades.some((t) => t.entryTime >= at)).toBe(true); // also those before the start
+      expect(new Set(trades.map((t) => t.id)).size).toBe(trades.length);
+      expect(new Set(trades.map((t) => t.result)).size).toBeGreaterThan(1);
+      for (const t of trades) {
+        const i = closed.findIndex((c) => c.openTime === t.entryTime);
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(t.entry).toBe(closed[i].open);
+        expect(t.side === "buy" ? t.stop < t.entry && t.entry < t.target : t.target < t.entry && t.entry < t.stop).toBe(true);
+        // The candle that ended it is the first that reached its stop or target.
+        const hit = (c: Candle) => (t.side === "buy" ? c.low <= t.stop || c.high >= t.target : c.high >= t.stop || c.low <= t.target);
+        const last = closed.slice(i).find(hit);
+        if (t.result) expect(t.end).toBe(last!.openTime);
+        else expect([last, t.end]).toEqual([undefined, closed.at(-1)!.openTime + STEP]);
+      }
+      // Every setup the chart showed as entered is one of them.
+      for (const { sbt } of points) if (sbt?.status === "entered") expect(trades.some((t) => t.id === sbt.id && t.entry === sbt.entry && t.stop === sbt.stop)).toBe(true);
+      // The planned stop stands beyond the planned entry while a setup waits, and is gone after it.
+      const planned = points.filter((p) => p.plan);
+      expect(planned.length).toBeGreaterThan(3);
+      for (const p of planned) {
+        expect(p.sbt ? p.sbt.direction === "bullish" : p.qml!.bullish).toBe(p.plan!.stop < p.plan!.entry);
+        expect(["armed", "triggered", "waiting"]).toContain(p.sbt?.status ?? p.qml!.status);
+      }
     });
   }
 
@@ -82,6 +116,12 @@ describe("what the strategy saw then", () => {
     expect(two.body.until).toBeLessThanOrEqual(Date.now());
     const plain = (p: { sbt: object | null; qml: unknown }) => ({ sbt: p.sbt && { ...p.sbt, updated: 0 }, qml: p.qml });
     expect(plain(two.body.points[0])).toEqual(plain(pointAt(one.body.points, one.body.until)!)); // the two answers join
+    expect(one.body.trades.some((t: ReplayTrade) => t.entryTime < at)).toBe(true);
+    const joined = joinTrades(one.body.trades, two.body.trades, one.body.until);
+    expect(new Set(joined.map((t) => t.id)).size).toBe(joined.length);
+    expect(joined.length).toBeGreaterThan(one.body.trades.length);
+    const all = feed.filter((c) => c.closed).slice(-1500);
+    expect(setupsThen(joined, all, STEP)).toEqual(setupsThen(two.body.trades, all, STEP)); // one still open at the seam ends as it did
     expect((await ask(`symbol=DOGEUSD&interval=5m&at=${at}`)).status).toBe(400);
     expect((await ask(`symbol=XAUUSD&interval=7m&at=${at}`)).status).toBe(400);
     expect((await ask(`symbol=XAUUSD&interval=5m&at=${Date.now() + 60 * MIN}`)).status).toBe(400);
@@ -128,6 +168,24 @@ describe("the candles of a replay", () => {
     }
     expect(randomCandle([], 0.5)).toBeNull();
     expect(randomCandle([bar(0)], 0.9)!.openTime).toBe(0);
+  });
+
+  it("a setup shows from its entry candle on, and its end only once that candle is shown", () => {
+    const hlc = (i: number, high: number, low: number): Candle => ({ openTime: i * STEP, open: 100, high, low, close: 100, volume: 1, closed: true });
+    const list = [hlc(0, 101, 99), hlc(1, 101, 99), hlc(2, 104, 99), hlc(3, 111, 99), hlc(4, 101, 94)];
+    const t: ReplayTrade = { id: "a", side: "buy", model: "1", entryTime: STEP, entry: 100, stop: 95, target: 110, result: "target", end: 3 * STEP };
+    const at = (n: number, x: ReplayTrade = t) => setupsThen([x], list.slice(0, n), STEP)[0];
+    expect(at(1)).toBeUndefined();
+    expect(at(2)).toMatchObject({ result: "", end: 2 * STEP });
+    expect(at(3)).toMatchObject({ result: "", end: 3 * STEP });
+    expect(at(4)).toMatchObject({ result: "target", end: 3 * STEP });
+    expect(setupsThen([t], list.slice(2), STEP)).toEqual([]); // its entry candle is not on the chart
+    expect(setupsThen([t], [], STEP)).toEqual([]);
+    // Still open when the answer ended: the candles after it say how it ended, the stop first.
+    const open: ReplayTrade = { ...t, target: 120, result: "", end: 3 * STEP };
+    expect(at(4, open)).toMatchObject({ result: "", end: 4 * STEP });
+    expect(at(5, open)).toMatchObject({ result: "stopped", end: 4 * STEP });
+    expect(setupsThen([{ ...open, side: "sell", stop: 104, target: 94, end: 2 * STEP }], list, STEP)[0]).toMatchObject({ result: "stopped", end: 2 * STEP });
   });
 
   it("trades as they stood then: closed, open at the first stop, or not there yet", () => {

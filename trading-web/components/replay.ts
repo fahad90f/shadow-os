@@ -6,7 +6,8 @@
 // drawing is in Chart.tsx, the buttons in ReplayBar.tsx.
 import { useSyncExternalStore } from "react";
 import type { Candle } from "@/lib/market/types";
-import type { PositionView, ReplayPoint, TradeView } from "@/lib/view";
+import { endOf } from "@/lib/tradeend";
+import type { PositionView, ReplayPoint, ReplayTrade, TradeView } from "@/lib/view";
 
 // Candles a second.
 export const SPEEDS = [10, 7, 5, 3, 1, 0.5, 0.3, 0.2, 0.1] as const;
@@ -88,6 +89,24 @@ export function tradesThen(trades: TradeView[], positions: PositionView[], at: n
     trades: trades.filter((t) => t.closedAt <= at),
     positions: [...trades.filter((t) => t.openedAt <= at && t.closedAt > at), ...positions.filter((p) => p.openedAt <= at)].map(open),
   };
+}
+
+// Two answers joined at 'from', where the newer one begins: what the first one
+// showed stays as it was.
+export function joinTrades(before: ReplayTrade[], more: ReplayTrade[], from: number): ReplayTrade[] {
+  return [...before.filter((t) => t.entryTime < from), ...more.filter((t) => t.entryTime >= from)];
+}
+
+// The setups entered by the newest of 'shown' (the closed candles on the chart),
+// as they stood then: the end only of one whose last candle is shown. One whose
+// entry candle is not on the chart is left out.
+export function setupsThen(setups: ReplayTrade[], shown: Candle[], step: number): ReplayTrade[] {
+  if (!shown.length) return [];
+  const first = shown[0].openTime, last = shown[shown.length - 1].openTime;
+  return setups.filter((t) => t.entryTime >= first && t.entryTime <= last).map((t): ReplayTrade => {
+    if (t.result) return t.end <= last ? t : { ...t, result: "", end: last + step };
+    return { ...t, ...(endOf(t, shown, Math.max(t.end, t.entryTime)) ?? { end: last + step }) };
+  });
 }
 
 // ---- the session ----------------------------------------------------------------------
