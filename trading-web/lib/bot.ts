@@ -405,12 +405,15 @@ export function minutesSince(recent: Candle[], seen: Seen | undefined, openedAt:
 }
 
 // The price a minute that reached the stop is checked with: a stop fills at the
-// stop, or at the open when the minute opened past it (a gap). (The paper
-// account fills a stop at the price given when that is past the stop.)
+// stop, so the trade loses the risk it was sized for, however far that minute
+// went on; only a minute that opened past it (a gap) fills at its open. In a
+// minute seen in part before, and in the minute of the entry (no open), the
+// price was still on the right side of the stop then: it has crossed it since.
+// (The paper account fills a stop at the price given when that is past the stop.)
 export function stopCheckPrice(isLong: boolean, stop: number, m: { open: number; last: number; high: number; low: number }): number {
   const reached = isLong ? m.low <= stop : m.high >= stop;
-  if (!reached || !Number.isFinite(m.open)) return m.last;
-  if (isLong ? m.open <= stop : m.open >= stop) return m.open;
+  if (!reached) return m.last;
+  if (Number.isFinite(m.open) && (isLong ? m.open <= stop : m.open >= stop)) return m.open;
   return isLong ? Math.max(m.last, stop) : Math.min(m.last, stop);
 }
 

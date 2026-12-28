@@ -75,8 +75,8 @@ export interface Outcome {
  * the bot's checks do: the minute of the entry counts only by its close (its
  * high and low may be from before the entry), every later minute whole. The
  * first minute that reaches the stop or the target closes it, the stop first
- * when one minute reached both; a stop the price opened beyond fills at that
- * open. Null when the minutes do not reach back to the entry.
+ * when one minute reached both; a stop fills at the stop, or at the open of a
+ * later minute that opened beyond it. Null when the minutes do not reach back to the entry.
  */
 export function replayFrom(p: { isLong: boolean; entry: number; stop: number; takeProfit: number; openedAt: number },
                            minutes: readonly Candle[], nowMs: number): Outcome | null {
@@ -94,7 +94,7 @@ export function replayFrom(p: { isLong: boolean; entry: number; stop: number; ta
     const stopHit = p.isLong ? lo <= p.stop : hi >= p.stop;
     const targetHit = p.isLong ? hi >= p.takeProfit : lo <= p.takeProfit;
     if (stopHit) {
-      const from = first ? c.close : c.open; // beyond the stop already: filled there
+      const from = first ? p.stop : c.open; // opened beyond the stop: filled there
       const price = p.isLong ? Math.min(p.stop, from) : Math.max(p.stop, from);
       return { ...o, reason: "stop_loss", price, at: end };
     }

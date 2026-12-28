@@ -54,6 +54,10 @@ describe("trailStop", () => {
     expect(stopCheckPrice(true, 98, { open: 97.5, last: 97, high: 97.8, low: 96 })).toBe(97.5); // opened past it
     expect(stopCheckPrice(true, 98, { open: 100, last: 99, high: 100.5, low: 98.5 })).toBe(99); // not reached: the close
     expect(stopCheckPrice(false, 103, { open: 101, last: 104, high: 104.5, low: 100.5 })).toBe(103);
+    // A minute seen in part before (no open): it crossed the stop since, so it fills there too, not at its close.
+    expect(stopCheckPrice(true, 98, { open: NaN, last: 96.5, high: 96.5, low: 96 })).toBe(98);
+    expect(stopCheckPrice(false, 103, { open: NaN, last: 104.4, high: 104.5, low: 104.4 })).toBe(103);
+    expect(stopCheckPrice(true, 98, { open: NaN, last: 99, high: 99, low: 99 })).toBe(99); // not reached
   });
 });
 

@@ -8,7 +8,7 @@
 // taken it. No alert is sent: nothing is placed at a broker for it. The
 // account's risk rules hold for it too; only its daily loss limit can be passed
 // over ('overDailyLimit'), when the owner says so, and that is on record.
-import { Action, makeSignal, PaperAccount, rewardRisk, type Trade } from "./core";
+import { Action, makeSignal, PaperAccount, rewardRisk, type Position, type Trade } from "./core";
 import { log, withLock } from "./db";
 import { usdRateOfSetup } from "./alerts";
 import { afterAccountChange, forDevice, frameView, loadAccount, marketState, onMarket, otherFramesOnly, saveMarketState, scanList, weigh } from "./bot";
@@ -41,6 +41,19 @@ export interface Added {
 
 const num = (x: number) => +x.toPrecision(8);
 const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/** The trades an account opened today (UTC): the closed ones as they closed, and the ones still open. */
+export function openedToday(account: PaperAccount, now: number): { closed: Trade[]; open: Position[] } {
+  const today = (x: { openedAt: number }) => PaperAccount.dayNumber(x.openedAt) === PaperAccount.dayNumber(now);
+  return { closed: account.trades().filter(today).sort((a, b) => a.closedAt - b.closedAt), open: account.positions().filter(today) };
+}
+
+/** A trade closed at its first stop, but past it: what it lost, in times its risk (0: at the stop, or closed otherwise). */
+export function pastStop(t: Trade): number {
+  const risk = t.isLong ? t.entry - t.stop : t.stop - t.entry;
+  const lost = t.isLong ? t.entry - t.exit : t.exit - t.entry;
+  return t.reason === "stop_loss" && risk > 0 && lost > risk * (1 + 1e-9) ? lost / risk : 0;
+}
 
 export async function addTrade(t: Trade, from: string, commit = false, overDailyLimit = false): Promise<{ error: string; added: Added | null }> {
   const refuse = (error: string) => ({ error, added: null as Added | null });

@@ -95,3 +95,20 @@ it("passes over the daily loss limit only when told to, and says so", async () =
     expect((await settings.loadSettings()).risk.max_daily_loss_pct).toBe(3); // the rule stays as it was
   });
 });
+
+it("knows the trades opened today, and one that closed past its stop", async () => {
+  const { PaperAccount, makePaperSettings } = await import("@/lib/core");
+  const a = new PaperAccount(makePaperSettings({ startingBalance: 10_000, feePct: 0, slippagePct: 0, leverage: 100 }));
+  const open = (symbol: string, buy: boolean, at: number) => a.open(symbol, buy, 10, 100, buy ? 98 : 102, buy ? 106 : 94, at).position.id;
+  const yesterday = open("XAUUSD", true, day - 3_600_000);
+  a.close(yesterday, 98, IN, "stop_loss");
+  const late = open("EURUSD", true, IN), early = open("GBPUSD", false, IN);
+  a.close(early, 102, IN + 1_000, "stop_loss");
+  a.close(late, 97, IN + 2_000, "stop_loss");
+  const still = open("USOIL", true, IN + 3_000);
+  const { closed, open: now } = add.openedToday(a, Date.now());
+  expect(closed.map((t) => t.id)).toEqual([early, late]);
+  expect(now.map((p) => p.id)).toEqual([still]);
+  expect(closed.map(add.pastStop)).toEqual([0, 1.5]); // 3 lost on a risk of 2
+  expect(add.pastStop({ ...closed[1], reason: "take_profit" })).toBe(0);
+});

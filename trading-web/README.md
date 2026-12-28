@@ -214,7 +214,9 @@ as before.)
   the target or the stop, whichever comes first. Open trades are followed
   minute by minute on one-minute candles; each minute is checked against the
   stop as it stood before its high or low may move it, and a stop fills at the
-  stop, or at the minute's open when the price opened past it. Each move is
+  stop, so that the trade loses its risk per trade and no more, however far
+  that minute went on; only a minute that opened past the stop (a gap) fills
+  at its open. Each move is
   logged ("Trailing stop: … +1R locked (the full 1:1 …)") and kept in the
   trade's story; the open positions show **+1R** by the stop, and the chart
   draws a moved stop green. A trade closed so is listed as *trailing stop*,
