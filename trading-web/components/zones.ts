@@ -5,7 +5,7 @@
 // Charts series primitive: the boxes follow the chart when it is panned or
 // zoomed, start at the candle that made the area and reach the right edge.
 import type {
-  IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time, UTCTimestamp,
+  AutoscaleInfo, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time, UTCTimestamp,
 } from "lightweight-charts";
 
 export interface ZoneBox {
@@ -15,10 +15,12 @@ export interface ZoneBox {
   color: string; // #rrggbb
   strength: number; // fill opacity, 0..1
   dashed?: boolean;
-  label: string;
+  label: string; // "": none
   labelAbove: boolean; // the label above the box (else below it)
   edge?: "top" | "bottom"; // the line the price has to touch: drawn thicker
   to?: number; // ms: where the box ends (a trade's exit); none: the right edge
+  bars?: boolean; // from the first candle's left side to the last one's right side, not from middle to middle
+  fit?: boolean; // the price scale keeps the whole box in view
 }
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -47,6 +49,21 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
     return [this.fills, this.labels];
   }
 
+  // The price scale: room for the boxes that ask for it, while their candles are in view.
+  autoscaleInfo(from: Logical, to: Logical): AutoscaleInfo | null {
+    const scale = this.attachedTo?.chart.timeScale();
+    if (!scale) return null;
+    let low = Infinity, high = -Infinity;
+    for (const b of this.boxes) {
+      if (!b.fit) continue;
+      const start = scale.timeToIndex(Math.floor(b.from / 1000) as UTCTimestamp, true), end = b.to ? scale.timeToIndex(Math.floor(b.to / 1000) as UTCTimestamp, true) : null;
+      if (start === null || start > to || (end !== null && end < from)) continue;
+      low = Math.min(low, b.bottom);
+      high = Math.max(high, b.top);
+    }
+    return high >= low ? { priceRange: { minValue: low, maxValue: high } } : null;
+  }
+
   set(boxes: ZoneBox[]): void {
     this.boxes = boxes;
     this.attachedTo?.requestUpdate();
@@ -61,9 +78,10 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
         const yBottom = at.series.priceToCoordinate(b.bottom);
         if (yTop === null || yBottom === null) continue;
         const fromX = at.chart.timeScale().timeToCoordinate(Math.floor(b.from / 1000) as UTCTimestamp);
-        const x1 = Math.max(0, fromX ?? 0);
+        const half = b.bars ? at.chart.timeScale().options().barSpacing / 2 : 0;
+        const x1 = Math.max(0, (fromX ?? 0) - half);
         const toX = b.to ? at.chart.timeScale().timeToCoordinate(Math.floor(b.to / 1000) as UTCTimestamp) : null;
-        const x2 = toX === null ? mediaSize.width : Math.min(mediaSize.width, toX);
+        const x2 = toX === null ? mediaSize.width : Math.min(mediaSize.width, toX + half);
         if (x2 <= x1) continue;
         const y1 = Math.min(yTop, yBottom), y2 = Math.max(yTop, yBottom, y1 + 2); // never thinner than 2 px
         if (!text) {
@@ -85,6 +103,7 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
           }
           continue;
         }
+        if (!b.label) continue;
         // The label: on a dark tag just outside the box, at its left end.
         ctx.font = "600 11px Inter, system-ui, sans-serif";
         const w = ctx.measureText(b.label).width + 10, h = 17;

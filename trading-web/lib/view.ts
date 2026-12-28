@@ -178,7 +178,26 @@ export interface PositionView {
 
 // The chart's bar replay (lib/replay.ts): the setup in play as it stood once the
 // candle that closed at 'at' had closed, until the next point.
-export interface ReplayPoint { at: number; sbt: SetupView | null; qml: QmlDraw | null }
+export interface ReplayPoint {
+  at: number;
+  sbt: SetupView | null;
+  qml: QmlDraw | null;
+  plan: { entry: number; stop: number } | null; // before the entry: where it would be, and the stop, as they stood
+}
+
+// A setup that became a trade by the strategy's own rules, whether or not the
+// account took it. The chart shows its end only once that candle is shown.
+export interface ReplayTrade {
+  id: string;
+  side: "buy" | "sell";
+  model: string; // "1", "7A" …, "QML"
+  entryTime: number; // the entry candle
+  entry: number;
+  stop: number;
+  target: number;
+  result: "target" | "stopped" | ""; // at its own target or stop; "": still open when the answer ended
+  end: number; // the candle that ended it; still open: every candle before this time has been checked
+}
 
 export interface TradeView {
   id: number;

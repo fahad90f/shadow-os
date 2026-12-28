@@ -3,7 +3,8 @@
 // The strategy chart: TradingView's open-source Lightweight Charts drawing the
 // candles the strategy reads, the setup in play (1, 2 with its zone, BOS, 3
 // and the entry) and the paper trades made on live prices (BUY 1, SELL 7A …).
-// No history: the strategy's entries in older candles are not shown.
+// No history: the strategy's entries in older candles are not shown, except
+// in the bar replay, where every setup that became a trade is.
 import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -12,13 +13,13 @@ import {
 } from "lightweight-charts";
 import type { Candle } from "@/lib/market/types";
 import { displayName, intervalMs } from "@/lib/market/types";
-import type { PositionView, QmlDraw, ReplayPoint, SetupView, TradeView } from "@/lib/view";
+import type { PositionView, QmlDraw, ReplayPoint, ReplayTrade, SetupView, TradeView } from "@/lib/view";
 import { price } from "@/lib/format";
 import { isWin } from "@/lib/core/win";
 import { BASE_PATH } from "@/lib/base";
 import { ZoneBoxes, type ZoneBox } from "./zones";
 import { MeasureBox, measure, measureLines, type MeasurePoint } from "./measure";
-import { candlesAfter, closedBy, firstCandles, pointAt, randomCandle, replay, replayTime, tradesThen, useReplay } from "./replay";
+import { candlesAfter, closedBy, firstCandles, joinTrades, pointAt, randomCandle, replay, replayTime, setupsThen, tradesThen, useReplay } from "./replay";
 import { ReplayBar, ReplayIcon, StartLine } from "./ReplayBar";
 
 const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c", TRAIL_DIM = "#8a7a52";
@@ -400,7 +401,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
   }), [key, symbol, interval, readAhead]);
 
   // The setups as they stood then (/api/replay), read ahead too.
-  const points = useRef<{ key: string; from: number; until: number; list: ReplayPoint[] } | null>(null);
+  const points = useRef<{ key: string; from: number; until: number; list: ReplayPoint[]; trades: ReplayTrade[] } | null>(null);
   const asking = useRef({ busy: false, failed: 0 });
   useEffect(() => {
     if (!at) { points.current = null; return; }
@@ -414,11 +415,14 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     void (async () => {
       try {
         const r = await fetch(`${BASE_PATH}/api/replay?symbol=${symbol}&interval=${interval}&at=${from}`, { cache: "no-store" });
-        const body = await r.json() as { points: ReplayPoint[]; until: number };
+        const body = await r.json() as { points: ReplayPoint[]; trades: ReplayTrade[]; until: number };
         if (!r.ok) throw new Error();
-        points.current = held ? { ...p, until: body.until, list: [...p.list, ...body.points] } : { key, from, until: body.until, list: body.points };
+        points.current = held ? { ...p, until: body.until, list: [...p.list, ...body.points], trades: joinTrades(p.trades, body.trades, from) }
+          : { key, from, until: body.until, list: body.points, trades: body.trades };
+        asking.current.failed = 0;
       } catch {
-        asking.current.failed = Date.now(); // the candles play on without them
+        asking.current.failed = Date.now(); // the candles play on without them; asked again in a moment
+        setTimeout(redraw, 5100);
       } finally {
         asking.current.busy = false;
         redraw();
@@ -506,6 +510,43 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     // A time on one of the loaded candles (the boxes start at a candle).
     const snap = (t: number) => data.current.find((x) => x.openTime >= t)?.openTime ?? lastTime;
     const boxes: ZoneBox[] = [];
+    // While replaying, each trade as a box from its entry candle to its end:
+    // entry to target green, entry to stop red. Solid: the account's own trade;
+    // dashed: a setup that became a trade by the rules and the account did not take.
+    // Once it ended, the side it ended on is the stronger one.
+    const own = [
+      ...positions.map((p) => ({ ...p, closed: 0, won: false })),
+      ...trades.map((t) => ({ ...t, stop: t.firstStop, closed: t.closedAt, won: isWin(t) })),
+    ].filter((t) => at > 0 && t.symbol === symbol && (!t.interval || t.interval === interval));
+    const openedIn = (t: { openedAt: number }) => Math.floor(t.openedAt / step) * step;
+    const made = !at || points.current?.key !== key ? []
+      : setupsThen(points.current.trades, data.current, step).filter((t) => !own.some((o) => o.side === t.side && openedIn(o) === t.entryTime));
+    const tradeBox = (t: { side: string; entry: number; stop: number; target: number }, from: number, to: number, won: boolean, dashed: boolean, words: boolean) => {
+      if (!(t.stop > 0 && t.target > 0) || from > lastTime || (to > 0 && to < data.current[0].openTime)) return;
+      const buy = t.side === "buy", risk = Math.abs(t.entry - t.stop), open = to === 0;
+      const box = (level: number, color: string, label: string, labelAbove: boolean) => boxes.push({
+        from: snap(from), to: open ? undefined : snap(to), bars: true, fit: open, dashed, color, strength: open ? 0.2 : won === (color === UP) ? 0.22 : 0.05,
+        top: Math.max(t.entry, level), bottom: Math.min(t.entry, level), label: words ? label : "", labelAbove,
+      });
+      box(t.target, UP, `TP ${price(t.target)}${risk > 0 ? ` · ${(Math.abs(t.target - t.entry) / risk).toFixed(1)}R` : ""}`, buy);
+      box(t.stop, DOWN, `SL ${price(t.stop)}`, !buy);
+    };
+    if (data.current.length) {
+      for (const t of own.slice(0, 60)) tradeBox({ ...t, target: t.takeProfit }, openedIn(t), t.closed && Math.floor(t.closed / step) * step, t.won, false, false);
+      for (const t of made.slice(-100)) {
+        const buy = t.side === "buy";
+        tradeBox(t, t.entryTime, t.result ? t.end : 0, t.result === "target", true, !t.result);
+        marks.push({ time: sec(t.entryTime), position: buy ? "belowBar" : "aboveBar", color: buy ? UP : DOWN, shape: buy ? "arrowUp" : "arrowDown",
+                     text: `${buy ? "BUY" : "SELL"} ${t.model}${t.result ? "" : ` · ${price(t.entry)}`}` });
+        if (t.result) marks.push({ time: sec(t.end), position: buy === (t.result === "target") ? "aboveBar" : "belowBar", color: t.result === "target" ? UP : DOWN, shape: "circle",
+                                   text: t.result === "target" ? "TP" : "SL" });
+      }
+    }
+    // Before the entry: where the stop would be.
+    const plan = at ? point?.plan ?? null : null;
+    const planLine = (from: number, buy: boolean) => {
+      if (plan && data.current.length) boxes.push({ from: snap(from), top: plan.stop, bottom: plan.stop, color: DOWN, strength: 0.5, dashed: true, label: `SL ${price(plan.stop)} (planned)`, labelAbove: !buy });
+    };
     if (setup) {
       const bull = setup.direction === "bullish";
       const tone = bull ? UP : DOWN;
@@ -516,7 +557,8 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
         const open = setup.status === "armed" || setup.status === "triggered";
         const side = bull ? "BUY" : "SELL";
         const title = setup.zoneName.charAt(0).toUpperCase() + setup.zoneName.slice(1);
-        const label = setup.status === "entered" ? `${title} · ${side} entered`
+        const label = at && setup.entryTime > 0 ? title // the trade's own box and markers say the rest
+          : setup.status === "entered" ? `${title} · ${side} entered`
           : !open ? `${title} · ${DONE[setup.status] ?? setup.status}`
           : setup.status === "triggered" ? `${title} · ${side} at the next candle's open`
           : nine ? `${title} · step 2: ${side} when a candle closes inside ${wickTest ? `or ${bull ? "above" : "below"} ` : ""}this box`
@@ -554,7 +596,8 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
       if (setup.level1) segment(setup.level1.time, Math.max(setup.bos?.time ?? end, setup.level1.time + step), setup.level1.price, MUTED, LineStyle.Dotted);
       if (setup.level3) segment(setup.level3.time, Math.max(end, setup.level3.time + step), setup.level3.price, MUTED, setup.level3Confirmed ? LineStyle.Dotted : LineStyle.Dashed);
       // The take profit: Level 3's body (the dotted line above is Level 3 itself, its wick).
-      if (setup.level3 && setup.target > 0 && data.current.length) {
+      // While replaying, a trade's box shows it.
+      if (setup.level3 && setup.target > 0 && data.current.length && !(at && setup.entryTime > 0)) {
         const body = Math.abs(setup.target - setup.level3Body) < 1e-12;
         boxes.push({
           from: snap(setup.level3.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
@@ -579,15 +622,15 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
       if (setup.bos && onChart(setup.bos.time))
         marks.push({ time: sec(setup.bos.time), position: bull ? "aboveBar" : "belowBar", color: ACCENT, shape: "square", text: fifth ? "W5 · BOS" : "BOS" });
       if (setup.retest && onChart(setup.retest.time))
-        marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "test" });
+        marks.push({ time: sec(setup.retest.time), position: bull ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: at && setup.entryTime > 0 ? "" : "test" }); // the entry's words stand next to it
       // The strategy's own entry, only when no paper trade was made of it (the
       // trade's marker shows a traded one): never read as a second trade.
-      if (setup.entryTime > 0 && onChart(setup.entryTime) && !setup.traded) {
+      // While replaying, the trade's box and marker above show it.
+      if (setup.entryTime > 0 && onChart(setup.entryTime) && !setup.traded && !at) {
         const why = setup.outcome.startsWith("Missed") ? "missed" : "not traded";
-        const taken = at > 0 && [...trades, ...positions].some((t) => t.symbol === symbol && t.interval === interval && Math.abs(t.openedAt - setup.entryTime) < step);
-        if (!taken) marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle",
-                                 text: `${bull ? "BUY" : "SELL"} ${setup.label} entry${at ? "" : ` · ${why}`}` });
+        marks.push({ time: sec(setup.entryTime), position: bull ? "belowBar" : "aboveBar", color: MUTED, shape: "circle", text: `${bull ? "BUY" : "SELL"} ${setup.label} entry · ${why}` });
       }
+      planLine(setup.zone.time, bull);
     }
     // The paper trades on this market, made on live prices.
     const bar = (t: number) => Math.floor(t / step) * step;
@@ -652,7 +695,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
                      strength: live ? 0.14 : 0.07, label: `QML breaker${tag}`, labelAbove: !q.bullish });
       if (q.golden && q.golden.top > q.golden.bottom)
         boxes.push({ from: snap(q.shiftTime || q.headTime), to: live ? undefined : end, top: q.golden.top, bottom: q.golden.bottom, color: GOLD,
-                     strength: live ? 0.12 : 0.06, dashed: true, label: live ? `Fib 50 – 61.8 % · ${q.bullish ? "BUY" : "SELL"} after a ${q.bullish ? "bullish" : "bearish"} close out of the zone` : `Fib 50 – 61.8 %${tag}`,
+                     strength: live ? 0.12 : 0.06, dashed: true, label: live && !(at && q.status === "entered") ? `Fib 50 – 61.8 % · ${q.bullish ? "BUY" : "SELL"} after a ${q.bullish ? "bullish" : "bearish"} close out of the zone` : `Fib 50 – 61.8 %${tag}`,
                      labelAbove: q.bullish });
       if (q.shiftLevel > 0 && q.shiftLevelTime > 0) {
         segment(bar(q.shiftLevelTime), Math.max(bar(q.shiftTime), bar(q.shiftLevelTime) + step), q.shiftLevel, ACCENT, LineStyle.Dashed);
@@ -666,7 +709,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
       }
       if (q.headTime > 0 && onChart(bar(q.headTime)))
         marks.push({ time: sec(bar(q.headTime)), position: q.bullish ? "belowBar" : "aboveBar", color: tone, shape: "circle", text: "head" });
-      if (trade) {
+      if (trade && !at) {
         const from = bar(trade.openedAt);
         segment(from, Math.max(end, from + step), trade.entry, ACCENT, LineStyle.Dotted);
         segment(from, Math.max(end, from + step), trade.stop, DOWN, LineStyle.Dashed);
@@ -680,7 +723,12 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     const qmlTrades = trades.filter((x) => x.symbol === symbol && x.interval === interval && x.qml).slice(0, 10);
     for (const t of qmlTrades) drawQml(t.qml!, bar(t.closedAt), t.id, t);
     for (const p of qmlPositions) drawQml(p.qml!, lastTime, p.id);
-    if (qml && ![...qmlPositions, ...qmlTrades].some((x) => same(x.qml!, qml))) drawQml(qml, lastTime, null);
+    // While replaying, one whose trade ended is only its box.
+    const over = qml && made.some((t) => t.result && t.id === `qml:${qml.bullish ? "bullish" : "bearish"}:${qml.headTime}:${qml.shiftTime}`);
+    if (qml && !over && ![...qmlPositions, ...qmlTrades].some((x) => same(x.qml!, qml))) {
+      drawQml(qml, lastTime, null);
+      planLine(qml.headTime, qml.bullish);
+    }
     marks.sort((a, b) => (a.time as number) - (b.time as number));
     markers.current?.setMarkers(marks);
     zones.current?.set(boxes);
@@ -846,6 +894,8 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
   const barShown = session.on && replay.owner() === interval;
 
   const last = hover ?? data.current[data.current.length - 1];
+  // Replaying, and the setups of this moment are not here yet.
+  const waiting = at > 0 && data.current.length > 0 && !error && !(points.current?.key === key && at >= points.current.from && at <= points.current.until);
   return (
     <div className="chart-box" onContextMenu={openMenu}
          onMouseEnter={() => { hovering.current = true; }} onMouseLeave={() => { hovering.current = false; }}>
@@ -875,6 +925,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
         {error && <div className="notice error" style={{ position: "absolute", top: 8, left: 10, right: 10, zIndex: 4 }}>{error}</div>}
         <div ref={box} style={{ position: "absolute", inset: 0 }} aria-label={`Candlestick chart of ${symbol}, ${interval}`} role="img" />
         {picking && <StartLine name={interval} x={lineAt} />}
+        {waiting && <div className="replay-reading" role="status">{asking.current.failed ? "The trade setups could not be read. Trying again…" : "Reading the trade setups…"}</div>}
       </div>
       {barShown && <ReplayBar symbol={symbol} last={data.current[data.current.length - 1]?.openTime ?? 0} onRandom={randomBar} onFirst={firstDay} />}
       {menu && createPortal(
