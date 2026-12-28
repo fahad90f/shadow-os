@@ -3,9 +3,11 @@
 // The full story of one paper trade: the market, the timeframe, the model,
 // and every point it went through from Level 1 to the exit, with times.
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useApp } from "./StateProvider";
 import { SideBadge } from "./ui";
 import { duration, full, number, price, signedMoney, signedPct } from "@/lib/format";
+import { ruleText } from "@/lib/edited";
 import type { TradeStory } from "@/lib/report";
 import { lotUnitName, lotUnits } from "@/lib/market/types";
 import { quantity } from "@/lib/format";
@@ -35,7 +37,8 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   if (id === null) return null;
-  return (
+  // On the page's body: inside the page it would lie under the price ticker and the top bar.
+  return createPortal(
     <div className="dialog-back" onClick={onClose}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label="Trade details" onClick={(e) => e.stopPropagation()}>
         {!story ? (
@@ -53,6 +56,11 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
             <p className="small muted">
               Paper trade #{story.id}{story.model ? ` · ATM Model ${story.model}` : ""}{story.pattern > 0 ? ` · impulse-correction pattern ${story.pattern}` : ""}
             </p>
+            {story.edited && (
+              <p className="notice small">
+                The admin changed this trade&apos;s result: it is shown as with {ruleText(story.edited.mode, story.edited.value)}. It had really closed at {price(story.edited.was.exit)} on {full(story.edited.was.closedAt)}: {signedMoney(story.edited.was.pnl)}.
+              </p>
+            )}
             <dl className="kv" style={{ gridTemplateColumns: "auto 1fr auto 1fr" }}>
               <dt>Opened</dt><dd>{full(story.openedAt)}</dd>
               <dt>{story.open ? "Still open" : "Closed"}</dt><dd>{story.open ? "—" : full(story.closedAt)}</dd>
@@ -99,6 +107,7 @@ export function TradeDetails({ id, onClose }: { id: number | null; onClose: () =
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

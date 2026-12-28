@@ -1,12 +1,14 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One account's closed trades, and taking trades off it: a removed trade goes
-// as if it had not been made (the balance gives back its profit or gets back
-// its loss).
+// One account's closed trades; changing a trade's result (ResultDialog.tsx);
+// and taking trades off it: a removed trade goes as if it had not been made
+// (the balance gives back its profit or gets back its loss).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { duration, money, price, signedMoney, signedPct, stamp } from "@/lib/format";
 import type { TradeView } from "@/lib/view";
+import { ruleText } from "@/lib/edited";
 import { AccountSelect, Ask, callAdmin, Empty, Metric, Panel, REASON, Side, tone, type AdminAccount, type Question, type Say } from "./parts";
+import { ResultDialog } from "./ResultDialog";
 
 interface Trades { user: string; trades: TradeView[]; balance: number; currency: string; wins: number; losses: number }
 const PAGE = 50;
@@ -22,6 +24,7 @@ export function History({ accounts, who, setWho, expired, changed, toast }: {
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [ask, setAsk] = useState<Question | null>(null);
+  const [changing, setChanging] = useState<TradeView[] | null>(null);
   const user = accounts.some((a) => a.username === who) ? who : accounts[0]?.username ?? "";
 
   const load = useCallback(async (alive: () => boolean) => {
@@ -100,6 +103,7 @@ export function History({ accounts, who, setWho, expired, changed, toast }: {
                  <span>{chosen.length} chosen, {signedMoney(chosenPnl)}</span>
                  <button type="button" className="adm-btn" onClick={() => setPicked(new Set())}>Clear</button>
                  <button type="button" className="adm-btn danger" onClick={() => remove(chosen)}>Remove</button>
+                 <button type="button" className="adm-btn primary" disabled={chosen.length > 50} title={chosen.length > 50 ? "At most 50 trades at a time" : undefined} onClick={() => setChanging(chosen)}>Change result</button>
                </div>
              )}>
         {!data ? (error ? null : <div className="adm-empty"><span className="spin" /></div>) : !rows.length ? (
@@ -107,7 +111,7 @@ export function History({ accounts, who, setWho, expired, changed, toast }: {
         ) : (
           <>
             <div className="adm-scroll">
-              <table className="adm-table">
+              <table className="adm-table dense">
                 <thead><tr>
                   <th className="check"><input type="checkbox" className="adm-check" aria-label="Choose every trade on this page" checked={allOn} onChange={() => toggle(rows)} /></th>
                   <th>Closed</th><th>Market</th><th>Side</th><th>Model</th><th className="num">Entry</th><th className="num">Exit</th><th>Closed by</th><th className="num">Held</th><th className="num">Profit</th><th />
@@ -122,10 +126,10 @@ export function History({ accounts, who, setWho, expired, changed, toast }: {
                       <td data-label="Model">{t.model || "—"}</td>
                       <td data-label="Entry" className="num">{price(t.entry)}</td>
                       <td data-label="Exit" className="num">{price(t.exit)}</td>
-                      <td data-label="Closed by">{REASON[t.reason] ?? t.reason}</td>
+                      <td data-label="Closed by">{REASON[t.reason] ?? t.reason}{t.edited && <span className="adm-edited" title={`${ruleText(t.edited.mode, t.edited.value)}. Really: ${REASON[t.edited.reason] ?? t.edited.reason}, ${signedMoney(t.edited.pnl)}`}>Edited</span>}</td>
                       <td data-label="Held" className="num dim">{duration((t.closedAt - t.openedAt) / 60000)}</td>
                       <td data-label="Profit" className={`num ${tone(t.pnl)}`}>{signedMoney(t.pnl)} <small>{signedPct(t.pnlPct)}</small></td>
-                      <td className="end"><button type="button" className="adm-link danger" onClick={() => remove([t])}>Remove</button></td>
+                      <td className="end"><span className="adm-links"><button type="button" className="adm-link" onClick={() => setChanging([t])}>Change</button><button type="button" className="adm-link danger" onClick={() => remove([t])}>Remove</button></span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -141,6 +145,9 @@ export function History({ accounts, who, setWho, expired, changed, toast }: {
           </>
         )}
       </Panel>
+      {changing && <ResultDialog user={user} trades={changing} expired={expired} toast={toast}
+                                  update={(body) => { setData(body as unknown as Trades); changed(); }}
+                                  onClose={(done) => { setChanging(null); if (done) setPicked(new Set()); }} />}
       {ask && <Ask q={ask} onClose={() => setAsk(null)} />}
     </>
   );

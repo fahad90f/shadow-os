@@ -8,12 +8,13 @@ import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, ris
 import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { hoursUntil } from "./hours";
+import { editedOf } from "./edited";
 import { modelOfReasoning } from "./report";
 import { loadSettings, type Settings } from "./settings";
 import { timerSeen, timerView } from "./timer";
 import { resolveChart, type BrowserChoice } from "./chart";
 import type { PaperAccount, Position, Trade } from "./core/paper";
-import type { AppState, ChartFrame, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
+import type { AppState, ChartFrame, EditedView, PositionView, QmlDraw, SetupView, SignalView, TradeView } from "./view";
 
 // A market priced in another currency (XAU/GBP): the account holds the units
 // times the dollar rate the trade opened at (kept with its story); the real
@@ -52,12 +53,17 @@ export function qmlOfStory(setup: string | undefined): QmlDraw | null {
   };
 }
 
+function editedViewOf(setup: string): EditedView | null {
+  const e = editedOf(setup);
+  return e && { at: e.at, mode: e.mode, value: e.value, exit: e.was.exit, reason: e.was.reason, pnl: e.was.pnl, closedAt: e.was.closedAt };
+}
+
 /** A closed trade as the browser lists it. */
 export function tradeViewOf(t: Trade): TradeView {
   return {
     id: t.id, symbol: t.symbol, name: displayName(t.symbol), side: t.isLong ? "buy" : "sell", quantity: t.quantity / usdRateOfStory(t.setup), entry: t.entry,
     exit: t.exit, stop: t.stop, firstStop: firstStopOf(t.setup) || t.stop, takeProfit: t.takeProfit, openedAt: t.openedAt, closedAt: t.closedAt, pnl: t.pnl, pnlPct: t.pnlPct,
-    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval, qml: qmlOfStory(t.setup),
+    fees: t.fees, reason: t.reason, model: modelOfReasoning(t.reasoning), interval: t.interval, qml: qmlOfStory(t.setup), edited: editedViewOf(t.setup),
   };
 }
 

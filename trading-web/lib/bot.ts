@@ -37,6 +37,7 @@ import { history } from "./history";
 import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
+import { editedOf } from "./edited";
 import { dropTrades, minutesBetween, removedText, removeListed, repairCloses, undoClose } from "./repair";
 import { firstStopOf, handStop, moveStop, nextStop, relabel, startTrail, stepStop, stoppedAs, type StopMode, type Trail } from "./trail";
 import { modelOfReasoning } from "./report";
@@ -1318,12 +1319,15 @@ export function closedTrades(account: PaperAccount, settings: Settings, since: n
   const step = intervalMs(settings.interval);
   const out: { id: string; time: number; stopped: boolean }[] = [];
   for (const t of account.trades()) {
-    if (t.symbol !== settings.symbol || t.interval !== settings.interval || t.closedAt < since) continue;
+    if (t.symbol !== settings.symbol || t.interval !== settings.interval) continue;
+    // One whose result the admin changed (lib/edittrade.ts): as it really closed.
+    const { closedAt, reason } = editedOf(t.setup)?.was ?? t;
+    if (closedAt < since) continue;
     let id = "";
     try {
       id = String((JSON.parse(t.setup || "null") as { setupId?: unknown } | null)?.setupId ?? "");
     } catch { /* a trade without a story */ }
-    if (id) out.push({ id, time: Math.floor(t.closedAt / step) * step, stopped: t.reason === "stop_loss" || t.reason === "trailing_stop" || t.reason === "break_even" });
+    if (id) out.push({ id, time: Math.floor(closedAt / step) * step, stopped: reason === "stop_loss" || reason === "trailing_stop" || reason === "break_even" });
   }
   return out;
 }
@@ -1488,9 +1492,9 @@ export async function missedEntries(symbol: string, strategy?: string): Promise<
 // (break-even, the trailing stop: lib/trail.ts). 'when' is the end of the
 // minute (of the one forming: now). Stops at the minute that closes it.
 // 'tag' says in the log why it is followed afterwards ("taken afterwards").
-interface MinuteSeen { when: number; open: number; last: number; high: number; low: number }
+export interface MinuteSeen { when: number; open: number; last: number; high: number; low: number }
 
-function followMinutes(account: PaperAccount, p: { id: number; isLong: boolean; entry: number; stop: number; takeProfit: number; symbol: string; reasoning: string },
+export function followMinutes(account: PaperAccount, p: { id: number; isLong: boolean; entry: number; stop: number; takeProfit: number; symbol: string; reasoning: string },
                        minutes: readonly MinuteSeen[], settings: Settings, tag: string): { closed: Trade | null; stop: number; trail: Trail | null; moves: string[] } {
   const trailR = settings.risk.trail_r;
   const bePct = settings.risk.breakeven_pct;
