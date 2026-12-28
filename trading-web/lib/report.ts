@@ -3,6 +3,7 @@
 // it went through, with times) and the trade report as CSV, as the desktop
 // application's tradingengine_report.cpp builds them (the website adds the
 // size in lots to the CSV).
+import { editedOf, ruleText, type Edited } from "./edited";
 import { lotUnits } from "./market/types";
 
 // What a paper position or closed trade carries (the paper account's fields).
@@ -80,6 +81,7 @@ export interface TradeStory {
   level1: Pt; level2: Pt; bos: Pt; level3: Pt; retest: Pt;
   zoneTime: number;
   signalTime: number;
+  edited: Edited | null; // changed by the admin (lib/edittrade.ts): what it really made
 }
 
 interface Pt { price: number; time: number }
@@ -157,6 +159,7 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
     direction: String(setup.direction ?? ""), level1: pointOf(setup, "level1"), level2: pointOf(setup, "level2"),
     bos: pointOf(setup, "bos"), level3: pointOf(setup, "level3"), retest: pointOf(setup, "retest"),
     zoneTime: Number(zone.time) || 0, signalTime: Number(setup.signalTime) || 0,
+    edited: open ? null : editedOf(t.setup),
   };
   // The points it went through, oldest first.
   const list: (StoryEvent & { order: number })[] = [];
@@ -194,6 +197,9 @@ export function storyOf(t: TradeLike, name: string, open: boolean): TradeStory {
   }
   if (!open)
     add(closedAt, 12, "exit", "Exit", exit, closeReasonText(t.reason ?? "") + (r !== null ? `, ${r.toFixed(2)}R` : ""));
+  if (s.edited)
+    add(s.edited.at, 13, "edited", "Result changed by the admin", 0,
+        `As with ${ruleText(s.edited.mode, s.edited.value)}. It had really closed at ${num(s.edited.was.exit)} (${closeReasonText(s.edited.was.reason)}): ${s.edited.was.pnl >= 0 ? "+" : ""}${s.edited.was.pnl.toFixed(2)} USD`);
   list.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.order - b.order));
   s.events = list.map(({ order: _order, ...e }) => e);
   if (!open && (t.reason === "take_profit" || t.reason === "stop_loss" || t.reason === "break_even" || t.reason === "trailing_stop"))
@@ -229,6 +235,7 @@ const HEADER = [
   "direction", "level1_price", "level1_time", "level2_price", "level2_time", "bos_price", "bos_time",
   "level3_price", "level3_time", "zone", "zone_top", "zone_bottom", "zone_time", "retest_price", "retest_time",
   "impulse_correction_pattern", "pd_arrays", "signal_time", "lead", "confidence", "reasoning",
+  "edited", "original_closed", "original_exit", "original_close_reason", "original_pnl", // a result the admin changed
 ];
 
 // One row per paper trade (made on live prices), times in the viewer's zone
@@ -253,6 +260,7 @@ export function reportCsv(stories: TradeStory[], offsetMinutes = 0): string {
       s.zoneName, num(s.zoneTop), num(s.zoneBottom), w(s.zoneTime), num(s.retest.price), w(s.retest.time),
       s.pattern > 0 ? String(s.pattern) : "", s.pdArrays.split(", ").filter(Boolean).join("; "),
       w(s.signalTime), s.lead, s.confidence > 0 ? s.confidence.toFixed(0) : "", s.reasoning,
+      ...(s.edited ? [ruleText(s.edited.mode, s.edited.value), w(s.edited.was.closedAt), num(s.edited.was.exit), s.edited.was.reason, s.edited.was.pnl.toFixed(2)] : ["", "", "", "", ""]),
     ];
     lines.push(cells.map(csvField).join(","));
   }

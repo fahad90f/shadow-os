@@ -253,6 +253,21 @@ as before.)
   was reached in them is not changed (the bot closes it). A cTrader copy
   follows at once; the MT5 EA from version 1.03 on (a `stop` alert); an older
   EA ignores it and closes its copy when the website closes the trade.
+- **A closed trade's result changed** (admin dashboard → *Trade history* →
+  *Change*; `lib/edittrade.ts`, `POST /api/admin/trades`). A closed trade can
+  be given the result it would have had with its **first stop loss** left
+  alone, with **break-even** at a share of the way to the target, or with a
+  **trailing stop** at a distance in R. The result is never typed in: the
+  trade is followed again from its entry on the real one-minute prices, up to
+  30 days, by the same rules as an open trade. The balance is corrected by the
+  difference. It works on several trades at once, and on the same trade of
+  the other accounts. A changed trade says so wherever it is listed (the
+  history, its details, the CSV), with what it had really made, and *Original
+  result* puts that back exactly. Refused: a trade that would still be open,
+  one whose first stop or target is not on record, and one older than the
+  one-minute prices reach. Not changed: the size of later trades, the points
+  already on the equity curve, a trade closed at a broker (cTrader, MT5), and
+  what the strategy goes by for its next entry, which stays the real close.
 - **Alerts and the MT5 bridge** (*Alerts* page; `lib/alerts.ts`,
   `public/mt5/ApexForexBridge.mq5`). Every trade the bot opens or closes on
   an account is kept as an alert: the pair, buy or sell, the lots (and the
@@ -748,7 +763,7 @@ there.
    | `SUPABASE_URL` | The Supabase project's address: `https://sxpdzfgxudesgoxjitvn.supabase.co` |
    | `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) | The project's **secret** key (Supabase → Project Settings → API Keys: a `sb_secret_…` key, or the legacy `service_role` key). Server only, never `NEXT_PUBLIC_`. With both set, the site uses Supabase and imports the Blob data once |
    | `APP_PASSWORD` | The first account's password: **fahad** signs in with it (and gets the data from before accounts) |
-   | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where the accounts are made and closed trades are taken off an account's history; without it the dashboard stays shut |
+   | `ADMIN_PASSWORD` | Opens the admin dashboard, `/trading/admin/dashboard`, where the accounts are made and closed trades are changed or taken off an account's history; without it the dashboard stays shut |
    | `TURNSTILE_SECRET`, `TURNSTILE_HOSTNAMES` | Cloudflare Turnstile on the sign-in (`lib/turnstile.ts`; the widget of apexacademypk.com, site key in `components/useTurnstile.ts`): the secret from the widget's settings in Cloudflare, and the hostnames the sign-in is served on (`trading.apexacademypk.com`). With the secret set, every sign-in must pass the check; without it the sign-in works as before |
    | `SESSION_SECRET` | Optional: signs the sign-in cookies (by default a secret derived from the keys and passwords above) |
    | `CRON_SECRET` | For a scheduler that sends a secret of your own, see step 5 (a timer with a key needs none) |
@@ -833,8 +848,9 @@ there.
    first stop, to break-even (only while the trade is in profit), to a
    trailing stop at a distance in R, or back to the account's own rules
    (*Automatic*). A stop set by hand stays as set until it is changed again.
-   *Trade history* lists every closed trade; *Remove* (one trade, or the ticked
-   ones together) takes trades off the history as if they had not been made:
+   *Trade history* lists every closed trade. *Change* gives one, or the ticked
+   ones, the result another stop rule would have made on the real prices, and
+   marks them as edited; *Remove* (one trade, or the ticked ones together) takes trades off the history as if they had not been made:
    the balance gives back what each made, or gets back what it lost, and the
    activity log names each one. Trade History itself is read-only. The page
    is not in the menu. The browser keeps only a hash of the password, in an
@@ -901,7 +917,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
-| `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in, changes the stops of open trades and edits the trade history; its pages are in `components/admin/` |
+| `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in, changes the stops of open trades, and removes closed trades or changes their result; its pages are in `components/admin/` |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |
 | `lib/history.ts` | The price history the strategy reads: at least 5,000 candles from a start kept in the database; a server instance keeps the closed candles and asks only for the newest |
 | `lib/lots.ts` | A trade's size in lots, as the log and the tables write it |
@@ -911,6 +927,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/supabase.ts`, `supabase/schemas/bot.sql` | The Supabase tables and their queries (server only, the secret key) |
 | `lib/accounts.ts`, `lib/auth.ts`, `lib/session.ts` | Accounts (scrypt passwords, made by the admin), the signed session cookie, and the API running as the signed-in account |
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
+| `lib/edittrade.ts`, `lib/edited.ts` | A closed trade's result worked out again with another stop rule, and the mark it then carries |
 | `lib/report.ts` | A trade's story and the CSV report |
 | `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
 | `lib/base.ts` | Where the app is mounted (`/trading`) |

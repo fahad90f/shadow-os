@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the server sends the browser: one state object (GET /api/state) that
 // every page reads. Plain JSON; no keys or tokens are ever part of it.
+import type { EditMode } from "./edited";
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
 import type { TimerView } from "./timer";
@@ -219,7 +220,9 @@ export interface TradeView {
   model: string;
   interval: string;
   qml?: QmlDraw | null; // a QML model trade: its structure, for the chart
+  edited?: EditedView | null; // changed by the admin (lib/edittrade.ts): how, and what it really made
 }
+export interface EditedView { at: number; mode: Exclude<EditMode, "original">; value: number; exit: number; reason: string; pnl: number; closedAt: number }
 
 export interface AccountView {
   currency: string;

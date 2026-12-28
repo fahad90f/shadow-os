@@ -20,6 +20,7 @@
 import { getJson, log, setJson } from "./db";
 import { makePosition, makeTrade, moveValue, notionalOf, type PaperAccount, type Trade } from "./core";
 import { displayName, type Candle, type MarketSource } from "./market";
+import { editedOf } from "./edited";
 import { modelOfReasoning } from "./report";
 
 const MINUTE = 60_000;
@@ -197,7 +198,7 @@ export async function repairCloses(src: MarketSource, account: PaperAccount, now
   const tries = state.tries;
   const due = account.trades()
     .filter((t) => (t.reason === "stop_loss" || t.reason === "take_profit") && t.closedAt >= REPAIR_FROM && t.closedAt <= state.until
-                   && !state.checked.includes(t.id) && markets.has(t.symbol))
+                   && !state.checked.includes(t.id) && markets.has(t.symbol) && !editedOf(t.setup))
     .sort((a, b) => (tries[a.id] ?? 0) - (tries[b.id] ?? 0) || b.closedAt - a.closedAt);
   let changed = false;
   for (const t of due.slice(0, PER_RUN)) {

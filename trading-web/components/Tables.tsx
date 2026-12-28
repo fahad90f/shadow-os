@@ -82,7 +82,7 @@ export function TradesTable({ trades, onPick, limit }: { trades: TradeView[]; on
               <td className="num">{inLots(t.symbol, t.quantity)} <span className="small muted">{inUnits(t.symbol, t.quantity)}</span></td>
               <td className="num">{price(t.entry)}</td>
               <td className="num">{price(t.exit)}</td>
-              <td className="small">{REASON[t.reason] ?? t.reason}</td>
+              <td className="small">{REASON[t.reason] ?? t.reason}{t.edited && <span className="muted" title={`Changed by the admin. It had closed by ${REASON[t.edited.reason] ?? t.edited.reason} at ${price(t.edited.exit)}: ${signedMoney(t.edited.pnl)}`}> · edited</span>}</td>
               <td className="num small">{duration((t.closedAt - t.openedAt) / 60000)}</td>
               <td className={`num ${t.pnl >= 0 ? "up" : "down"}`}>{signedMoney(t.pnl)} <span className="small">({signedPct(t.pnlPct)})</span></td>
             </tr>
