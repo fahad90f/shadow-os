@@ -25,13 +25,14 @@ import { dropHistory, historyAsk, historyCsv, historyView, takeHistory, type Mt5
 import type { Mt5Filter } from "./mt5trades";
 import { open, seal, secretboxReady } from "./secretbox";
 import { loadSettings } from "./settings";
+import { noteLoad, type Machine } from "./vpsload";
 
 const HOST = "mt5:host"; // the key (its hash) and the VPS as last seen
 const ACCOUNTS = "mt5:accounts"; // { username: Kept }
 const STATUS = "mt5:status"; // { username: Mt5Status }
 const PURPOSE = "mt5-login";
 
-export const VPS_VERSION = "1.2"; // of public/mt5/vps.ps1 ($Version there)
+export const VPS_VERSION = "1.3"; // of public/mt5/vps.ps1 ($Version there)
 export const POLL_SECONDS = 2;
 const LOST_MS = 45_000; // a VPS (or an EA) silent for this long is not running
 
@@ -99,8 +100,12 @@ interface Kept {
   since: number;
   settings: Mt5Settings;
 }
-interface Machine { name: string; os: string; cpus: number; ramMb: number; freeRamMb: number; freeDiskGb: number; cpuPct: number }
-interface Host { hash?: string; hint?: string; since?: number; lastSeen?: number; version?: string; problem?: string; machine?: Machine }
+// What one account's MetaTrader 5 takes of the VPS; null: not known (a program older than 1.3 does not say it).
+export interface Mt5Usage { ramMb: number | null; cpuPct: number | null; since: number | null; screen: boolean | null }
+// The program on the VPS: since when it runs, its memory, how long this site took to answer it, and how far the VPS's clock is ahead.
+export interface Mt5Agent { since: number | null; ramMb: number | null; answerMs: number | null; aheadMs: number | null }
+interface Said { lastSeen?: number; version?: string; problem?: string; machine?: Machine; agent?: Mt5Agent; usage?: Record<string, Mt5Usage> }
+interface Host extends Said { hash?: string; hint?: string; since?: number }
 
 // 'bot': placed by the EA (the others by hand, or by another program); 'atStop': what it makes if its stop is hit (null: not known, or no stop).
 export interface Mt5Position { ticket: string; ref: number; symbol: string; side: "buy" | "sell"; lots: number; open: number; sl: number; tp: number; price: number; profit: number; bot: boolean; atStop: number | null }
@@ -126,6 +131,8 @@ export interface Mt5Status {
   last: number; // the newest alert handled; -1: none yet
   hedging: boolean;
   chart: string; // a market the broker has
+  ping: number | null; // to the broker's server, in ms; null: not known
+  build: number; // of the MetaTrader 5; 0: not known
   positions: Mt5Position[];
   said: Mt5Said[]; // the newest last
 }
@@ -147,7 +154,7 @@ async function changing<T>(work: () => Promise<T>): Promise<T> {
 // are written down once a minute (and when something is said).
 const SAVE_MS = 60_000;
 const STATUS_CHARS = 60_000; // of what an EA writes: its figures, open trades, messages and up to 100 deals
-interface Memory { statuses: Record<string, Mt5Status> | null; saved: number; host: Pick<Host, "lastSeen" | "version" | "problem" | "machine"> | null; hostSaved: number; markets: Map<string, { at: number; list: string[] }>; made: Map<string, { of: string; template: string; out: { source: string; rev: string } }> }
+interface Memory { statuses: Record<string, Mt5Status> | null; saved: number; host: Said | null; hostSaved: number; markets: Map<string, { at: number; list: string[] }>; made: Map<string, { of: string; template: string; out: { source: string; rev: string } }> }
 const memory: Memory = ((globalThis as { __mt5host?: Memory }).__mt5host ??= { statuses: null, saved: 0, host: null, hostSaved: 0, markets: new Map(), made: new Map() });
 
 async function statuses(): Promise<Record<string, Mt5Status>> {
@@ -352,7 +359,8 @@ export function readStatus(text: string, login: string, ahead = 0): Omit<Mt5Stat
   }
   return {
     rev: clip(f[1], 20), version: clip(f[2], 12), at: num(f[3]) * 1000 - ahead, login: f[4], server: clip(f[5], 64), company: clip(f[6], 80), kind: clip(f[7], 10), currency: clip(f[8], 8),
-    balance: num(f[9]), equity: num(f[10]), freeMargin: num(f[11]), stop: clip(f[12], 12), last: Math.trunc(Number(f[14]) || 0), hedging: f[16] === "1", chart: clip(f[17], 32), positions, said,
+    balance: num(f[9]), equity: num(f[10]), freeMargin: num(f[11]), stop: clip(f[12], 12), last: Math.trunc(Number(f[14]) || 0), hedging: f[16] === "1", chart: clip(f[17], 32),
+    ping: num(f[18]) > 0 ? Math.round(num(f[18]) / 100) / 10 : null, build: Math.trunc(num(f[19])), positions, said,
   };
 }
 
@@ -365,18 +373,31 @@ async function marketsOf(user: string, now: number): Promise<string[]> {
 }
 
 export interface Wanted { id: string; rev: string; head: string; lines: string; full: boolean }
-interface Report { now?: unknown; version?: unknown; problem?: unknown; machine?: Record<string, unknown>; accounts?: Record<string, { state?: unknown; error?: unknown; note?: unknown; status?: unknown }> }
+interface Report { now?: unknown; version?: unknown; problem?: unknown; machine?: Record<string, unknown>; agent?: Record<string, unknown>; accounts?: Record<string, { state?: unknown; error?: unknown; note?: unknown; status?: unknown; usage?: Record<string, unknown> }> }
+
+const known = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
+const yesNo = (v: unknown) => (typeof v === "boolean" ? v : null);
+// The VPS's times are by its own clock ('ahead' of ours).
+const when = (v: unknown, ahead: number) => { const t = known(v); return t ? Math.round(t - ahead) : null; };
+const machineOf = (m: Record<string, unknown>, ahead: number): Machine => ({
+  name: clip(m.name, 40), os: clip(m.os, 80), cpus: num(m.cpus), cpuName: clip(m.cpuName, 80), cpuPct: num(m.cpuPct), ramMb: num(m.ramMb), freeRamMb: num(m.freeRamMb),
+  swapMb: known(m.swapMb), freeSwapMb: known(m.freeSwapMb), diskGb: known(m.diskGb), freeDiskGb: num(m.freeDiskGb), bootAt: when(m.bootAt, ahead),
+  inBps: known(m.inBps), outBps: known(m.outBps), inBytes: known(m.inBytes), outBytes: known(m.outBytes), processes: known(m.processes), restartNeeded: yesNo(m.restartNeeded),
+});
+const usageOf = (u: Record<string, unknown>, ahead: number): Mt5Usage => ({ ramMb: known(u.ramMb), cpuPct: known(u.cpuPct), since: when(u.since, ahead), screen: yesNo(u.screen) });
 
 // One call of the VPS: how its accounts stand; the answer: what it is to run, and each account's alerts.
 export async function hear(body: Report, now = Date.now()): Promise<{ now: number; every: number; latest: string; accounts: Wanted[] }> {
   const all = await kept();
   const have = await statuses();
   const ahead = Math.abs(num(body.now) - now) < 86_400_000 * 400 && num(body.now) > 0 ? num(body.now) - now : 0;
-  const m = body.machine ?? {};
+  const machine = machineOf(body.machine ?? {}, ahead);
   memory.host = {
-    lastSeen: now, version: clip(body.version, 12), problem: clip(body.problem, 300),
-    machine: { name: clip(m.name, 40), os: clip(m.os, 80), cpus: num(m.cpus), ramMb: num(m.ramMb), freeRamMb: num(m.freeRamMb), freeDiskGb: num(m.freeDiskGb), cpuPct: num(m.cpuPct) },
+    lastSeen: now, version: clip(body.version, 12), problem: clip(body.problem, 300), machine,
+    agent: { since: when(body.agent?.since, ahead), ramMb: known(body.agent?.ramMb), answerMs: known(body.agent?.answerMs), aheadMs: num(body.now) > 0 ? Math.round(ahead) : null },
+    usage: Object.fromEntries(Object.entries(body.accounts ?? {}).filter(([id, a]) => Object.hasOwn(all, id) && a?.usage).map(([id, a]) => [id, usageOf(a.usage!, ahead)])),
   };
+  await noteLoad("mt5", machine, now);
   let news = false;
   const accounts: Wanted[] = [];
   const live = new Set(await botAccounts());
@@ -386,7 +407,7 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
     const old = have[user];
     if (said) {
       const read = typeof said.status === "string" ? readStatus(said.status.slice(0, STATUS_CHARS), k.login, ahead) : null;
-      const base: Mt5Status = old ?? { seen: 0, state: "", error: "", note: "", rev: "", at: 0, version: "", login: k.login, server: "", company: "", kind: "", currency: "", balance: 0, equity: 0, freeMargin: 0, stop: "", last: -1, hedging: false, chart: "", positions: [], said: [] };
+      const base: Mt5Status = old ?? { seen: 0, state: "", error: "", note: "", rev: "", at: 0, version: "", login: k.login, server: "", company: "", kind: "", currency: "", balance: 0, equity: 0, freeMargin: 0, stop: "", last: -1, hedging: false, chart: "", ping: null, build: 0, positions: [], said: [] };
       // A terminal that has only just started and is not connected yet knows nothing of the account: what it had stays.
       const blank = !!read && read.stop === "offline" && !read.balance && !read.equity && !!base.currency;
       const figures = blank ? { company: base.company, kind: base.kind, currency: base.currency, balance: base.balance, equity: base.equity, freeMargin: base.freeMargin, hedging: base.hedging, chart: base.chart, positions: base.positions } : null;
@@ -449,7 +470,7 @@ export interface Mt5Account {
 }
 export interface Mt5View {
   ready: boolean; // passwords can be kept
-  host: { set: boolean; hint: string; since: number; online: boolean; lastSeen: number; version: string; latest: string; problem: string; machine: Machine | null };
+  host: { set: boolean; hint: string; since: number; online: boolean; lastSeen: number; version: string; latest: string; problem: string; machine: Machine | null; agent: Mt5Agent | null; usage: Record<string, Mt5Usage> };
   accounts: Mt5Account[];
 }
 
@@ -500,7 +521,7 @@ export async function mt5View(now = Date.now()): Promise<Mt5View> {
   const online = answers(h, now);
   return {
     ready: secretboxReady(),
-    host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null },
+    host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null, agent: h.agent ?? null, usage: h.usage ?? {} },
     accounts: await Promise.all(users.map((user) => accountView(user, all[user], have[user], online, now))),
   };
 }

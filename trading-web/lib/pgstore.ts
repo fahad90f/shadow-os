@@ -193,6 +193,15 @@ export async function lockRelease(name: string, until: number): Promise<void> {
   await q("locks", "update locks set until = 0 where name = $1 and until = $2", [name, until]);
 }
 
+// The database itself, for the admin dashboard: its size, who is connected, its version and since when it runs.
+export async function databaseFigures(): Promise<{ bytes: number; connections: number; version: string; since: number }> {
+  const [r] = await q<{ bytes: number; connections: number; version: string; since: number }>("figures",
+    `select pg_database_size(current_database()) as bytes, current_setting('server_version') as version,
+       (select count(*) from pg_stat_activity where datname = current_database()) as connections,
+       floor(extract(epoch from pg_postmaster_start_time()) * 1000)::bigint as since`);
+  return r;
+}
+
 export async function metaGet(key: string): Promise<unknown> {
   const rows = await q<{ value: unknown }>("app_meta", "select value from app_meta where key = $1", [key]);
   return rows.length ? rows[0].value : null;

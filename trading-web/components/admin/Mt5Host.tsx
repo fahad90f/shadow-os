@@ -3,7 +3,6 @@
 // MetaTrader 5 on the Windows VPS (lib/mt5host.ts): connecting the VPS, each
 // account's MT5 login, how its MT5 stands, and how it trades there.
 import { useCallback, useEffect, useState } from "react";
-import { BASE_PATH } from "@/lib/base";
 import { stamp } from "@/lib/format";
 import { BROKERS } from "@/lib/mt5brokers";
 import type { Mt5Account, Mt5Settings, Mt5View } from "@/lib/mt5host";
@@ -11,7 +10,7 @@ import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "../mt5login";
 import { Switch } from "../ui";
 import { Line, PickLine, SwitchLine } from "./lines";
-import { Ask, callAdmin, Dialog, Empty, Metric, Panel, RowMenu, Side, tone, type Question, type Say } from "./parts";
+import { Ask, callAdmin, Copy, Dialog, Empty, Metric, OldAgent, Panel, RowMenu, setupCommand, Side, tone, type Question, type Say } from "./parts";
 
 const POLL_MS = 4000;
 type Run = (body?: Record<string, unknown>) => Promise<{ error: string; key?: string }>;
@@ -99,7 +98,7 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
           </div>
         )}
       </Panel>
-      {h.set && h.online && h.version !== h.latest && <p className="adm-error" role="alert">The program on the VPS is version {h.version}; the newest is {h.latest}. Run the setup command on the VPS again.</p>}
+      {h.set && h.online && h.version !== h.latest && <OldAgent version={h.version} latest={h.latest} toast={toast} />}
       <Panel flush title="Accounts" sub="Each account trades in a MetaTrader 5 of its own on the VPS">
         {!v.accounts.length ? <Empty title="No accounts yet" /> : (
           <div className="adm-scroll">
@@ -138,23 +137,13 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
 
 const sizeText = (s: Mt5Settings) => s.sizeBy === "risk" ? `sized to lose ${s.riskPct} % of its equity at the stop` : s.sizeBy === "fixed" ? `${s.fixedLots} lots each` : `the website's size times ${s.multiplier}`;
 
-function Copy({ label, text, secret, toast }: { label: string; text: string; secret?: boolean; toast: Say }) {
-  return (
-    <label className="adm-field"><span>{label}</span>
-      <span className="adm-copy">
-        <input className="adm-input" readOnly type={secret ? "password" : "text"} value={text} onFocus={(e) => e.target.select()} />
-        <button type="button" className="adm-btn" onClick={() => void navigator.clipboard.writeText(text).then(() => toast("Copied.", "success"), () => toast("It could not be copied: select it and press Ctrl+C.", "error"))}>Copy</button>
-      </span></label>
-  );
-}
-
 function Connect({ secret, toast, onClose }: { secret: string; toast: Say; onClose: () => void }) {
   return (
     <Dialog wide title="Connect the VPS" sub="Do this once, on the VPS itself" onClose={onClose}>
       <ol className="adm-steps">
         <li>Open the VPS with Remote Desktop. Right-click the Start button and choose <b>Windows PowerShell (Admin)</b> or <b>Terminal (Admin)</b>.</li>
         <li>Copy this command, paste it there with a right-click, and press Enter.
-          <Copy label="Command" text={`irm ${window.location.origin}${BASE_PATH}/api/mt5host | iex`} toast={toast} /></li>
+          <Copy label="Command" text={setupCommand()} toast={toast} /></li>
         <li>When it asks for the key, paste this one. It is shown only now; whoever has it can read your MT5 logins, so give it to nobody.
           <Copy label="Key" text={secret} secret toast={toast} /></li>
         <li>Wait until it says <b>Done</b> (it installs MetaTrader 5, a few minutes). Then add each account&apos;s MT5 login on this page.</li>

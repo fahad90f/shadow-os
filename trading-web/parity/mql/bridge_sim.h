@@ -29,7 +29,7 @@ enum ENUM_ACCOUNT_INFO_DOUBLE { ACCOUNT_BALANCE, ACCOUNT_EQUITY, ACCOUNT_MARGIN_
 enum ENUM_ACCOUNT_INFO_STRING { ACCOUNT_CURRENCY, ACCOUNT_SERVER, ACCOUNT_COMPANY };
 enum ENUM_ACCOUNT_INFO_INTEGER { ACCOUNT_LOGIN, ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_ALLOWED, ACCOUNT_TRADE_EXPERT, ACCOUNT_TRADE_MODE };
 enum { ACCOUNT_TRADE_MODE_DEMO = 0, ACCOUNT_TRADE_MODE_CONTEST = 1, ACCOUNT_TRADE_MODE_REAL = 2, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING = 2 };
-enum ENUM_TERMINAL_INFO_INTEGER { TERMINAL_CONNECTED, TERMINAL_TRADE_ALLOWED };
+enum ENUM_TERMINAL_INFO_INTEGER { TERMINAL_CONNECTED, TERMINAL_TRADE_ALLOWED, TERMINAL_PING_LAST, TERMINAL_BUILD };
 enum ENUM_MQL_INFO_INTEGER { MQL_TRADE_ALLOWED };
 enum ENUM_POSITION_PROPERTY_DOUBLE { POSITION_VOLUME, POSITION_PRICE_OPEN, POSITION_SL, POSITION_TP, POSITION_PRICE_CURRENT, POSITION_PROFIT, POSITION_SWAP };
 enum ENUM_POSITION_PROPERTY_INTEGER { POSITION_MAGIC, POSITION_TYPE, POSITION_TIME_MSC };
@@ -142,7 +142,7 @@ inline uint FileWriteArray(int h, const MqlArray<uchar> &a, int start, int n) { 
 inline uint FileReadArray(int h, MqlArray<uchar> &a, int = 0, int = -1) { const string &t = w.files[g_handles[size_t(h)].name]; a.m_items.assign(t.begin(), t.end()); return uint(t.size()); }
 inline int WebRequest(const string, const string, const string, int, const MqlArray<char> &, MqlArray<char> &out, string &) { out.m_items.assign(w.web.begin(), w.web.end()); return 200; }
 
-inline int TerminalInfoInteger(ENUM_TERMINAL_INFO_INTEGER p) { return p == TERMINAL_CONNECTED ? w.connected : w.allowed; }
+inline int TerminalInfoInteger(ENUM_TERMINAL_INFO_INTEGER p) { return p == TERMINAL_CONNECTED ? w.connected : p == TERMINAL_PING_LAST ? 1234 : p == TERMINAL_BUILD ? 5000 : w.allowed; }
 inline int MQLInfoInteger(ENUM_MQL_INFO_INTEGER) { return 1; }
 inline double AccountInfoDouble(ENUM_ACCOUNT_INFO_DOUBLE p) { return p == ACCOUNT_MARGIN_FREE ? w.freeMargin : w.equity; }
 inline string AccountInfoString(ENUM_ACCOUNT_INFO_STRING p) { return p == ACCOUNT_CURRENCY ? "USD" : p == ACCOUNT_SERVER ? "Test-Demo" : "Test | Broker"; }
