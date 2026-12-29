@@ -25,8 +25,9 @@ interface History {
   restarted: number;
   gap: number; // so many deals are missing after all of it was read again: no use reading it once more
 }
-const memory: { of: Map<string, History>; again: Map<string, Deal[]>; saved: Map<string, number> } =
-  ((globalThis as { __mt5history?: typeof memory }).__mt5history ??= { of: new Map(), again: new Map(), saved: new Map() });
+interface Whole { deals: Deal[]; of: string; out: Mt5Figures; credit: number }
+const memory: { of: Map<string, History>; again: Map<string, Deal[]>; saved: Map<string, number>; whole: Map<string, Whole> } =
+  ((globalThis as { __mt5history?: typeof memory }).__mt5history ??= { of: new Map(), again: new Map(), saved: new Map(), whole: new Map() });
 
 // Only for the tests: as after a restart of the server.
 export function forgetHistoryMemory(): void {
@@ -48,6 +49,7 @@ export async function dropHistory(user: string): Promise<void> {
   memory.of.delete(user);
   memory.again.delete(user);
   memory.saved.delete(user);
+  memory.whole.delete(user);
   await asUser(user, async () => { if (await getJson(KEY, null)) await setJson(KEY, null); });
 }
 
@@ -125,6 +127,20 @@ export async function historyView(user: string, login: string, server: string, f
     ...out, trades: out.trades.slice(0, Math.min(MOST, Math.max(PAGE, Math.trunc(limit) || PAGE))), count: out.trades.length, money: out.money.slice(0, 100),
     login, server, at: h.at, have: h.deals.length, total: Math.max(h.total, h.deals.length), left: h.left, all: [...new Set(tradesOf(h.deals, utc).map((t) => t.symbol))].sort(),
   };
+}
+
+// The figures of all of it, for the pages that show the MT5 account (lib/mt5book.ts): asked
+// every few seconds, worked out again only when a deal came (or the broker's clock moved).
+export async function historyWhole(user: string, login: string, server: string, now = Date.now()): Promise<{ at: number; reading: boolean; figures: Mt5Figures; credit: number }> {
+  const h = await historyOf(user, login, server);
+  const of = [login, server, h.ahead, h.left, h.left ? h.balance : 0, Math.floor(now / 86_400_000)].join("|");
+  let w = memory.whole.get(user);
+  if (!w || w.deals !== h.deals || w.of !== of) {
+    const { out } = await read(user, login, server, { since: 0, market: "", by: "", tz: 0 }, now);
+    w = { deals: h.deals, of, out, credit: out.money.reduce((n, m) => n + (m.kind === "credit" ? m.amount : 0), 0) };
+    memory.whole.set(user, w);
+  }
+  return { at: h.at, reading: !h.at || h.more > 0, figures: w.out, credit: w.credit };
 }
 
 export async function historyCsv(user: string, login: string, server: string, f: Mt5Filter, now = Date.now()): Promise<string> {

@@ -8,6 +8,7 @@ import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, ris
 import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { hoursUntil } from "./hours";
+import { mt5Book } from "./mt5book";
 import { editedOf } from "./edited";
 import { modelOfReasoning } from "./report";
 import { loadSettings, type Settings } from "./settings";
@@ -99,9 +100,11 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
   // The bot's view of the market on this browser's chart.
   const settings = onMarket(shared, chart.symbol);
   const src = sourceFor(settings.source);
-  const [view, state, acc, prices, log, curve, calendar, timer] = await Promise.all([
+  const [view, state, acc, prices, log, curve, calendar, timer, mt5] = await Promise.all([
     viewOf(settings), marketState(settings), loadAccount(settings), tickers(settings), activity(150),
     equityPoints(600), keptCalendar(), timerSeen(),
+    // Nothing else on the page waits for the MT5: without its figures the website's own account is shown.
+    mt5Book(currentUser(), now).catch((e: Error) => { console.error("mt5 book:", e.message); return null; }),
   ]);
   const viewError = view ? "" : (await getJson<{ error: string } | null>(`view-error:${marketKey(settings)}`, null))?.error ?? "";
   const account = acc.account;
@@ -201,6 +204,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
       winRatePct: stats.winRatePct, totalPnl: stats.totalPnl, maxDrawdownPct: stats.maxDrawdownPct,
       drawdownPct: drawdownPct(account.equity(), account.peakEquity()), halted: acc.halted,
     },
+    mt5,
     positions,
     qml: (view as { qml?: QmlDraw | null } | null)?.qml ?? null,
     trades,

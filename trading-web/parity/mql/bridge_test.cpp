@@ -333,12 +333,19 @@ int main()
     check(w.open.empty(), "and closes with the website");
 
     start("VPS: what it reports");
+    w.open.push_back({880001, 0, "EURUSD", false, 0.5, 1.1001, 1.1021, 0, "my own | trade", 1766000000000LL}); // placed by hand, before the bot's
+    w.open.push_back({880002, 77, "GOLD", true, 0.2, 1990, 0, 0, "", 1766000000000LL});                        // by another program, without a stop
     alert("open", 38, "XAUUSD", true, 2000.2, 1990.2, 2030.2, 1);
     run(5);
     const string st = w.files["apex\\status.txt"];
     std::printf("STATUS\n%sEND\n", st.c_str());
     check(st.find("|Test / Broker|demo|USD|10000.00|") != string::npos, "the figures");
     check(st.find("|38|GOLD|buy|0.10|2000.20|1990.20|2030.20|2000.00|") != string::npos, "the open trade");
+    const size_t own = st.find("|38|GOLD|"), hand = st.find("P|880001|0|EURUSD|sell|0.50|1.10010|1.10210|0.00000|"), other = st.find("P|880002|0|GOLD|buy|0.20|1990.00|0.00|0.00|");
+    check(own != string::npos && hand != string::npos && other != string::npos && own < hand && hand < other, "every open trade of the account, its own first");
+    const auto end = [&](size_t at) { const auto f = cut(st.substr(at, st.find('\n', at) - at), '|'); return f[f.size() - 2] + "|" + f[f.size() - 1]; };
+    check(end(own - 8) == "1|-100.00" && end(hand) == "0|-100.00" && end(other) == "0|", "whose each is, and what it makes at its stop");
+    w.open.erase(w.open.begin(), w.open.begin() + 2);
     g_agent = false;
     alert("open", 39, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
     run(60);

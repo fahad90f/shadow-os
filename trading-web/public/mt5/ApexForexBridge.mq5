@@ -404,19 +404,28 @@ void Report()
                  + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "|" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "|"
                  + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "|" + stop + "|" + (g_trading ? "1" : "0") + "|" + IntegerToString(g_last) + "|"
                  + IntegerToString(g_heard) + "|" + (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ? "1" : "0") + "|" + Plain(g_chart) + "\n";
-   int shown = 0;
-   for(int i = 0; i < PositionsTotal() && shown < 50; i++)
+   // Every open trade of the account: first the ones of this EA, then the others.
+   int shown = 0, total = PositionsTotal();
+   for(int k = 0; k < 2 * total && shown < 50; k++)
      {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0 || PositionGetInteger(POSITION_MAGIC) != MagicNumber)
+      ulong ticket = PositionGetTicket(k % total);
+      if(ticket == 0)
+         continue;
+      bool mine = PositionGetInteger(POSITION_MAGIC) == MagicNumber;
+      if(mine != (k < total))
          continue;
       string sym = PositionGetString(POSITION_SYMBOL);
       int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      // What it makes if its stop is hit, in the account's money.
+      double sl = PositionGetDouble(POSITION_SL), made = 0;
+      bool known = sl > 0 && OrderCalcProfit(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym,
+                                             PositionGetDouble(POSITION_VOLUME), PositionGetDouble(POSITION_PRICE_OPEN), sl, made);
       text += "P|" + IntegerToString((long)ticket) + "|" + IntegerToString(RefIn(PositionGetString(POSITION_COMMENT))) + "|" + Plain(sym) + "|"
               + (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? "buy" : "sell") + "|" + DoubleToString(PositionGetDouble(POSITION_VOLUME), 2) + "|"
               + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), digits) + "|" + DoubleToString(PositionGetDouble(POSITION_SL), digits) + "|"
               + DoubleToString(PositionGetDouble(POSITION_TP), digits) + "|" + DoubleToString(PositionGetDouble(POSITION_PRICE_CURRENT), digits) + "|"
-              + DoubleToString(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "\n";
+              + DoubleToString(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (mine ? "1" : "0") + "|"
+              + (known ? DoubleToString(made, 2) : "") + "\n";
       shown++;
      }
    for(int i = 0; i < ArraySize(g_said); i++)

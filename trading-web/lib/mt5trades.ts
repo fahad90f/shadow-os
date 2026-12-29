@@ -128,7 +128,7 @@ export interface Mt5Stats {
   net: number; growthPct: number | null; // the trades only: money paid in or out does not count
   grossProfit: number; grossLoss: number; profitFactor: number | null;
   expectancy: number | null; avgWin: number | null; avgLoss: number | null; best: number | null; worst: number | null;
-  drawdown: number; drawdownPct: number | null;
+  drawdown: number; drawdownPct: number | null; belowPct: number | null; // the largest; and how far below its peak it is after the last trade
   winStreak: number; lossStreak: number; holdMinutes: number | null; lots: number;
   buys: Mt5Group; sells: Mt5Group;
   commission: number; swap: number; fees: number;
@@ -230,7 +230,7 @@ export function figures(deals: Deal[], utc: (ms: number) => number, f: Mt5Filter
       grossProfit, grossLoss, profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
       expectancy: trades.length ? net / trades.length : null, avgWin: plus.length ? grossProfit / plus.length : null, avgLoss: minus.length ? -grossLoss / minus.length : null,
       best: trades.length ? Math.max(...trades.map((t) => t.net)) : null, worst: trades.length ? Math.min(...trades.map((t) => t.net)) : null,
-      drawdown: cents(drawdown), drawdownPct: isBalance ? drawdownPct : null, winStreak, lossStreak,
+      drawdown: cents(drawdown), drawdownPct: isBalance ? drawdownPct : null, belowPct: isBalance && top > 0 ? (1 - index / top) * 100 : null, winStreak, lossStreak,
       holdMinutes: held.length ? held.reduce((n, t) => n + t.closedAt - t.openedAt, 0) / held.length / 60_000 : null, lots: Math.round(trades.reduce((n, t) => n + t.lots, 0) * 100) / 100,
       buys: side("buy"), sells: side("sell"),
       commission: cents(sums.commission), swap: cents(sums.swap), fees: cents(sums.fees), deposits: cents(sums.deposits), withdrawals: cents(sums.withdrawals), other: cents(sums.other),
@@ -244,10 +244,10 @@ export function figures(deals: Deal[], utc: (ms: number) => number, f: Mt5Filter
 }
 
 // No more points than a screen shows; the first and the last stay, and of the others each stretch's lowest and highest.
-function thin(list: { t: number; v: number }[]): { t: number; v: number }[] {
-  if (list.length <= POINTS) return list;
-  const out = [list[0]], size = (list.length - 2) / (POINTS / 2 - 1);
-  for (let i = 0; i < POINTS / 2 - 1; i++) {
+export function thin(list: { t: number; v: number }[], points = POINTS): { t: number; v: number }[] {
+  if (list.length <= points) return list;
+  const out = [list[0]], size = (list.length - 2) / (points / 2 - 1);
+  for (let i = 0; i < points / 2 - 1; i++) {
     const part = list.slice(1 + Math.floor(i * size), 1 + Math.floor((i + 1) * size));
     if (!part.length) continue;
     const low = part.reduce((a, b) => (b.v < a.v ? b : a)), high = part.reduce((a, b) => (b.v > a.v ? b : a));

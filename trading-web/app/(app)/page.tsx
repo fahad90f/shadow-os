@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Chart } from "@/components/Chart";
 import { runReview } from "@/components/review";
+import { AccountStrip, Mt5Open, Mt5Recent, plusMinus, useMt5 } from "@/components/Mt5Account";
 import { NewsPanel } from "@/components/NewsPanel";
 import { SetupExplain } from "@/components/SetupExplain";
 import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
@@ -20,6 +21,7 @@ export default function LivePage() {
   const { state, setSetting, setChart, refresh, toast } = useApp();
   const [view, setView] = useState<"strategy" | "tradingview">("strategy");
   const [picked, setPicked] = useState<number | null>(null);
+  const mt5 = useMt5();
   const pick = useCallback((p: { id: number }) => setPicked(p.id), []);
   const review = useCallback(async () => {
     toast("The AI team is reviewing the setup (progress on AI Analysis).", "info");
@@ -35,7 +37,17 @@ export default function LivePage() {
         <Notices />
         {state && (
           <>
-            <div className="grid grid-4 readouts">
+            <AccountStrip />
+            {mt5 ? (
+              <div className="grid grid-4 readouts">
+                <Stat label="Equity" value={money(mt5.equity)} sub={`${mt5.currency} · balance ${money(mt5.balance)}`}>
+                  <Sparkline values={mt5.curve.slice(-120).map((p) => p.v)} tone={mt5.net < 0 ? "down" : "up"} />
+                </Stat>
+                <Stat label="Open P&L" value={plusMinus(mt5.floating)} tone={mt5.floating >= 0 ? "up" : "down"} sub={`${mt5.positions.length} open position${mt5.positions.length === 1 ? "" : "s"}`} />
+                <Stat label="Today" value={plusMinus(mt5.today.net)} tone={mt5.today.net >= 0 ? "up" : "down"} sub={`${mt5.today.trades} closed trade${mt5.today.trades === 1 ? "" : "s"} today`} />
+                <Stat label="Win rate" value={`${mt5.wins} / ${mt5.losses}`} sub="won / lost" aside={<WinRing pct={mt5.winRate} wins={mt5.wins} losses={mt5.losses} />} />
+              </div>
+            ) : <div className="grid grid-4 readouts">
               <Stat label="Equity" value={money(state.account.equity)} sub={`${state.account.currency} · balance ${money(state.account.balance)}`}>
                 <Sparkline values={state.equityCurve.slice(-120).map((p) => p.v)}
                            tone={state.equityCurve.length > 1 && state.equityCurve[state.equityCurve.length - 1].v < state.equityCurve[0].v ? "down" : "up"} />
@@ -45,7 +57,7 @@ export default function LivePage() {
               <Stat label="Today" value={signedMoney(state.account.realizedToday)} tone={state.account.realizedToday >= 0 ? "up" : "down"} sub="closed trades today" />
               <Stat label="Win rate" value={`${state.account.wins} / ${state.account.losses}`} sub="won / lost"
                     aside={<WinRing pct={state.account.trades ? state.account.winRatePct : null} wins={state.account.wins} losses={state.account.losses} />} />
-            </div>
+            </div>}
             <MarketCarousel watchlist={state.watchlist} positions={state.positions} active={state.chart.symbol}
                             onPick={(symbol) => void setChart({ symbol })} />
             <div className="live-grid">
@@ -98,11 +110,13 @@ export default function LivePage() {
                     </>
                   );
                 })()}
-                <Card title={`Open positions (${state.positions.length})`}>
-                  <PositionsTable positions={state.positions} onPick={setPicked} />
-                </Card>
+                {mt5 ? <Mt5Open positions={mt5.positions} /> : (
+                  <Card title={`Open positions (${state.positions.length})`}>
+                    <PositionsTable positions={state.positions} onPick={setPicked} />
+                  </Card>
+                )}
                 <Card title="Recent trades" right={<Link className="btn small ghost" href="/history">View all</Link>}>
-                  <TradesTable trades={state.trades} onPick={setPicked} limit={8} />
+                  {mt5 ? <Mt5Recent trades={mt5.recent} /> : <TradesTable trades={state.trades} onPick={setPicked} limit={8} />}
                 </Card>
               </div>
               <div className="col side-col" style={{ gap: 18 }}>
@@ -113,6 +127,7 @@ export default function LivePage() {
                     {state.settings.autoTrade
                       ? "On: every market in the watchlist is scanned, and an ATM entry made on live prices on any of them is placed on the paper account at once, by the rules alone, whatever chart is open. No AI looks at it first."
                       : "Off: every market in the watchlist is scanned and its entries are shown."}
+                    {state.settings.autoTrade && state.mt5 && (state.mt5.trading ? ` It goes to MT5 account ${state.mt5.login} too.` : ` MT5 account ${state.mt5.login} gets none of them: new trades are off on the MT5 page.`)}
                   </p>
                   {state.user === "fahad" && <Link className="btn small ghost" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>}
                 </Card>

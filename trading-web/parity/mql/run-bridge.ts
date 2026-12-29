@@ -49,7 +49,7 @@ process.stdout.write(ran.stdout.replace(/^(STATUS|HISTORY)\n[^]*?^END\n/gm, "") 
 const read = readStatus(status, "5012345");
 const p = read?.positions[0];
 const right = read && read.rev === made.rev && read.kind === "demo" && read.balance === 10000 && !read.stop && read.hedging && read.last === 41
-  && p && p.ref === 38 && p.symbol === "GOLD" && p.side === "buy" && p.lots === 0.1 && p.sl === 1990.2 && read.said.some((s) => s.text.startsWith("opened BUY 0.10 GOLD"));
+  && p && p.ref === 38 && p.symbol === "GOLD" && p.side === "buy" && p.lots === 0.1 && p.sl === 1990.2 && p.bot && p.atStop === -100 && read.positions.length === 3 && !read.positions[1].bot && read.positions[1].atStop === -100 && read.positions[2].atStop === null && read.said.some((s) => s.text.startsWith("opened BUY 0.10 GOLD"));
 if (!right) console.log("FAIL: the website does not read the EA's report:", status, read);
 // And of its history: a deposit and three trades, one of them by hand.
 const list = deals.split("\n").map(readDeal).filter((d) => !!d), utc = toUtc(7200, Date.UTC(2026, 11, 29));

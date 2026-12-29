@@ -8,6 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconServer, IconSettings } from "./Icons";
 import logo from "./apex-logo.png";
+import { useMt5 } from "./Mt5Account";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedPct } from "@/lib/format";
@@ -165,6 +166,7 @@ function Ticker() {
 
 function StatusBar() {
   const { state } = useApp();
+  const mt5 = useMt5();
   if (!state) return <footer className="statusbar"><span className="muted">Connecting…</span></footer>;
   const t = state.bot.timer;
   return (
@@ -181,7 +183,7 @@ function StatusBar() {
         {state.database === "postgres" ? "Database: PostgreSQL (this server)" : state.database === "supabase" ? "Database: Supabase" : state.database === "temporary" ? "Database: JSON file, temporary (/tmp)" : state.database === "blob" ? "Database: JSON in Vercel Blob" : "Database: JSON file"}
       </span>
       <span className="spacer" />
-      <span>Paper account · {state.settings.autoTrade ? "auto trade on" : "auto trade off"}</span>
+      <span>{mt5 ? `MT5 account ${mt5.login}` : "Paper account"} · {state.settings.autoTrade ? "auto trade on" : "auto trade off"}</span>
     </footer>
   );
 }
