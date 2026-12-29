@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BROKERS, brokerOfServer } from "@/lib/mt5brokers";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-mt5host-"));
 const FILE = path.join(dir, "test.json");
@@ -137,6 +138,30 @@ describe("the broker's own MT5", () => {
     expect((await mt5.starting("bob"))!.installer).toBe(link);
     expect(await rev("bob")).not.toBe(before);
     expect((await mt5.starting("ann"))!.installer).toBe("");
+    await mt5.forgetMt5("bob");
+  });
+
+  it("goes with its own servers: BlackBull's name is not taken with IC Markets' MT5", async () => {
+    const [ic, bull] = BROKERS;
+    const at = (server: string, installer = "", password = "x1") => mt5.setLogin("bob", { login: "7012346", server, password, installer });
+    expect(await at("BlackBullMarkets-Live", ic.link)).toBe("BlackBullMarkets-Live is a server of BlackBull Markets, not of IC Markets: choose BlackBull Markets.");
+    expect(await at("BlackBullMarkets-Live", bull.link)).toBe("");
+    expect((await mt5.starting("bob"))!.installer).toBe(bull.link);
+    const before = await rev("bob"); // chosen from the list or found by the name: the same program
+    expect(await at("BlackBullMarkets-Live", "", "")).toBe("");
+    expect((await mt5.starting("bob"))!.installer).toBe(bull.link);
+    expect(await rev("bob")).toBe(before);
+    await mt5.forgetMt5("bob");
+  });
+
+  it("every broker in the list has a link that is accepted and servers of its own", async () => {
+    for (const b of BROKERS) {
+      expect(b.servers.length).toBeGreaterThan(0);
+      for (const s of b.servers) {
+        expect(brokerOfServer(s)).toBe(b);
+        expect(await mt5.setLogin("bob", { login: "7012347", server: s, password: "x1", installer: b.link })).toBe("");
+      }
+    }
     await mt5.forgetMt5("bob");
   });
 });
