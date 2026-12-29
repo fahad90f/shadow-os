@@ -193,7 +193,8 @@ const INSTALLER = /^https:\/\/download\.mql5\.com\/cdn\/web\/[a-z0-9._-]+\/mt5\/
 export const installerOf = (k: Pick<Kept, "server" | "installer">): string => k.installer || (brokerOfServer(k.server)?.link ?? "");
 
 // "" when saved. A login kept already is changed with an empty password: the old one stays.
-export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now()): Promise<string> {
+// 'own': asked for by the account itself, which is not told about the other accounts.
+export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now(), own = false): Promise<string> {
   if (!secretboxReady()) return "SESSION_SECRET is not set on the server: MT5 passwords cannot be kept safely.";
   if (!(await botAccounts()).includes(user)) return "There is no such account.";
   const login = String(given.login ?? "").trim(), server = String(given.server ?? "").trim(), installer = String(given.installer ?? "").trim();
@@ -207,7 +208,7 @@ export async function setLogin(user: string, given: { login?: unknown; server?: 
   return changing(async () => {
     const all = await kept();
     const twin = Object.entries(all).find(([u, k]) => u !== user && k.login === login && k.server.toLowerCase() === server.toLowerCase());
-    if (twin) return `This MT5 account is already used by ${twin[0]}: each account needs an MT5 account of its own.`;
+    if (twin) return `This MT5 account is already used by ${own ? "another account of this site" : twin[0]}: each account needs an MT5 account of its own.`;
     const old = all[user];
     if (!password && !old) return "Enter the MT5 password.";
     const same = old && old.login === login && old.server === server;
@@ -457,18 +458,28 @@ function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, 
   return { health: "running", text: k.trading ? "Connected, new trades on" : "Connected, new trades off" };
 }
 
+function accountView(user: string, k: Kept | undefined, s: Mt5Status | undefined, online: boolean, now: number): Mt5Account {
+  return {
+    user, login: k?.login ?? "", server: k?.server ?? "", installer: k?.installer ?? "", trading: k?.trading ?? false, settings: { ...MT5_DEFAULTS, ...k?.settings },
+    ...health(k, s, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null,
+  };
+}
+
+const answers = (h: Host, now: number) => !!h.hash && now - (h.lastSeen ?? 0) < LOST_MS;
+
 export async function mt5View(now = Date.now()): Promise<Mt5View> {
   const [h, all, have, users] = [{ ...(await host()), ...memory.host }, await kept(), await statuses(), await botAccounts()];
-  const online = !!h.hash && now - (h.lastSeen ?? 0) < LOST_MS;
+  const online = answers(h, now);
   return {
     ready: secretboxReady(),
     host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null },
-    accounts: users.map((user) => {
-      const k = all[user] as Kept | undefined, s = have[user] as Mt5Status | undefined;
-      return {
-        user, login: k?.login ?? "", server: k?.server ?? "", installer: k?.installer ?? "", trading: k?.trading ?? false, settings: { ...MT5_DEFAULTS, ...k?.settings },
-        ...health(k, s, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null,
-      };
-    }),
+    accounts: users.map((user) => accountView(user, all[user], have[user], online, now)),
   };
+}
+
+// What one account sees of its own MT5 (the MT5 page): nothing of the VPS, nothing of the others.
+export interface OwnMt5 { ready: boolean; online: boolean; account: Mt5Account }
+export async function ownMt5(user: string, now = Date.now()): Promise<OwnMt5> {
+  const h = { ...(await host()), ...memory.host }, online = answers(h, now);
+  return { ready: secretboxReady() && !!h.hash && (await botAccounts()).includes(user), online, account: accountView(user, (await kept())[user], (await statuses())[user], online, now) };
 }

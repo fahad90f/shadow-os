@@ -273,6 +273,50 @@ describe("the dashboard's calls and deleting an account", () => {
     expect((await (await post({ action: "remove", user: "bob" })).json()).mt5.accounts.find((a: { user: string }) => a.user === "bob").login).toBe("");
   });
 
+  it("an account runs its own MT5 on the MT5 page, and reaches nobody else's", async () => {
+    const own = await import("@/app/api/mt5account/route"), auth = await import("@/lib/auth"), store = await import("@/lib/authstore");
+    (await import("@/lib/limits")).resetLimitsForTests();
+    const cookieOf = async (user: string) => `${auth.SESSION_COOKIE}=${await auth.sessionCookieValue(user, await store.createSession(user, { ip: "1.1.1.1", country: "", agent: "" }, "ok"))}`;
+    const [bob, cat] = [await cookieOf("bob"), await cookieOf("cat")];
+    const url = "http://localhost/trading/api/mt5account";
+    const get = (as = "") => own.GET(new Request(url, { headers: { cookie: as } }));
+    const send = (as: string, body: unknown) => own.POST(new Request(url, { method: "POST", headers: { "Content-Type": "application/json", cookie: as }, body: JSON.stringify(body) }));
+    const login = { action: "login", login: "810", server: "BlackBullMarkets-Demo", password: "se;cret=9" };
+    expect([(await get()).status, (await send("", login)).status]).toEqual([401, 401]);
+    expect((await get(`${auth.SESSION_COOKIE}=${await auth.sessionCookieValue("bob", store.newSessionId())}`)).status).toBe(401); // signed, but no live session
+
+    // The session says whose MT5 it is, not the call.
+    const untouched = await of("ann");
+    const saved = await send(bob, { ...login, user: "ann" });
+    const text = await saved.text();
+    expect(saved.status).toBe(200);
+    expect(JSON.parse(text).mt5.account).toMatchObject({ user: "bob", login: "810", trading: false });
+    expect(await of("ann")).toEqual(untouched);
+    for (const hidden of [login.password, "ann", "cat", machine.os, "hash", "hint"]) expect(text).not.toContain(hidden);
+    expect((await mt5.starting("bob"))?.password).toBe(login.password); // only the VPS gets it
+
+    // Another account's MT5 login is refused without saying whose it is.
+    const twin = await send(cat, login), said = (await twin.json()).error;
+    expect(twin.status).toBe(400);
+    expect(said).toContain("already used");
+    expect(said).not.toContain("bob");
+    expect((await send(cat, { action: "change", name: "trading", value: true })).status).toBe(400); // it has none yet
+
+    expect((await (await send(bob, { action: "change", name: "trading", value: true })).json()).mt5.account.trading).toBe(true);
+    expect((await (await send(bob, { action: "change", name: "riskPct", value: 2.75, user: "ann" })).json()).mt5.account.settings.riskPct).toBe(2.75);
+    expect((await send(bob, { action: "change", name: "riskPct", value: 50 })).status).toBe(400);
+    for (const action of ["key", "revoke", "x", undefined]) expect((await send(bob, { action, user: "ann" })).status).toBe(400);
+    expect((await db.asUser("bob", () => db.activity(5))).map((a) => a.text).join(" ")).toContain("new trades on account 810 switched on");
+
+    // Guessing at logins is slowed down; switching off and removing never are.
+    let last = 200;
+    for (let i = 0; i < 10 && last !== 429; i++) last = (await send(bob, { ...login, password: `guess ${i}` })).status;
+    expect(last).toBe(429);
+    expect((await (await send(bob, { action: "change", name: "trading", value: false })).json()).mt5.account.trading).toBe(false);
+    expect((await (await send(bob, { action: "remove" })).json()).mt5.account.login).toBe("");
+    expect(await of("ann")).toEqual(untouched);
+  });
+
   it("a deleted account is no longer run on the VPS", async () => {
     expect(await mt5.setLogin("cat", { login: "700", server: "Demo-Server", password: "x1" })).toBe("");
     expect((await mt5.hear({ now: NOW }, NOW)).accounts.map((a) => a.id)).toContain("cat");

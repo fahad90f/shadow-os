@@ -306,7 +306,11 @@ as before.)
 - **MetaTrader 5 on a Windows VPS** (admin dashboard → *MT5 server*;
   `lib/mt5host.ts`, `public/mt5/vps.ps1`, `POST /api/mt5host`,
   `/api/admin/mt5`). A Windows VPS runs a MetaTrader 5 of its own for every
-  account whose MT5 login is entered on the dashboard. Setting it up, once:
+  account whose MT5 login is entered. Every account does that itself on its
+  *MT5* page (`app/(app)/mt5`, `/api/mt5account`: login, new trades on or off,
+  trade size, restart, disconnect; only its own, by its session; at most 8
+  logins and 60 changes an hour); the admin sees and changes all of them on the
+  dashboard. Setting the VPS up, once:
   *Connect the VPS* makes a key (shown once, kept as its SHA-256); on the VPS,
   in PowerShell as administrator, `irm https://<site>/trading/api/mt5host | iex` asks
   for it, installs MetaTrader 5 (the installer's MetaQuotes signature is

@@ -21,7 +21,8 @@ const KEYED = ["/api/tick", "/api/mt5", "/api/mt5host"]; // their own keys; not 
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // Only the owner account sees and uses the advanced features. Every other
-// account is a view-only dashboard: Live, History, Portfolio, Risk and About.
+// account sees Live, History, Portfolio, Risk and About, and connects and runs
+// its own MetaTrader 5 (/mt5, /api/mt5account).
 const OWNER = "fahad";
 const OWNER_PAGES = ["/analysis", "/desk", "/alerts", "/broker", "/models", "/settings"];
 const OWNER_APIS = ["/api/settings", "/api/desk", "/api/review", "/api/alerts", "/api/ctrader"];
