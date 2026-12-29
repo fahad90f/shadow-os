@@ -343,6 +343,20 @@ as before.)
   (`lib/mt5brokers.ts`: their own MT5 and server names); for another broker
   the download link of its MT5 is entered. `npm run parity:mql-bridge` runs
   the program, home and VPS version, in a simulated MT5 (g++ needed).
+  Below that the *MT5* page has the history of the MT5 account with its
+  figures (`components/Mt5History.tsx`, `/api/mt5account/history`; for the
+  admin in each account's menu, `/api/admin/mt5/history`): net profit and
+  growth, win rate, profit factor, drawdown, balance, result per day or month,
+  by market, model and way of closing, costs, deposits and withdrawals, every
+  closed trade, and a CSV file; by period, market, and who placed the trades
+  (the bot or by hand). The program on the VPS tells the account's deals a
+  hundred at a time after the newest one the site has (`H|time|ticket` among
+  the alerts, `T|…` and `D|…` lines in its status; `lib/mt5history.ts`), so the
+  whole history is there minutes after connecting and a new trade seconds
+  after its close; the newest 10,000 deals are kept, with the account, until
+  its MT5 login is changed or removed. `lib/mt5trades.ts` makes trades and
+  figures of them: after commission and swap, a break-even counted as won as
+  everywhere on the site, money paid in or out never counted as profit.
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
   of the trading accounts it allowed: any broker that offers cTrader, demo

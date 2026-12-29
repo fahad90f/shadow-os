@@ -355,12 +355,25 @@ textarea.input { resize: vertical; }
 .setting-title { font-family: var(--display); font-weight: 650; font-size: 14px; }
 .setting-sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
 .setting .input { width: 120px; text-align: right; }
+@media (max-width: 560px) { .setting:has(> .tabs) { flex-wrap: wrap; row-gap: 9px; } .setting:has(> .tabs) .setting-text { flex-basis: 100%; } }
 .mt5-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 16px; max-width: 820px; }
 .mt5-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; }
 .mt5-field > span { font-family: var(--display); font-weight: 650; }
 .mt5-field small { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .mt5-field.wide, .mt5-wide { grid-column: 1 / -1; }
 @media (max-width: 760px) { .mt5-form { grid-template-columns: minmax(0, 1fr); } }
+/* The history of an MT5 account (components/Mt5History.tsx). */
+.mt5-filters { gap: 10px; }
+.mt5-filters .select { width: auto; min-width: 140px; }
+.mt5-bars { margin: 0; display: flex; flex-direction: column; gap: 8px; height: 240px; }
+.mt5-bars-plot { position: relative; flex: 1; min-height: 0; display: flex; justify-content: center; gap: 2px; }
+.mt5-bars-zero { position: absolute; left: 0; right: 0; height: 1px; background: rgba(255, 255, 255, 0.22); }
+.mt5-bars-plot button { position: relative; flex: 1 1 0; min-width: 0; max-width: 34px; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; }
+.mt5-bars-plot button:hover, .mt5-bars-plot button.on { background: rgba(255, 255, 255, 0.06); }
+.mt5-bars-plot button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mt5-bars-plot button span { position: absolute; left: 0; right: 0; margin: 0 auto; max-width: 24px; min-height: 2px; }
+.mt5-bars .gain { background: var(--up); border-radius: 4px 4px 0 0; }
+.mt5-bars .loss { background: var(--down); border-radius: 0 0 4px 4px; }
 .setting.market { flex-wrap: wrap; row-gap: 8px; }
 .setting.market .setting-text { min-width: 180px; }
 .setting.market .input { width: 84px; }

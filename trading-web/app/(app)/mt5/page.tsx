@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // MT5: every account signs in to its own MetaTrader 5 account here. It runs on
 // the site's Windows VPS with the trading program in it (lib/mt5host.ts); how
-// it stands, whether the bot's new trades go there, and how they are sized.
+// it stands, whether the bot's new trades go there, how they are sized, and the
+// history of the MT5 account with its figures.
 import { useCallback, useEffect, useState } from "react";
+import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "@/components/mt5login";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, SideBadge, Switch, TopBar } from "@/components/ui";
@@ -80,6 +82,7 @@ export default function Mt5Page() {
               </Card>
             )}
             <Trades a={a} />
+            <Mt5History key={`${a.login} ${a.server}`} src="/api/mt5account/history" account={a.login} currency={a.status?.currency ?? ""} />
             <Card title="What it did last">
               {!a.status?.said.length ? <div className="empty">Nothing yet.</div> : (
                 <ul className="col small" style={{ gap: 6, listStyle: "none", padding: 0, margin: 0 }}>

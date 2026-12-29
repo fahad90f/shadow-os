@@ -34,6 +34,9 @@ enum ENUM_MQL_INFO_INTEGER { MQL_TRADE_ALLOWED };
 enum ENUM_POSITION_PROPERTY_DOUBLE { POSITION_VOLUME, POSITION_PRICE_OPEN, POSITION_SL, POSITION_TP, POSITION_PRICE_CURRENT, POSITION_PROFIT, POSITION_SWAP };
 enum ENUM_POSITION_PROPERTY_INTEGER { POSITION_MAGIC, POSITION_TYPE, POSITION_TIME_MSC };
 enum ENUM_POSITION_PROPERTY_STRING { POSITION_SYMBOL, POSITION_COMMENT };
+enum ENUM_DEAL_PROPERTY_DOUBLE { DEAL_VOLUME, DEAL_PRICE, DEAL_PROFIT, DEAL_COMMISSION, DEAL_SWAP, DEAL_FEE, DEAL_SL, DEAL_TP };
+enum ENUM_DEAL_PROPERTY_INTEGER { DEAL_TIME_MSC, DEAL_TYPE, DEAL_ENTRY, DEAL_POSITION_ID, DEAL_REASON, DEAL_MAGIC };
+enum ENUM_DEAL_PROPERTY_STRING { DEAL_SYMBOL, DEAL_COMMENT };
 enum ENUM_POSITION_TYPE { POSITION_TYPE_BUY, POSITION_TYPE_SELL };
 enum ENUM_ORDER_TYPE { ORDER_TYPE_BUY, ORDER_TYPE_SELL };
 enum { TRADE_RETCODE_REQUOTE = 10004, TRADE_RETCODE_REJECT = 10006, TRADE_RETCODE_PLACED = 10008, TRADE_RETCODE_DONE = 10009, TRADE_RETCODE_DONE_PARTIAL = 10010, TRADE_RETCODE_TIMEOUT = 10012,
@@ -42,6 +45,7 @@ enum { TRADE_RETCODE_REQUOTE = 10004, TRADE_RETCODE_REJECT = 10006, TRADE_RETCOD
 struct Market { double bid, ask, point, tick, value, contract, vmin, vmax, vstep; int digits; long long stops, mode; };
 struct Position { ulong ticket; long long magic; string sym; bool buy; double lots, open, sl, tp; string comment; long long ms; };
 struct Closed { Position p; double price; string why; };
+struct Deal { ulong ticket; long long ms, type, entry, position; string sym; double lots, price, profit, commission, swap, fee, sl, tp; long long reason, magic; string comment; };
 
 struct World {
     double now = 1767000000; // seconds
@@ -52,6 +56,8 @@ struct World {
     std::vector<Position> open;      // at the broker
     bool synced = true;              // the terminal has the open positions
     std::vector<Closed> closed;
+    std::vector<Deal> deals;         // the account's history
+    int history = -1;                // how much of it the terminal has loaded (-1: all)
     std::map<string, double> vars;   // global variables
     std::map<string, string> files;
     std::deque<unsigned> answers;    // the next trade requests' answers (empty: done)
@@ -81,6 +87,7 @@ inline void Sleep(int ms) { w.now += ms / 1000.0; }
 inline datetime TimeCurrent() { return datetime(w.now); }
 inline datetime TimeLocal() { return datetime(w.now); }
 inline datetime TimeGMT() { return datetime(w.now); }
+inline datetime TimeTradeServer() { return datetime(w.now) + 7201; } // a broker two hours ahead, its clock a second off
 inline void MathSrand(uint) {}
 inline int MathRand() { static unsigned x = 7; x = x * 1103515245u + 12345u; return int((x >> 16) & 32767); }
 inline double MathMax(double a, double b) { return a > b ? a : b; }
@@ -173,6 +180,14 @@ inline double PositionGetDouble(ENUM_POSITION_PROPERTY_DOUBLE p)
 }
 inline long long PositionGetInteger(ENUM_POSITION_PROPERTY_INTEGER p) { return p == POSITION_MAGIC ? g_sel.magic : p == POSITION_TYPE ? (long long)(g_sel.buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL) : g_sel.ms; }
 inline string PositionGetString(ENUM_POSITION_PROPERTY_STRING p) { return p == POSITION_SYMBOL ? g_sel.sym : g_sel.comment; }
+
+inline bool HistorySelect(datetime, datetime) { return w.connected; }
+inline int HistoryDealsTotal() { return w.history >= 0 && w.history < int(w.deals.size()) ? w.history : int(w.deals.size()); }
+inline ulong HistoryDealGetTicket(int i) { return i >= 0 && i < HistoryDealsTotal() ? w.deals[size_t(i)].ticket : 0; }
+inline const Deal &dealOf(ulong t) { static const Deal none{}; for (size_t i = w.deals.size(); i-- > 0;) if (w.deals[i].ticket == t) return w.deals[i]; return none; }
+inline long long HistoryDealGetInteger(ulong t, ENUM_DEAL_PROPERTY_INTEGER p) { const Deal &d = dealOf(t); return p == DEAL_TIME_MSC ? d.ms : p == DEAL_TYPE ? d.type : p == DEAL_ENTRY ? d.entry : p == DEAL_POSITION_ID ? d.position : p == DEAL_REASON ? d.reason : d.magic; }
+inline double HistoryDealGetDouble(ulong t, ENUM_DEAL_PROPERTY_DOUBLE p) { const Deal &d = dealOf(t); const double v[] = {d.lots, d.price, d.profit, d.commission, d.swap, d.fee, d.sl, d.tp}; return v[p]; }
+inline string HistoryDealGetString(ulong t, ENUM_DEAL_PROPERTY_STRING p) { const Deal &d = dealOf(t); return p == DEAL_SYMBOL ? d.sym : d.comment; }
 
 class CTrade
 {

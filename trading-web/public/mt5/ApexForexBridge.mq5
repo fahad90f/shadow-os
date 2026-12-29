@@ -120,6 +120,8 @@ datetime g_since = 0;          // connected to the broker since (this computer's
 #define APX_STATUS "apex\\status.txt"   // written here, read by the VPS
 #define APX_STOP   "apex\\stop.txt"     // the VPS asks the terminal to close
 #define APX_SAID   30                   // messages kept for the website
+#define APX_DEALS  100                  // deals of the account's history told at a time
+#define APX_KEPT   10000                // of the history: only the newest ones
 string   g_said[];             // the last messages, for the website
 bool     g_trading = false;    // new trades: switched on or off on the website
 long     g_heard = -1;         // how old the alerts file is, in seconds (-1: none yet)
@@ -130,6 +132,8 @@ uint     g_flushed = 0;
 string   g_ready[];            // the account's markets, looked up already
 string   g_chart = "";         // a market this broker has (the VPS opens the EA's chart on it)
 bool     g_signedIn = false;
+long     g_toldTime = -1;      // the newest deal the website has: its time (-1: it has not asked yet)
+long     g_toldDeal = 0;       // and its ticket
 #endif
 
 //+------------------------------------------------------------------+
@@ -327,8 +331,48 @@ void Prepare(const string markets)
      }
   }
 
+// The account's own history, for the website: the deals after the newest one it
+// has, oldest first, some at a time (it says in the alerts file how far it is).
+// T|<deals in all>|<still to come after these>|<seconds the broker's clock is ahead of GMT>|<older ones left out>|<time>|<ticket>
+// (the deal these come after) and a line D|... for each. A terminal that has just
+// connected may not have its whole history yet.
+string Deals()
+  {
+   if(g_toldTime < 0 || g_since == 0 || TimeLocal() - g_since < 20 || !HistorySelect(0, TimeCurrent() + 604800))
+      return("");
+   int n = HistoryDealsTotal();
+   int from = n > APX_KEPT ? n - APX_KEPT : 0;
+   int have = n - 1;
+   for(; have >= from; have--)
+     {
+      ulong ticket = HistoryDealGetTicket(have);
+      if((long)ticket == g_toldDeal || HistoryDealGetInteger(ticket, DEAL_TIME_MSC) < g_toldTime)
+         break;
+     }
+   int end = have + APX_DEALS < n - 1 ? have + APX_DEALS : n - 1;
+   long ahead = (long)MathRound((double)(TimeTradeServer() - TimeGMT()) / 900.0) * 900;
+   string text = "T|" + IntegerToString(n - from) + "|" + IntegerToString(n - 1 - end) + "|" + IntegerToString(ahead) + "|" + IntegerToString(from) + "|"
+                 + IntegerToString(g_toldTime) + "|" + IntegerToString(g_toldDeal) + "\n";
+   for(int i = have + 1; i <= end; i++)
+     {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0)
+         continue;
+      text += "D|" + IntegerToString((long)ticket) + "|" + IntegerToString(HistoryDealGetInteger(ticket, DEAL_TIME_MSC)) + "|"
+              + IntegerToString(HistoryDealGetInteger(ticket, DEAL_TYPE)) + "|" + IntegerToString(HistoryDealGetInteger(ticket, DEAL_ENTRY)) + "|"
+              + IntegerToString(HistoryDealGetInteger(ticket, DEAL_POSITION_ID)) + "|" + Plain(HistoryDealGetString(ticket, DEAL_SYMBOL)) + "|"
+              + DoubleToString(HistoryDealGetDouble(ticket, DEAL_VOLUME), 4) + "|" + DoubleToString(HistoryDealGetDouble(ticket, DEAL_PRICE), 8) + "|"
+              + DoubleToString(HistoryDealGetDouble(ticket, DEAL_PROFIT), 2) + "|" + DoubleToString(HistoryDealGetDouble(ticket, DEAL_COMMISSION), 2) + "|"
+              + DoubleToString(HistoryDealGetDouble(ticket, DEAL_SWAP), 2) + "|" + DoubleToString(HistoryDealGetDouble(ticket, DEAL_FEE), 2) + "|"
+              + DoubleToString(HistoryDealGetDouble(ticket, DEAL_SL), 8) + "|" + DoubleToString(HistoryDealGetDouble(ticket, DEAL_TP), 8) + "|"
+              + IntegerToString(HistoryDealGetInteger(ticket, DEAL_REASON)) + "|" + (HistoryDealGetInteger(ticket, DEAL_MAGIC) == MagicNumber ? "1" : "0") + "|"
+              + Plain(HistoryDealGetString(ticket, DEAL_COMMENT)) + "\n";
+     }
+   return(text);
+  }
+
 // How the account stands, for the website: one line of figures, the open
-// trades and the last messages.
+// trades, the last messages and what is new in its history.
 void Report()
   {
    uint tick = GetTickCount();
@@ -377,6 +421,8 @@ void Report()
      }
    for(int i = 0; i < ArraySize(g_said); i++)
       text += g_said[i] + "\n";
+   if(stop != "offline" && stop != "login")
+      text += Deals();
    uchar raw[];
    int n = StringToCharArray(text, raw, 0, WHOLE_ARRAY, CP_UTF8) - 1; // without the 0 at its end
    // Written beside it and moved over it, so that the VPS never reads half a file.
@@ -513,6 +559,16 @@ void Poll()
    g_heard = waited;
    if(TerminalInfoInteger(TERMINAL_CONNECTED))
       Prepare(head[4]);
+   // H|<time>|<ticket>: the newest deal of the account's history the website has.
+   for(int i = n - 1; i > 0; i--)
+     {
+      string at[];
+      if(StringFind(lines[i], "H|") != 0 || StringSplit(lines[i], '|', at) < 3)
+         continue;
+      g_toldTime = StringToInteger(at[1]);
+      g_toldDeal = StringToInteger(at[2]);
+      break;
+     }
 #endif
    // The first call, or the website's alerts started again: from the newest one on.
    if(g_last < 0 || last < g_last)
@@ -525,7 +581,7 @@ void Poll()
       return; // no broker at the moment: the alerts wait, and are taken after it (if still fresh)
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
      {
-      if(TimeCurrent() - g_lastError > 60 && n > 1 && StringLen(lines[1]) > 2)
+      if(TimeCurrent() - g_lastError > 60 && n > 1 && StringFind(lines[1], "A|") == 0)
         {
          Say("new alerts wait: algorithmic trading is off.");
          g_lastError = TimeCurrent();

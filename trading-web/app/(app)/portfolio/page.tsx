@@ -1,34 +1,13 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Portfolio: the account's value over time, open positions, reset.
-import { useEffect, useRef, useState } from "react";
-import { AreaSeries, ColorType, createChart, type UTCTimestamp } from "lightweight-charts";
+import { useState } from "react";
+import { EquityChart } from "@/components/EquityChart";
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { Card, Notices, Stat, TopBar } from "@/components/ui";
 import { money, pct, signedMoney } from "@/lib/format";
-
-function EquityChart({ points }: { points: { t: number; v: number }[] }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!box.current) return;
-    const chart = createChart(box.current, {
-      autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#b9c1d6" },
-      grid: { vertLines: { color: "rgba(255, 255, 255, 0.045)" }, horzLines: { color: "rgba(255, 255, 255, 0.045)" } },
-      timeScale: { timeVisible: true, borderColor: "rgba(255, 255, 255, 0.08)" },
-      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
-    });
-    const s = chart.addSeries(AreaSeries, { lineColor: "#d4a84c", topColor: "rgba(212,168,76,0.38)", bottomColor: "rgba(212,168,76,0.02)", lineWidth: 2 });
-    const seen = new Set<number>();
-    s.setData(points.filter((p) => (seen.has(Math.floor(p.t / 1000)) ? false : (seen.add(Math.floor(p.t / 1000)), true)))
-      .map((p) => ({ time: Math.floor(p.t / 1000) as UTCTimestamp, value: p.v })));
-    chart.timeScale().fitContent();
-    return () => chart.remove();
-  }, [points]);
-  return <div ref={box} className="chart-box" style={{ height: 300 }} />;
-}
 
 export default function PortfolioPage() {
   const { state, act, toast } = useApp();

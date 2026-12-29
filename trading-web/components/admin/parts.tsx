@@ -70,7 +70,7 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 // A dialog of the browser's own kind: it keeps the focus inside, and Escape closes it.
 export function Dialog({ title, sub, onClose, footer, wide, children }: {
-  title: string; sub?: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean; children: ReactNode;
+  title: string; sub?: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean | "page"; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -79,7 +79,7 @@ export function Dialog({ title, sub, onClose, footer, wide, children }: {
     return () => el?.close();
   }, []);
   return (
-    <dialog ref={ref} className={`adm-dialog${wide ? " wide" : ""}`} aria-label={title}
+    <dialog ref={ref} className={`adm-dialog${wide ? " wide" : ""}${wide === "page" ? " page" : ""}`} aria-label={title}
             onCancel={(e) => { e.preventDefault(); onClose(); }}
             onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="adm-dialog-box">
