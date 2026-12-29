@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Looks on the Windows VPS why an account's Expert Advisor does not start in its
-# MetaTrader 5 (public/mt5/vps.ps1): what the terminal itself wrote, then one
-# fresh start and what came of it. Shows no key and no password; the result is
-# also kept in C:\ApexMT5\check.txt. PowerShell as administrator: irm <this file> | iex
+# On the Windows VPS (public/mt5/vps.ps1): in the background session Windows gave
+# MetaTrader 5 no chart windows ("MDI create failed"), so its Expert Advisor had
+# nothing to run on. This turns 'desktop on' (the terminals run on the screen of who
+# is signed in), starts them afresh and shows what came of it. Off again:
+# C:\ApexMT5\apexmt5.cmd desktop off. Shows no key and no password; the result is also in C:\ApexMT5\check.txt. PowerShell as administrator: irm <this file> | iex
 $Main = @'
 $ErrorActionPreference = "Continue"
 $Root = "C:\ApexMT5"
@@ -27,6 +28,9 @@ function Show-Journal([string]$mt5, [int]$most) {
   $from = 0
   if ($starts.Count) { $from = [math]::Max(0, $starts[-1] - 1) }
   $last = @($all[$from..($all.Count - 1)] | Where-Object { $_ -notmatch "MCP: |launched with|Terminal: Windows|MQL5\.community" })
+  $lost = @($last | Where-Object { $_ -match "MDI create failed" }).Count
+  Out "chart windows that Windows refused: $lost"
+  $last = @($last | Where-Object { $_ -notmatch " (Window|Document): " })
   Out "journal $($file.Name): $($starts.Count) starts, the last one:"
   $last | Select-Object -First $most | ForEach-Object { Out "  $_" }
   if ($last.Count -gt $most) { Out "  ... $($last.Count - $most) more, the end:"; $last | Select-Object -Last 3 | ForEach-Object { Out "  $_" } }
@@ -36,7 +40,7 @@ function Show-State([string]$id) {
   Out "${id}: $($s.state), tries $($s.tries), chart '$($s.chart)', $(([string]$s.installer -split '/')[-1]), $($s.error)"
   return
 }
-function Show-Running([string]$mt5) {
+function Show-Running {
   $all = @(Get-CimInstance Win32_Process -Filter "Name='terminal64.exe'" | Where-Object { $_.ExecutablePath -like "$Root\*" })
   if (-not $all.Count) { Out "running: no MetaTrader 5" }
   foreach ($p in $all) { Out "running: id $($p.ProcessId) session $($p.SessionId) since $('{0:HH:mm:ss}' -f $p.CreationDate) $([int]($p.WorkingSetSize / 1MB)) MB $(([string]$p.CommandLine) -replace '^.*?\\ApexMT5\\', '')" }
@@ -52,26 +56,37 @@ Part "files" {
   Out "bases: $(@(Get-ChildItem -LiteralPath "$mt5\Bases" -Directory | ForEach-Object { $_.Name }) -join ', '); program: $(@(Get-ChildItem -Path "$mt5\MQL5\Experts\Apex\*" | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')"
 }
 Part "running" { Show-Running }
-Part "journal" { Show-Journal $mt5 14 }
-Out "-- started afresh, up to 2 minutes --"
+Part "windows" {
+  $value = [string](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems").Windows
+  Out "window memory (KB): $([regex]::Match($value, 'SharedSection=([\d,]+)').Groups[1].Value)"
+  & "$env:SystemRoot\System32\query.exe" user 2>&1 | ForEach-Object { Out "signed in: $_" }
+}
+Out "-- now on the screen of who is signed in, up to 3 minutes --"
 Part "restart" {
-  Stop-ScheduledTask -TaskPath "\ApexMT5\" -TaskName "Agent"
-  Start-Sleep -Seconds 3
   $file = "$Root\accounts\$id\state.json"
+  [IO.File]::WriteAllText("$Root\desktop.txt", "on")
+  Stop-ScheduledTask -TaskPath "\ApexMT5\" -TaskName "Agent"
+  Start-Sleep -Seconds 2
+  foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match "ApexMT5\\apexmt5\.ps1" })) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+  for ($i = 0; $i -lt 20 -and [string](Get-ScheduledTask -TaskPath "\ApexMT5\" -TaskName "Agent").State -eq "Running"; $i++) { Start-Sleep -Seconds 1 }
+  $from = [int64]([DateTime]::UtcNow - [DateTime]"1970-01-01").TotalMilliseconds
   Start-ScheduledTask -TaskPath "\ApexMT5\" -TaskName "Agent"
-  $state = ""
-  for ($i = 0; $i -lt 130; $i++) {
+  for ($i = 0; $i -lt 180; $i++) {
     Start-Sleep -Seconds 1
-    try { $state = [string](Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).state } catch { }
-    if ($i -gt 15 -and @("running", "failed") -contains $state) { break }
-    if ($i -eq 60) { Show-Running }
+    try { $s = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json; if ([int64]$s.at -gt $from -and @("running", "failed") -contains $s.state) { break } } catch { }
   }
+  Start-Sleep -Seconds 12
   Show-State $id
+  Show-Running
 }
 Part "journal" { Show-Journal $mt5 14 }
 Part "program" {
   $file = Get-ChildItem -Path "$mt5\MQL5\Logs\2*.log" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
   if ($file) { (Read-Shared $file.FullName) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 4 | ForEach-Object { Out "program: $($_ -replace '^\S+\t\S+\t', '')" } } else { Out "program: it wrote nothing" }
+}
+Part "status" {
+  $f = ([IO.File]::ReadAllText("$mt5\MQL5\Files\apex\status.txt") -split "`n")[0] -split "\|"
+  Out "RESULT: the program runs; $(if ($f[12]) { "but: " + $f[12] } else { "signed in and ready" }); $($f[7]) account, new trades $(if ($f[13] -eq "1") { "on" } else { "off" })"
 }
 Part "crashes" {
   $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000, 1002; StartTime = (Get-Date).AddHours(-2) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "terminal64|MetaEditor" })
