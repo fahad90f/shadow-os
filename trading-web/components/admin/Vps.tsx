@@ -8,6 +8,7 @@ import { ago, stamp } from "@/lib/format";
 import type { Job, Service } from "@/lib/siteserver";
 import type { VpsView } from "@/lib/vps";
 import type { LoadView, Machine } from "@/lib/vpsload";
+import { Commands } from "./Commands";
 import { LoadChart } from "./LoadChart";
 import { callAdmin, Empty, OldAgent, Panel, type Say } from "./parts";
 
@@ -148,6 +149,10 @@ export function Vps({ expired, toast }: { expired: () => void; toast: Say }) {
           )}
         </Panel>
       )}
+
+      {mt5.set && (agent?.commands
+        ? <Commands folder={agent.commands.folder} outdated={mt5.version !== mt5.latest} expired={expired} toast={toast} />
+        : <Panel title="Commands on the MT5 VPS" sub="PowerShell on the Windows VPS, as its administrator"><p className="adm-text">{mt5.online ? "The program on the VPS is too old for this: update it once with the command above." : "They can be typed here once the VPS answers."}</p></Panel>)}
 
       <Panel flush title="Website server" sub={`${site.machine.name}, the server that runs the websites, the trading bot and the database`} right={<Light ok>Online</Light>}>
         <Load name="Website server" m={site.machine} load={site.load} now={now} facts={[

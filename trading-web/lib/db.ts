@@ -83,7 +83,7 @@ export function currentUser(): string {
 // The keys every account shares: the economic calendar (one copy for all), the
 // scheduler's last call, which account each MT5 bridge key is for, and the
 // Discord channel of the setup alerts.
-const SHARED = new Set(["news:calendar", "bot:timer", "alerts:keys", "discord:alerts", "discord:status", "mt5:host", "mt5:accounts", "mt5:status", "vps:load:mt5", "vps:load:site"]);
+const SHARED = new Set(["news:calendar", "bot:timer", "alerts:keys", "discord:alerts", "discord:status", "mt5:host", "mt5:accounts", "mt5:status", "vps:load:mt5", "vps:load:site", "vps:command", "vps:commands"]);
 const ownerOf = (key: string) => (SHARED.has(key) ? "" : currentUser());
 
 const emptyUser = (): UserStore => ({ kv: {}, activity: [], activityId: 0, equity: [], reviews: {}, desk: [], deskId: 0 });

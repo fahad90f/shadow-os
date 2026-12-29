@@ -9,10 +9,9 @@
 //   - then every sign-in needs a code (or a recovery code): {password, code}.
 import { NextResponse } from "next/server";
 import QRCode from "qrcode";
-import { ADMIN_COOKIE, ADMIN_HOURS, ADMIN_UNSET, adminPassword, cookieOf, isAdminPassword } from "@/lib/admin";
-import {
-  checkMfa, createAdminSession, endAdminSession, finishMfa, lockedFor, mfaEnabled, mfaRequired, minutes, noteFailure, noteSuccess, requestInfo, startMfa,
-} from "@/lib/authstore";
+import { ADMIN_COOKIE, ADMIN_HOURS, ADMIN_UNSET, adminPassword, cookieOf } from "@/lib/admin";
+import { adminTries, unproven } from "@/lib/adminapi";
+import { createAdminSession, endAdminSession, finishMfa, mfaEnabled, mfaRequired, noteFailure, noteSuccess, requestInfo, startMfa } from "@/lib/authstore";
 import { otpauthUri } from "@/lib/totp";
 
 export const runtime = "nodejs";
@@ -22,34 +21,18 @@ const cookieOptions = (maxAge: number) => ({
   httpOnly: true, sameSite: "strict" as const, secure: process.env.NODE_ENV === "production", path: "/", maxAge,
 });
 const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const slow = () => new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
 
 export async function POST(req: Request) {
   const password = adminPassword();
   if (!password) return answer({ error: ADMIN_UNSET }, 503);
   const body = (await req.json().catch(() => ({}))) as { password?: unknown; code?: unknown; setupCode?: unknown };
-  const info = requestInfo(req.headers);
-  const keys = [{ kind: "admin" as const, id: info.ip }, { kind: "ip" as const, id: info.ip }];
-  const wait = await lockedFor(keys);
-  if (wait > 0) return answer({ error: `Too many wrong tries. Try again in ${minutes(wait)} minutes.` }, 429);
-
-  const given = typeof body.password === "string" ? body.password.trim() : "";
-  if (!(await isAdminPassword(given))) {
-    await noteFailure(keys);
-    await slow();
-    return answer({ error: "That is not the admin password." }, 401);
-  }
+  const no = await unproven(req, body);
+  if (no) return no;
+  const keys = adminTries(req);
 
   let recoveryCodes: string[] | undefined;
-  if (mfaRequired()) {
-    if (await mfaEnabled("admin", "admin")) {
-      if (body.code === undefined || body.code === "") return answer({ mfa: "code" });
-      if (!(await checkMfa("admin", "admin", body.code))) {
-        await noteFailure(keys);
-        await slow();
-        return answer({ mfa: "code", error: "That code is not right (or was used already)." }, 401);
-      }
-    } else if (body.setupCode === undefined || body.setupCode === "") {
+  if (mfaRequired() && !(await mfaEnabled("admin", "admin"))) {
+    if (body.setupCode === undefined || body.setupCode === "") {
       // First admin sign-in with the second step required: set it up now.
       const secret = await startMfa("admin", "admin");
       const svg = await QRCode.toString(otpauthUri(secret, "admin", "Apex Forex Trading (admin)"), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
@@ -65,7 +48,7 @@ export async function POST(req: Request) {
   }
   await noteSuccess(keys);
   const res = answer({ ok: true, recoveryCodes });
-  res.cookies.set(ADMIN_COOKIE, await createAdminSession(info, password), cookieOptions(ADMIN_HOURS * 3600));
+  res.cookies.set(ADMIN_COOKIE, await createAdminSession(requestInfo(req.headers), password), cookieOptions(ADMIN_HOURS * 3600));
   return res;
 }
 

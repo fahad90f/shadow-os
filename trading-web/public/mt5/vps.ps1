@@ -22,6 +22,7 @@
 #   C:\ApexMT5\apexmt5.cmd show <account>    open that account's MT5 on this desktop
 #   C:\ApexMT5\apexmt5.cmd restart <account> start it again
 #   C:\ApexMT5\apexmt5.cmd desktop on|off    run every MT5 on the desktop | off: the program chooses
+#   C:\ApexMT5\apexmt5.cmd commands on|off   run the commands the admin types on the dashboard | never
 #   C:\ApexMT5\apexmt5.cmd uninstall         remove everything (open trades stay at the broker)
 #
 # Written for Windows PowerShell 5.1 (every Windows since 2016 has it).
@@ -29,7 +30,7 @@ param([string]$Do = "", [string]$Who = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # a progress bar makes downloads many times slower
-$Version = "1.3"
+$Version = "1.4"
 $Site = "https://trading.apexacademypk.com/trading"
 $Root = "C:\ApexMT5"
 $TaskPath = "\ApexMT5\"
@@ -341,7 +342,169 @@ function Get-Usage([string]$id, $process) {
 # This program itself: since when it runs, its memory, and how long the website took to answer it last.
 $script:began = Now-Ms
 $script:answerMs = $null
-function Get-Agent { @{ since = $script:began; ramMb = (Try-Get { [int]([Diagnostics.Process]::GetCurrentProcess().WorkingSet64 / 1MB) }); answerMs = $script:answerMs } }
+function Get-Agent { @{ since = $script:began; ramMb = (Try-Get { [int]([Diagnostics.Process]::GetCurrentProcess().WorkingSet64 / 1MB) }); answerMs = $script:answerMs; commands = @{ on = (Test-Orders); folder = (Get-OrderFolder) } } }
+
+# ---- commands from the dashboard -----------------------------------------------------------
+
+# The admin dashboard's VPS page sends one command at a time (it asks for the admin password once
+# more first). It runs in a PowerShell of its own, with this program's rights, under a task of its
+# own: the alerts never wait for it, and it goes on when this program is started again (also when it
+# is the setup itself). In C:\ApexMT5\command: the command, how it stands, and what it writes.
+# None is ever run on a VPS where they are switched off: apexmt5.cmd commands off
+$OrderKeep = 60000 # of what a command writes, its end is sent
+$script:order = $null # how the last one stands, as last read
+$script:orderTold = "" # and as the website was last told
+
+function Order-At([string]$name) { Join-Path (At "command") $name }
+function Test-Orders { (Read-Text (At "commands.txt")).Trim() -ne "off" }
+
+# Where the next one starts: where the last one ended.
+function Get-OrderFolder {
+  $folder = (Read-Text (Order-At "folder.txt")).Trim()
+  if ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) { return $folder }
+  if ($env:USERPROFILE -and (Test-Path -LiteralPath $env:USERPROFILE)) { return $env:USERPROFILE }
+  return $Root
+}
+
+# { id, state (starting, running, done, stopped, timeout, lost, failed), at, began, ended, code, worker, note, seconds }
+function Get-Order {
+  $all = @{ id = ""; state = ""; at = [int64]0; began = [int64]0; ended = [int64]0; code = $null; worker = 0; note = ""; seconds = 600 }
+  for ($i = 0; $i -lt 5; $i++) {
+    $s = $null
+    $text = Read-Text (Order-At "state.json")
+    if ($text) { try { $s = $text | ConvertFrom-Json } catch { } }
+    if ($s) {
+      foreach ($p in $s.PSObject.Properties) { if ($all.ContainsKey($p.Name)) { $all[$p.Name] = $p.Value } }
+      $script:order = $all
+      return $all
+    }
+    if (-not $script:order) { return $all }
+    Start-Sleep -Milliseconds 20 # (it is being replaced this very moment)
+  }
+  return $script:order
+}
+function Set-Order([hashtable]$change) {
+  $s = Get-Order
+  foreach ($k in $change.Keys) { $s[$k] = $change[$k] }
+  Write-Text (Order-At "state.json") ($s | ConvertTo-Json -Compress)
+  $script:order = $s
+}
+
+# Is the one that runs it still there? (After a restart of Windows its number may be another program's.)
+function Test-OrderAlive([hashtable]$o) {
+  if ($o.state -eq "starting") { return ((Now-Ms) - [int64]$o.at -lt 60000) }
+  if ($o.state -ne "running") { return $false }
+  $p = Get-Process -Id ([int]$o.worker) -ErrorAction SilentlyContinue
+  return [bool]($p -and $p.ProcessName -match "^(powershell|pwsh)$" -and (To-Ms $p.StartTime) -le [int64]$o.began)
+}
+
+# How it stands, for the website; what it wrote only when that changed ('mark').
+function Get-OrderReport {
+  $o = Get-Order
+  if (-not $o.id) { return $null }
+  if (@("starting", "running") -contains $o.state -and -not (Test-OrderAlive $o)) {
+    $o = Get-Order # it may have ended this moment
+    if ($o.state -eq "starting") { Set-Order @{ state = "failed"; ended = Now-Ms; note = "Windows did not start it." } }
+    elseif ($o.state -eq "running") { Set-Order @{ state = "lost"; ended = Now-Ms } }
+    $o = Get-Order
+  }
+  $said = @{ id = $o.id; state = $o.state; code = $o.code; began = $o.began; ended = $o.ended; note = $o.note }
+  $keep = $OrderKeep
+  if ($o.state -eq "running") { $keep = 20000 }
+  $file = Order-At "output.txt"
+  $text = Read-Text $file "utf-8" $keep
+  $cut = (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt $keep
+  if ($cut) { $text = $text.Substring($text.IndexOf("`n") + 1) } # from the start of a line
+  $mark = "$($o.id)|$($o.state)|$text"
+  if ($mark -cne $script:orderTold) { $said.output = $text; $said.cut = $cut; $said.mark = $mark }
+  return $said
+}
+
+function Start-Order($asked) {
+  $id = [string]$asked.id
+  if ($id -notmatch '^[a-z0-9-]{8,40}$') { return }
+  $had = Get-Order
+  if ($had.id -eq $id -or (Test-OrderAlive $had)) { return } # never the same one twice, and one at a time
+  New-Folder (At "command")
+  foreach ($name in "output.txt", "stop.txt", "command.ps1") { Remove-Item -LiteralPath (Order-At $name) -Force -ErrorAction SilentlyContinue }
+  $script:orderTold = ""
+  Set-Order @{ id = $id; state = "starting"; at = Now-Ms; began = 0; ended = 0; code = $null; worker = 0; note = ""; seconds = [math]::Max(5, [math]::Min(3600, [int]$asked.seconds)) }
+  try {
+    if (-not (Test-Orders)) { throw "Commands are switched off on this VPS." }
+    [IO.File]::WriteAllText((Order-At "command.ps1"), [string]$asked.text, (New-Object System.Text.UTF8Encoding($true))) # (with the mark by which PowerShell 5.1 knows UTF-8)
+    if (-not (Get-ScheduledTask -TaskPath $TaskPath -TaskName "Command" -ErrorAction SilentlyContinue)) {
+      $action = New-ScheduledTaskAction -Execute $PowerShell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(At 'apexmt5.ps1')`" work-command" -WorkingDirectory $Root
+      $principal = New-ScheduledTaskPrincipal -UserId (My-Name) -LogonType S4U -RunLevel Highest
+      Register-ScheduledTask -TaskPath $TaskPath -TaskName "Command" -Action $action -Principal $principal -Settings (New-Settings) -Force | Out-Null
+    }
+    Start-ScheduledTask -TaskPath $TaskPath -TaskName "Command"
+    Say "A command from the dashboard is started ($id)." # never what it is
+  } catch {
+    Set-Order @{ state = "failed"; ended = Now-Ms; note = $_.Exception.Message }
+    Remove-Item -LiteralPath (Order-At "command.ps1") -Force -ErrorAction SilentlyContinue
+  }
+}
+function Stop-Order([string]$id) { if ($id -and (Get-Order).id -eq $id) { Write-Text (Order-At "stop.txt") $id } }
+
+# What runs it: everything it writes, errors too, as lines of text in the order they come.
+$OrderRunner = @'
+$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+$apexFile = New-Object System.IO.FileStream((Join-Path $PSScriptRoot "output.txt"), [IO.FileMode]::Create, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+$apexOut = New-Object System.IO.StreamWriter($apexFile, (New-Object System.Text.UTF8Encoding($false)))
+$apexOut.AutoFlush = $true
+$apexBad = 0
+$global:LASTEXITCODE = 0
+try {
+  & (Join-Path $PSScriptRoot "command.ps1") *>&1 | ForEach-Object {
+    if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like "NativeCommandError*") { $_.Exception.Message }
+    else { if ($_ -is [Management.Automation.ErrorRecord]) { $apexBad = 1 }; $_ }
+  } | Out-String -Stream -Width 160 | ForEach-Object { if ($apexFile.Length -lt 5MB) { $apexOut.WriteLine($_.TrimEnd()) } }
+} catch {
+  $apexBad = 1
+  $apexOut.WriteLine(($_ | Out-String -Width 160).TrimEnd())
+}
+$apexOut.Dispose()
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot "folder.txt"), (Get-Location -PSProvider FileSystem).ProviderPath)
+if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE }
+exit $apexBad
+'@
+
+# The task "Command": starts it, stops it when that is asked or its time is up, and writes down how it ended.
+function Invoke-Order {
+  $o = Get-Order
+  if ($o.state -ne "starting") { return }
+  $command = Order-At "command.ps1"
+  try {
+    if ((Read-Text (Order-At "stop.txt")).Trim() -eq $o.id) { Set-Order @{ state = "stopped"; ended = Now-Ms }; return }
+    Write-Text (Order-At "run.ps1") $OrderRunner
+    $how = New-Object System.Diagnostics.ProcessStartInfo($PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Order-At 'run.ps1')`"")
+    $how.WorkingDirectory = Get-OrderFolder
+    $how.UseShellExecute = $false
+    $how.CreateNoWindow = $true
+    $how.RedirectStandardInput = $true # closed at once: what waits for an answer gets none, instead of waiting for ever
+    $began = Now-Ms
+    Set-Order @{ state = "running"; began = $began; worker = $PID }
+    $p = [Diagnostics.Process]::Start($how)
+    $p.StandardInput.Close()
+    $end = "done"
+    while (-not $p.WaitForExit(200)) {
+      if ((Read-Text (Order-At "stop.txt")).Trim() -eq $o.id) { $end = "stopped" } elseif ((Now-Ms) - $began -gt 1000 * [int]$o.seconds) { $end = "timeout" } else { continue }
+      Stop-Tree $p
+      [void]$p.WaitForExit(10000)
+      break
+    }
+    $code = $null
+    if ($end -eq "done") { $code = $p.ExitCode }
+    Set-Order @{ state = $end; ended = Now-Ms; code = $code }
+  } catch {
+    Set-Order @{ state = "failed"; ended = Now-Ms; note = $_.Exception.Message }
+  } finally {
+    Remove-Item -LiteralPath $command -Force -ErrorAction SilentlyContinue # it may hold a password
+  }
+}
+# A program with everything it has started.
+function Stop-Tree($process) { & "$env:SystemRoot\System32\taskkill.exe" /PID $process.Id /T /F | Out-Null }
 
 # ---- MetaTrader 5: the copy the accounts' own are made from ------------------------------
 
@@ -712,10 +875,14 @@ function Invoke-Round {
     foreach ($k in $report[$id].Keys) { if ($k -ne "mark") { $send[$id][$k] = $report[$id][$k] } }
   }
   $machine = Get-Machine
+  $order = Try-Get { Get-OrderReport }
+  $orderMark = ""
+  if ($order -and $order.mark) { $orderMark = $order.mark; $order.Remove("mark") }
   $asked = [Diagnostics.Stopwatch]::StartNew()
-  $answer = Ask-Site @{ ask = "work"; now = (Now-Ms); version = $Version; problem = $script:problem; machine = $machine; agent = (Get-Agent); accounts = $send }
+  $answer = Ask-Site @{ ask = "work"; now = (Now-Ms); version = $Version; problem = $script:problem; machine = $machine; agent = (Get-Agent); command = $order; accounts = $send }
   $script:answerMs = [int]$asked.ElapsedMilliseconds
   $script:problem = ""
+  if ($orderMark) { $script:orderTold = $orderMark }
   foreach ($id in $report.Keys) { if ($report[$id].status) { $script:told[$id] = @{ mark = $report[$id].mark; at = Now-Ms } } }
   $script:full = @{}
   $now = @{}
@@ -733,6 +900,11 @@ function Invoke-Round {
   $text = $now | ConvertTo-Json -Compress
   if ($text -ne $script:wantedText) { Write-Text (At "wanted.json") $text; $script:wantedText = $text }
   Step-Worker $running
+  # The admin's command, after everything that has to do with the trades.
+  try {
+    if ($answer.command) { Start-Order $answer.command }
+    if ($answer.stop) { Stop-Order ([string]$answer.stop) }
+  } catch { Say "The command from the dashboard: $($_.Exception.Message)" }
   return [math]::Max(1, [int]$answer.every)
 }
 
@@ -828,6 +1000,9 @@ function Show-Status {
   $room = "on the screen of who is signed in, until this VPS is restarted once"
   if (Test-Heap) { $room = "in the background" }
   Write-Host "MetaTrader 5 runs $room"
+  $orders = "off"
+  if (Test-Orders) { $orders = "on" }
+  Write-Host "Commands from the dashboard: $orders"
   $running = Get-Terminals
   Get-Ids | ForEach-Object {
     $s = Get-State $_
@@ -841,6 +1016,7 @@ function Uninstall-All {
   if ((Read-Host "Remove every MetaTrader 5 of this program and the program itself? Open trades stay at the broker. Type yes") -ne "yes") { return }
   Stop-ScheduledTask -TaskPath $TaskPath -TaskName "Agent" -ErrorAction SilentlyContinue
   Remove-Task "Agent"
+  Remove-Task "Command"
   foreach ($id in Get-Ids) { Remove-Account $id }
   $had = [int](@((Read-Text (At "heap.txt")).Trim() -split " ") + "0")[0]
   if ($had -ge 256) { [void](Set-Heap $had) } # Windows' setting as it was
@@ -855,13 +1031,18 @@ function Invoke-Main {
     "run" { Start-Agent }
     "work-start" { Start-Account $Who $desktop }
     "work-remove" { Remove-Account $Who }
+    "work-command" { Invoke-Order }
     "setup" { Install-Agent }
     "status" { Show-Status }
     "show" { Start-Account $Who $true }
     "restart" { Start-Account $Who $desktop }
     "desktop" { if ($Who -eq "on") { Write-Text (At "desktop.txt") "on" } else { Remove-Item -LiteralPath (At "desktop.txt") -Force -ErrorAction SilentlyContinue }; foreach ($id in Get-Ids) { Start-Account $id ($Who -eq "on") } }
+    "commands" {
+      if ($Who -eq "off") { Write-Text (At "commands.txt") "off" } elseif ($Who -eq "on") { Remove-Item -LiteralPath (At "commands.txt") -Force -ErrorAction SilentlyContinue }
+      if (Test-Orders) { Write-Host "This VPS runs the commands the admin types on the dashboard." } else { Write-Host "This VPS runs no commands from the dashboard." }
+    }
     "uninstall" { Uninstall-All }
-    default { Write-Host "status | show <account> | restart <account> | desktop on|off | setup | uninstall" }
+    default { Write-Host "status | show <account> | restart <account> | desktop on|off | commands on|off | setup | uninstall" }
   }
 }
 
