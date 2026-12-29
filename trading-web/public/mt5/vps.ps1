@@ -21,7 +21,7 @@
 #   C:\ApexMT5\apexmt5.cmd status            how everything stands
 #   C:\ApexMT5\apexmt5.cmd show <account>    open that account's MT5 on this desktop
 #   C:\ApexMT5\apexmt5.cmd restart <account> start it again
-#   C:\ApexMT5\apexmt5.cmd desktop on|off    run every MT5 on the desktop instead of in the background
+#   C:\ApexMT5\apexmt5.cmd desktop on|off    run every MT5 on the desktop | off: the program chooses
 #   C:\ApexMT5\apexmt5.cmd uninstall         remove everything (open trades stay at the broker)
 #
 # Written for Windows PowerShell 5.1 (every Windows since 2016 has it).
@@ -29,7 +29,7 @@ param([string]$Do = "", [string]$Who = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # a progress bar makes downloads many times slower
-$Version = "1.1"
+$Version = "1.2"
 $Site = "https://trading.apexacademypk.com/trading"
 $Root = "C:\ApexMT5"
 $TaskPath = "\ApexMT5\"
@@ -104,7 +104,7 @@ function Get-State([string]$id) {
   $text = Read-Text (Join-Path (Home-Of $id) "state.json")
   $s = $null
   if ($text) { try { $s = $text | ConvertFrom-Json } catch { } }
-  $all = @{ state = "new"; error = ""; rev = ""; at = [int64]0; tries = 0; chart = ""; installer = ""; built = "" }
+  $all = @{ state = "new"; error = ""; rev = ""; at = [int64]0; tries = 0; chart = ""; installer = ""; built = ""; blind = $false }
   if ($s) { foreach ($p in $s.PSObject.Properties) { if ($all.ContainsKey($p.Name)) { $all[$p.Name] = $p.Value } } }
   return $all
 }
@@ -158,6 +158,69 @@ function Get-Terminals {
 function Get-Terminal([string]$folder) { (Get-Terminals)[(Join-Path $folder "terminal64.exe").ToLowerInvariant()] }
 
 function New-Settings { New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -Priority 5 }
+
+# Windows has 768 KB for all the windows of a program that runs in the background, and 20 MB for
+# those on the screen. MetaTrader 5 needs more than the 768: its charts are then not made
+# ("MDI create failed" in its journal), and its Expert Advisor has nothing to run on. The setup
+# asks Windows for more (the third number of SharedSection); it counts from the next start of
+# Windows. Until then the terminals run on the screen of who is signed in, if somebody is.
+$Heap = 4096
+$HeapKey = "SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems"
+
+# The setting with that number changed and nothing else; "" when it does not look as Windows writes it.
+function Edit-Heap([string]$text, [int]$size) {
+  $m = [regex]::Match($text, '^(%SystemRoot%\\system32\\csrss\.exe .*\bSharedSection=\d+,\d+,)(\d+)( .*)$')
+  if (-not $m.Success) { return "" }
+  return $m.Groups[1].Value + $size + $m.Groups[3].Value
+}
+function Get-Heap {
+  $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($HeapKey)
+  try { $text = [string]$key.GetValue("Windows", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Dispose() }
+  $size = 0
+  if ($text -match 'SharedSection=\d+,\d+,(\d+)') { $size = [int]$Matches[1] }
+  return @{ text = $text; size = $size }
+}
+function Set-Heap([int]$size) {
+  $old = (Get-Heap).text
+  $new = Edit-Heap $old $size
+  if (-not $new) { return $false }
+  # Windows does not start without this line: read back, and put as it was if it is not exactly this.
+  $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($HeapKey, $true)
+  try {
+    $kind = $key.GetValueKind("Windows")
+    $key.SetValue("Windows", $new, $kind)
+    if ((Get-Heap).text -ceq $new -and $key.GetValueKind("Windows") -eq $kind) { return $true }
+    $key.SetValue("Windows", $old, $kind)
+  } finally { $key.Dispose() }
+  return $false
+}
+function Add-Heap {
+  $had = (Get-Heap).size
+  if ($had -eq 0 -or $had -ge $Heap) { return }
+  if (Set-Heap $Heap) { Write-Text (At "heap.txt") "$had $(Now-Ms)" } # what it was, for uninstall; and since when
+}
+# Is there room for MetaTrader 5's windows in the background, now?
+function Test-Heap {
+  if ((Get-Heap).size -lt $Heap) { return $false }
+  $since = [int64](@((Read-Text (At "heap.txt")).Trim() -split " ") + "0" + "0")[1]
+  $boot = [int64]((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime() - (New-Object DateTime(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))).TotalMilliseconds
+  return ($boot -gt $since)
+}
+# Is this Windows user signed in (a remote desktop that was only closed counts)?
+function Test-SignedIn {
+  foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'")) {
+    if ($p.SessionId -eq 0) { continue }
+    $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction SilentlyContinue
+    if ($o -and "$($o.Domain)\$($o.User)" -eq (My-Name)) { return $true }
+  }
+  return $false
+}
+# On the screen: when that was asked for, or when the background has no room. Never without
+# somebody signed in: Windows would not start it at all.
+function Use-Screen([bool]$asked, [bool]$blind) {
+  if (-not $asked -and -not $blind -and (Test-Heap)) { return $false }
+  return (Test-SignedIn)
+}
 
 # One account's MT5 as a task of its own: it runs whether somebody is signed in
 # to Windows or not (S4U: Windows keeps no password for it), and closing the
@@ -321,7 +384,7 @@ function Copy-Base([string]$base, [string]$folder) {
 # The markets to open the EA's chart on, one at each try: it runs on any chart, but this
 # broker must have the market. "": the first chart MT5 opens by itself.
 function Chart-Of([int]$try, [string]$known, [string]$suffix) {
-  $list = @(@($known, "EURUSD$suffix", "EURUSD", "", "EURUSDm", "XAUUSD$suffix", "GOLD") | Select-Object -Unique)
+  $list = @(@($known, "EURUSD$suffix", "EURUSD", "", "XAUUSD$suffix", "EURUSDm", "GOLD") | Select-Object -Unique)
   if (-not $known) { $list = @($list | Where-Object { $_ -ne "" }) + @("") }
   return $list[$try % $list.Count]
 }
@@ -353,7 +416,9 @@ function Start-Mt5([string]$id, [bool]$desktop) {
     if ($a -and (-not (Test-Path -LiteralPath (Join-Path $folder "terminal64.exe")) -or $was.installer -ne [string]$a.installer)) {
       Stop-Terminal $folder
       Copy-Base $base $folder
-      Set-State $id @{ installer = [string]$a.installer; built = "" }
+      Set-State $id @{ installer = [string]$a.installer; built = ""; tries = 0; blind = $false }
+      $was.tries = 0
+      $was.blind = $false
     }
     # Made while the old one still runs; then changed over in a few seconds.
     if ($a -and (Get-State $id).built -ne $rev) {
@@ -384,16 +449,32 @@ function Start-Mt5([string]$id, [bool]$desktop) {
     if ($chart) { $lines += "Symbol=$chart" }
     $lines += "Period=M1"
     [IO.File]::WriteAllText($ini, (($lines -join "`r`n") + "`r`n"), [Text.Encoding]::Unicode)
-    Start-Terminal $id $folder (Terminal-Words $ini) $desktop
+    $screen = Use-Screen $desktop ([bool]$was.blind)
+    $script:notes.Remove($id)
+    $began = (Get-Date).AddSeconds(-2).ToString("HH:mm:ss")
+    Start-Terminal $id $folder (Terminal-Words $ini) $screen
     # The EA writes its first status within seconds; the terminal has read the login by then.
-    for ($i = 0; $i -lt 90 -and -not $ready; $i++) {
+    $refused = 0
+    for ($i = 0; $i -lt 90 -and -not $ready -and $refused -lt 3; $i++) {
       Start-Sleep -Seconds 1
       $ready = ((Read-Text (Join-Path $files "status.txt")) -match "^S\|$rev\|")
+      # Refused its charts: ten seconds more, for the one of the EA, then no more waiting.
+      if (-not $screen -and $i % 5 -eq 4 -and (Test-Blind $id $began)) { $refused++ }
     }
     if (-not $ready) {
-      if (-not (Get-Terminal $folder)) { throw "MetaTrader 5 closed again at once." }
-      Stop-Terminal $folder
-      throw "MetaTrader 5 started, but its Expert Advisor did not (chart $chart). It is tried again."
+      $gone = -not (Get-Terminal $folder)
+      if (-not $gone) { Stop-Terminal $folder }
+      if (-not $screen -and (Test-Blind $id $began)) {
+        Set-State $id @{ blind = $true }
+        $do = "Sign in to the VPS once and leave it signed in (closing the remote desktop is fine)"
+        if (-not (Test-Heap)) { $do = "Restart the VPS once, or sign in to it" }
+        if (Test-SignedIn) { $do = "It is started on the VPS's screen instead" }
+        throw "Windows gave MetaTrader 5 no room for its charts in the background. $do."
+      }
+      if ($gone) { throw "MetaTrader 5 closed again at once." }
+      $note = Get-Note $id
+      if ($note) { $note = " MetaTrader 5 says: $note" }
+      throw "MetaTrader 5 started, but its Expert Advisor did not (chart $chart). It is tried again.$note"
     }
     Set-State $id @{ state = "running"; error = ""; rev = $rev; chart = $known }
     Say "${id}: running ($rev)."
@@ -433,12 +514,22 @@ $script:notes = @{}
 function Test-Id([string]$id) { $id -match '^[a-z0-9][a-z0-9._-]{0,39}$' -and $id -notmatch '\.\.' }
 function Get-Ids { @(Get-ChildItem -LiteralPath (At "accounts") -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Where-Object { Test-Id $_ }) }
 
+# Did Windows refuse the terminal its chart windows, since that time of today?
+function Test-Blind([string]$id, [string]$since) {
+  $log = Join-Path (Mt5-Of $id) ("logs\{0:yyyyMMdd}.log" -f (Get-Date))
+  foreach ($line in (Read-Text $log "utf-16" 65536) -split "`r?`n") {
+    $f = $line -split "`t"
+    if ($f.Count -ge 5 -and $f[4] -match "^MDI create failed" -and $f[2] -ge $since) { return $true }
+  }
+  return $false
+}
+
 # The terminal's own words about a sign-in that failed ("Invalid account"), from its journal.
 function Get-Note([string]$id) {
   $had = $script:notes[$id]
   if ($had -and (Now-Ms) - $had.at -lt 15000) { return $had.text }
   $log = Join-Path (Mt5-Of $id) ("logs\{0:yyyyMMdd}.log" -f (Get-Date))
-  $line = @((Read-Text $log "utf-16" 16384) -split "`r?`n" | Where-Object { $_ -match "failed|not found|invalid|no connection|lost" -and $_ -notmatch "MQL5\.community" } | Select-Object -Last 1)
+  $line = @((Read-Text $log "utf-16" 16384) -split "`r?`n" | Where-Object { $_ -match "failed|not found|invalid|no connection|lost" -and $_ -notmatch "MQL5\.community|`t(Window|Document|Charts)`t|open chart" } | Select-Object -Last 1)
   $text = ""
   if ($line.Count) { $text = ([string]$line[0] -split "`t")[-1] }
   $script:notes[$id] = @{ at = Now-Ms; text = $text }
@@ -566,7 +657,10 @@ function Start-Agent {
   $text = Read-Text (At "wanted.json")
   if ($text) { try { foreach ($p in ($text | ConvertFrom-Json).PSObject.Properties) { if (Test-Id $p.Name) { $script:wanted[$p.Name] = [string]$p.Value } } } catch { } }
   # What was under way, or had failed, is tried afresh.
-  foreach ($id in Get-Ids) { if (($Working + "failed") -contains (Get-State $id).state) { Set-State $id @{ state = "stopped"; error = ""; tries = 0 } } }
+  foreach ($id in Get-Ids) {
+    if (($Working + "failed") -contains (Get-State $id).state) { Set-State $id @{ state = "stopped"; error = ""; tries = 0; blind = $false } }
+    elseif ((Get-State $id).blind) { Set-State $id @{ blind = $false } } # Windows may have more room since
+  }
   while ($true) {
     $wait = 2
     try {
@@ -618,6 +712,8 @@ function Install-Agent {
   [IO.File]::WriteAllText((At "apexmt5.cmd"), "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0apexmt5.ps1`" %*`r`n", [Text.Encoding]::ASCII)
   New-Folder (At "accounts")
   [void](Get-Base "")
+  Add-Heap
+  Remove-Item -LiteralPath (At "desktop.txt") -Force -ErrorAction SilentlyContinue # the program chooses
   Stop-ScheduledTask -TaskPath $TaskPath -TaskName "Agent" -ErrorAction SilentlyContinue
   $action = New-ScheduledTaskAction -Execute $PowerShell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(At 'apexmt5.ps1')`" run" -WorkingDirectory $Root
   # At the start of Windows; and every 5 minutes, should it ever have stopped (it is never started twice).
@@ -630,6 +726,12 @@ function Install-Agent {
   Write-Host "Now enter each account's MT5 login on the admin dashboard, under MT5 server:"
   Write-Host "its MetaTrader 5 is made and started here by itself. You can close this window"
   Write-Host "and the remote desktop. To look at one: C:\ApexMT5\apexmt5.cmd show <account>"
+  if (-not (Test-Heap)) {
+    Write-Host ""
+    Write-Host "One thing more: restart this VPS once (Start, Restart)." -ForegroundColor Yellow
+    Write-Host "Windows then has room for MetaTrader 5 in the background, and it runs with nobody"
+    Write-Host "signed in. Until then stay signed in: the MetaTrader 5 windows open on this screen."
+  }
 }
 
 function Show-Status {
@@ -637,6 +739,9 @@ function Show-Status {
   $how = "not installed"
   if ($task) { $how = [string]$task.State }
   Write-Host "Program: $how (version $Version)"
+  $room = "on the screen of who is signed in, until this VPS is restarted once"
+  if (Test-Heap) { $room = "in the background" }
+  Write-Host "MetaTrader 5 runs $room"
   $running = Get-Terminals
   Get-Ids | ForEach-Object {
     $s = Get-State $_
@@ -651,6 +756,8 @@ function Uninstall-All {
   Stop-ScheduledTask -TaskPath $TaskPath -TaskName "Agent" -ErrorAction SilentlyContinue
   Remove-Task "Agent"
   foreach ($id in Get-Ids) { Remove-Account $id }
+  $had = [int](@((Read-Text (At "heap.txt")).Trim() -split " ") + "0")[0]
+  if ($had -ge 256) { [void](Set-Heap $had) } # Windows' setting as it was
   Remove-Item -LiteralPath $Root -Recurse -Force
   Write-Host "Removed. Take the key back on the admin dashboard too."
 }

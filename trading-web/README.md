@@ -330,7 +330,14 @@ as before.)
   again, and given only to the VPS's key. On the VPS, in PowerShell as
   administrator: `C:\ApexMT5\apexmt5.cmd status`, `show <account>`,
   `restart <account>`, `desktop on` (the terminals in the signed-in desktop
-  instead of the background), `uninstall`. `npm run parity:mql-bridge` runs
+  instead of the background), `uninstall`. Windows gives a program in the
+  background 768 KB for its windows, too little for MetaTrader 5's charts:
+  the setup raises that (the third number of `SharedSection`; `uninstall`
+  puts it back), which counts after one restart of the VPS; until then the
+  terminals run on the screen of who is signed in. For IC Markets the
+  broker's own MT5 is taken by itself (`BROKERS` in `lib/mt5host.ts`); for
+  another broker whose server is not known its download link is entered with
+  the login. `npm run parity:mql-bridge` runs
   the program, home and VPS version, in a simulated MT5 (g++ needed).
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
