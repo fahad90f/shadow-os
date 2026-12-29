@@ -325,6 +325,23 @@ as before.)
   24 hours for each server, with the times it did not answer, and the same
   hour by hour as a table: a step of five minutes each, saved once a minute
   (`lib/vpsload.ts`); the website server is measured by the bot's timer.
+- **Commands on the Windows VPS** (admin dashboard → *VPS status* → *Commands
+  on the MT5 VPS*; `lib/vpscommands.ts`, `/api/admin/vps/commands`,
+  `components/admin/Commands.tsx`; the program on the VPS from version 1.4 on).
+  PowerShell as the VPS's administrator, one command at a time and at most 10
+  minutes each, with what it writes while it runs, a *Stop* button, the last 25
+  commands and the folder the last one ended in. This is full control of the
+  VPS that holds the MT5 logins, so: only the admin, and only after typing the
+  admin password (and the authenticator's code) once more, for that sign-in
+  and until 15 minutes after the last command; wrong tries count as at the
+  sign-in. Commands and answers are kept sealed (a changed database cannot put
+  one in), and never written to a log. The VPS asks for work every 2 seconds,
+  so it is never reached from outside; it runs a command once or not at all
+  (one not taken within a minute is dropped), in a scheduled task of its own
+  (`\ApexMT5\Command`): the alerts never wait for it, and it survives a restart
+  of the program, also when it is the setup itself (the button *Update the Apex
+  program*). What opens a window or asks a question does not work. Never on a
+  VPS where `C:\ApexMT5\apexmt5.cmd commands off` was run (`on`: again).
 - **MetaTrader 5 on a Windows VPS** (admin dashboard → *MT5 server*;
   `lib/mt5host.ts`, `public/mt5/vps.ps1`, `POST /api/mt5host`,
   `/api/admin/mt5`). A Windows VPS runs a MetaTrader 5 of its own for every

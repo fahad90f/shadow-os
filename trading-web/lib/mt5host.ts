@@ -25,6 +25,7 @@ import { dropHistory, historyAsk, historyCsv, historyView, takeHistory, type Mt5
 import type { Mt5Filter } from "./mt5trades";
 import { open, seal, secretboxReady } from "./secretbox";
 import { loadSettings } from "./settings";
+import { commandRound, type CommandTold } from "./vpscommands";
 import { noteLoad, type Machine } from "./vpsload";
 
 const HOST = "mt5:host"; // the key (its hash) and the VPS as last seen
@@ -32,7 +33,7 @@ const ACCOUNTS = "mt5:accounts"; // { username: Kept }
 const STATUS = "mt5:status"; // { username: Mt5Status }
 const PURPOSE = "mt5-login";
 
-export const VPS_VERSION = "1.3"; // of public/mt5/vps.ps1 ($Version there)
+export const VPS_VERSION = "1.4"; // of public/mt5/vps.ps1 ($Version there)
 export const POLL_SECONDS = 2;
 const LOST_MS = 45_000; // a VPS (or an EA) silent for this long is not running
 
@@ -103,7 +104,8 @@ interface Kept {
 // What one account's MetaTrader 5 takes of the VPS; null: not known (a program older than 1.3 does not say it).
 export interface Mt5Usage { ramMb: number | null; cpuPct: number | null; since: number | null; screen: boolean | null }
 // The program on the VPS: since when it runs, its memory, how long this site took to answer it, and how far the VPS's clock is ahead.
-export interface Mt5Agent { since: number | null; ramMb: number | null; answerMs: number | null; aheadMs: number | null }
+// 'commands': whether it runs the dashboard's commands, and the folder the next one starts in; null: it is too old to know them.
+export interface Mt5Agent { since: number | null; ramMb: number | null; answerMs: number | null; aheadMs: number | null; commands: { on: boolean; folder: string } | null }
 interface Said { lastSeen?: number; version?: string; problem?: string; machine?: Machine; agent?: Mt5Agent; usage?: Record<string, Mt5Usage> }
 interface Host extends Said { hash?: string; hint?: string; since?: number }
 
@@ -373,7 +375,7 @@ async function marketsOf(user: string, now: number): Promise<string[]> {
 }
 
 export interface Wanted { id: string; rev: string; head: string; lines: string; full: boolean }
-interface Report { now?: unknown; version?: unknown; problem?: unknown; machine?: Record<string, unknown>; agent?: Record<string, unknown>; accounts?: Record<string, { state?: unknown; error?: unknown; note?: unknown; status?: unknown; usage?: Record<string, unknown> }> }
+interface Report { now?: unknown; version?: unknown; problem?: unknown; machine?: Record<string, unknown>; agent?: Record<string, unknown>; command?: Record<string, unknown> | null; accounts?: Record<string, { state?: unknown; error?: unknown; note?: unknown; status?: unknown; usage?: Record<string, unknown> }> }
 
 const known = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
 const yesNo = (v: unknown) => (typeof v === "boolean" ? v : null);
@@ -386,15 +388,15 @@ const machineOf = (m: Record<string, unknown>, ahead: number): Machine => ({
 });
 const usageOf = (u: Record<string, unknown>, ahead: number): Mt5Usage => ({ ramMb: known(u.ramMb), cpuPct: known(u.cpuPct), since: when(u.since, ahead), screen: yesNo(u.screen) });
 
-// One call of the VPS: how its accounts stand; the answer: what it is to run, and each account's alerts.
-export async function hear(body: Report, now = Date.now()): Promise<{ now: number; every: number; latest: string; accounts: Wanted[] }> {
+// One call of the VPS: how its accounts stand; the answer: what it is to run, each account's alerts, and the admin's command.
+export async function hear(body: Report, now = Date.now()): Promise<{ now: number; every: number; latest: string; accounts: Wanted[] } & CommandTold> {
   const all = await kept();
   const have = await statuses();
   const ahead = Math.abs(num(body.now) - now) < 86_400_000 * 400 && num(body.now) > 0 ? num(body.now) - now : 0;
-  const machine = machineOf(body.machine ?? {}, ahead);
+  const machine = machineOf(body.machine ?? {}, ahead), takes = body.agent?.commands as { on?: unknown; folder?: unknown } | undefined;
   memory.host = {
     lastSeen: now, version: clip(body.version, 12), problem: clip(body.problem, 300), machine,
-    agent: { since: when(body.agent?.since, ahead), ramMb: known(body.agent?.ramMb), answerMs: known(body.agent?.answerMs), aheadMs: num(body.now) > 0 ? Math.round(ahead) : null },
+    agent: { since: when(body.agent?.since, ahead), ramMb: known(body.agent?.ramMb), answerMs: known(body.agent?.answerMs), aheadMs: num(body.now) > 0 ? Math.round(ahead) : null, commands: takes ? { on: takes.on === true, folder: clip(takes.folder, 260) } : null },
     usage: Object.fromEntries(Object.entries(body.accounts ?? {}).filter(([id, a]) => Object.hasOwn(all, id) && a?.usage).map(([id, a]) => [id, usageOf(a.usage!, ahead)])),
   };
   await noteLoad("mt5", machine, now);
@@ -441,7 +443,7 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
       if (h.hash) await setJson(HOST, { ...h, ...memory.host });
     });
   }
-  return { now, every: POLL_SECONDS, latest: VPS_VERSION, accounts };
+  return { now, every: POLL_SECONDS, latest: VPS_VERSION, accounts, ...(await commandRound(body.command, takes?.on === true, now, ahead)) };
 }
 
 // What the VPS needs to make and start one account's MT5: the only place the password is given out.
@@ -515,6 +517,15 @@ async function accountView(user: string, k: Kept | undefined, s: Mt5Status | und
 }
 
 const answers = (h: Host, now: number) => !!h.hash && now - (h.lastSeen ?? 0) < LOST_MS;
+
+// Why the VPS cannot take a command now; "": it can.
+export async function commandsRefused(now = Date.now()): Promise<string> {
+  const h: Host = { ...(await host()), ...memory.host };
+  if (!h.hash) return "No VPS is connected.";
+  if (!answers(h, now)) return "The VPS does not answer now.";
+  if (!h.agent?.commands) return "The program on the VPS is too old for commands: update it first.";
+  return h.agent.commands.on ? "" : "Commands are switched off on the VPS itself.";
+}
 
 export async function mt5View(now = Date.now()): Promise<Mt5View> {
   const [h, all, have, users] = [{ ...(await host()), ...memory.host }, await kept(), await statuses(), await botAccounts()];

@@ -294,7 +294,8 @@ export const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
 // 'password': a keyed hash of the admin password it was made with, so that a
 // new ADMIN_PASSWORD ends every admin session.
-interface AdminSession { created: number; expires: number; ip: string; password: string }
+// 'console': until when it may run commands on the VPS (the password was typed once more).
+interface AdminSession { created: number; expires: number; ip: string; password: string; console?: number }
 const passwordTag = (password: string) => keyedHash(password, "admin-password").slice(0, 24);
 const adminKey = (sid: string) => `auth:admin:${keyedHash(sid, "admin-session").slice(0, 48)}`;
 
@@ -314,6 +315,21 @@ export async function adminSessionValid(sid: string | undefined, password: strin
       return false;
     }
     return true;
+  });
+}
+
+// Commands on the Windows VPS need more than a signed-in admin: the password typed again, for this
+// session and a quarter of an hour after the last command.
+const CONSOLE_MS = 15 * 60_000;
+export async function consoleUntil(sid: string | undefined, now = Date.now()): Promise<number> {
+  const s = sid ? await asUser(SHARED, () => getJson<AdminSession | null>(adminKey(sid), null)) : null;
+  return s && now < s.expires && now < (s.console ?? 0) ? Math.min(s.console!, s.expires) : 0;
+}
+export async function openConsole(sid: string | undefined, open: boolean, now = Date.now()): Promise<void> {
+  if (!sid) return;
+  await asUser(SHARED, async () => {
+    const s = await getJson<AdminSession | null>(adminKey(sid), null);
+    if (s) await setJson(adminKey(sid), { ...s, console: open ? now + CONSOLE_MS : 0 } satisfies AdminSession);
   });
 }
 

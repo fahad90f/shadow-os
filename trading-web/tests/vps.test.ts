@@ -200,7 +200,7 @@ describe("the page", () => {
     }, NOW);
     const v = await vps.vpsView(NOW);
     expect(v.mt5.machine).toMatchObject({ cpuName: "A CPU", diskGb: 100, bootAt: boot, inBps: 100, processes: 90, restartNeeded: true });
-    expect(v.mt5.agent).toEqual({ since: boot, ramMb: 80, answerMs: 45, aheadMs: ahead });
+    expect(v.mt5.agent).toEqual({ since: boot, ramMb: 80, answerMs: 45, aheadMs: ahead, commands: null });
     expect(v.mt5.terminals).toEqual([expect.objectContaining({ user: "ann", health: "running", ramMb: 300, cpuPct: 1.5, since: boot, screen: false, ping: 1.2, build: 5260, seen: NOW, open: 0 })]);
     expect(v.troubles.filter((t) => /MT5/.test(t))).toEqual([]);
   });
