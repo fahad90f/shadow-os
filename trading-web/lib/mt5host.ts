@@ -101,7 +101,8 @@ interface Kept {
 interface Machine { name: string; os: string; cpus: number; ramMb: number; freeRamMb: number; freeDiskGb: number; cpuPct: number }
 interface Host { hash?: string; hint?: string; since?: number; lastSeen?: number; version?: string; problem?: string; machine?: Machine }
 
-export interface Mt5Position { ticket: string; ref: number; symbol: string; side: "buy" | "sell"; lots: number; open: number; sl: number; tp: number; price: number; profit: number }
+// 'bot': placed by the EA (the others by hand, or by another program); 'atStop': what it makes if its stop is hit (null: not known, or no stop).
+export interface Mt5Position { ticket: string; ref: number; symbol: string; side: "buy" | "sell"; lots: number; open: number; sl: number; tp: number; price: number; profit: number; bot: boolean; atStop: number | null }
 export interface Mt5Said { time: number; text: string }
 // How an account stands, as the VPS (state, error, note) and its EA (the rest) last said.
 export interface Mt5Status {
@@ -338,7 +339,7 @@ export function readStatus(text: string, login: string, ahead = 0): Omit<Mt5Stat
   for (const line of lines.slice(1)) {
     const p = line.split("|");
     if (p[0] === "P" && p.length >= 11 && positions.length < 50)
-      positions.push({ ticket: clip(p[1], 24), ref: num(p[2]), symbol: clip(p[3], 32), side: p[4] === "sell" ? "sell" : "buy", lots: num(p[5]), open: num(p[6]), sl: num(p[7]), tp: num(p[8]), price: num(p[9]), profit: num(p[10]) });
+      positions.push({ ticket: clip(p[1], 24), ref: num(p[2]), symbol: clip(p[3], 32), side: p[4] === "sell" ? "sell" : "buy", lots: num(p[5]), open: num(p[6]), sl: num(p[7]), tp: num(p[8]), price: num(p[9]), profit: num(p[10]), bot: p[11] !== "0", atStop: p[12] ? num(p[12]) : null });
     if (p[0] === "L" && p.length >= 3 && said.length < 30) said.push({ time: num(p[1]) * 1000 - ahead, text: atmText(clip(p.slice(2).join("|"), 300)) });
   }
   return {
@@ -378,7 +379,10 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
     if (said) {
       const read = typeof said.status === "string" ? readStatus(said.status.slice(0, STATUS_CHARS), k.login, ahead) : null;
       const base: Mt5Status = old ?? { seen: 0, state: "", error: "", note: "", rev: "", at: 0, version: "", login: k.login, server: "", company: "", kind: "", currency: "", balance: 0, equity: 0, freeMargin: 0, stop: "", last: -1, hedging: false, chart: "", positions: [], said: [] };
-      const next: Mt5Status = { ...base, ...read, seen: now, state: clip(said.state, 20), error: clip(said.error, 400), note: clip(said.note, 300) };
+      // A terminal that has only just started and is not connected yet knows nothing of the account: what it had stays.
+      const blank = !!read && read.stop === "offline" && !read.balance && !read.equity && !!base.currency;
+      const figures = blank ? { company: base.company, kind: base.kind, currency: base.currency, balance: base.balance, equity: base.equity, freeMargin: base.freeMargin, hedging: base.hedging, chart: base.chart, positions: base.positions } : null;
+      const next: Mt5Status = { ...base, ...read, ...figures, seen: now, state: clip(said.state, 20), error: clip(said.error, 400), note: clip(said.note, 300) };
       if (read && !read.said.length) next.said = base.said; // sent only when they change
       news ||= next.state !== base.state || next.error !== base.error || next.last !== base.last || next.said.at(-1)?.time !== base.said.at(-1)?.time;
       have[user] = next;

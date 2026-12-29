@@ -272,7 +272,7 @@ function Details({ a, onClose }: { a: Mt5Account; onClose: () => void }) {
             <tbody>
               {s.positions.map((p) => (
                 <tr key={p.ticket}>
-                  <td data-label="Trade"><span className="adm-trade"><strong>{p.symbol}</strong><Side side={p.side} /></span></td>
+                  <td data-label="Trade"><span className="adm-trade"><strong>{p.symbol}</strong><Side side={p.side} />{!p.bot && <span className="dim">own trade</span>}</span></td>
                   <td data-label="Lots" className="num">{p.lots}</td><td data-label="Entry" className="num">{p.open}</td><td data-label="Stop" className="num">{p.sl || "—"}</td><td data-label="Target" className="num">{p.tp || "—"}</td>
                   <td data-label="Profit" className={`num ${tone(p.profit)}`}>{money(p.profit, "")}</td>
                 </tr>

@@ -3,6 +3,8 @@
 // Trade History: every trade of the paper account (made on live prices),
 // its story on a click, and the report as a CSV file.
 import { useState } from "react";
+import { AccountStrip, Mt5Open, useMt5 } from "@/components/Mt5Account";
+import { Mt5History } from "@/components/Mt5History";
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
@@ -14,17 +16,24 @@ import { isWin } from "@/lib/core/win";
 export default function HistoryPage() {
   const { state } = useApp();
   const [picked, setPicked] = useState<number | null>(null);
+  const mt5 = useMt5();
   const trades = state?.trades ?? [];
   const wins = trades.filter(isWin), losses = trades.filter((t) => !isWin(t));
   const won = wins.reduce((a, t) => a + t.pnl, 0), lost = -losses.reduce((a, t) => a + t.pnl, 0);
   return (
     <>
       <TopBar title="Trade History">
-        <a className="btn" href={`${BASE_PATH}/api/report`} download onClick={(e) => { e.currentTarget.href = `${BASE_PATH}/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>
+        {!mt5 && <a className="btn" href={`${BASE_PATH}/api/report`} download onClick={(e) => { e.currentTarget.href = `${BASE_PATH}/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>}
       </TopBar>
       <div className="page">
         <Notices />
-        {state && (
+        <AccountStrip />
+        {mt5 ? (
+          <>
+            <Mt5Open positions={mt5.positions} title="Still open" />
+            <Mt5History key={`${mt5.login} ${mt5.server}`} src="/api/mt5account/history" account={mt5.login} currency={mt5.currency} />
+          </>
+        ) : state && (
           <>
             <div className="grid grid-4">
               <Stat label="Closed trades" value={String(state.account.trades)} sub={`${state.account.wins} won · ${state.account.losses} lost`} />

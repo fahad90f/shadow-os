@@ -4,6 +4,7 @@
 import type { EditMode } from "./edited";
 import type { Settings } from "./settings";
 import type { SourceName } from "./market/types";
+import type { Mt5Book } from "./mt5book";
 import type { TimerView } from "./timer";
 import type { BreakEvenLine, StopMode, TrailLine } from "./trail";
 
@@ -297,7 +298,8 @@ export interface AppState {
   // The news filter (settings.news): the calendar as last read, what holds
   // the chart's market back now, and the next releases for the watchlist.
   news: { read: number; error: string; held: { until: number; event: NewsView } | null; coming: NewsView[] };
-  account: AccountView;
+  account: AccountView; // the website's own (paper) account, on which the bot decides
+  mt5: Mt5Book | null; // the MT5 account connected to it: the pages show this one then
   positions: PositionView[];
   qml: QmlDraw | null; // the QML setup the bot is watching on the chart's market (a QML account)
   trades: TradeView[];

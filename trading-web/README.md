@@ -357,6 +357,12 @@ as before.)
   its MT5 login is changed or removed. `lib/mt5trades.ts` makes trades and
   figures of them: after commission and swap, a break-even counted as won as
   everywhere on the site, money paid in or out never counted as profit.
+  With an MT5 account connected, *Live*, *History*, *Portfolio* and *Risk*
+  show that account: its balance, open trades (those placed by hand too),
+  closed trades and risk (`lib/mt5book.ts`, `state.mt5`), with a switch to
+  the website's own account (`components/Mt5Account.tsx`). Only shown: the
+  bot still decides its trades on the website's account, so the daily loss
+  limit, the drawdown halt and the number of open positions count there.
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
   of the trading accounts it allowed: any broker that offers cTrader, demo

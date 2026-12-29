@@ -363,6 +363,7 @@ textarea.input { resize: vertical; }
 .mt5-field.wide, .mt5-wide { grid-column: 1 / -1; }
 @media (max-width: 760px) { .mt5-form { grid-template-columns: minmax(0, 1fr); } }
 /* The history of an MT5 account (components/Mt5History.tsx). */
+.account-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(3, 13, 48, 0.88); }
 .mt5-filters { gap: 10px; }
 .mt5-filters .select { width: auto; min-width: 140px; }
 .mt5-bars { margin: 0; display: flex; flex-direction: column; gap: 8px; height: 240px; }

@@ -5,12 +5,13 @@
 // it stands, whether the bot's new trades go there, how they are sized, and the
 // history of the MT5 account with its figures.
 import { useCallback, useEffect, useState } from "react";
+import { Mt5Open } from "@/components/Mt5Account";
 import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "@/components/mt5login";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, SideBadge, Switch, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
-import { money, price, signedMoney, stamp } from "@/lib/format";
+import { money, stamp } from "@/lib/format";
 import { BROKERS } from "@/lib/mt5brokers";
 import type { Mt5Account, Mt5Settings, OwnMt5 } from "@/lib/mt5host";
 
@@ -77,11 +78,11 @@ export default function Mt5Page() {
             </div>
             {editing && (
               <Card title="Change the MT5 login">
-                {!!a.status?.positions.length && <p className="small down" style={{ lineHeight: 1.6 }}>Trades are open on {a.login}. With another MT5 account they stay at your broker with their stop loss and take profit, but nothing moves or closes them any more.</p>}
+                {a.status?.positions.some((p) => p.bot) && <p className="small down" style={{ lineHeight: 1.6 }}>The bot&apos;s trades are open on {a.login}. With another MT5 account they stay at your broker with their stop loss and take profit, but nothing moves or closes them any more.</p>}
                 <LoginForm key={`${a.login} ${a.server}`} a={a} post={post} off={!data.ready} close={() => setEditing(false)} />
               </Card>
             )}
-            <Trades a={a} />
+            <Mt5Open positions={a.status?.positions ?? []} title="Open on MT5" />
             <Mt5History key={`${a.login} ${a.server}`} src="/api/mt5account/history" account={a.login} currency={a.status?.currency ?? ""} />
             <Card title="What it did last">
               {!a.status?.said.length ? <div className="empty">Nothing yet.</div> : (
@@ -146,7 +147,7 @@ function LoginForm({ a, post, off, close }: { a: Mt5Account; post: Post; off: bo
 }
 
 function Account({ a, online, busy, post, edit }: { a: Mt5Account; online: boolean; busy: boolean; post: Post; edit: () => void }) {
-  const s = a.status, open = s?.positions.length ?? 0;
+  const s = a.status, open = s?.positions.filter((p) => p.bot).length ?? 0;
   return (
     <Card title="Your MT5 account" right={<span className={`badge ${LIGHT[a.health]}`}><span className="dot" /> {WORD[a.health]}</span>}>
       <p className={`small ${a.health === "problem" ? "down" : "muted"}`} style={{ lineHeight: 1.6, overflowWrap: "anywhere" }}>{online ? `${a.text.replace(/\.$/, "")}.` : "Waiting for the server that runs MetaTrader 5."}</p>
@@ -165,7 +166,7 @@ function Account({ a, online, busy, post, edit }: { a: Mt5Account; online: boole
         <button className="btn" disabled={busy} onClick={edit}>Change login</button>
         <button className="btn" disabled={busy} onClick={() => void post({ action: "change", name: "restart", value: true }, "Your MetaTrader 5 is started again.")}>Restart MT5</button>
         <button className="btn danger" disabled={busy} onClick={() => {
-          if (window.confirm(`Disconnect MT5 account ${a.login}? The bot stops trading it and the site forgets the login.${open ? ` Its ${open} open trade${open === 1 ? " stays" : "s stay"} at your broker with the stop loss and take profit, but nothing moves or closes ${open === 1 ? "it" : "them"} any more.` : ""}`)) void post({ action: "remove" }, "Disconnected.");
+          if (window.confirm(`Disconnect MT5 account ${a.login}? The bot stops trading it and the site forgets the login.${open ? ` The bot's ${open} open trade${open === 1 ? " stays" : "s stay"} at your broker with the stop loss and take profit, but nothing moves or closes ${open === 1 ? "it" : "them"} any more.` : ""}`)) void post({ action: "remove" }, "Disconnected.");
         }}>Disconnect</button>
       </div>
     </Card>
@@ -197,35 +198,6 @@ function Trading({ a, busy, post }: { a: Mt5Account; busy: boolean; post: Post }
       {s.sizeBy === "site" && <Setting title="Times the website's size" sub="1: the same size as this account on the website."><NumberField label="Times the website's size" value={s.multiplier} step={0.1} min={0.01} max={100} unit="×" onSave={(v) => save("multiplier", v)} /></Setting>}
       <Setting title="Move the stops" sub="Break-even and trailing stop, as on the website."><Switch label="Move the stops" checked={s.manageStops} disabled={busy} onChange={(on) => void save("manageStops", on)} /></Setting>
       <Setting title="Close with the website" sub="A trade the website closes is closed on MT5."><Switch label="Close with the website" checked={s.closeWithSite} disabled={busy} onChange={(on) => void save("closeWithSite", on)} /></Setting>
-    </Card>
-  );
-}
-
-function Trades({ a }: { a: Mt5Account }) {
-  const list = a.status?.positions ?? [];
-  return (
-    <Card title={`Open on MT5 (${list.length})`}>
-      {!list.length ? <div className="empty">No trade is open.</div> : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Market</th><th>Side</th><th className="num">Lots</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Target</th><th className="num">Now</th><th className="num">Profit</th></tr></thead>
-            <tbody>
-              {list.map((p) => (
-                <tr key={p.ticket}>
-                  <td>{p.symbol}</td>
-                  <td><SideBadge side={p.side} /></td>
-                  <td className="num">{p.lots.toFixed(2)}</td>
-                  <td className="num">{price(p.open)}</td>
-                  <td className="num">{p.sl ? price(p.sl) : "—"}</td>
-                  <td className="num">{p.tp ? price(p.tp) : "—"}</td>
-                  <td className="num">{price(p.price)}</td>
-                  <td className={`num ${p.profit > 0 ? "up" : p.profit < 0 ? "down" : ""}`}>{signedMoney(p.profit)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </Card>
   );
 }
