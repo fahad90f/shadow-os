@@ -188,6 +188,14 @@ export async function isHost(authorization: string | null): Promise<boolean> {
 
 const INSTALLER = /^https:\/\/download\.mql5\.com\/cdn\/web\/[a-z0-9._-]+\/mt5\/[a-z0-9._-]+\.exe$/i;
 
+// The plain MT5 knows only MetaQuotes' own servers: with any other name it does not even try to
+// sign in, and says nothing. The broker's own MT5 knows its servers. For brokers whose MT5 is
+// known here nobody has to look for the link (the file name says which one was tried).
+const BROKERS: [RegExp, string][] = [
+  [/^ICMarketsSC-/i, "https://download.mql5.com/cdn/web/18040/mt5/icmarketssc5setup.exe"],
+];
+export const installerOf = (k: Pick<Kept, "server" | "installer">): string => k.installer || (BROKERS.find(([name]) => name.test(k.server))?.[1] ?? "");
+
 // "" when saved. A login kept already is changed with an empty password: the old one stays.
 export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now()): Promise<string> {
   if (!secretboxReady()) return "SESSION_SECRET is not set on the server: MT5 passwords cannot be kept safely.";
@@ -287,7 +295,7 @@ const LOTS = { risk: "APX_LOTS_RISK", fixed: "APX_LOTS_FIXED", site: "APX_LOTS_S
 // program: anything different, and the VPS makes it anew.
 type Made = Pick<Kept, "login" | "server" | "password" | "installer" | "restarts" | "settings">;
 export function hostedSource(user: string, k: Made, template = eaTemplate()): { source: string; rev: string } {
-  const of = JSON.stringify([k.login, k.server, k.password, k.installer, k.restarts, k.settings]);
+  const of = JSON.stringify([k.login, k.server, k.password, installerOf(k), k.restarts, k.settings]);
   const had = memory.made.get(user);
   if (had && had.of === of && had.template === template) return had.out;
   const out = makeSource(user, k, template);
@@ -308,7 +316,7 @@ function makeSource(user: string, k: Made, template: string): { source: string; 
     return `const ${type} ${name}${gap}= ${built[name] ?? was.trim()};`;
   });
   if (missing.size || !/^\/\/@APX-HOSTED@.*$/m.test(body)) throw new Error("public/mt5/ApexForexBridge.mq5 does not have the settings this site knows.");
-  const rev = sha256([body, user, k.login, k.server, k.password, k.installer, k.restarts].join("\n")).slice(0, 12);
+  const rev = sha256([body, user, k.login, k.server, k.password, installerOf(k), k.restarts].join("\n")).slice(0, 12);
   return { source: body.replace(/^\/\/@APX-HOSTED@.*$/m, `// Made for the account "${user}".\n#define APX_HOSTED\n#define APX_LOGIN ${k.login}\n#define APX_REV "${rev}"`), rev };
 }
 
@@ -402,7 +410,7 @@ export async function starting(user: string): Promise<{ id: string; rev: string;
   const password = open(k.password, PURPOSE);
   if (password === null) return null;
   const { source, rev } = hostedSource(user, k);
-  return { id: user, rev, source, login: k.login, server: k.server, password, installer: k.installer, chart: (await statuses())[user]?.chart ?? "", suffix: k.settings?.suffix ?? "" };
+  return { id: user, rev, source, login: k.login, server: k.server, password, installer: installerOf(k), chart: (await statuses())[user]?.chart ?? "", suffix: k.settings?.suffix ?? "" };
 }
 
 // ---- what the dashboard shows ----------------------------------------------------------------
@@ -440,7 +448,12 @@ function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, 
   if (s.state === "failed") return { health: "problem", text: s.error || "It could not be started" };
   if (s.state in WORKING) return { health: "working", text: WORKING[s.state] };
   if (!s.at || now - s.at > LOST_MS) return s.at ? { health: "problem", text: "The EA stopped answering; the VPS restarts it" } : { health: "working", text: "Starting MetaTrader 5" };
-  if (s.stop) return { health: "problem", text: `${STOPPED[s.stop] ?? "It cannot trade now"}${s.note ? ` (${s.note})` : ""}` };
+  if (s.stop) {
+    // What it says of a chart it could not open has nothing to do with the sign-in.
+    const note = /^open chart /i.test(s.note ?? "") ? "" : s.note;
+    if (s.stop === "offline" && !note && !installerOf(k) && !/^MetaQuotes-/i.test(k.server)) return { health: "problem", text: `This MT5 does not know the server ${k.server}: check its name, and add the broker's MT5 download link in Login` };
+    return { health: "problem", text: `${STOPPED[s.stop] ?? "It cannot trade now"}${note ? ` (${note})` : ""}` };
+  }
   if (nets(s)) return { health: "problem", text: NETTING };
   if (s.rev !== rev) return { health: "working", text: "Taking its new settings" };
   return { health: "running", text: k.trading ? "Connected, new trades on" : "Connected, new trades off" };
