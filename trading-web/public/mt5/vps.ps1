@@ -29,11 +29,16 @@ param([string]$Do = "", [string]$Who = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # a progress bar makes downloads many times slower
-$Version = "1.0"
+$Version = "1.1"
 $Site = "https://trading.apexacademypk.com/trading"
 $Root = "C:\ApexMT5"
 $TaskPath = "\ApexMT5\"
 $PowerShell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+# In a 32-bit PowerShell ("x86" in the window's title) that name is the 32-bit one again, and
+# Windows does not tell it which MetaTrader 5 is which: everything is handed to the 64-bit one.
+$Narrow = [Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess
+$Wide = $PowerShell
+if ($Narrow) { $Wide = "$env:SystemRoot\sysnative\WindowsPowerShell\v1.0\powershell.exe" }
 $PlainMt5 = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -270,6 +275,13 @@ function Stop-Terminal([string]$folder) {
   for ($i = 0; $i -lt 20 -and (Get-Terminal $folder); $i++) { Start-Sleep -Milliseconds 500 }
 }
 
+# How MetaEditor and MetaTrader 5 are called. They read their command line themselves, and
+# do not know an option that begins with a quotation mark ("/compile:C:\..."): MetaEditor
+# then ends without a word, and the terminal starts without the login. So there are no
+# quotation marks at all, and none are needed: no path here has a space (Test-Id, Install-Base).
+function Editor-Words([string]$mq5, [string]$log) { "/portable /compile:$mq5 /log:$log" }
+function Terminal-Words([string]$ini) { "/portable /config:$ini" }
+
 # Compiled in the installed MT5's folder; the finished program is given to the account's.
 function Build-Program([string]$base, [string]$id, [string]$source, [string]$folder) {
   $work = Join-Path $base "MQL5\Experts\Apex"
@@ -279,12 +291,14 @@ function Build-Program([string]$base, [string]$id, [string]$source, [string]$fol
   $log = Join-Path $work "$id.log"
   foreach ($f in @($ex5, $log)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
   [IO.File]::WriteAllText($mq5, $source, $Utf8)
-  $p = Start-Program (Join-Path $base "MetaEditor64.exe") "/portable `"/compile:$mq5`" `"/log:$log`"" $base
+  $p = Start-Program (Join-Path $base "MetaEditor64.exe") (Editor-Words $mq5 $log) $base
   if (-not $p.WaitForExit(180000)) { try { $p.Kill() } catch { }; throw "MetaEditor did not finish." }
-  $said = Read-Text $log "utf-16"
-  if (-not (Test-Path -LiteralPath $ex5) -or $said -notmatch "\b0 errors?") {
-    $wrong = @($said -split "`r?`n" | Where-Object { $_ -match " error " } | Select-Object -First 1)
-    throw "The program did not compile. $wrong"
+  # With an error in it there is no .ex5.
+  if (-not (Test-Path -LiteralPath $ex5)) {
+    $said = Read-Text $log "utf-16"
+    $wrong = @($said -split "`r?`n" | Where-Object { $_ -match " error |^Result" } | Select-Object -First 1)
+    if (-not $wrong.Count) { $wrong = @("MetaEditor ended without a word (code $($p.ExitCode)).") }
+    throw "The program did not compile. $($wrong[0])"
   }
   $to = Join-Path $folder "MQL5\Experts\Apex"
   New-Folder $to
@@ -370,7 +384,7 @@ function Start-Mt5([string]$id, [bool]$desktop) {
     if ($chart) { $lines += "Symbol=$chart" }
     $lines += "Period=M1"
     [IO.File]::WriteAllText($ini, (($lines -join "`r`n") + "`r`n"), [Text.Encoding]::Unicode)
-    Start-Terminal $id $folder "/portable `"/config:$ini`"" $desktop
+    Start-Terminal $id $folder (Terminal-Words $ini) $desktop
     # The EA writes its first status within seconds; the terminal has read the login by then.
     for ($i = 0; $i -lt 90 -and -not $ready; $i++) {
       Start-Sleep -Seconds 1
@@ -551,7 +565,8 @@ function Start-Agent {
   # What it was to run before Windows (or this program) stopped, should the website not answer now.
   $text = Read-Text (At "wanted.json")
   if ($text) { try { foreach ($p in ($text | ConvertFrom-Json).PSObject.Properties) { if (Test-Id $p.Name) { $script:wanted[$p.Name] = [string]$p.Value } } } catch { } }
-  foreach ($id in Get-Ids) { if ($Working -contains (Get-State $id).state) { Set-State $id @{ state = "stopped" } } }
+  # What was under way, or had failed, is tried afresh.
+  foreach ($id in Get-Ids) { if (($Working + "failed") -contains (Get-State $id).state) { Set-State $id @{ state = "stopped"; error = ""; tries = 0 } } }
   while ($true) {
     $wait = 2
     try {
@@ -658,11 +673,14 @@ function Invoke-Main {
 }
 
 if ($MyInvocation.InvocationName -eq ".") { return } # read by a test, which calls the functions itself
-if ($PSCommandPath) { Invoke-Main; return }
+if ($PSCommandPath) {
+  if ($Narrow) { & $Wide -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $Do $Who } else { Invoke-Main }
+  return
+}
 
 # Run straight from the website (irm ... | iex): kept on the disk first, then started from there.
 if (-not (Test-Administrator)) { Write-Host "Open PowerShell with 'Run as administrator' and run the command again." -ForegroundColor Yellow; return }
 New-Folder $Root
 Protect-Folder $Root
 Invoke-WebRequest -Uri "$Site/api/mt5host" -OutFile (At "apexmt5.ps1") -UseBasicParsing -UserAgent "ApexMT5/$Version"
-& $PowerShell -NoProfile -ExecutionPolicy Bypass -File (At "apexmt5.ps1") setup
+& $Wide -NoProfile -ExecutionPolicy Bypass -File (At "apexmt5.ps1") setup

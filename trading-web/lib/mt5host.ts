@@ -27,7 +27,7 @@ const ACCOUNTS = "mt5:accounts"; // { username: Kept }
 const STATUS = "mt5:status"; // { username: Mt5Status }
 const PURPOSE = "mt5-login";
 
-export const VPS_VERSION = "1.0"; // of public/mt5/vps.ps1 ($Version there)
+export const VPS_VERSION = "1.1"; // of public/mt5/vps.ps1 ($Version there)
 export const POLL_SECONDS = 2;
 const LOST_MS = 45_000; // a VPS (or an EA) silent for this long is not running
 
