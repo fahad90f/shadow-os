@@ -83,6 +83,11 @@ describe("the VPS's key", () => {
     expect(text).not.toContain("trading.apexacademypk.com");
     expect((await get('x"; bad')).status).toBe(400);
     expect(text).toContain(`$Version = "${mt5.VPS_VERSION}"`); // the two are changed together
+    // MetaEditor and MetaTrader 5 do not know an option inside quotation marks: "/compile:..." is
+    // passed over in silence, and nothing is made.
+    expect(text).toContain('"/portable /compile:$mq5 /log:$log"');
+    expect(text).toContain('"/portable /config:$ini"');
+    expect(text).not.toMatch(/`"\/(portable|compile|log|config)/);
     expect(/^[\x00-\x7f]*$/.test(text)).toBe(true); // Windows PowerShell 5.1 reads a file without a mark as ANSI
   });
 });
