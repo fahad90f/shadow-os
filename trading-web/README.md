@@ -334,10 +334,10 @@ as before.)
   background 768 KB for its windows, too little for MetaTrader 5's charts:
   the setup raises that (the third number of `SharedSection`; `uninstall`
   puts it back), which counts after one restart of the VPS; until then the
-  terminals run on the screen of who is signed in. For IC Markets the
-  broker's own MT5 is taken by itself (`BROKERS` in `lib/mt5host.ts`); for
-  another broker whose server is not known its download link is entered with
-  the login. `npm run parity:mql-bridge` runs
+  terminals run on the screen of who is signed in. The broker
+  is chosen with the login: IC Markets and BlackBull Markets are known
+  (`lib/mt5brokers.ts`: their own MT5 and server names); for another broker
+  the download link of its MT5 is entered. `npm run parity:mql-bridge` runs
   the program, home and VPS version, in a simulated MT5 (g++ needed).
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one

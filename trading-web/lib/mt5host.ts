@@ -19,6 +19,7 @@ import { alertBox, bridgeSeen, mt5Text } from "./alerts";
 import { scanList } from "./bot";
 import { atmText } from "./brand";
 import { asUser, getJson, setJson, withLock } from "./db";
+import { brokerOfLink, brokerOfServer } from "./mt5brokers";
 import { open, seal, secretboxReady } from "./secretbox";
 import { loadSettings } from "./settings";
 
@@ -188,13 +189,8 @@ export async function isHost(authorization: string | null): Promise<boolean> {
 
 const INSTALLER = /^https:\/\/download\.mql5\.com\/cdn\/web\/[a-z0-9._-]+\/mt5\/[a-z0-9._-]+\.exe$/i;
 
-// The plain MT5 knows only MetaQuotes' own servers: with any other name it does not even try to
-// sign in, and says nothing. The broker's own MT5 knows its servers. For brokers whose MT5 is
-// known here nobody has to look for the link (the file name says which one was tried).
-const BROKERS: [RegExp, string][] = [
-  [/^ICMarketsSC-/i, "https://download.mql5.com/cdn/web/18040/mt5/icmarketssc5setup.exe"],
-];
-export const installerOf = (k: Pick<Kept, "server" | "installer">): string => k.installer || (BROKERS.find(([name]) => name.test(k.server))?.[1] ?? "");
+// The broker's own MT5: the link kept with the login, or that of a broker known here (mt5brokers.ts).
+export const installerOf = (k: Pick<Kept, "server" | "installer">): string => k.installer || (brokerOfServer(k.server)?.link ?? "");
 
 // "" when saved. A login kept already is changed with an empty password: the old one stays.
 export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now()): Promise<string> {
@@ -206,6 +202,8 @@ export async function setLogin(user: string, given: { login?: unknown; server?: 
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._&():-]{1,63}$/.test(server)) return "Write the server as MT5 shows it, for example Exness-MT5Trial7.";
   if (password.length > 64 || /[\u0000-\u001f\u007f]/.test(password)) return "This password cannot be used.";
   if (installer && !INSTALLER.test(installer)) return "The broker's MT5 link starts with https://download.mql5.com/cdn/web/ and ends with .exe.";
+  const chosen = brokerOfLink(installer), real = brokerOfServer(server);
+  if (chosen && real && chosen !== real) return `${server} is a server of ${real.name}, not of ${chosen.name}: choose ${real.name}.`;
   return changing(async () => {
     const all = await kept();
     const twin = Object.entries(all).find(([u, k]) => u !== user && k.login === login && k.server.toLowerCase() === server.toLowerCase());
@@ -451,7 +449,7 @@ function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, 
   if (s.stop) {
     // What it says of a chart it could not open has nothing to do with the sign-in.
     const note = /^open chart /i.test(s.note ?? "") ? "" : s.note;
-    if (s.stop === "offline" && !note && !installerOf(k) && !/^MetaQuotes-/i.test(k.server)) return { health: "problem", text: `This MT5 does not know the server ${k.server}: check its name, and add the broker's MT5 download link in Login` };
+    if (s.stop === "offline" && !note && !installerOf(k) && !/^MetaQuotes-/i.test(k.server)) return { health: "problem", text: `This MT5 does not know the server ${k.server}: check its name, and choose its broker (or add the broker's MT5 download link) in Login` };
     return { health: "problem", text: `${STOPPED[s.stop] ?? "It cannot trade now"}${note ? ` (${note})` : ""}` };
   }
   if (nets(s)) return { health: "problem", text: NETTING };
