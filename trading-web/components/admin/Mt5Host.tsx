@@ -5,8 +5,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { BASE_PATH } from "@/lib/base";
 import { stamp } from "@/lib/format";
-import { BROKERS, brokerById, brokerOfLink, brokerOfServer } from "@/lib/mt5brokers";
+import { BROKERS } from "@/lib/mt5brokers";
 import type { Mt5Account, Mt5Settings, Mt5View } from "@/lib/mt5host";
+import { OTHER, useMt5Login } from "../mt5login";
 import { Switch } from "../ui";
 import { Line, PickLine, SwitchLine } from "./lines";
 import { Ask, callAdmin, Dialog, Empty, Metric, Panel, RowMenu, Side, tone, type Question, type Say } from "./parts";
@@ -155,45 +156,30 @@ function Connect({ secret, toast, onClose }: { secret: string; toast: Say; onClo
   );
 }
 
-const OTHER = "other"; // a broker, or a server, that is not in the list
-
 function LoginForm({ a, run, done, onClose }: { a: Mt5Account; run: Run; done: () => void; onClose: () => void }) {
-  const [f, setF] = useState({ login: a.login, server: a.server, password: "", installer: a.installer });
-  const [broker, setBroker] = useState(() => !a.login ? "" : ((brokerOfServer(a.server) ?? brokerOfLink(a.installer))?.id ?? OTHER));
-  const known = brokerById(broker);
-  const [typed, setTyped] = useState(!!known && !known.servers.includes(a.server)); // a server that is not in the list
+  const { f, broker, known, typed, same, set, pickBroker, pickServer, ready, given } = useMt5Login(a);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const set = (name: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [name]: e.target.value });
-  const same = !!a.login && f.login.trim() === a.login && f.server.trim() === a.server;
-  // Another broker: what belongs to the one before goes.
-  const pick = (id: string) => {
-    const b = brokerById(id);
-    setBroker(id);
-    setTyped(false);
-    setError("");
-    setF({ ...f, server: b ? (b.servers.includes(f.server) ? f.server : "") : (known ? "" : f.server), installer: b?.link ?? (known ? "" : f.installer) });
-  };
   return (
     <Dialog title={a.login ? `MT5 login of ${a.user}` : `Add MT5 for ${a.user}`} sub="A demo account first, until you have seen it trade" onClose={onClose}>
       <form className="adm-form" onSubmit={async (e) => {
         e.preventDefault();
         if (busy) return;
         setBusy(true);
-        const { error: wrong } = await run({ action: "login", user: a.user, ...f, installer: known?.link ?? f.installer });
+        const { error: wrong } = await run({ action: "login", user: a.user, ...given });
         setBusy(false);
         if (wrong) setError(wrong); else { done(); onClose(); }
       }}>
         <div className="adm-fields">
           <label className="adm-field"><span>Broker</span>
-            <select className="adm-input" autoFocus value={broker} onChange={(e) => pick(e.target.value)}>
+            <select className="adm-input" autoFocus value={broker} onChange={(e) => { setError(""); pickBroker(e.target.value); }}>
               {!broker && <option value="">Choose the broker</option>}
               {BROKERS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               <option value={OTHER}>Another broker</option>
             </select></label>
           <label className="adm-field"><span>Server</span>
             {known && !typed
-              ? <select className="adm-input" value={f.server} onChange={(e) => { if (e.target.value === OTHER) { setTyped(true); setF({ ...f, server: "" }); } else setF({ ...f, server: e.target.value }); }}>
+              ? <select className="adm-input" value={f.server} onChange={(e) => pickServer(e.target.value)}>
                   {!f.server && <option value="">Choose the server</option>}
                   {known.servers.map((s) => <option key={s} value={s}>{s}</option>)}
                   <option value={OTHER}>Another server…</option>
@@ -211,7 +197,7 @@ function LoginForm({ a, run, done, onClose }: { a: Mt5Account; run: Run; done: (
         {error && <p className="adm-error" role="alert">{error}</p>}
         <div className="adm-actions">
           <button type="button" className="adm-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="adm-btn primary" disabled={busy || !broker || !f.login.trim() || !f.server.trim() || (!same && !f.password)}>{busy ? <span className="spin" /> : "Save"}</button>
+          <button type="submit" className="adm-btn primary" disabled={busy || !ready}>{busy ? <span className="spin" /> : "Save"}</button>
         </div>
       </form>
     </Dialog>

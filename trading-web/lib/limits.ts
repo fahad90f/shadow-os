@@ -36,11 +36,24 @@ export function take(kind: keyof typeof RULES | string, user: string, rule: Rule
   };
 }
 
+// For what is slow or matters elsewhere (an MT5 started again on the VPS, a sign-in at a
+// broker): at most 'many' an hour. 'wait' > 0: not now; undo(): it was not done after all.
+const hours = new Map<string, number[]>();
+export function hourly(kind: string, user: string, many: number, now = Date.now()): { wait: number; undo: () => void } {
+  const key = `${kind}|${user}`;
+  const recent = (hours.get(key) ?? []).filter((t) => now - t < 3_600_000);
+  hours.set(key, recent);
+  if (recent.length >= many) return { wait: recent[0] + 3_600_000 - now, undo: () => undefined };
+  recent.push(now);
+  return { wait: 0, undo: () => { const list = hours.get(key) ?? [], at = list.lastIndexOf(now); if (at >= 0) list.splice(at, 1); } };
+}
+
 export const tooMany = (what: string) => `Too many ${what} at once: wait a minute and try again.`;
 
 export function resetLimitsForTests(): void {
   hits.clear();
   running.clear();
+  hours.clear();
 }
 
 // A route handler (run as an account, lib/session.ts) under a rule; 'counts'

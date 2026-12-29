@@ -6,14 +6,14 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconSettings } from "./Icons";
+import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconServer, IconSettings } from "./Icons";
 import logo from "./apex-logo.png";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedPct } from "@/lib/format";
 
 // Only the owner account (fahad) sees the owner-only pages; every other account
-// is a view-only dashboard (Live, History, Portfolio, Risk, About). The pages
+// sees Live, History, Portfolio, Risk, its own MT5 and About. The pages
 // are also enforced on the server (proxy.ts), so this only hides the links.
 const OWNER = "fahad";
 const PAGES = [
@@ -23,6 +23,7 @@ const PAGES = [
   { href: "/history", title: "History", long: "Trade History", icon: IconHistory, owner: false },
   { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio, owner: false },
   { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk, owner: false },
+  { href: "/mt5", title: "MT5", long: "Your MetaTrader 5 account", icon: IconServer, owner: false },
   { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts, owner: true },
   { href: "/broker", title: "Broker", long: "Broker: cTrader", icon: IconBroker, owner: true },
   { href: "/models", title: "Models", long: "Model Panel", icon: IconModels, owner: true },

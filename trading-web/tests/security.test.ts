@@ -250,8 +250,11 @@ describe("the proxy", () => {
     for (const a of ["/api/settings", "/api/desk", "/api/review", "/api/alerts", "/api/ctrader"])
       expect((await proxy(req(`http://localhost${a}`, { headers: { cookie: other } }))).status).toBe(403);
 
-    // A non-owner still sees the view-only pages.
-    for (const p of ["/", "/history", "/portfolio", "/risk", "/about"])
+    // A non-owner still sees the view-only pages, and its own MT5.
+    expect((await proxy(req("http://localhost/api/mt5account", { method: "POST", headers: { cookie: other, "sec-fetch-site": "same-origin" } }))).status).toBe(200);
+    expect((await proxy(req("http://localhost/api/mt5account", { method: "POST", headers: { cookie: other, "sec-fetch-site": "cross-site" } }))).status).toBe(403);
+    expect((await proxy(req("http://localhost/api/mt5account"))).status).toBe(401);
+    for (const p of ["/", "/history", "/portfolio", "/risk", "/mt5", "/about"])
       expect((await proxy(req(`http://localhost${p}`, { headers: { cookie: other } }))).headers.get("content-security-policy")).toBeTruthy();
 
     // The owner gets everything.
