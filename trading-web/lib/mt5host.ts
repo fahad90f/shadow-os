@@ -20,6 +20,8 @@ import { scanList } from "./bot";
 import { atmText } from "./brand";
 import { asUser, getJson, setJson, withLock } from "./db";
 import { brokerOfLink, brokerOfServer } from "./mt5brokers";
+import { dropHistory, historyAsk, historyCsv, historyView, takeHistory, type Mt5HistoryView } from "./mt5history";
+import type { Mt5Filter } from "./mt5trades";
 import { open, seal, secretboxReady } from "./secretbox";
 import { loadSettings } from "./settings";
 
@@ -142,6 +144,7 @@ async function changing<T>(work: () => Promise<T>): Promise<T> {
 // The statuses change every few seconds: they live in this server's memory, and
 // are written down once a minute (and when something is said).
 const SAVE_MS = 60_000;
+const STATUS_CHARS = 60_000; // of what an EA writes: its figures, open trades, messages and up to 100 deals
 interface Memory { statuses: Record<string, Mt5Status> | null; saved: number; host: Pick<Host, "lastSeen" | "version" | "problem" | "machine"> | null; hostSaved: number; markets: Map<string, { at: number; list: string[] }>; made: Map<string, { of: string; template: string; out: { source: string; rev: string } }> }
 const memory: Memory = ((globalThis as { __mt5host?: Memory }).__mt5host ??= { statuses: null, saved: 0, host: null, hostSaved: 0, markets: new Map(), made: new Map() });
 
@@ -155,6 +158,7 @@ export function forgetMemory(): void {
 }
 
 async function dropStatus(user: string): Promise<void> {
+  await dropHistory(user);
   const all = await statuses();
   if (!(user in all)) return;
   delete all[user];
@@ -372,20 +376,22 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
     const said = body.accounts?.[user];
     const old = have[user];
     if (said) {
-      const read = typeof said.status === "string" ? readStatus(said.status.slice(0, 20_000), k.login, ahead) : null;
+      const read = typeof said.status === "string" ? readStatus(said.status.slice(0, STATUS_CHARS), k.login, ahead) : null;
       const base: Mt5Status = old ?? { seen: 0, state: "", error: "", note: "", rev: "", at: 0, version: "", login: k.login, server: "", company: "", kind: "", currency: "", balance: 0, equity: 0, freeMargin: 0, stop: "", last: -1, hedging: false, chart: "", positions: [], said: [] };
       const next: Mt5Status = { ...base, ...read, seen: now, state: clip(said.state, 20), error: clip(said.error, 400), note: clip(said.note, 300) };
       if (read && !read.said.length) next.said = base.said; // sent only when they change
       news ||= next.state !== base.state || next.error !== base.error || next.last !== base.last || next.said.at(-1)?.time !== base.said.at(-1)?.time;
       have[user] = next;
+      if (read) await takeHistory(user, k.login, k.server, String(said.status).slice(0, STATUS_CHARS), read.balance, now);
     }
     const last = have[user]?.last ?? -1;
     const { next, list } = await asUser(user, alertBox);
     const text = mt5Text(last >= 0 ? list.filter((a) => a.id > last).slice(0, 50) : [], next - 1, now);
-    const cut = text.indexOf("\n");
+    const cut = text.indexOf("\n"), past = await historyAsk(user, k.login, k.server);
     accounts.push({
       id: user, rev: hostedSource(user, k).rev,
-      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1), full: !have[user]?.said.length,
+      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1) + past.line,
+      full: !have[user]?.said.length || past.more, // (its history comes in parts: the next one at once)
     });
   }
   if (news || now - memory.saved > SAVE_MS) {
@@ -475,6 +481,16 @@ export async function mt5View(now = Date.now()): Promise<Mt5View> {
     host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null },
     accounts: users.map((user) => accountView(user, all[user], have[user], online, now)),
   };
+}
+
+// The history of an account's MT5; null without an MT5 login.
+export async function mt5History(user: string, filter: Mt5Filter, limit?: number, now = Date.now()): Promise<Mt5HistoryView | null> {
+  const k = (await kept())[user];
+  return k ? historyView(user, k.login, k.server, filter, limit, now) : null;
+}
+export async function mt5HistoryCsv(user: string, filter: Mt5Filter, now = Date.now()): Promise<{ login: string; csv: string } | null> {
+  const k = (await kept())[user];
+  return k ? { login: k.login, csv: await historyCsv(user, k.login, k.server, filter, now) } : null;
 }
 
 // What one account sees of its own MT5 (the MT5 page): nothing of the VPS, nothing of the others.

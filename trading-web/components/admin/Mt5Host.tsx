@@ -7,6 +7,7 @@ import { BASE_PATH } from "@/lib/base";
 import { stamp } from "@/lib/format";
 import { BROKERS } from "@/lib/mt5brokers";
 import type { Mt5Account, Mt5Settings, Mt5View } from "@/lib/mt5host";
+import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "../mt5login";
 import { Switch } from "../ui";
 import { Line, PickLine, SwitchLine } from "./lines";
@@ -24,7 +25,7 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
   const [ask, setAsk] = useState<Question | null>(null);
-  const [open, setOpen] = useState<{ what: "login" | "settings" | "details"; user: string } | null>(null);
+  const [open, setOpen] = useState<{ what: "login" | "settings" | "details" | "history"; user: string } | null>(null);
 
   const run: Run = useCallback(async (body) => {
     if (body) setBusy(true);
@@ -62,6 +63,7 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
   const running = v.accounts.filter((a) => a.health === "running").length, logins = v.accounts.filter((a) => a.login).length;
   const menu = (a: Mt5Account) => a.login ? [
     { label: "Details", run: () => setOpen({ what: "details", user: a.user }) },
+    { label: "History", run: () => setOpen({ what: "history", user: a.user }) },
     { label: "Trade settings", run: () => setOpen({ what: "settings", user: a.user }) },
     { label: "Change MT5 login", run: () => setOpen({ what: "login", user: a.user }) },
     { label: "Restart MT5", run: () => void save(a.user, "restart", true, `${a.user}: its MT5 is started again.`) },
@@ -123,6 +125,11 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
       {at && open.what === "login" && <LoginForm a={at} run={run} onClose={() => setOpen(null)} done={() => toast(h.online ? `${at.user}: its MetaTrader 5 is being made on the VPS.` : "Saved.", "success")} />}
       {at && open.what === "settings" && <TradeSettings a={at} busy={busy} save={(name, value) => void save(at.user, name, value)} onClose={() => setOpen(null)} />}
       {at && open.what === "details" && <Details a={at} onClose={() => setOpen(null)} />}
+      {at && open.what === "history" && (
+        <Dialog wide="page" title={`MT5 history of ${at.user}`} sub={`${at.login} at ${at.status?.server || at.server}`} onClose={() => setOpen(null)}>
+          <Mt5History key={`${at.user} ${at.login}`} src={`/api/admin/mt5/history?user=${encodeURIComponent(at.user)}`} account={at.login} currency={at.status?.currency ?? ""} />
+        </Dialog>
+      )}
       {ask && <Ask q={ask} onClose={() => setAsk(null)} />}
     </>
   );

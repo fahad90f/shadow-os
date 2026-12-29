@@ -152,6 +152,7 @@
 /* ---- dialogs and a row's menu ---- */
 .adm-dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--a-line-2); border-radius: 14px; background: #0d1839; color: var(--a-text); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); animation: adm-in 0.16s ease-out; }
 .adm-dialog.wide { width: min(640px, calc(100vw - 24px)); }
+.adm-dialog.page { width: min(1240px, calc(100vw - 24px)); }
 .adm-dialog::backdrop { background: rgba(2, 5, 18, 0.72); }
 @keyframes adm-in { from { opacity: 0; transform: translateY(8px); } }
 .adm-dialog-box { display: flex; flex-direction: column; }

@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { eaTemplate, hostedSource, MT5_DEFAULTS, readStatus } from "../../lib/mt5host";
+import { figures, readDeal, toUtc } from "../../lib/mt5trades";
 import { CXXFLAGS } from "../cpp";
 import { mqlToCpp } from "./mql2cpp";
 
@@ -41,12 +42,19 @@ try {
   process.exit(1);
 }
 const ran = spawnSync(program, { encoding: "utf8" });
-const [before, rest = ""] = ran.stdout.split("STATUS\n"), [status, after = ""] = rest.split("END\n");
-process.stdout.write(before + after + ran.stderr);
+const part = (name: string) => new RegExp(`^${name}\\n([^]*?)^END\\n`, "m").exec(ran.stdout)?.[1] ?? "";
+const status = part("STATUS"), deals = part("HISTORY");
+process.stdout.write(ran.stdout.replace(/^(STATUS|HISTORY)\n[^]*?^END\n/gm, "") + ran.stderr);
 // What the EA writes is what the website reads.
 const read = readStatus(status, "5012345");
 const p = read?.positions[0];
 const right = read && read.rev === made.rev && read.kind === "demo" && read.balance === 10000 && !read.stop && read.hedging && read.last === 41
   && p && p.ref === 38 && p.symbol === "GOLD" && p.side === "buy" && p.lots === 0.1 && p.sl === 1990.2 && read.said.some((s) => s.text.startsWith("opened BUY 0.10 GOLD"));
 if (!right) console.log("FAIL: the website does not read the EA's report:", status, read);
-process.exit(ran.status === 0 && right ? 0 : 1);
+// And of its history: a deposit and three trades, one of them by hand.
+const list = deals.split("\n").map(readDeal).filter((d) => !!d), utc = toUtc(7200, Date.UTC(2026, 11, 29));
+const h = figures(list, utc, { since: 0, market: "", by: "", tz: 0 }), t = h.trades[0];
+const same = list.length === 7 && h.stats.deposits === 10000 && h.money[0].text === "Deposit / bank" && h.trades.length === 3 && h.stats.net === 895.8 && h.trades.filter((x) => !x.bot).length === 1
+  && t.ref === 2 && t.model === "7A" && t.side === "buy" && t.symbol === "GOLD" && t.lots === 0.1 && t.open === 2000.25 && t.close === 2030.25 && t.sl === 1990.25 && t.reason === "take_profit" && t.closedAt === 1766000150000 - 7_200_000;
+if (!same) console.log("FAIL: the website does not read the EA's history:", list.length, h.stats, h.trades);
+process.exit(ran.status === 0 && right && same ? 0 : 1);

@@ -203,11 +203,11 @@ describe("what the VPS says and is told", () => {
     for (let i = 1; i <= 5; i++) await db.asUser("ann", () => alerts.pushAlert({ ...OPEN, ref: i }));
     const first = (await mt5.hear({ now: NOW }, NOW)).accounts.find((a) => a.id === "ann")!;
     expect(first.head).toMatch(/^OK\|5\|\d+\|0\|[A-Z0-9,]+$/);
-    expect(first.lines).toBe(""); // nothing known of it: it starts from the newest one
+    expect(first.lines).toBe("H|0|0\n"); // nothing known of it: it starts from the newest one
     const after = (await say("ann", report({ last: 3 }))).accounts.find((a) => a.id === "ann")!;
-    expect(after.lines.trim().split("\n").map((l) => l.split("|")[1])).toEqual(["4", "5"]);
+    expect(after.lines.trim().split("\n").map((l) => l.split("|").slice(0, 2).join(" "))).toEqual(["A 4", "A 5", "H 0"]); // H: how far the site has its history
     await mt5.changeMt5("ann", "trading", true);
-    expect((await say("ann", report({ last: 5 }))).accounts.find((a) => a.id === "ann")).toMatchObject({ lines: "", head: expect.stringMatching(/^OK\|5\|\d+\|1\|/) });
+    expect((await say("ann", report({ last: 5 }))).accounts.find((a) => a.id === "ann")).toMatchObject({ lines: "H|0|0\n", head: expect.stringMatching(/^OK\|5\|\d+\|1\|/) });
   });
 
   it("shows how it stands: figures, trades, messages, and what is wrong", async () => {

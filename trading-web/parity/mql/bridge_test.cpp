@@ -30,7 +30,7 @@ static bool saidIt(const string &part) { for (const string &s : w.said) if (s.fi
 // The EA in use: its timer runs once a second, its tick with every new price.
 struct Ea { int (*init)(); void (*deinit)(const int); void (*timer)(); void (*tick)(); void (*fresh)(); };
 #define FRESH(ns) [] { ns::g_last = -1; ns::g_lastKey = ""; ns::g_lastError = 0; ns::g_lastCleanup = 0; ns::g_since = 0; ns::g_mapFrom.m_items.clear(); ns::g_mapTo.m_items.clear(); ns::g_cacheSite.m_items.clear(); ns::g_cacheBroker.m_items.clear(); }
-#define FRESH_VPS(ns) [] { FRESH(ns)(); ns::g_said.m_items.clear(); ns::g_trading = false; ns::g_heard = -1; ns::g_mine = false; ns::g_reported = 0; ns::g_ready.m_items.clear(); ns::g_chart = ""; ns::g_signedIn = false; }
+#define FRESH_VPS(ns) [] { FRESH(ns)(); ns::g_said.m_items.clear(); ns::g_trading = false; ns::g_heard = -1; ns::g_mine = false; ns::g_reported = 0; ns::g_ready.m_items.clear(); ns::g_chart = ""; ns::g_signedIn = false; ns::g_toldTime = -1; ns::g_toldDeal = 0; }
 static Ea HOME{home::OnInit, home::OnDeinit, home::OnTimer, home::OnTick, FRESH(home)};
 static Ea VPS1{vps1::OnInit, vps1::OnDeinit, vps1::OnTimer, vps1::OnTick, FRESH_VPS(vps1)};
 static Ea VPS2{vps2::OnInit, vps2::OnDeinit, vps2::OnTimer, vps2::OnTick, FRESH_VPS(vps2)};
@@ -42,6 +42,36 @@ static std::vector<string> g_alerts; // what the website would send
 static long long g_lastId = 0;
 static bool g_trading = true, g_agent = true; // the switch on the dashboard; the VPS program at work
 
+// The website, as far as the account's history goes (lib/mt5history.ts): what it has, and what it asks for next.
+static bool g_asks = false;
+static std::vector<std::vector<string>> g_have;
+static string g_newest = "0|0";
+static int g_told = 0, g_mostLines = 0;
+static size_t g_longest = 0;
+static std::vector<string> cut(const string &t, char by) { std::vector<string> out; size_t at = 0; for (;;) { const size_t p = t.find(by, at); out.push_back(t.substr(at, p == string::npos ? p : p - at)); if (p == string::npos) return out; at = p + 1; } }
+static std::vector<string> g_total; // the last T line
+static void hearHistory()
+{
+    std::vector<std::vector<string>> came;
+    std::vector<string> head;
+    const string st = w.files["apex\\status.txt"];
+    for (const string &line : cut(st, '\n')) {
+        if (line.rfind("T|", 0) == 0) head = cut(line, '|');
+        if (line.rfind("D|", 0) == 0) came.push_back(cut(line, '|'));
+    }
+    if (head.size() < 7 || head[5] + "|" + head[6] != g_newest) return;
+    g_total = head;
+    g_longest = std::max(g_longest, st.size());
+    g_mostLines = std::max(g_mostLines, int(came.size()));
+    if (!came.empty()) g_told++;
+    for (const auto &d : came) {
+        bool had = false;
+        for (const auto &h : g_have) had = had || h[1] == d[1];
+        if (!had) g_have.push_back(d);
+    }
+    if (!g_have.empty()) g_newest = g_have.back()[2] + "|" + g_have.back()[1];
+}
+
 static void put()
 {
     if (!g_agent) return;
@@ -50,6 +80,7 @@ static void put()
     w.web = t + "\n";
     t += string("|") + (g_trading ? "1" : "0") + "|EURUSD,XAUUSD,NAS100|" + ms + "\n";
     for (const string &a : g_alerts) { t += a + "\n"; w.web += a + "\n"; }
+    if (g_asks) { hearHistory(); t += "H|" + g_newest + "\n"; }
     w.files["apex\\alerts.txt"] = t;
 }
 static void run(int seconds) { for (int i = 0; i < seconds; i++) { put(); for (Ea &e : g_running) e.timer(); w.now += 1; } }
@@ -57,6 +88,7 @@ static void begin(const string &name, bool vps = true)
 {
     g_case = name;
     w = World();
+    g_asks = false; g_have.clear(); g_newest = "0|0"; g_told = 0; g_mostLines = 0; g_longest = 0; g_total.clear();
     g_alerts.clear(); g_lastId = 40; g_trading = true; g_agent = true; g_running.clear();
     w.markets["EURUSD"] = {1.10000, 1.10010, 0.00001, 0.00001, 1, 100000, 0.01, 100, 0.01, 5, 0, 4};
     w.markets["GOLD"] = {2000.00, 2000.20, 0.01, 0.01, 1, 100, 0.01, 50, 0.01, 2, 0, 4};
@@ -313,6 +345,74 @@ int main()
     check(w.requests == 1, "nothing new while the VPS program is away");
     price("GOLD", 2015.20);
     near(w.open[0].sl, 2010.20, "but the stop is moved all the same");
+
+    // The account's own history: a deposit, then trades of two deals each (the broker's clock is two hours ahead).
+    const auto trades = [](int from, int to) {
+        for (int i = from; i < to; i++) {
+            const long long at = 1766000000000LL + i * 60000LL;
+            const ulong t = ulong(700000 + i * 2);
+            w.deals.push_back({t, at, i % 2, 0, (long long)t, "GOLD", 0.1, 2000.25, 0, -0.35, 0, 0, 1990.25, 2030.25, i % 5 ? 3 : 0, i % 5 ? 26121400 : 0, i % 5 ? "Apex #" + std::to_string(i) + " M7A" : ""});
+            w.deals.push_back({t + 1, at + 30000, 1 - i % 2, 1, (long long)t, "GOLD", 0.1, 2030.25, 300.5, -0.35, -1.2, 0, 1990.25, 2030.25, 5, i % 5 ? 26121400 : 0, "[tp 2030.25]"});
+        }
+    };
+    const auto whole = [] { if (g_have.size() != w.deals.size()) return false; for (size_t i = 0; i < g_have.size(); i++) if (g_have[i][1] != std::to_string(w.deals[i].ticket)) return false; return true; };
+    begin("VPS: the account's history");
+    w.deals.push_back({699999, 1765990000000LL, 2, 0, 0, "", 0, 0, 10000, 0, 0, 0, 0, 0, 0, 0, "Deposit | bank"});
+    trades(0, 3);
+    run(40);
+    check(w.files["apex\\status.txt"].find("\nT|") == string::npos && w.files["apex\\status.txt"].find("\nD|") == string::npos, "nothing of it before the website asks");
+    g_asks = true;
+    run(10);
+    check(whole() && g_told == 1, "all of it, told once: " + std::to_string(g_have.size()));
+    check(g_total.size() == 7 && g_total[1] == "7" && g_total[2] == "0" && g_total[3] == "7200" && g_total[4] == "0", "how much, and the broker's clock");
+    {
+        const string text = "S|r|1|1|5012345|x|x|demo|USD|1|1|1||1|1|1|1|x\n" + [] { string t; for (const auto &d : g_have) { for (size_t i = 0; i < d.size(); i++) t += (i ? "|" : "") + d[i]; t += "\n"; } return t; }();
+        std::printf("HISTORY\n%sEND\n", text.c_str());
+    }
+    trades(3, 4);
+    w.deals.push_back({w.deals.back().ticket + 1, w.deals.back().ms, 0, 1, 1, "GOLD", 0.1, 2030.25, 0, 0, 0, 0, 0, 0, 0, 0, ""}); // at the same moment
+    run(6);
+    check(whole() && g_told == 2, "new deals follow, each once: " + std::to_string(g_have.size()));
+    run(60);
+    check(g_told == 2, "and nothing is told again");
+    alert("open", 41, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 1, "alerts are traded beside it");
+    w.allowed = false;
+    w.said.clear();
+    g_alerts.clear();
+    run(120);
+    check(!saidIt("new alerts wait"), "the website's question is not taken for an alert");
+
+    begin("VPS: a long history comes in parts, the oldest first");
+    g_asks = true;
+    trades(0, 412);
+    run(30);
+    const size_t early = g_have.size();
+    run(60);
+    check(early < w.deals.size() && whole(), "all of it in the end: " + std::to_string(g_have.size()));
+    check(g_mostLines == 100, "a hundred at a time: " + std::to_string(g_mostLines));
+    check(g_longest < 30000, "no more than the website reads: " + std::to_string(g_longest));
+
+    begin("VPS: a terminal that has not loaded its history yet");
+    g_asks = true;
+    trades(0, 20);
+    w.history = 0;
+    run(15);
+    check(g_total.empty(), "says nothing of it for the first seconds");
+    w.history = -1;
+    run(20);
+    check(whole(), "then all of it");
+    w.connected = false;
+    w.files["apex\\status.txt"] = "";
+    run(5);
+    check(w.files["apex\\status.txt"].find("\nT|") == string::npos, "nothing without the broker");
+
+    begin("VPS: more than is kept");
+    g_asks = true;
+    trades(0, 5030);
+    run(520);
+    check(g_have.size() == 10000 && g_have.front()[1] == std::to_string(w.deals[60].ticket) && g_total[1] == "10000" && g_total[4] == "60", "the newest ten thousand deals: " + std::to_string(g_have.size()));
 
     // A long random walk: a stop never goes back, a trade never loses more than its risk, one request an alert.
     unsigned x = 12345;
