@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useTilt } from "@/components/fx";
 import { useTurnstile } from "@/components/useTurnstile";
+import { Disclaimer } from "@/components/Disclaimer";
 import { Logo } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
 
@@ -20,6 +21,7 @@ export default function LoginPage() {
   const turnstile = useTurnstile("login");
   return (
     <main className="login">
+      <Disclaimer />
       <section className="login-hero">
         <span className="login-kicker"><span className="dot" /> Paper trading on live prices</span>
         <h1 className="login-title">Apex Forex <span className="gradient-text">Trading</span></h1>

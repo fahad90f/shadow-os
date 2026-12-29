@@ -138,6 +138,13 @@ p { margin: 0; }
 .menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: 13px; }
 .menu-item:hover { background: var(--down-soft); color: var(--down); }
 
+/* The disclaimer, running across under the deck. */
+.disclaimer { position: sticky; top: 60px; z-index: 29; height: 32px; overflow: hidden; background: rgba(26, 23, 32, 0.94); border-bottom: 1px solid var(--line); color: var(--gold-light); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+.disclaimer p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.disclaimer-track { display: flex; width: max-content; height: 100%; align-items: center; animation: marquee 75s linear infinite; }
+.disclaimer-track span { padding-right: 72px; white-space: nowrap; }
+.disclaimer:hover .disclaimer-track { animation-play-state: paused; }
+
 /* The watchlist's prices, running across under the deck. */
 .ticker {
   position: relative; z-index: 2; height: 34px; overflow: hidden; border-bottom: 1px solid var(--line); background: rgba(2, 7, 30, 0.72);
@@ -501,7 +508,8 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radi
 .gradient-text { background: linear-gradient(90deg, #c9a24a 0%, #f3dc8e 25%, #d4a84c 50%, #f3dc8e 75%, #c9a24a 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
 
 /* ---- sign in ------------------------------------------------------------------ */
-.login { position: relative; z-index: 1; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); align-items: center; gap: 48px; padding: 48px clamp(16px, 6vw, 96px); }
+.login { position: relative; z-index: 1; min-height: 100vh; overflow-x: clip; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); align-items: center; gap: 48px; padding: 48px clamp(16px, 6vw, 96px); }
+.login > .disclaimer { position: absolute; top: 0; left: 0; right: 0; }
 .login-hero { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 22px; max-width: 620px; animation: fade-up 1s var(--ease) backwards; }
 .login-hero::before { content: ""; position: absolute; inset: -90px -140px; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 62% 58% at 42% 46%, rgba(2, 7, 30, 0.9), rgba(2, 7, 30, 0.6) 55%, transparent 82%); }
 .login-kicker { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; padding: 7px 16px; border-radius: 999px; font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--gold); background: rgba(212, 168, 76, 0.08); border: 1px solid rgba(212, 168, 76, 0.3); }
@@ -570,12 +578,13 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radi
 @media (max-width: 1100px) {
   .live-grid { grid-template-columns: 1fr; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .login { grid-template-columns: 1fr; gap: 32px; padding-top: 40px; }
+  .login { grid-template-columns: 1fr; gap: 32px; padding-top: 72px; }
   .login-hero { max-width: none; }
   .deck-clock { display: none; }
 }
 @media (max-width: 760px) {
   .deck { height: 54px; padding: 0 14px; gap: 10px; }
+  .disclaimer { top: 54px; }
   .rail { display: none; }
   .deck-right { margin-left: auto; gap: 8px; }
   .deck-word { font-size: 13px; letter-spacing: 0.12em; }
@@ -623,13 +632,15 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radi
   .mcard { --first: 150px; --next: 80px; width: 200px; margin-left: -100px; height: 124px; padding: 12px 13px 10px; }
   .mcard-price { font-size: 22px; }
   .carousel-arrow { top: 50px; width: 34px; height: 34px; }
-  .login { padding: 28px 16px; }
+  .login { padding: 60px 16px 28px; }
   .login-form { padding: 24px 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .tilt, .login-card { transform: none !important; }
   .ticker-track { animation: none !important; }
+  .disclaimer-track { display: none; }
+  .disclaimer p { position: static; width: auto; height: 100%; clip-path: none; display: flex; align-items: center; justify-content: center; padding: 0 14px; text-align: center; font-size: 11px; line-height: 14px; }
 }
 
 /* A plain text link (Alerts page). */

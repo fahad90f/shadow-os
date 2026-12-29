@@ -8,6 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconServer, IconSettings } from "./Icons";
 import logo from "./apex-logo.png";
+import { Disclaimer } from "./Disclaimer";
 import { useMt5 } from "./Mt5Account";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
@@ -226,6 +227,7 @@ function Frame({ children }: { children: ReactNode }) {
     <div className="app">
       <div className="spotlight" aria-hidden />
       <Deck />
+      <Disclaimer />
       <Ticker />
       <main className="stage">{children}</main>
       <StatusBar />
