@@ -179,6 +179,8 @@ export function Notices() {
         </div>
       )}
       {state.account.halted && <div className="notice error">Trading is halted: {state.mt5 ? "the website's own account" : "the account"} fell past its drawdown limit. Resume on the Risk Manager page.</div>}
+      {state.mt5?.limits.why === "halt" && <div className="notice error">No new trades on MT5 account {state.mt5.login}: it fell past its drawdown limit. Resume on the Risk Manager page.</div>}
+      {state.mt5?.limits.why === "day" && <div className="notice">No more new trades on MT5 account {state.mt5.login} today: it reached its daily loss limit. Open trades keep their stops.</div>}
       {state.settings.news.enabled && state.news.error && state.news.read === 0 && (
         <div className="notice">
           The news calendar could not be read ({state.news.error}), and no copy of it is kept yet: until it can be read, no trade is held back

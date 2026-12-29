@@ -360,9 +360,18 @@ as before.)
   With an MT5 account connected, *Live*, *History*, *Portfolio* and *Risk*
   show that account: its balance, open trades (those placed by hand too),
   closed trades and risk (`lib/mt5book.ts`, `state.mt5`), with a switch to
-  the website's own account (`components/Mt5Account.tsx`). Only shown: the
-  bot still decides its trades on the website's account, so the daily loss
-  limit, the drawdown halt and the number of open positions count there.
+  the website's own account (`components/Mt5Account.tsx`). The bot still
+  decides its trades on the website's account. The limits of the *Risk* page
+  (daily loss limit, drawdown halt, open positions) count on both accounts,
+  each on its own money (`lib/mt5limits.ts`): at one of the MT5's no new
+  trade is placed there, its open ones go on, and the website goes on
+  trading. The site works out at which equity the MT5's limits lie and tells
+  them to the program (`M|open trades|equity|equity|halted` among the
+  alerts), which looks at its equity and open trades (those placed by hand
+  too) right before it places a trade (the home program does not).
+  The day is the UTC day, the drawdown
+  is counted from the first time the MT5 was seen or the last *Resume*, and
+  money paid in or taken out is neither a gain nor a loss.
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
   of the trading accounts it allowed: any broker that offers cTrader, demo

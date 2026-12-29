@@ -143,6 +143,12 @@ export async function historyWhole(user: string, login: string, server: string, 
   return { at: h.at, reading: !h.at || h.more > 0, figures: w.out, credit: w.credit };
 }
 
+// The deals themselves, for the limits (lib/mt5limits.ts); not ready while they are still coming in.
+export async function historyDeals(user: string, login: string, server: string, now: number): Promise<{ ready: boolean; deals: Deal[]; left: number; utc: (ms: number) => number }> {
+  const h = await historyOf(user, login, server);
+  return { ready: h.at > 0 && !h.more && !memory.again.has(user), deals: h.deals, left: h.left, utc: toUtc(h.ahead, now) };
+}
+
 export async function historyCsv(user: string, login: string, server: string, f: Mt5Filter, now = Date.now()): Promise<string> {
   return tradesCsv((await read(user, login, server, f, now)).out.trades, f.tz);
 }

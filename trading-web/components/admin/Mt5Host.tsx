@@ -66,6 +66,7 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
     { label: "History", run: () => setOpen({ what: "history", user: a.user }) },
     { label: "Trade settings", run: () => setOpen({ what: "settings", user: a.user }) },
     { label: "Change MT5 login", run: () => setOpen({ what: "login", user: a.user }) },
+    ...(a.limits?.why === "halt" ? [{ label: "Resume after its drawdown limit", run: () => void save(a.user, "resume", true, `${a.user}: new trades go to its MT5 again.`) }] : []),
     { label: "Restart MT5", run: () => void save(a.user, "restart", true, `${a.user}: its MT5 is started again.`) },
     { label: "Remove from VPS", danger: true, run: () => setAsk({
       title: `Remove ${a.user}'s MT5?`, text: "Its MetaTrader 5 is closed and taken off the VPS, and the login is forgotten here. Trades that are open stay at the broker with their stop loss and take profit, but nothing moves or closes them any more.",

@@ -20,6 +20,7 @@ import { scanList } from "./bot";
 import { atmText } from "./brand";
 import { asUser, getJson, setJson, withLock } from "./db";
 import { brokerOfLink, brokerOfServer } from "./mt5brokers";
+import { dropLimits, limitLine, limitsView, resumeMt5, watchMt5, type Mt5Limits } from "./mt5limits";
 import { dropHistory, historyAsk, historyCsv, historyView, takeHistory, type Mt5HistoryView } from "./mt5history";
 import type { Mt5Filter } from "./mt5trades";
 import { open, seal, secretboxReady } from "./secretbox";
@@ -160,6 +161,7 @@ export function forgetMemory(): void {
 
 async function dropStatus(user: string): Promise<void> {
   await dropHistory(user);
+  await dropLimits(user);
   const all = await statuses();
   if (!(user in all)) return;
   delete all[user];
@@ -254,13 +256,19 @@ async function elsewhere(login: string, now: number): Promise<string> {
 const nets = (s: Mt5Status | undefined) => !!s?.currency && !s.hedging;
 const NETTING = "This is a netting account: it joins two trades of one market into one. Open a hedging account at the broker and enter that login";
 
-// "" when changed: 'trading', 'restart', or one of the settings.
+// "" when changed: 'trading', 'restart', 'resume' (after a drawdown halt), or one of the settings.
 export async function changeMt5(user: string, name: string, value: unknown, now = Date.now()): Promise<string> {
   const mine = (await kept())[user];
   if (!mine) return "Enter this account's MT5 login first.";
   if (name === "trading" && value === true && (await elsewhere(mine.login, now)))
     return `The EA on another computer is trading MT5 account ${mine.login} now. Take it off its chart there first, or every trade is placed twice; then try again in 10 minutes.`;
   if (name === "trading" && value === true && nets((await statuses())[user])) return NETTING;
+  if (name === "resume") {
+    const s = (await statuses())[user];
+    if (!s?.currency) return "This MT5 has not told its figures yet; try again in a minute.";
+    await resumeMt5(user, mine.login, mine.server, s.equity, now);
+    return "";
+  }
   const next = name === "trading" || name === "restart" ? null : setting(name, value);
   if (next && "error" in next) return next.error;
   return changing(async () => {
@@ -386,7 +394,10 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
       if (read && !read.said.length) next.said = base.said; // sent only when they change
       news ||= next.state !== base.state || next.error !== base.error || next.last !== base.last || next.said.at(-1)?.time !== base.said.at(-1)?.time;
       have[user] = next;
-      if (read) await takeHistory(user, k.login, k.server, String(said.status).slice(0, STATUS_CHARS), read.balance, now);
+      if (read) {
+        await takeHistory(user, k.login, k.server, String(said.status).slice(0, STATUS_CHARS), read.balance, now);
+        if (read.stop !== "offline" && read.stop !== "login" && read.currency) await watchMt5(user, k.login, k.server, read, now);
+      }
     }
     const last = have[user]?.last ?? -1;
     const { next, list } = await asUser(user, alertBox);
@@ -394,7 +405,7 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
     const cut = text.indexOf("\n"), past = await historyAsk(user, k.login, k.server);
     accounts.push({
       id: user, rev: hostedSource(user, k).rev,
-      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1) + past.line,
+      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1) + (await limitLine(user, k.login, k.server)) + past.line,
       full: !have[user]?.said.length || past.more, // (its history comes in parts: the next one at once)
     });
   }
@@ -434,6 +445,7 @@ export interface Mt5Account {
   health: "none" | "waiting" | "working" | "running" | "problem";
   text: string; // how it stands, in words
   status: Mt5Status | null;
+  limits: Mt5Limits | null; // the account's limits on this MT5; null: it has not told its figures yet
 }
 export interface Mt5View {
   ready: boolean; // passwords can be kept
@@ -450,7 +462,12 @@ const STOPPED: Record<string, string> = {
 };
 const WORKING: Record<string, string> = { new: "Next in line on the VPS", installing: "Installing MetaTrader 5", compiling: "Making its program", starting: "Starting MetaTrader 5", stopped: "Restarting" };
 
-function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, rev: string, now: number): Pick<Mt5Account, "health" | "text"> {
+// Why no new trade goes there though they are switched on.
+const LIMITED: Record<Mt5Limits["why"], string> = {
+  "": "", halt: "no new trades: past its drawdown limit, until resumed", day: "no more new trades today: the daily loss limit is reached", open: "no new trade now: as many are open as allowed",
+};
+
+function health(k: Kept | undefined, s: Mt5Status | undefined, limits: Mt5Limits | null, online: boolean, rev: string, now: number): Pick<Mt5Account, "health" | "text"> {
   if (!k) return { health: "none", text: "No MT5 login yet" };
   if (!online) return { health: "waiting", text: "Waiting for the VPS" };
   if (!s || !s.state) return { health: "working", text: WORKING.new };
@@ -465,13 +482,14 @@ function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, 
   }
   if (nets(s)) return { health: "problem", text: NETTING };
   if (s.rev !== rev) return { health: "working", text: "Taking its new settings" };
-  return { health: "running", text: k.trading ? "Connected, new trades on" : "Connected, new trades off" };
+  return { health: "running", text: !k.trading ? "Connected, new trades off" : limits?.why ? `Connected, ${LIMITED[limits.why]}` : "Connected, new trades on" };
 }
 
-function accountView(user: string, k: Kept | undefined, s: Mt5Status | undefined, online: boolean, now: number): Mt5Account {
+async function accountView(user: string, k: Kept | undefined, s: Mt5Status | undefined, online: boolean, now: number): Promise<Mt5Account> {
+  const limits = k && s?.currency ? await limitsView(user, k.login, k.server, s, now) : null;
   return {
     user, login: k?.login ?? "", server: k?.server ?? "", installer: k?.installer ?? "", trading: k?.trading ?? false, settings: { ...MT5_DEFAULTS, ...k?.settings },
-    ...health(k, s, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null,
+    ...health(k, s, limits, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null, limits,
   };
 }
 
@@ -483,7 +501,7 @@ export async function mt5View(now = Date.now()): Promise<Mt5View> {
   return {
     ready: secretboxReady(),
     host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null },
-    accounts: users.map((user) => accountView(user, all[user], have[user], online, now)),
+    accounts: await Promise.all(users.map((user) => accountView(user, all[user], have[user], online, now))),
   };
 }
 
@@ -501,5 +519,5 @@ export async function mt5HistoryCsv(user: string, filter: Mt5Filter, now = Date.
 export interface OwnMt5 { ready: boolean; online: boolean; account: Mt5Account }
 export async function ownMt5(user: string, now = Date.now()): Promise<OwnMt5> {
   const h = { ...(await host()), ...memory.host }, online = answers(h, now);
-  return { ready: secretboxReady() && !!h.hash && (await botAccounts()).includes(user), online, account: accountView(user, (await kept())[user], (await statuses())[user], online, now) };
+  return { ready: secretboxReady() && !!h.hash && (await botAccounts()).includes(user), online, account: await accountView(user, (await kept())[user], (await statuses())[user], online, now) };
 }

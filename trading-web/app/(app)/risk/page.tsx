@@ -3,16 +3,16 @@
 // Risk Manager: the account's limits and the paper account's costs; with an MT5
 // account connected, that account's risk (state.mt5).
 import Link from "next/link";
-import { AccountStrip, plusMinus, riskNote, useMt5 } from "@/components/Mt5Account";
+import { AccountStrip, plusMinus, riskNote, useMt5, useMt5Change } from "@/components/Mt5Account";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Stat, TopBar } from "@/components/ui";
-import { BASE_PATH } from "@/lib/base";
-import { money, pct, signedMoney, signedPct } from "@/lib/format";
+import { money, pct, signedMoney, stamp } from "@/lib/format";
 import type { Mt5Book } from "@/lib/mt5book";
+import type { AppState } from "@/lib/view";
 
 export default function RiskPage() {
   const { state, setSetting, act, toast } = useApp();
-  const mt5 = useMt5();
+  const mt5 = useMt5(), change = useMt5Change();
   if (!state) return (<><TopBar title="Risk Manager" /><div className="page"><Notices /></div></>);
   const r = state.settings.risk, p = state.settings.paper;
   const set = (name: string) => (v: number) => setSetting("risk", name, v);
@@ -24,10 +24,10 @@ export default function RiskPage() {
         <AccountStrip />
         {mt5 ? (
           <div className="grid grid-4">
-            <Stat label="Drawdown now" value={pct(mt5.belowPct, 2)} sub={`largest so far ${pct(mt5.drawdownPct, 2)}`} />
+            <Stat label="Drawdown now" value={pct(mt5.limits.belowPct, 2)} tone={mt5.limits.why === "halt" ? "down" : ""} sub={`halt at ${pct(mt5.limits.belowLimit, 0)}`} />
             <Stat label="Today" value={plusMinus(mt5.today.net)} tone={mt5.today.net >= 0 ? "up" : "down"}
-                  sub={`${mt5.currency}${mt5.today.pct ? `, ${signedPct(mt5.today.pct)}` : ""}; ${mt5.today.trades} closed trade${mt5.today.trades === 1 ? "" : "s"}`} />
-            <Stat label="Open positions" value={String(mt5.positions.length)} sub={`open P&L ${plusMinus(mt5.floating)}`} />
+                  sub={`${mt5.currency}; ${mt5.limits.dayPct ? `${pct(mt5.limits.dayPct, 2)} lost with open trades` : "nothing lost"}, limit ${pct(mt5.limits.dayLimit, 1)}`} />
+            <Stat label="Open positions" value={`${mt5.positions.length} / ${mt5.limits.most}`} sub={`open P&L ${plusMinus(mt5.floating)}`} />
             <Stat label="At risk now" value={money(mt5.atRisk)} sub={riskNote(mt5)} />
           </div>
         ) : <div className="grid grid-4">
@@ -38,6 +38,14 @@ export default function RiskPage() {
           <Stat label="Open positions" value={`${state.positions.length} / ${r.max_open_positions}`} />
           <Stat label="At risk now" value={money(state.account.openRisk)} sub="if every open stop is hit" />
         </div>}
+        {state.mt5?.limits.why === "halt" && (
+          <Card title="No new trades on your MT5">
+            <div className="row wrap">
+              <p className="small" style={{ flex: 1 }}>MT5 account {state.mt5.login} fell past its drawdown limit. Its open trades keep their stops; no new trade is placed there until you resume. Resuming measures drawdown from its current value.</p>
+              <button className="btn primary" onClick={() => void change("resume", true, "New trades go to your MT5 again.")}>Resume MT5</button>
+            </div>
+          </Card>
+        )}
         {state.account.halted && (
           <Card title="Trading is halted">
             <div className="row wrap">
@@ -59,7 +67,7 @@ export default function RiskPage() {
             {mt5 ? <Mt5Risk m={mt5} /> : <Setting title="Risk per trade" sub={`${r.risk_per_trade_pct} % of the account value: ${money((state.account.equity * r.risk_per_trade_pct) / 100)} USD now (of ${money(state.account.equity)}). Every trade on every market is sized so that its stop loses this: a near stop gives a bigger position, a far one a smaller one. Less only when the account's free margin at its leverage cannot carry the position.`}>
               <NumberField label="Risk per trade" value={r.risk_per_trade_pct} onSave={set("risk_per_trade_pct")} step={0.1} min={0.1} max={5} unit="%" />
             </Setting>}
-            <Setting title="Daily loss limit" sub="Of the day's starting value; then no new trades today.">
+            <Setting title="Daily loss limit" sub={`Of the day's starting value; then no new trades today.${mt5 ? " For your MT5 and for the website's account, each on its own." : ""}`}>
               <NumberField label="Daily loss limit" value={r.max_daily_loss_pct} onSave={set("max_daily_loss_pct")} step={0.5} min={0.5} max={20} unit="%" />
             </Setting>
             <Setting title="Drawdown halt" sub="Below the account's peak; then trading halts until you resume.">
@@ -82,19 +90,7 @@ export default function RiskPage() {
             </Setting>
           </Card>
           {mt5 ? (
-            <Card title="Where the limits are counted">
-              <p className="small muted" style={{ lineHeight: 1.6 }}>
-                The bot decides its trades on the website&apos;s own account, and your MT5 takes the same trades with its own size. The daily
-                loss limit, the drawdown halt and the number of open positions are therefore counted on the website&apos;s account, not on
-                the MT5 balance. When one of them is reached there, no new trade goes to your MT5 either.
-              </p>
-              <dl className="kv" style={{ marginTop: 12 }}>
-                <dt>Website account</dt><dd>{money(state.account.equity)} {state.account.currency}</dd>
-                <dt>Today there</dt><dd className={state.account.realizedToday < 0 ? "down" : ""}>{plusMinus(state.account.realizedToday)}, limit {money((state.account.dayStartEquity * r.max_daily_loss_pct) / 100)}</dd>
-                <dt>Drawdown there</dt><dd>{pct(state.account.drawdownPct, 2)}, halt at {pct(r.max_drawdown_pct, 0)}</dd>
-                <dt>Open there</dt><dd>{state.positions.length} of {r.max_open_positions}</dd>
-              </dl>
-            </Card>
+            <Limits m={mt5} state={state} />
           ) : <div className="col" style={{ gap: 16 }}>
             <Card title="For trades placed by hand from an AI signal">
               <p className="small muted" style={{ marginBottom: 6 }}>Used only where a signal is weighed with the AI team's view.</p>
@@ -126,7 +122,7 @@ export default function RiskPage() {
 
 // What a new trade risks on the MT5 account: its own setting (the same as on the MT5 page), in its own money.
 function Mt5Risk({ m }: { m: Mt5Book }) {
-  const { refresh, toast } = useApp();
+  const change = useMt5Change();
   const { sizeBy, riskPct, fixedLots, multiplier } = m.size;
   if (sizeBy !== "risk") return (
     <Setting title="Trade size on MT5" sub={sizeBy === "fixed" ? `${fixedLots} lots each, whatever the stop loses. To risk a percentage of the MT5 account instead, choose Risk % on the MT5 page.`
@@ -134,17 +130,40 @@ function Mt5Risk({ m }: { m: Mt5Book }) {
       <Link className="btn small" href="/mt5">MT5 page</Link>
     </Setting>
   );
-  const save = async (value: number) => {
-    const r = await fetch(`${BASE_PATH}/api/mt5account`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "change", name: "riskPct", value }) }).catch(() => null);
-    const got = (r ? await r.json().catch(() => ({})) : {}) as { error?: string };
-    const wrong = got.error || (r?.ok ? "" : "That did not work; try again.");
-    toast(wrong || "Saved. Your MT5 starts again with it within a minute.", wrong ? "error" : "success");
-    if (!wrong) await refresh();
-    return wrong;
-  };
+  const save = (value: number) => change("riskPct", value, "Saved. Your MT5 starts again with it within a minute.");
   return (
     <Setting title="Risk per trade on MT5" sub={`${riskPct} % of the MT5 account's equity: ${money((m.equity * riskPct) / 100)} ${m.currency} now (of ${money(m.equity)}). Every new trade there is sized so that its stop loses this. A change starts your MT5 again within a minute; your broker keeps the stops meanwhile.`}>
       <NumberField label="Risk per trade on MT5" value={riskPct} onSave={save} step={0.1} min={0.01} max={10} unit="%" />
     </Setting>
+  );
+}
+
+// Both accounts under the same limits, each counted on its own money.
+function Limits({ m, state }: { m: Mt5Book; state: AppState }) {
+  const l = m.limits, a = state.account, r = state.settings.risk;
+  const lost = a.dayStartEquity > 0 ? Math.max(0, ((a.dayStartEquity - a.equity) / a.dayStartEquity) * 100) : 0;
+  const over = (now: number, limit: number) => `num${now >= limit ? " down" : ""}`;
+  return (
+    <Card title="Where the limits are counted">
+      <p className="small muted" style={{ lineHeight: 1.6 }}>
+        On your MT5 with its own money, and on the website&apos;s account, where the bot decides its trades. At a limit of the MT5 no new
+        trade is placed there, while the website goes on. At a limit of the website&apos;s account the bot takes no new trade at all, so
+        none goes to your MT5 either. Open trades always keep their stop and target.
+      </p>
+      <div className="table-wrap" style={{ marginTop: 12 }}>
+        <table className="table">
+          <thead><tr><th>Now</th><th className="num">MT5</th><th className="num">Website</th><th className="num">Limit</th></tr></thead>
+          <tbody>
+            <tr><td>Lost today</td><td className={over(l.dayPct, l.dayLimit)}>{pct(l.dayPct, 2)}</td><td className={over(lost, r.max_daily_loss_pct)}>{pct(lost, 2)}</td><td className="num">{pct(l.dayLimit, 1)}</td></tr>
+            <tr><td>Below the peak</td><td className={over(l.belowPct, l.belowLimit)}>{pct(l.belowPct, 2)}</td><td className={over(a.drawdownPct, r.max_drawdown_pct)}>{pct(a.drawdownPct, 2)}</td><td className="num">{pct(l.belowLimit, 1)}</td></tr>
+            <tr><td>Open trades</td><td className={over(l.open, l.most)}>{l.open}</td><td className={over(state.positions.length, r.max_open_positions)}>{state.positions.length}</td><td className="num">{l.most}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="small muted" style={{ lineHeight: 1.6, marginTop: 12 }}>
+        The day starts at 00:00 UTC, and open trades count with what they are worth now.{l.since ? ` The MT5's peak is its highest value since ${stamp(l.since)}.` : ""} Trades
+        you place on MT5 yourself count too, but nothing stops you from placing them. Money paid in or taken out is no gain and no loss.
+      </p>
+    </Card>
   );
 }

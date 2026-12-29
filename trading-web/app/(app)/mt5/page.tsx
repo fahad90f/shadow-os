@@ -4,6 +4,7 @@
 // the site's Windows VPS with the trading program in it (lib/mt5host.ts); how
 // it stands, whether the bot's new trades go there, how they are sized, and the
 // history of the MT5 account with its figures.
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Mt5Open } from "@/components/Mt5Account";
 import { Mt5History } from "@/components/Mt5History";
@@ -185,6 +186,7 @@ function Trading({ a, busy, post }: { a: Mt5Account; busy: boolean; post: Post }
     <Card title="The bot's trades" right={<Switch label="Place the bot's new trades on MT5" checked={a.trading} disabled={busy} onChange={trading} />}>
       <p className="small muted" style={{ lineHeight: 1.6 }}>
         {a.trading ? "On: every new trade of this account is placed on your MT5 with its stop loss and take profit." : "Off: no new trade is placed on your MT5. Switch it on when the account says Connected."}
+        {" "}The daily loss limit, the drawdown halt and the number of open positions of the <Link className="link" href="/risk">Risk Manager</Link> page count on this MT5&apos;s own money.
       </p>
       <Setting title="Trade size" sub="A change starts your MT5 again within a minute; your broker keeps the stops meanwhile.">
         <div className="tabs">

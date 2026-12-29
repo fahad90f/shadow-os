@@ -4,6 +4,7 @@
 // account a page shows (the MT5, or the website's own), and its tables.
 import { useSyncExternalStore } from "react";
 import { useApp } from "./StateProvider";
+import { BASE_PATH } from "@/lib/base";
 import { Card, SideBadge } from "./ui";
 import { money, price, signedMoney, stamp } from "@/lib/format";
 import type { Mt5Book } from "@/lib/mt5book";
@@ -50,6 +51,19 @@ export function AccountStrip() {
       </div>
     </div>
   );
+}
+
+// A setting of the account's MT5 (/api/mt5account), or 'resume' after a drawdown halt. "" when done, else why not (shown too).
+export function useMt5Change(): (name: string, value: unknown, done: string) => Promise<string> {
+  const { refresh, toast } = useApp();
+  return async (name, value, done) => {
+    const r = await fetch(`${BASE_PATH}/api/mt5account`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "change", name, value }) }).catch(() => null);
+    const got = (r ? await r.json().catch(() => ({})) : {}) as { error?: string };
+    const wrong = got.error || (r?.ok ? "" : "That did not work; try again.");
+    toast(wrong || done, wrong ? "error" : "success");
+    if (!wrong) await refresh();
+    return wrong;
+  };
 }
 
 const tone = (v: number) => (v > 0 ? "up" : v < 0 ? "down" : "");

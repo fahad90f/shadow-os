@@ -16,7 +16,7 @@ const BUY = 0, SELL = 1, BALANCE = 2, CREDIT = 3; // DEAL_TYPE_...
 const IN = 0, INOUT = 2; // DEAL_ENTRY_...
 
 const num = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const cents = (v: number) => Math.round(v * 100) / 100 || 0;
+export const cents = (v: number) => Math.round(v * 100) / 100 || 0;
 const clip = (v: string, n: number) => v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, n);
 
 // D|<ticket>|<time>|<type>|<entry>|<position>|<symbol>|<lots>|<price>|<profit>|<commission>|<swap>|<fee>|<sl>|<tp>|<reason>|<bot>|<comment>
@@ -25,6 +25,9 @@ export function readDeal(line: string): Deal | null {
   if (f[0] !== "D" || f.length < 18 || !/^\d{1,20}$/.test(f[1]) || !(num(f[2]) > 0)) return null;
   return [f[1], num(f[2]), num(f[3]), num(f[4]), clip(f[5], 20), clip(f[6], 32), num(f[7]), num(f[8]), num(f[9]), num(f[10]), num(f[11]), num(f[12]), num(f[13]), num(f[14]), num(f[15]), f[16] === "1" ? 1 : 0, clip(f[17], 32)];
 }
+
+// What a deal did to the balance (or, one of credit, to the credit).
+export const made = (d: Deal) => d[8] + d[9] + d[10] + d[11];
 
 // By time, then by ticket (a number that can be longer than JavaScript counts exactly).
 export const inOrder = (a: Deal, b: Deal) => a[1] - b[1] || a[0].length - b[0].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
