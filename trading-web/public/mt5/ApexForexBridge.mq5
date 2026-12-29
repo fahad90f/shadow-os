@@ -22,6 +22,16 @@
 //     dashboard): this trade's stop goes back to its first stop, to its entry,
 //     or follows the price at the distance chosen there, and it stays so until
 //     the website changes it again (FollowSiteStops).
+//  6. break-even, when it is on for the account on the website: once the price
+//     has gone that share of the way to the target, the stop goes to the entry
+//     (ManageBreakEven too; the 1:1 lock takes over where it locks more).
+//
+// On the Windows VPS (the website's admin dashboard, MT5) nothing of the setup
+// below is done by hand: the website makes this program for each account, with
+// the account's own values built in (APX_HOSTED), and the VPS compiles and
+// starts it in a MetaTrader 5 of its own. There the alerts come from a file the
+// VPS keeps up to date, not over the web, and a second file tells the website
+// how the account stands (lib/mt5host.ts, public/mt5/vps.ps1).
 //
 // Setup (also on the website's Alerts page):
 //  - Tools -> Options -> Expert Advisors: tick "Allow algorithmic trading"
@@ -51,10 +61,13 @@
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.03"
+#property version   "1.04"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
+
+#define APX_VERSION "1.04"
+//@APX-HOSTED@ (the website writes the account's own values here for the Windows VPS)
 
 enum ENUM_APX_LOTS
   {
@@ -101,56 +114,307 @@ string   g_cacheSite[];        // website name -> broker name, found once
 string   g_cacheBroker[];
 datetime g_lastError = 0;
 datetime g_lastCleanup = 0;
+datetime g_since = 0;          // connected to the broker since (this computer's time; 0: not connected)
+#ifdef APX_HOSTED
+#define APX_ALERTS "apex\\alerts.txt"   // in MQL5\Files: written by the VPS
+#define APX_STATUS "apex\\status.txt"   // written here, read by the VPS
+#define APX_STOP   "apex\\stop.txt"     // the VPS asks the terminal to close
+#define APX_SAID   30                   // messages kept for the website
+string   g_said[];             // the last messages, for the website
+bool     g_trading = false;    // new trades: switched on or off on the website
+long     g_heard = -1;         // how old the alerts file is, in seconds (-1: none yet)
+double   g_me = 0;             // this EA, among the charts of this terminal
+bool     g_mine = false;       // this EA is the one that acts
+uint     g_reported = 0;
+uint     g_flushed = 0;
+string   g_ready[];            // the account's markets, looked up already
+string   g_chart = "";         // a market this broker has (the VPS opens the EA's chart on it)
+bool     g_signedIn = false;
+#endif
 
 //+------------------------------------------------------------------+
 int OnInit()
   {
+#ifndef APX_HOSTED
    if(StringLen(AlertKey) < 20)
      {
       Alert("Apex bridge: paste your bridge key into AlertKey (website: Alerts -> Make a bridge key).");
       return(INIT_PARAMETERS_INCORRECT);
      }
+#endif
    trade.SetExpertMagicNumber((ulong)MagicNumber);
    trade.SetDeviationInPoints((ulong)(MaxSlippagePoints > 0 ? MaxSlippagePoints : 0));
    trade.SetAsyncMode(false);
+#ifdef APX_HOSTED
+   // The account it was made for (at the start the terminal may not be signed in yet).
+   g_lastKey = "APX_LAST_" + IntegerToString((long)APX_LOGIN) + "_VPS";
+   MathSrand(GetTickCount());
+   g_me = 1.0 + MathRand() + 32768.0 * MathRand();
+   FolderCreate("apex");
+   FileDelete(APX_STOP);
+#else
    g_lastKey = "APX_LAST_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + StringSubstr(AlertKey, StringLen(AlertKey) - 6);
+#endif
    g_last = GlobalVariableCheck(g_lastKey) ? (long)GlobalVariableGet(g_lastKey) : -1;
    ParseMap();
    int every = PollSeconds > 0 ? PollSeconds : 1;
    EventSetTimer(every);
-   Print("Apex bridge: started, reading ", SiteUrl, " every ", every, " s; last alert handled: ", g_last);
-   Print("Apex bridge: position size: ", SizeText(), ".");
+#ifdef APX_HOSTED
+   Say("started on the Windows VPS (" + APX_VERSION + "); last alert handled: " + IntegerToString(g_last) + ".");
+#else
+   Say("started, reading " + SiteUrl + " every " + IntegerToString(every) + " s; last alert handled: " + IntegerToString(g_last));
+#endif
+#ifndef APX_HOSTED
+   Say("position size: " + SizeText() + ".");
+#endif
    if(SizeBy == APX_LOTS_RISK && RiskPercent <= 0)
-      Print("Apex bridge: RiskPercent is 0: no trade can be sized. Set the risk per trade (for example 1 for 1 %).");
+      Say("RiskPercent is 0: no trade can be sized. Set the risk per trade (for example 1 for 1 %).");
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
-      Print("Apex bridge: algorithmic trading is off: turn on Algo Trading (and allow it in the EA's settings).");
+      Say("algorithmic trading is off: turn on Algo Trading (and allow it in the EA's settings).");
    return(INIT_SUCCEEDED);
   }
 
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+#ifdef APX_HOSTED
+   if(g_mine)
+      GlobalVariableSet("APX_OWNER", 0);
+   GlobalVariablesFlush();
+#endif
   }
 
 void OnTimer()
   {
-   Poll();
+#ifdef APX_HOSTED
+   if(!Mine())
+      return;
+   if(FileIsExist(APX_STOP))
+     {
+      // The VPS wants this terminal closed (new values, an update, the account removed).
+      FileDelete(APX_STOP);
+      GlobalVariablesFlush();
+      Print("Apex bridge: closing the terminal, asked by the VPS.");
+      TerminalClose(0);
+      return;
+     }
+   if(AccountInfoInteger(ACCOUNT_LOGIN) != (long)APX_LOGIN)
+     {
+      Report(); // another account, or not signed in yet: nothing is placed or changed
+      return;
+     }
+   if(!g_signedIn && TerminalInfoInteger(TERMINAL_CONNECTED))
+     {
+      g_signedIn = true;
+      Say("signed in to " + IntegerToString((long)APX_LOGIN) + " at " + AccountInfoString(ACCOUNT_SERVER) + ". Position size: " + SizeText() + ".");
+     }
+#endif
+   // A terminal that has only just connected may not have its open trades yet: an
+   // alert to close one would find nothing, and what is kept about them (their first
+   // stops) would be taken for leftovers.
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      g_since = 0;
+   else
+      if(g_since == 0)
+         g_since = TimeLocal();
+   long steady = g_since > 0 ? (long)(TimeLocal() - g_since) : -1;
+   if(steady < 0 || steady >= 5)
+      Poll();
    ManagePositions();
-   if(TimeCurrent() - g_lastCleanup > 600)
+   if(steady >= 60 && TimeLocal() - g_lastCleanup > 600)
      {
       Cleanup();
-      g_lastCleanup = TimeCurrent();
+      g_lastCleanup = TimeLocal();
      }
+#ifdef APX_HOSTED
+   Report();
+#endif
   }
 
 void OnTick()
   {
+#ifdef APX_HOSTED
+   if(!g_mine || AccountInfoInteger(ACCOUNT_LOGIN) != (long)APX_LOGIN)
+      return;
+#endif
    ManagePositions();
   }
+
+// What happened, in words: in the Experts tab and, from the VPS, on the
+// website's admin dashboard.
+void Say(const string text)
+  {
+   Print("Apex bridge: ", text);
+#ifdef APX_HOSTED
+   int n = ArraySize(g_said);
+   if(n >= APX_SAID)
+     {
+      for(int i = 1; i < n; i++)
+         g_said[i - 1] = g_said[i];
+      n--;
+     }
+   ArrayResize(g_said, n + 1);
+   g_said[n] = "L|" + IntegerToString((long)TimeGMT()) + "|" + Plain(text);
+   g_reported = 0; // tell the website at once
+#endif
+  }
+
+#ifdef APX_HOSTED
+//+------------------------------------------------------------------+
+//| On the Windows VPS                                               |
+//+------------------------------------------------------------------+
+string Plain(const string text)
+  {
+   string t = text;
+   StringReplace(t, "|", "/");
+   StringReplace(t, "\r", " ");
+   StringReplace(t, "\n", " ");
+   return(t);
+  }
+
+// Only one EA acts in a terminal, whatever charts it was started on: two would
+// place every trade twice. The one that stops acting for 30 s (its chart was
+// closed) is replaced by the next.
+bool Mine()
+  {
+   double now = (double)TimeLocal();
+   if(!GlobalVariableCheck("APX_OWNER"))
+      GlobalVariableSet("APX_OWNER", 0);
+   double who = GlobalVariableGet("APX_OWNER");
+   if(who != g_me)
+     {
+      double silent = now - GV("APX_OWNER_AT", 0);
+      if(who != 0 && silent >= 0 && silent < 30)
+        {
+         g_mine = false;
+         return(false);
+        }
+      if(!GlobalVariableSetOnCondition("APX_OWNER", g_me, who))
+         return(false);
+     }
+   GlobalVariableSet("APX_OWNER_AT", now);
+   g_mine = true;
+   return(true);
+  }
+
+// The account's markets, found (and shown in the Market Watch) before the first
+// trade needs them: a market just added has no price for a moment. One this
+// broker does not have is said now, not when its trade is missed.
+void Prepare(const string markets)
+  {
+   string names[];
+   int n = StringSplit(markets, ',', names);
+   for(int i = 0; i < n; i++)
+     {
+      bool done = (names[i] == "");
+      for(int j = 0; j < ArraySize(g_ready) && !done; j++)
+         done = (g_ready[j] == names[i]);
+      if(done)
+         continue;
+      int k = ArraySize(g_ready);
+      ArrayResize(g_ready, k + 1);
+      g_ready[k] = names[i];
+      string found = BrokerSymbol(names[i]);
+      if(found == "")
+         Say(names[i] + " was not found at this broker: its trades will not be placed. Set its name on the dashboard (Own names).");
+      else
+        {
+         if(g_chart == "")
+            g_chart = found;
+         if(found != names[i])
+            Say(names[i] + " is " + found + " at this broker.");
+        }
+     }
+  }
+
+// How the account stands, for the website: one line of figures, the open
+// trades and the last messages.
+void Report()
+  {
+   uint tick = GetTickCount();
+   if(g_reported != 0 && tick - g_reported < 2000)
+      return;
+   g_reported = tick == 0 ? 1 : tick;
+   string stop = "";
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      stop = "offline";
+   else
+      if(AccountInfoInteger(ACCOUNT_LOGIN) != (long)APX_LOGIN)
+         stop = "login";
+      else
+         if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))
+            stop = "readonly"; // the investor password, or an account the broker has shut
+         else
+            if(!AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+               stop = "broker"; // the broker does not let Expert Advisors trade
+            else
+               if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+                  stop = "algo";
+   string kind = "real";
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO)
+      kind = "demo";
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_CONTEST)
+      kind = "contest";
+   string text = "S|" + APX_REV + "|" + APX_VERSION + "|" + IntegerToString((long)TimeGMT()) + "|" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "|"
+                 + Plain(AccountInfoString(ACCOUNT_SERVER)) + "|" + Plain(AccountInfoString(ACCOUNT_COMPANY)) + "|" + kind + "|" + AccountInfoString(ACCOUNT_CURRENCY) + "|"
+                 + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "|" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "|"
+                 + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "|" + stop + "|" + (g_trading ? "1" : "0") + "|" + IntegerToString(g_last) + "|"
+                 + IntegerToString(g_heard) + "|" + (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ? "1" : "0") + "|" + Plain(g_chart) + "\n";
+   int shown = 0;
+   for(int i = 0; i < PositionsTotal() && shown < 50; i++)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || PositionGetInteger(POSITION_MAGIC) != MagicNumber)
+         continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      text += "P|" + IntegerToString((long)ticket) + "|" + IntegerToString(RefIn(PositionGetString(POSITION_COMMENT))) + "|" + Plain(sym) + "|"
+              + (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? "buy" : "sell") + "|" + DoubleToString(PositionGetDouble(POSITION_VOLUME), 2) + "|"
+              + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), digits) + "|" + DoubleToString(PositionGetDouble(POSITION_SL), digits) + "|"
+              + DoubleToString(PositionGetDouble(POSITION_TP), digits) + "|" + DoubleToString(PositionGetDouble(POSITION_PRICE_CURRENT), digits) + "|"
+              + DoubleToString(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "\n";
+      shown++;
+     }
+   for(int i = 0; i < ArraySize(g_said); i++)
+      text += g_said[i] + "\n";
+   uchar raw[];
+   int n = StringToCharArray(text, raw, 0, WHOLE_ARRAY, CP_UTF8) - 1; // without the 0 at its end
+   // Written beside it and moved over it, so that the VPS never reads half a file.
+   int h = FileOpen(APX_STATUS + ".new", FILE_WRITE | FILE_BIN);
+   if(h == INVALID_HANDLE)
+      return;
+   if(n > 0)
+      FileWriteArray(h, raw, 0, n);
+   FileClose(h);
+   FileMove(APX_STATUS + ".new", 0, APX_STATUS, FILE_REWRITE);
+   // Which trade is whose, and their first stops, survive a VPS that stops suddenly.
+   if(tick - g_flushed > 15000)
+     {
+      GlobalVariablesFlush();
+      g_flushed = tick;
+     }
+  }
+
+// The alerts the VPS last put down for this account.
+bool Fetch(string &text)
+  {
+   int h = FileOpen(APX_ALERTS, FILE_READ | FILE_BIN | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   if(h == INVALID_HANDLE)
+      return(false);
+   uchar raw[];
+   uint n = FileReadArray(h, raw, 0, WHOLE_ARRAY);
+   FileClose(h);
+   if(n == 0)
+      return(false);
+   text = CharArrayToString(raw, 0, (int)n, CP_UTF8);
+   return(true);
+  }
+#endif
 
 //+------------------------------------------------------------------+
 //| Reading the alerts                                               |
 //+------------------------------------------------------------------+
+#ifndef APX_HOSTED
 string UrlEncode(const string s)
   {
    string out = "";
@@ -178,16 +442,11 @@ string BaseUrl()
    return(u);
   }
 
-void SaveLast(const long id)
-  {
-   g_last = id;
-   GlobalVariableSet(g_lastKey, (double)id);
-  }
-
-void Poll()
+// The website's answer; false (and why, in the Experts tab) when there is none.
+bool Fetch(string &text)
   {
    string url = BaseUrl() + "/api/mt5?key=" + UrlEncode(AlertKey) + "&after=" + IntegerToString(g_last)
-                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=1.03";
+                + "&acct=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) + "&ver=" + APX_VERSION;
    char   data[];
    char   result[];
    string headers = "";
@@ -200,14 +459,29 @@ void Poll()
       if(TimeCurrent() - g_lastError > 60)
         {
          if(err == 4014)
-            Print("Apex bridge: MT5 does not allow this address. Tools -> Options -> Expert Advisors -> Allow WebRequest for listed URL: add the website's address.");
+            Say("MT5 does not allow this address. Tools -> Options -> Expert Advisors -> Allow WebRequest for listed URL: add the website's address.");
          else
-            Print("Apex bridge: the website could not be reached (error ", err, "). Trying again.");
+            Say("the website could not be reached (error " + IntegerToString(err) + "). Trying again.");
          g_lastError = TimeCurrent();
         }
-      return;
+      return(false);
      }
-   string text = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   text = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   return(true);
+  }
+#endif
+
+void SaveLast(const long id)
+  {
+   g_last = id;
+   GlobalVariableSet(g_lastKey, (double)id);
+  }
+
+void Poll()
+  {
+   string text = "";
+   if(!Fetch(text))
+      return;
    string lines[];
    int n = StringSplit(text, '\n', lines);
    if(n <= 0)
@@ -216,29 +490,44 @@ void Poll()
    string first = lines[0];
    StringTrimRight(first);
    int h = StringSplit(first, '|', head);
-   if(code != 200 || h < 3 || head[0] != "OK")
+   if(h < 3 || head[0] != "OK")
      {
       if(TimeCurrent() - g_lastError > 60)
         {
-         Print("Apex bridge: the website answered ", code, ": ", first);
+         Say("the website answered: " + StringSubstr(first, 0, 200));
          g_lastError = TimeCurrent();
         }
       return;
      }
    long last = StringToInteger(head[1]);
    long serverNow = StringToInteger(head[2]);
+   long waited = 0; // seconds since the website's answer
+#ifdef APX_HOSTED
+   // OK|<last id>|<website time>|<new trades: 1 or 0>|<the account's markets>|<when the VPS wrote it>
+   if(h < 6)
+      return;
+   g_trading = (head[3] == "1");
+   waited = (long)TimeGMT() - StringToInteger(head[5]) / 1000;
+   if(waited < 0)
+      waited = 0;
+   g_heard = waited;
+   if(TerminalInfoInteger(TERMINAL_CONNECTED))
+      Prepare(head[4]);
+#endif
    // The first call, or the website's alerts started again: from the newest one on.
    if(g_last < 0 || last < g_last)
      {
       SaveLast(last);
-      Print("Apex bridge: connected. Waiting for new alerts (newest: ", last, ").");
+      Say("connected. Waiting for new alerts (newest: " + IntegerToString(last) + ").");
       return;
      }
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      return; // no broker at the moment: the alerts wait, and are taken after it (if still fresh)
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
      {
       if(TimeCurrent() - g_lastError > 60 && n > 1 && StringLen(lines[1]) > 2)
         {
-         Print("Apex bridge: new alerts wait: algorithmic trading is off.");
+         Say("new alerts wait: algorithmic trading is off.");
          g_lastError = TimeCurrent();
         }
       return; // not handled: they are taken when trading is on again (if still fresh)
@@ -257,22 +546,36 @@ void Poll()
       if(id <= g_last)
          continue;
       long at = StringToInteger(f[2]);
-      long age = (serverNow - at) / 1000;
+      long age = (serverNow - at) / 1000 + waited;
+      // Handled before it is carried out: a terminal that stops in the middle never places it twice.
+      SaveLast(id);
       if(f[3] == "open")
         {
          if(age > MaxAlertAgeSec)
-            Print("Apex bridge: alert ", id, " (", f[6], " ", f[5], ") is ", age, " s old: not traded late.");
+            Say("alert " + IntegerToString(id) + " (" + f[6] + " " + f[5] + ") is " + IntegerToString(age) + " s old: not traded late.");
          else
-            OpenTrade(f);
+            if(!NewTrades())
+               Say("alert " + IntegerToString(id) + " (" + f[6] + " " + f[5] + "): not traded, new trades are switched off for this account on the dashboard.");
+            else
+               OpenTrade(f, k > 19 ? StringToDouble(f[19]) : 0);
         }
       else
          if(f[3] == "close")
             CloseRef(StringToInteger(f[4]), f[18]);
          else
             if(f[3] == "stop")
-               StopRef(StringToInteger(f[4]), f[18], StringToDouble(f[14]));
-      SaveLast(id);
+               StopRef(StringToInteger(f[4]), f[18], StringToDouble(f[14]), k > 19 ? StringToDouble(f[19]) : 0);
      }
+  }
+
+// New trades are placed: always, but for the switch on the website's dashboard (the VPS only).
+bool NewTrades()
+  {
+#ifdef APX_HOSTED
+   return(g_trading);
+#else
+   return(true);
+#endif
   }
 
 //+------------------------------------------------------------------+
@@ -325,7 +628,32 @@ bool Usable(const string name)
   {
    if(name == "")
       return(false);
-   return(SymbolSelect(name, true));
+   return(SymbolSelect(name, true) && SymbolInfoInteger(name, SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_DISABLED);
+  }
+
+// The broker's own ending after one of the names (EURUSDm, XAUUSD.r, US30.cash):
+// at most 5 letters, starting with a sign or a small letter, so that another
+// market (US300, EURUSDT) is never taken for it. The shortest one.
+string WithEnding(string &names[], const int n)
+  {
+   string found = "";
+   int total = SymbolsTotal(false);
+   for(int j = 0; j < total; j++)
+     {
+      string s = SymbolName(j, false);
+      for(int i = 0; i < n; i++)
+        {
+         int len = StringLen(names[i]);
+         if(len == 0 || StringLen(s) <= len || StringLen(s) > len + 5 || StringFind(s, names[i]) != 0)
+            continue;
+         ushort c = StringGetCharacter(s, len);
+         if((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))
+            continue;
+         if((found == "" || StringLen(s) < StringLen(found)) && SymbolInfoInteger(s, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_FULL)
+            found = s;
+        }
+     }
+   return(Usable(found) ? found : "");
   }
 
 string BrokerSymbol(const string site)
@@ -349,6 +677,8 @@ string BrokerSymbol(const string site)
             if(Usable(names[i]))
                found = names[i];
         }
+      if(found == "")
+         found = WithEnding(names, n);
      }
    if(found != "")
      {
@@ -513,15 +843,46 @@ bool StopsValid(const string sym, const bool buy, const double sl, const double 
 ulong PositionOf(const long ref)
   {
    string key = "APX_T_" + IntegerToString(ref);
-   if(!GlobalVariableCheck(key))
-      return(0);
-   ulong ticket = (ulong)GlobalVariableGet(key);
-   if(PositionSelectByTicket(ticket) && PositionGetInteger(POSITION_MAGIC) == MagicNumber)
-      return(ticket);
+   if(GlobalVariableCheck(key))
+     {
+      ulong ticket = (ulong)GlobalVariableGet(key);
+      if(PositionSelectByTicket(ticket) && PositionGetInteger(POSITION_MAGIC) == MagicNumber)
+         return(ticket);
+     }
+#ifdef APX_HOSTED
+   // Opened before this terminal was made (another computer, a new VPS): known by its comment.
+   ulong held = Held(ref);
+   if(held > 0)
+     {
+      GlobalVariableSet(key, (double)held);
+      return(held);
+     }
+#endif
    return(0);
   }
 
-void OpenTrade(string &f[])
+// An open position with the website's trade number in its comment; 0: none.
+ulong Held(const long ref)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket > 0 && PositionGetInteger(POSITION_MAGIC) == MagicNumber && ref > 0 && RefIn(PositionGetString(POSITION_COMMENT)) == ref)
+         return(ticket);
+     }
+   return(0);
+  }
+
+// The website's trade number in a position's comment ("Apex #12 M7A"); 0: none.
+long RefIn(const string comment)
+  {
+   if(StringFind(comment, "Apex #") != 0)
+      return(0);
+   int end = StringFind(comment, " ", 6);
+   return(StringToInteger(StringSubstr(comment, 6, end < 0 ? -1 : end - 6)));
+  }
+
+void OpenTrade(string &f[], const double bePct)
   {
    long   ref = StringToInteger(f[4]);
    string site = f[5];
@@ -533,18 +894,34 @@ void OpenTrade(string &f[])
    double tp = StringToDouble(f[11]);
    double trailR = StringToDouble(f[14]);
    string model = f[15];
-   if(PositionOf(ref) > 0)
-      return; // placed already
+   ulong open = PositionOf(ref);
+   if(open > 0)
+     {
+      // Placed already. Its rule is kept if it is not known here (opened on another computer).
+      string o = IntegerToString((long)open);
+      if(!GlobalVariableCheck("APX_R_" + o))
+        {
+         GlobalVariableSet("APX_FS_" + o, sl);
+         GlobalVariableSet("APX_R_" + o, trailR);
+         GlobalVariableSet("APX_P_" + o, bePct);
+        }
+      return;
+     }
    string sym = BrokerSymbol(site);
    if(sym == "")
      {
-      Print("Apex bridge: ", site, " is not on this broker: add it to SymbolMap (e.g. ", site, "=YourName) or set SymbolSuffix.");
+      Say(site + " is not on this broker: add it to SymbolMap (e.g. " + site + "=YourName) or set SymbolSuffix.");
       return;
      }
    double price = buy ? SymbolInfoDouble(sym, SYMBOL_ASK) : SymbolInfoDouble(sym, SYMBOL_BID);
+   for(int i = 0; i < 25 && price <= 0; i++)
+     {
+      Sleep(200); // a market just added to the Market Watch gets its first price in a moment
+      price = buy ? SymbolInfoDouble(sym, SYMBOL_ASK) : SymbolInfoDouble(sym, SYMBOL_BID);
+     }
    if(price <= 0)
      {
-      Print("Apex bridge: no price for ", sym, ": not traded.");
+      Say("no price for " + sym + ": not traded.");
       return;
      }
    double slP = sl, tpP = tp;
@@ -560,15 +937,15 @@ void OpenTrade(string &f[])
       tpP = RoundToTick(sym, tpP);
    if(!StopsValid(sym, buy, slP, tpP))
      {
-      Print("Apex bridge: ", sym, " ", (buy ? "buy" : "sell"), ": the stop loss ", DoubleToString(slP, 5), " or take profit ", DoubleToString(tpP, 5),
-            " is on the wrong side of the price now (", DoubleToString(price, 5), "): not traded.");
+      Say(sym + " " + (buy ? "buy" : "sell") + ": the stop loss " + DoubleToString(slP, 5) + " or take profit " + DoubleToString(tpP, 5)
+          + " is on the wrong side of the price now (" + DoubleToString(price, 5) + "): not traded.");
       return;
      }
    string sized = "";
    double lots = Lots(sym, buy, units, siteLots, price, slP, sized);
    if(lots <= 0)
      {
-      Print("Apex bridge: ", sym, " ", (buy ? "buy" : "sell"), " (", model, ", website #", ref, "): ", sized, ": not traded.");
+      Say(sym + " " + (buy ? "buy" : "sell") + " (" + model + ", website #" + IntegerToString(ref) + "): " + sized + ": not traded.");
       return;
      }
    string label = model;
@@ -586,14 +963,18 @@ void OpenTrade(string &f[])
       if(rc != TRADE_RETCODE_REQUOTE && rc != TRADE_RETCODE_PRICE_CHANGED && rc != TRADE_RETCODE_PRICE_OFF && rc != TRADE_RETCODE_TIMEOUT && rc != TRADE_RETCODE_CONNECTION)
          break;
       Sleep(300);
+      // No answer is not a no: the broker may have placed it all the same.
+      ok = (Held(ref) > 0);
      }
    if(!ok)
      {
-      Print("Apex bridge: ", sym, " ", (buy ? "buy " : "sell "), DoubleToString(lots, 2), " failed: ", trade.ResultRetcodeDescription(), " (", trade.ResultRetcode(), ").");
+      Say(sym + " " + (buy ? "buy " : "sell ") + DoubleToString(lots, 2) + " failed: " + trade.ResultRetcodeDescription() + " (" + IntegerToString((long)trade.ResultRetcode()) + ").");
       return;
      }
    ulong ticket = trade.ResultOrder();
-   if(!PositionSelectByTicket(ticket))
+   if(ticket == 0 || !PositionSelectByTicket(ticket))
+      ticket = Held(ref);
+   if(ticket == 0)
       ticket = NewestPosition(sym);
    if(ticket > 0)
      {
@@ -601,11 +982,14 @@ void OpenTrade(string &f[])
       GlobalVariableSet("APX_T_" + IntegerToString(ref), (double)ticket);
       GlobalVariableSet("APX_FS_" + t, slP);
       GlobalVariableSet("APX_R_" + t, trailR);
+      GlobalVariableSet("APX_P_" + t, bePct);
       if(PositionSelectByTicket(ticket))
          GlobalVariableSet("APX_B_" + t, PositionGetDouble(POSITION_PRICE_OPEN));
+      GlobalVariablesFlush();
      }
-   Print("Apex bridge: opened ", (buy ? "BUY " : "SELL "), DoubleToString(lots, 2), " ", sym, " (", model, ", website #", ref, ") SL ", DoubleToString(slP, 5),
-         " TP ", DoubleToString(tpP, 5), (sized != "" ? "; " + sized : ""), ".");
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   Say("opened " + (buy ? "BUY " : "SELL ") + DoubleToString(lots, 2) + " " + sym + " (" + model + ", website #" + IntegerToString(ref) + ") SL " + DoubleToString(slP, digits)
+       + " TP " + DoubleToString(tpP, digits) + (sized != "" ? "; " + sized : "") + ".");
   }
 
 ulong NewestPosition(const string sym)
@@ -633,9 +1017,11 @@ void Forget(const long ref, const ulong ticket)
    GlobalVariableDel("APX_T_" + IntegerToString(ref));
    GlobalVariableDel("APX_FS_" + t);
    GlobalVariableDel("APX_R_" + t);
+   GlobalVariableDel("APX_P_" + t);
    GlobalVariableDel("APX_B_" + t);
    GlobalVariableDel("APX_V_" + t);
    GlobalVariableDel("APX_M_" + t);
+   GlobalVariableDel("APX_X_" + t);
   }
 
 void CloseRef(const long ref, const string reason)
@@ -647,11 +1033,14 @@ void CloseRef(const long ref, const string reason)
       return;
    if(trade.PositionClose(ticket))
      {
-      Print("Apex bridge: closed website #", ref, " (", reason, ").");
+      Say("closed website #" + IntegerToString(ref) + " (" + reason + ").");
       Forget(ref, ticket);
      }
    else
-      Print("Apex bridge: closing website #", ref, " failed: ", trade.ResultRetcodeDescription(), ".");
+     {
+      GlobalVariableSet("APX_X_" + IntegerToString((long)ticket), (double)TimeLocal());
+      Say("closing website #" + IntegerToString(ref) + " failed: " + trade.ResultRetcodeDescription() + ". Trying again every few seconds.");
+     }
   }
 
 //+------------------------------------------------------------------+
@@ -659,7 +1048,7 @@ void CloseRef(const long ref, const string reason)
 //+------------------------------------------------------------------+
 // APX_M_<ticket>: 0 (or missing) the website's rule (ManagePositions), 1 the
 // stop stays where it was put, 2 a trailing stop APX_R_ R behind the price.
-void StopRef(const long ref, const string mode, const double r)
+void StopRef(const long ref, const string mode, const double r, const double bePct)
   {
    ulong ticket = PositionOf(ref);
    if(ticket == 0)
@@ -676,15 +1065,16 @@ void StopRef(const long ref, const string mode, const double r)
    double now = buy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
    if(first <= 0 || risk <= 0 || now <= 0)
      {
-      Print("Apex bridge: the stop of website #", ref, " could not be changed: no first stop or no price.");
+      Say("the stop of website #" + IntegerToString(ref) + " could not be changed: no first stop or no price.");
       return;
      }
    if(mode == "auto")
      {
       GlobalVariableSet("APX_M_" + t, 0);
       GlobalVariableSet("APX_R_" + t, r);
+      GlobalVariableSet("APX_P_" + t, bePct);
       GlobalVariableSet("APX_B_" + t, now); // from the price now
-      Print("Apex bridge: ", sym, " (website #", ref, ") follows the website's rule for stops again.");
+      Say(sym + " (website #" + IntegerToString(ref) + ") follows the website's rule for stops again.");
       return;
      }
    double next = 0;
@@ -709,8 +1099,8 @@ void StopRef(const long ref, const string mode, const double r)
    if(buy ? next >= now : next <= now)
      {
       // This broker's price or fill differs from the website's: a stop there would close the trade at once.
-      Print("Apex bridge: ", sym, " (website #", ref, "): the stop stays where it is, the price here is not past ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)),
-            " yet (", what, "). It still closes when the website closes it.");
+      Say(sym + " (website #" + IntegerToString(ref) + "): the stop stays where it is, the price here is not past " + DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS))
+          + " yet (" + what + "). It still closes when the website closes it.");
       return;
      }
    GlobalVariableSet("APX_M_" + t, mode == "trail" ? 2 : 1);
@@ -743,20 +1133,20 @@ void MoveStop(const ulong ticket, const string sym, const bool buy, const double
    if(buy ? next > bid - gap : next < ask + gap)
      {
       GlobalVariableSet("APX_V_" + t, next);
-      Print("Apex bridge: ", sym, " stop ", DoubleToString(next, digits), " (", what, ") kept by the EA (too near the price for the broker).");
+      Say(sym + " stop " + DoubleToString(next, digits) + " (" + what + ") kept by the EA (too near the price for the broker).");
       return;
      }
    if(trade.PositionModify(ticket, next, tp))
      {
       GlobalVariableDel("APX_V_" + t);
-      Print("Apex bridge: ", sym, " stop moved to ", DoubleToString(next, digits), " (", what, ").");
+      Say(sym + " stop moved to " + DoubleToString(next, digits) + " (" + what + ").");
      }
    else
-      Print("Apex bridge: ", sym, " stop to ", DoubleToString(next, digits), " (", what, ") failed: ", trade.ResultRetcodeDescription(), ".");
+      Say(sym + " stop to " + DoubleToString(next, digits) + " (" + what + ") failed: " + trade.ResultRetcodeDescription() + ".");
   }
 
 //+------------------------------------------------------------------+
-//| The 1:1 lock and the trailing stop (the website's rule)          |
+//| Break-even, the 1:1 lock and the trailing stop (the website's)   |
 //+------------------------------------------------------------------+
 void ManagePositions()
   {
@@ -771,6 +1161,21 @@ void ManagePositions()
       double sl = PositionGetDouble(POSITION_SL);
       double tp = PositionGetDouble(POSITION_TP);
       string t = IntegerToString((long)ticket);
+      // The website closed it and the broker did not take the close (a requote, the market shut): again.
+      double tried = GV("APX_X_" + t, 0);
+      if(tried > 0)
+        {
+         double since = (double)TimeLocal() - tried;
+         if(since >= 0 && since < 5)
+            continue;
+         GlobalVariableSet("APX_X_" + t, (double)TimeLocal());
+         if(trade.PositionClose(ticket))
+           {
+            GlobalVariableDel("APX_X_" + t);
+            Say(sym + ": closed, as on the website.");
+           }
+         continue;
+        }
       double first = GV("APX_FS_" + t, 0);
       if(first <= 0)
         {
@@ -783,8 +1188,9 @@ void ManagePositions()
       if(mode == 0 && !ManageBreakEven)
          continue;
       double r = (mode == 0 && TrailROverride > 0) ? TrailROverride : GV("APX_R_" + t, 1.0);
+      double part = (mode == 0) ? GV("APX_P_" + t, 0) : 0; // break-even: this % of the way to the target
       double risk = MathAbs(open - first);
-      if(risk <= 0 || (r <= 0 && mode != 1))
+      if(risk <= 0 || (r <= 0 && part <= 0 && mode != 1))
          continue;
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
       if(bid <= 0 || ask <= 0)
@@ -801,7 +1207,7 @@ void ManagePositions()
         {
          if(trade.PositionClose(ticket))
            {
-            Print("Apex bridge: ", sym, " closed at its stop ", DoubleToString(virt, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (kept by the EA).");
+            Say(sym + " closed at its stop " + DoubleToString(virt, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)) + " (kept by the EA).");
             GlobalVariableDel("APX_V_" + t);
            }
          continue;
@@ -815,13 +1221,27 @@ void ManagePositions()
             MoveStop(ticket, sym, buy, follow, "trailing " + DoubleToString(r, 2) + "R behind the price");
          continue;
         }
+      double next = 0;
+      string what = "";
+      // Break-even: the price now is that share of the way to the target (or further).
+      double way = buy ? tp - open : open - tp;
+      if(part > 0 && tp > 0 && way > 0 && (buy ? bid - open : open - ask) >= part / 100.0 * way - point * 0.5)
+        {
+         next = open;
+         what = "to the entry, break-even at " + DoubleToString(part, 0) + " % of the way to the target";
+        }
       double gain = buy ? best - open : open - best;
-      if(gain < r * risk - point * 0.5)
+      if(r > 0 && gain >= r * risk - point * 0.5)
+        {
+         // At r R: the stop to +r R (the full 1:1 at r = 1), then r R behind the best price, never back.
+         double lock = buy ? open + r * risk : open - r * risk;
+         double behind = buy ? best - r * risk : best + r * risk;
+         next = buy ? MathMax(lock, behind) : MathMin(lock, behind);
+         what = "";
+        }
+      if(next <= 0)
          continue;
-      // At r R: the stop to +r R (the full 1:1 at r = 1), then r R behind the best price, never back.
-      double lock = buy ? open + r * risk : open - r * risk;
-      double behind = buy ? best - r * risk : best + r * risk;
-      double next = RoundToTick(sym, buy ? MathMax(lock, behind) : MathMin(lock, behind));
+      next = RoundToTick(sym, next);
       if(virt > 0)
          next = buy ? MathMax(next, virt) : MathMin(next, virt);
       bool better = buy ? (sl <= 0 || next > sl + point * 0.5) : (sl <= 0 || next < sl - point * 0.5);
@@ -836,15 +1256,16 @@ void ManagePositions()
          if(virt <= 0 || (buy ? next > virt : next < virt))
            {
             GlobalVariableSet("APX_V_" + t, next);
-            Print("Apex bridge: ", sym, " trailing stop ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " kept by the EA (too near the price for the broker).");
+            Say(sym + " stop " + DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)) + " kept by the EA (too near the price for the broker).");
            }
          continue;
         }
       if(trade.PositionModify(ticket, next, tp))
         {
          GlobalVariableDel("APX_V_" + t);
-         Print("Apex bridge: ", sym, " stop moved to ", DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)),
-               " (+", DoubleToString((buy ? next - open : open - next) / risk, 2), "R locked).");
+         if(what == "")
+            what = "+" + DoubleToString((buy ? next - open : open - next) / risk, 2) + "R locked";
+         Say(sym + " stop moved to " + DoubleToString(next, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)) + " (" + what + ").");
         }
      }
   }
@@ -863,9 +1284,11 @@ void Cleanup()
             string t = StringSubstr(name, 7);
             GlobalVariableDel("APX_FS_" + t);
             GlobalVariableDel("APX_R_" + t);
+            GlobalVariableDel("APX_P_" + t);
             GlobalVariableDel("APX_B_" + t);
             GlobalVariableDel("APX_V_" + t);
             GlobalVariableDel("APX_M_" + t);
+            GlobalVariableDel("APX_X_" + t);
            }
         }
       else

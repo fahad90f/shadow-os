@@ -63,7 +63,7 @@ export default function AlertsPage() {
               The Expert Advisor reads this account&apos;s alerts every few seconds and places the same trades on your MT5 account, with the
               same stop loss and take profit. It closes its copy when the website closes the trade, and moves the stop by the website&apos;s
               rule: at 1R the stop goes to +1R (the full 1:1), then 1R behind the best price (Risk Manager). A stop changed by hand on the
-              admin dashboard is followed too (EA 1.03 or newer).
+              admin dashboard is followed too (EA 1.03 or newer; break-even at a share of the way to the target: 1.04).
             </p>
             {bridge && (
               <p className="small" style={{ marginTop: 8 }}>

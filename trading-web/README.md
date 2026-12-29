@@ -303,6 +303,35 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
+- **MetaTrader 5 on a Windows VPS** (admin dashboard → *MT5 server*;
+  `lib/mt5host.ts`, `public/mt5/vps.ps1`, `POST /api/mt5host`,
+  `/api/admin/mt5`). A Windows VPS runs a MetaTrader 5 of its own for every
+  account whose MT5 login is entered on the dashboard. Setting it up, once:
+  *Connect the VPS* makes a key (shown once, kept as its SHA-256); on the VPS,
+  in PowerShell as administrator, `irm https://<site>/trading/api/mt5host | iex` asks
+  for it, installs MetaTrader 5 (the installer's MetaQuotes signature is
+  checked) and registers a scheduled task that starts with Windows. From then
+  on the VPS asks the site every 2 seconds. For an account with a login it
+  copies MT5 into `C:\ApexMT5\accounts\<account>`, takes the program the site
+  made for that account (`hostedSource`: the same `ApexForexBridge.mq5`, with
+  the account's settings as constants and its MT5 login built in), compiles it
+  with MetaEditor and starts the terminal signed in with the program on a
+  chart. Any change of a setting is a new program: compiled and started again
+  within a minute. A terminal that stops or no longer answers is started
+  again; an account without a login, or deleted, is taken off the VPS after
+  two minutes. The alerts reach the program as a file, so nothing has to be
+  allowed for WebRequest. The dashboard shows the balance, the open trades and
+  the program's last messages.
+  *New trades* is off for a new login: nothing is opened until it is switched
+  on, account by account; open trades are looked after either way. One MT5
+  login belongs to one account, is refused while the EA on another computer
+  trades it (and that EA is refused while the VPS does), and has to be a
+  hedging account. MT5 passwords are sealed with `SESSION_SECRET`, never shown
+  again, and given only to the VPS's key. On the VPS, in PowerShell as
+  administrator: `C:\ApexMT5\apexmt5.cmd status`, `show <account>`,
+  `restart <account>`, `desktop on` (the terminals in the signed-in desktop
+  instead of the background), `uninstall`. `npm run parity:mql-bridge` runs
+  the program, home and VPS version, in a simulated MT5 (g++ needed).
 - **A broker through cTrader** (*Broker* page; `lib/ctrader`). Each account
   signs in with its cTrader ID (OAuth 2.0 on id.ctrader.com) and chooses one
   of the trading accounts it allowed: any broker that offers cTrader, demo

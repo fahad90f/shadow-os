@@ -14,7 +14,8 @@
     "parity:core": "tsx parity/core_parity.ts",
     "parity:mql": "tsx parity/mql/run-parity-mql.ts",
     "parity:mql-modules": "tsx parity/mql/run-modules-mql.ts",
-    "parity:mql-ea": "tsx parity/mql/check-ea.ts"
+    "parity:mql-ea": "tsx parity/mql/check-ea.ts",
+    "parity:mql-bridge": "tsx parity/mql/run-bridge.ts"
   },
   "engines": {
     "node": ">=22"

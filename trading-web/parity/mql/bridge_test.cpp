@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The bridge EA (public/mt5/ApexForexBridge.mq5) at work in a small MetaTrader
+// 5 (bridge_sim.h), as it is on a home computer (home::) and as the website
+// makes it for the Windows VPS (vps1::, vps2:: the same EA started again or
+// twice). Built and run by run-bridge.ts.
+#include "bridge_sim.h"
+
+namespace home {
+#include "Bridge.home.gen.h"
+}
+#undef APX_VERSION
+#undef APX_MARGIN_SHARE
+namespace vps1 {
+#include "Bridge.vps.gen.h"
+}
+namespace vps2 {
+#include "Bridge.vps.gen.h"
+}
+namespace vps3 {
+#include "Bridge.vps.gen.h"
+}
+
+static int g_checks = 0, g_failed = 0;
+static string g_case;
+static void check(bool ok, const string &what) { g_checks++; if (!ok) { g_failed++; std::printf("FAIL  %s: %s\n", g_case.c_str(), what.c_str()); for (size_t i = w.said.size() > 6 ? w.said.size() - 6 : 0; i < w.said.size(); i++) std::printf("        %s\n", w.said[i].c_str()); } }
+static void near(double got, double want, const string &what, double by = 1e-7) { check(std::fabs(got - want) <= by, what + ": " + DoubleToString(got, 6) + ", expected " + DoubleToString(want, 6)); }
+static bool saidIt(const string &part) { for (const string &s : w.said) if (s.find(part) != string::npos) return true; return false; }
+
+// The EA in use: its timer runs once a second, its tick with every new price.
+struct Ea { int (*init)(); void (*deinit)(const int); void (*timer)(); void (*tick)(); void (*fresh)(); };
+#define FRESH(ns) [] { ns::g_last = -1; ns::g_lastKey = ""; ns::g_lastError = 0; ns::g_lastCleanup = 0; ns::g_since = 0; ns::g_mapFrom.m_items.clear(); ns::g_mapTo.m_items.clear(); ns::g_cacheSite.m_items.clear(); ns::g_cacheBroker.m_items.clear(); }
+#define FRESH_VPS(ns) [] { FRESH(ns)(); ns::g_said.m_items.clear(); ns::g_trading = false; ns::g_heard = -1; ns::g_mine = false; ns::g_reported = 0; ns::g_ready.m_items.clear(); ns::g_chart = ""; ns::g_signedIn = false; }
+static Ea HOME{home::OnInit, home::OnDeinit, home::OnTimer, home::OnTick, FRESH(home)};
+static Ea VPS1{vps1::OnInit, vps1::OnDeinit, vps1::OnTimer, vps1::OnTick, FRESH_VPS(vps1)};
+static Ea VPS2{vps2::OnInit, vps2::OnDeinit, vps2::OnTimer, vps2::OnTick, FRESH_VPS(vps2)};
+static Ea VPS3{vps3::OnInit, vps3::OnDeinit, vps3::OnTimer, vps3::OnTick, FRESH_VPS(vps3)};
+static std::vector<Ea> g_running;
+static Ea *EA = &VPS1;
+
+static std::vector<string> g_alerts; // what the website would send
+static long long g_lastId = 0;
+static bool g_trading = true, g_agent = true; // the switch on the dashboard; the VPS program at work
+
+static void put()
+{
+    if (!g_agent) return;
+    const string ms = std::to_string((long long)(w.now * 1000));
+    string t = "OK|" + std::to_string(g_lastId) + "|" + ms;
+    w.web = t + "\n";
+    t += string("|") + (g_trading ? "1" : "0") + "|EURUSD,XAUUSD,NAS100|" + ms + "\n";
+    for (const string &a : g_alerts) { t += a + "\n"; w.web += a + "\n"; }
+    w.files["apex\\alerts.txt"] = t;
+}
+static void run(int seconds) { for (int i = 0; i < seconds; i++) { put(); for (Ea &e : g_running) e.timer(); w.now += 1; } }
+static void begin(const string &name, bool vps = true)
+{
+    g_case = name;
+    w = World();
+    g_alerts.clear(); g_lastId = 40; g_trading = true; g_agent = true; g_running.clear();
+    w.markets["EURUSD"] = {1.10000, 1.10010, 0.00001, 0.00001, 1, 100000, 0.01, 100, 0.01, 5, 0, 4};
+    w.markets["GOLD"] = {2000.00, 2000.20, 0.01, 0.01, 1, 100, 0.01, 50, 0.01, 2, 0, 4};
+    w.markets["USTEC"] = {20000.0, 20001.0, 0.1, 0.1, 0.1, 1, 0.1, 100, 0.1, 1, 0, 4};
+    EA = vps ? &VPS1 : &HOME;
+    for (Ea *e : {&HOME, &VPS1, &VPS2, &VPS3}) e->fresh();
+    g_running = {*EA};
+    EA->init();
+}
+static void start(const string &name, bool vps = true) { begin(name, vps); run(8); w.said.clear(); }
+
+// The website's alert lines (lib/alerts.ts mt5Text).
+static void alert(const string &event, long ref, const string &sym, bool buy, double entry, double sl, double tp, double trail, const string &reason = "", double be = 0, int ago = 0)
+{
+    char b[400];
+    std::snprintf(b, sizeof b, "A|%lld|%lld|%s|%ld|%s|%s|0.50|50000|%.5f|%.5f|%.5f|5m|120|%g|SBT Model 7A|1|0|%s|%g", ++g_lastId, (long long)((w.now - ago) * 1000), event.c_str(), ref, sym.c_str(), buy ? "buy" : "sell", entry, sl, tp, trail, reason.c_str(), be);
+    g_alerts.push_back(b);
+}
+static void price(const string &sym, double bid)
+{
+    Market &m = w.markets.at(sym);
+    const double spread = m.ask - m.bid;
+    m.bid = bid; m.ask = bid + spread;
+    for (size_t i = 0; i < w.open.size();) {
+        const Position p = w.open[i];
+        const double at = p.buy ? m.bid : m.ask;
+        const bool sl = p.sym == sym && p.sl > 0 && (p.buy ? at <= p.sl : at >= p.sl), tp = p.sym == sym && p.tp > 0 && (p.buy ? at >= p.tp : at <= p.tp);
+        if (sl || tp) { w.closed.push_back({p, at, sl ? "sl" : "tp"}); w.open.erase(w.open.begin() + long(i)); } else i++;
+    }
+    for (Ea &e : g_running) e.tick();
+    w.now += 0.2;
+}
+
+int main()
+{
+    for (bool vps : {true, false}) {
+        const string v = vps ? "VPS: " : "home: ";
+        start(v + "a trade is placed once, sized by the risk", vps);
+        alert("open", 12, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(3);
+        check(w.open.size() == 1, "one trade is open");
+        if (w.open.size() == 1) {
+            near(w.open[0].lots, 0.50, "lots (1 % of 10000 over 200 points)"); // 100 / (0.0020 * 100000)
+            near(w.open[0].sl, 1.0981, "stop"); near(w.open[0].tp, 1.1061, "target");
+            check(w.open[0].comment == "Apex #12 M7A", "its comment: " + w.open[0].comment);
+        }
+        run(30);
+        check(w.requests == 1, "asked for once");
+
+        start(v + "alerts from before the start are not traded", vps);
+        check(w.open.empty(), "nothing open");
+        alert("open", 13, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1, "", 0, 300);
+        run(3);
+        check(w.open.empty() && saidIt("not traded late"), "an alert 5 minutes old is left out");
+
+        for (bool buy : {true, false}) {
+            const double s = buy ? 1 : -1, entry = buy ? 1.1001 : 1.1000; // bought at the ask, sold at the bid
+            auto at = [&](double r) { price("EURUSD", entry + s * r * 0.0020 - (buy ? 0 : 0.0001)); }; // the price that would close it, r R in profit
+            start(v + (buy ? "buy" : "sell") + ": break-even, 1:1 lock, trailing", vps);
+            w.markets["EURUSD"].stops = 10; // the broker takes no stop within 10 points of the price
+            alert("open", 14, "EURUSD", buy, entry, entry - s * 0.0020, entry + s * 0.0060, 1, "", 25);
+            run(3);
+            check(w.open.size() == 1, "open");
+            if (w.open.empty()) continue;
+            at(0.70); near(w.open[0].sl, entry - s * 0.0020, "before 25 % of the way (0.75 R) the first stop");
+            at(0.76); near(w.open[0].sl, entry, "at 25 % of the way the stop is at the entry");
+            at(0.2); near(w.open[0].sl, entry, "it stays there");
+            at(1.0); near(w.open[0].sl, entry, "at 1 R the lock is too near the price for the broker");
+            check(w.vars.count("APX_V_900001") > 0, "kept by the EA");
+            at(1.5); near(w.open[0].sl, entry + s * 0.0020, "at 1.5 R locked at +1 R, at the broker");
+            at(2.4); near(w.open[0].sl, entry + s * 0.0028, "at 2.4 R trailing at 1.4 R");
+            at(1.9); near(w.open[0].sl, entry + s * 0.0028, "it never goes back");
+            at(1.39); check(w.open.empty() && w.closed.size() == 1 && w.closed[0].why == "sl", "the broker closed it at its stop");
+
+            start(v + (buy ? "buy" : "sell") + ": a stop kept by the EA closes the trade", vps);
+            w.markets["EURUSD"].stops = 10;
+            alert("open", 15, "EURUSD", buy, entry, entry - s * 0.0020, entry + s * 0.0060, 1);
+            run(3);
+            at(1.0); at(0.98);
+            check(w.open.empty() && w.closed.size() == 1 && w.closed[0].why == "ea", "closed at 1 R by the EA");
+
+            start(v + (buy ? "buy" : "sell") + ": stops changed by hand", vps);
+            alert("open", 16, "EURUSD", buy, entry, entry - s * 0.0020, entry + s * 0.0060, 1, "", 25);
+            run(3);
+            at(0.5); alert("stop", 16, "EURUSD", buy, entry, 0, 0, 1, "be"); run(2);
+            near(w.open[0].sl, entry, "break-even by hand");
+            at(2.0); run(2); near(w.open[0].sl, entry, "it stays where it was put");
+            alert("stop", 16, "EURUSD", buy, entry, 0, 0, 0.5, "trail"); run(2);
+            near(w.open[0].sl, entry + s * 0.0030, "trailing 0.5 R behind");
+            at(2.2); near(w.open[0].sl, entry + s * 0.0034, "it follows");
+            alert("stop", 16, "EURUSD", buy, entry, 0, 0, 1, "sl"); run(2);
+            near(w.open[0].sl, entry - s * 0.0020, "back to the first stop");
+            alert("stop", 16, "EURUSD", buy, entry, 0, 0, 1, "auto", 25); run(2);
+            near(w.open[0].sl, entry + s * 0.0024, "the website's rule again");
+        }
+
+        start(v + "closed with the website, again when the broker refuses", vps);
+        alert("open", 17, "XAUUSD", true, 2000.2, 1990.2, 2030.2, 1);
+        run(3);
+        check(w.open.size() == 1 && w.open[0].sym == "GOLD", "gold is GOLD here");
+        near(w.open.empty() ? 0 : w.open[0].lots, 0.10, "gold: 1 % of 10000 over 10 dollars");
+        w.answers = {TRADE_RETCODE_MARKET_CLOSED, TRADE_RETCODE_REQUOTE};
+        alert("close", 17, "XAUUSD", true, 2000.2, 0, 0, 1, "manual");
+        run(3);
+        check(w.open.size() == 1, "refused");
+        run(15);
+        check(w.open.empty() && w.closed.size() == 1, "closed a little later");
+
+        start(v + "no answer is not a no", vps);
+        w.answers = {TRADE_RETCODE_TIMEOUT}; w.placesAnyway = true;
+        alert("open", 18, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(5);
+        check(w.open.size() == 1 && w.requests == 1, "the trade the broker placed without an answer is found, not placed again");
+        w.placesAnyway = false; w.answers.clear();
+        price("EURUSD", 1.1031); near(w.open[0].sl, 1.1021, "and it is looked after");
+
+        start(v + "a requote is tried again, a refusal is not", vps);
+        w.answers = {TRADE_RETCODE_REQUOTE};
+        alert("open", 19, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(3);
+        check(w.open.size() == 1 && w.requests == 2, "placed at the second try");
+        w.answers = {TRADE_RETCODE_REJECT};
+        alert("open", 20, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(5);
+        check(w.open.size() == 1 && w.requests == 3, "a refused one is not tried again");
+
+        start(v + "the broker is away: alerts wait", vps);
+        w.connected = false;
+        alert("open", 21, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(20);
+        check(w.requests == 0, "nothing is asked for");
+        w.connected = true;
+        run(8);
+        check(w.open.size() == 1, "taken when it is back");
+        w.connected = false;
+        alert("open", 22, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(130);
+        w.connected = true;
+        run(8);
+        check(w.open.size() == 1 && saidIt("not traded late"), "not when it is back after 2 minutes");
+
+        start(v + "names and sizes at the broker", vps);
+        w.markets["US300"] = w.markets["USTEC"];
+        w.markets["US30.x"] = w.markets["USTEC"];
+        w.markets["GBPUSDm"] = w.markets["EURUSD"];
+        w.markets["GBPUSDT"] = w.markets["EURUSD"];
+        alert("open", 23, "US30", true, 20001, 19901, 20301, 1);
+        alert("open", 24, "GBPUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        alert("open", 25, "NAS100", false, 20000, 20100, 19700, 1);
+        alert("open", 26, "USDJPY", true, 150, 149, 153, 1);
+        run(4);
+        check(w.open.size() == 3, "three of the four markets are here");
+        if (w.open.size() == 3) check(w.open[0].sym == "US30.x" && w.open[1].sym == "GBPUSDm" && w.open[2].sym == "USTEC", w.open[0].sym + " " + w.open[1].sym + " " + w.open[2].sym);
+        check(saidIt("USDJPY is not on this broker"), "the fourth is said");
+        w.equity = 5;
+        alert("open", 27, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+        run(3);
+        check(w.open.size() == 3 && saidIt("less than the broker's smallest lot loses"), "too small an account does not take more than its risk");
+    }
+
+    start("VPS: new trades off");
+    g_trading = false;
+    alert("open", 30, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.empty() && saidIt("switched off"), "not placed");
+    g_trading = true;
+    run(5);
+    check(w.open.empty(), "nor when it is switched on again");
+    alert("open", 31, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 1, "the next one is");
+    g_trading = false;
+    price("EURUSD", 1.1031);
+    near(w.open[0].sl, 1.1021, "off again: the open trade is still looked after");
+    alert("close", 31, "EURUSD", true, 1.1001, 0, 0, 1, "manual");
+    run(3);
+    check(w.open.empty(), "and closed with the website");
+
+    start("VPS: another account is signed in");
+    w.login = 777;
+    alert("open", 32, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(5);
+    check(w.requests == 0, "nothing is placed on it");
+    check(w.files["apex\\status.txt"].find("|login|") != string::npos, "and it is reported");
+    w.login = 5012345;
+    run(3);
+    check(w.open.size() == 1, "the right one takes it");
+
+    start("VPS: the EA on two charts");
+    VPS2.init();
+    g_running = {VPS1, VPS2};
+    alert("open", 33, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(5);
+    check(w.requests == 1, "only one of them trades");
+    g_running = {VPS2}; // the first chart is gone, without a word
+    run(20);
+    alert("open", 34, "EURUSD", false, 1.1000, 1.1020, 1.0940, 1);
+    run(20);
+    check(w.requests == 2 && w.open.size() == 2, "the other takes over within half a minute");
+
+    start("VPS: the terminal is started again");
+    alert("open", 35, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1, "", 25);
+    alert("open", 36, "EURUSD", false, 1.1000, 1.1020, 1.0940, 1);
+    run(3);
+    price("EURUSD", 1.1017);
+    near(w.open[0].sl, 1.1001, "the first is at break-even");
+    w.files["apex\\stop.txt"] = "";
+    run(1);
+    check(w.shut, "the VPS closes the terminal");
+    VPS1.deinit(0);
+    g_running.clear();
+    alert("close", 36, "EURUSD", false, 1.1000, 0, 0, 1, "manual");
+    run(30);
+    w.connected = false; w.synced = false;
+    VPS3.init();
+    g_running = {VPS3};
+    run(6);
+    w.connected = true;     // signed in, its open trades come 2 s later
+    run(2);
+    w.synced = true;
+    run(10);
+    check(w.open.size() == 1 && w.closed.size() == 1 && w.closed[0].p.comment == "Apex #36 M7A", "the one closed on the website meanwhile is closed");
+    run(700);
+    check(w.requests == 2, "nothing is placed twice");
+    price("EURUSD", 1.1031);
+    near(w.open.empty() ? 0 : w.open[0].sl, 1.1021, "the first stop of the other is still known: locked at 1 R");
+
+    start("VPS: a new VPS takes over the open trades");
+    alert("open", 37, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1, "", 25);
+    run(3);
+    w.vars.clear(); // nothing is known on the new one
+    VPS2.init();
+    g_running = {VPS2};
+    g_alerts.clear();
+    run(8);
+    alert("stop", 37, "EURUSD", true, 1.1001, 0, 0, 1, "auto", 25);
+    run(2);
+    price("EURUSD", 1.1017);
+    near(w.open[0].sl, 1.1001, "it goes on with the website's rule");
+    alert("close", 37, "EURUSD", true, 1.1001, 0, 0, 1, "manual");
+    run(3);
+    check(w.open.empty(), "and closes with the website");
+
+    start("VPS: what it reports");
+    alert("open", 38, "XAUUSD", true, 2000.2, 1990.2, 2030.2, 1);
+    run(5);
+    const string st = w.files["apex\\status.txt"];
+    std::printf("STATUS\n%sEND\n", st.c_str());
+    check(st.find("|Test / Broker|demo|USD|10000.00|") != string::npos, "the figures");
+    check(st.find("|38|GOLD|buy|0.10|2000.20|1990.20|2030.20|2000.00|") != string::npos, "the open trade");
+    g_agent = false;
+    alert("open", 39, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(60);
+    check(w.requests == 1, "nothing new while the VPS program is away");
+    price("GOLD", 2015.20);
+    near(w.open[0].sl, 2010.20, "but the stop is moved all the same");
+
+    // A long random walk: a stop never goes back, a trade never loses more than its risk, one request an alert.
+    unsigned x = 12345;
+    auto rnd = [&] { x = x * 1664525u + 1013904223u; return double(x >> 8) / double(1 << 24); };
+    start("VPS: a random walk");
+    double p = 1.1, worst = 0;
+    int opened = 0;
+    std::map<ulong, double> stops;
+    for (int i = 0; i < 40000; i++) {
+        if (i % 400 == 0) {
+            const bool buy = rnd() > 0.5;
+            const double e = buy ? w.markets["EURUSD"].ask : w.markets["EURUSD"].bid, r = 0.0008 + rnd() * 0.003, s = buy ? 1 : -1;
+            alert("open", 1000 + opened++, "EURUSD", buy, e, e - s * r, e + s * r * 3, 1, "", 50);
+            run(2);
+        }
+        p += (rnd() - 0.5) * 0.0003;
+        price("EURUSD", std::round(p * 1e5) / 1e5);
+        for (const Position &o : w.open) {
+            if (stops.count(o.ticket)) check(o.buy ? o.sl >= stops[o.ticket] - 1e-9 : o.sl <= stops[o.ticket] + 1e-9, "a stop went back");
+            stops[o.ticket] = o.sl;
+        }
+    }
+    for (const Closed &c : w.closed) worst = std::fmin(worst, (c.p.buy ? c.price - c.p.open : c.p.open - c.price) * 100000 * c.p.lots);
+    check(w.requests == opened, "one request an alert");
+    check(worst > -120, "the worst loss is the risk (100) and one jump of the price (at most 0.00015 on 1.25 lots): " + DoubleToString(worst, 2));
+
+    std::printf("%s: %d checks, %d failed\n", g_failed ? "FAIL" : "PASS", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

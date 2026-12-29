@@ -84,6 +84,7 @@
 .adm :is(a, button, input, select, summary):focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; }
 .adm .switch input:checked + span { background: var(--gold); box-shadow: none; }
 .adm .switch span { border-color: var(--a-line-2); }
+.adm-table .switch { display: inline-block; vertical-align: middle; }
 .adm-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--a-line-2); border-radius: 9px; background: var(--a-field); }
 .adm-seg button { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--a-dim); font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; }
 .adm-seg button:hover { color: var(--a-text); }
@@ -115,7 +116,7 @@
 .adm-table tr.click { cursor: pointer; }
 .adm-table .up small, .adm-table .down small { color: inherit; opacity: 0.8; }
 .adm-table.compact td, .adm-table.compact th { padding: 8px 12px; }
-.adm-table .why { white-space: normal; min-width: 180px; font-size: 13px; }
+.adm-table .why { display: table-cell; white-space: normal; min-width: 180px; font-size: 13px; }
 .adm-name { padding: 0; border: 0; background: transparent; color: inherit; font-weight: 600; cursor: pointer; }
 .adm-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .adm-tag { margin-left: 8px; color: var(--a-dim); font-size: 12.5px; font-weight: 400; }
@@ -205,6 +206,17 @@
 .adm-line b { font-weight: 550; }
 .adm-line small { display: block; margin-top: 2px; }
 .adm-line-control { flex: none; display: flex; justify-content: flex-end; max-width: 60%; }
+
+/* ---- the Windows VPS ---- */
+.adm-panel.flush > .adm-metrics { border: 0; border-radius: 0; background: transparent; }
+.adm-steps { display: flex; flex-direction: column; gap: 16px; margin: 0; padding-left: 20px; color: var(--a-dim); line-height: 1.55; }
+.adm-steps b { color: var(--a-text); font-weight: 600; }
+.adm-steps .adm-field { margin-top: 8px; }
+.adm-copy { display: flex; gap: 8px; }
+.adm-copy .adm-input { flex: 1; }
+.adm-said { display: flex; flex-direction: column; gap: 8px; max-height: 260px; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; font-size: 13px; line-height: 1.45; }
+.adm-said li { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 12px; }
+.adm-said time { color: var(--a-faint); font-variant-numeric: tabular-nums; }
 
 /* ---- signing in ---- */
 .adm-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
