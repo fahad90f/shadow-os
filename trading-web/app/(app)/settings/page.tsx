@@ -143,7 +143,7 @@ export default function SettingsPage() {
           </Setting>
           <Setting title="Bot timeframes (this account)"
                    sub={state.settings.timeframes.length
-                     ? `The bot trades every market of the watchlist on ${state.settings.timeframes.join(" and ")}, each timeframe on its own, whatever browser is open (the scheduler runs them all). One paper account and one position per market at a time. Turn all off to go back to each browser's own timeframe.`
+                     ? `The bot trades every market of the watchlist on ${state.settings.timeframes.join(" and ")}, each timeframe on its own, whatever browser is open (the scheduler runs them all). One paper account and one trade per chart: when two timeframes have a setup on the same market, the one that executes first is taken and the other is left. Turn all off to go back to each browser's own timeframe.`
                      : "None chosen: the bot trades the strategy timeframe of each browser (below), 5m or 15m. Choose one or more here to have this account's bot trade exactly those, on every market of the watchlist, whatever browser is open."}>
             <div className="row wrap">
               {/* Every timeframe the site offers (lib/market/types TIMEFRAMES). */}

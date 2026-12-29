@@ -11,7 +11,7 @@
 import { Action, makeSignal, PaperAccount, rewardRisk, type Position, type Trade } from "./core";
 import { log, withLock } from "./db";
 import { usdRateOfSetup } from "./alerts";
-import { afterAccountChange, forDevice, frameView, loadAccount, marketState, onMarket, otherFramesOnly, saveMarketState, scanList, weigh } from "./bot";
+import { afterAccountChange, forDevice, accountView, loadAccount, marketState, onMarket, saveMarketState, scanList, tradeOn, weigh } from "./bot";
 import { lotText } from "./lots";
 import { displayName, inverseOf, lotUnits } from "./market";
 import { modelOfReasoning } from "./report";
@@ -67,11 +67,11 @@ export async function addTrade(t: Trade, from: string, commit = false, overDaily
     if (PaperAccount.dayNumber(t.openedAt) !== PaperAccount.dayNumber(now)) return refuse(`That trade was opened on ${utc(t.openedAt)}: only one of today (UTC) can be added, sized by the account as it is.`);
     const settings = onMarket(base, t.symbol);
     const acc = await loadAccount(settings);
-    const here = (x: { symbol: string; interval: string }) => x.symbol === t.symbol && (x.interval === "" || x.interval === t.interval);
-    const open = acc.account.positions().find((x) => here(x) && x.openedAt < t.closedAt);
-    if (open) return refuse(`The account was in a trade on ${name} then (position ${open.id}, since ${utc(open.openedAt)}). One position per market and timeframe.`);
-    const other = acc.account.trades().find((x) => here(x) && x.openedAt < t.closedAt && x.closedAt > t.openedAt);
-    if (other) return refuse(`The account was in a trade on ${name} then (trade ${other.id}, ${utc(other.openedAt)} to ${utc(other.closedAt)}). One position per market and timeframe.`);
+    // One trade per chart (lib/bot.ts), whichever timeframe: none on this market at the same time.
+    const open = acc.account.positions().find((x) => x.symbol === t.symbol && x.openedAt < t.closedAt);
+    if (open) return refuse(`The account was in a trade on ${tradeOn(open)} then (position ${open.id}, since ${utc(open.openedAt)}). One trade per chart.`);
+    const other = acc.account.trades().find((x) => x.symbol === t.symbol && x.openedAt < t.closedAt && x.closedAt > t.openedAt);
+    if (other) return refuse(`The account was in a trade on ${tradeOn(other)} then (trade ${other.id}, ${utc(other.openedAt)} to ${utc(other.closedAt)}). One trade per chart.`);
 
     let story: Record<string, unknown> = {};
     try { story = (JSON.parse(t.setup || "{}") as Record<string, unknown>) ?? {}; } catch { story = {}; }
@@ -91,7 +91,8 @@ export async function addTrade(t: Trade, from: string, commit = false, overDaily
     signal.voters = 1;
     signal.agreeing = 1;
     const usdRate = usdRateOfSetup(t.setup);
-    const view = frameView(acc.account, settings, now, acc.halted);
+    const view = accountView(acc.account, settings, now, acc.halted);
+    view.positionOnSymbol = false; // one opened since that trade closed is no hindrance
     let decision = weigh(signal, view, settings, now);
     let overLimit = "";
     if (!decision.allowed && overDailyLimit && decision.reason.startsWith("Daily loss limit: ")) {
@@ -103,7 +104,7 @@ export async function addTrade(t: Trade, from: string, commit = false, overDaily
     // ---- that trade, on this account ----
     const balanceBefore = acc.account.balance();
     const placed = acc.account.open(t.symbol, t.isLong, decision.quantity, t.entry, firstStop, t.takeProfit, t.openedAt, t.confidence, t.lead, t.reasoning,
-                                    inverseOf(t.symbol), otherFramesOnly(acc.account, t.symbol, t.interval));
+                                    inverseOf(t.symbol), true);
     if (!placed.ok) return refuse(placed.error);
     const id = placed.position.id;
     const note = `Added by hand on ${utc(now)}, at the owner's request: the bot had not taken it on this account${why ? ` (${why})` : ""}. It is the trade the account "${from}" made, sized by this account's own risk${overLimit ? `, over its daily loss limit (${overLimit})` : ""}.`;

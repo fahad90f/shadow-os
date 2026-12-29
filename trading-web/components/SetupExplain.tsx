@@ -36,6 +36,7 @@ export function SetupExplain({ state, setup, interval, signal, validation }: {
         back to the {setup.zoneName} (the shaded box), with the stop beyond it and the target at Level 3. Every step below is on the chart
         with its mark. ✓ met · … waiting · ✕ failed · i note.
       </p>
+      {setup.outcome && !setup.traded && <p className="notice small" style={{ margin: open ? "0 0 10px" : "10px 0 0" }}>{setup.outcome}</p>}
       {open && (
         <ol className="why">
           {steps.map((s, i) => (

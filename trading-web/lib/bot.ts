@@ -175,10 +175,14 @@ export function weigh(signal: Signal, view: AccountView, settings: Settings, now
   return evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
 }
 
-// One position per market AND timeframe (the website's own; the C++ has one
-// per market): a setup on 5m and one on 15m on the same market are both
-// traded, each on its own. A position kept from before positions had a
-// timeframe counts on every timeframe.
+// One trade per chart: one position per market, as in the C++, whichever
+// timeframe found it. On an account with several timeframes the setup that
+// executes first is traded; one that another timeframe executes while that
+// trade is open is left (and not taken later). In the same minute the shorter
+// timeframe is first (tickScheduled()). Positions of two timeframes on one
+// market can still be open from before this rule: each is followed on its own
+// until it closes. A position from before positions had a timeframe counts on
+// every timeframe.
 const onFrame = (p: { symbol: string; interval: string }, symbol: string, interval: string) =>
   p.symbol === symbol && (p.interval === "" || p.interval === interval);
 
@@ -186,16 +190,21 @@ export function positionOnFrame(account: PaperAccount, symbol: string, interval:
   return account.positions().find((p) => onFrame(p, symbol, interval)) ?? null;
 }
 
-// The risk rules' view of the account for a trade on this market and timeframe.
-export function frameView(account: PaperAccount, settings: Settings, now: number, halted: boolean): AccountView {
-  const view = accountViewOf(account, settings.symbol, now, { halted, inverse: inverseOf(settings.symbol) });
-  view.positionOnSymbol = positionOnFrame(account, settings.symbol, settings.interval) !== null;
-  return view;
+// The trade another timeframe has open on this market, null when there is none.
+export function otherFrameTrade(account: PaperAccount, symbol: string, interval: string) {
+  return account.positions().find((p) => p.symbol === symbol && !onFrame(p, symbol, interval)) ?? null;
 }
 
-// May a position open on this market beside the ones there (all of other timeframes)?
-export function otherFramesOnly(account: PaperAccount, symbol: string, interval: string): boolean {
-  return account.positions().every((p) => p.symbol !== symbol || (p.interval !== "" && p.interval !== interval));
+// The market and timeframe of a trade, for a person ("EUR/USD 5m").
+export const tradeOn = (t: { symbol: string; interval: string }) => `${displayName(t.symbol)} ${t.interval}`.trim();
+
+// Why a setup is left while it is open.
+const takenFirst = (p: { symbol: string; interval: string; isLong: boolean; openedAt: number }) =>
+  `one trade per chart. The ${p.interval} ${p.isLong ? "BUY" : "SELL"} on ${displayName(p.symbol)} executed first (${utcText(p.openedAt)}) and is still open.`;
+
+// The risk rules' view of the account for a trade on this market.
+export function accountView(account: PaperAccount, settings: Settings, now: number, halted: boolean): AccountView {
+  return accountViewOf(account, settings.symbol, now, { halted, inverse: inverseOf(settings.symbol) });
 }
 
 // The dollar rate of a market priced in another currency (XAU/GBP: the price
@@ -1056,9 +1065,10 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     state.outcomes[s.id] = outcome;
     return;
   }
-  let opposite = positionOnFrame(acc.account, symbol, settings.interval);
+  const first = otherFrameTrade(acc.account, symbol, settings.interval);
+  let opposite = first ? null : positionOnFrame(acc.account, symbol, settings.interval);
   if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
-  const view = frameView(acc.account, settings, now, acc.halted);
+  const view = accountView(acc.account, settings, now, acc.halted);
   if (opposite) {
     view.positionOnSymbol = false;
     view.openPositions = Math.max(0, view.openPositions - 1);
@@ -1067,11 +1077,14 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
   if (decision.allowed && opposite && settings.autoTrade) {
     const closed = acc.account.close(opposite.id, signal.entry, now, "signal_flip");
     if (closed) await recordClosed([closed]);
-    decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    decision = weigh(signal, accountView(acc.account, settings, now, acc.halted), settings, now);
   }
   await log("signal", `${modelName(s)} ${signal.action === Action.Buy ? "BUY" : "SELL"} on ${displayName(symbol)} ${settings.interval}: entry ${+signal.entry.toPrecision(8)}, stop ${+signal.stop.toPrecision(8)}, target ${+signal.takeProfit.toPrecision(8)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
-  if (!decision.allowed) {
+  if (first) {
+    outcome = `Not traded: ${takenFirst(first)}`;
+    await log("risk", `${modelName(s)} on ${displayName(symbol)} ${settings.interval}: ${outcome}`);
+  } else if (!decision.allowed) {
     outcome = `Not traded. ${decision.reason}`;
     await log("risk", outcome);
   } else if (settings.autoTrade) {
@@ -1080,7 +1093,7 @@ async function executeSbt(engine: Engine, s: Setup, settings: Settings, state: M
     outcome = error ? `Not placed: ${error}` : "Placed on the paper account.";
     if (!error) {
       state.placed.push(s.id);
-      decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+      decision = weigh(signal, accountView(acc.account, settings, now, acc.halted), settings, now);
     }
   } else {
     outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
@@ -1094,8 +1107,7 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
                                  state: MarketState, acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
   const symbol = settings.symbol;
   const result = acc.account.open(symbol, signal.action === Action.Buy, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
-                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol),
-                                  otherFramesOnly(acc.account, symbol, settings.interval));
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
   if (!result.ok) {
     await log("error", `Order refused: ${result.error}`);
     return result.error;
@@ -1246,10 +1258,12 @@ async function executeQml(q: QmlSetup, settings: Settings, state: MarketState, a
   await log("signal", `${qmlName(q)} on ${name}: entry ${p8(price)}, stop ${p8(q.stop)}, target ${p8(q.target)}, reward/risk ${signal.rewardRisk.toFixed(2)}.`);
   let outcome: string;
   const usdRate = state.usdRate ?? 1;
-  if (q.bullish ? !(q.stop < price && q.target > price) : !(q.stop > price && q.target < price)) outcome = "Not traded: the price is already beyond the stop or the target.";
+  const first = otherFrameTrade(acc.account, symbol, settings.interval);
+  if (first) outcome = `Not traded: ${takenFirst(first)}`;
+  else if (q.bullish ? !(q.stop < price && q.target > price) : !(q.stop > price && q.target < price)) outcome = "Not traded: the price is already beyond the stop or the target.";
   else if (!(usdRate > 0)) outcome = `Not traded: ${rateMissing(symbol)}.`;
   else {
-    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    const decision = weigh(signal, accountView(acc.account, settings, now, acc.halted), settings, now);
     if (!decision.allowed) outcome = `Not traded. ${decision.reason}`;
     else if (!settings.autoTrade) outcome = "Passes the risk rules. Auto trade is off, so nothing was placed.";
     else {
@@ -1265,8 +1279,7 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
                        acc: { account: PaperAccount; halted: boolean; lastCurve: number }, now: number): Promise<string> {
   const symbol = settings.symbol;
   const result = acc.account.open(symbol, q.bullish, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
-                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol),
-                                  otherFramesOnly(acc.account, symbol, settings.interval));
+                                  now, signal.confidence, signal.lead, signal.reasoning, inverseOf(symbol));
   if (!result.ok) {
     await log("error", `Order refused: ${result.error}`);
     return result.error;
@@ -1315,7 +1328,7 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
     const sig = signalFor(engine, s);
     const last = state.lastDecision && state.lastDecision.id === s.id ? state.lastDecision : null;
     const decision = last ? last.decision
-      : weigh(sig, frameView(account, settings, now, halted), settings, now);
+      : weigh(sig, accountView(account, settings, now, halted), settings, now);
     const shown = last ? { ...sig, entry: last.signal.entry, stop: last.signal.stop, takeProfit: last.signal.takeProfit, rewardRisk: last.signal.rewardRisk } : sig;
     const placed = state.placed.includes(s.id);
     signal = {
@@ -1524,7 +1537,9 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
     state.usdRate = await usdRateOf(settings, settings.symbol);
     if (!(state.usdRate > 0)) return `Not placed: ${rateMissing(settings.symbol)}.`;
     const acc = await loadAccount(settings);
-    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    const first = otherFrameTrade(acc.account, settings.symbol, settings.interval);
+    if (first) return `Not placed: ${takenFirst(first)}`;
+    const decision = weigh(signal, accountView(acc.account, settings, now, acc.halted), settings, now);
     if (!decision.allowed) return decision.reason;
     signal.reasoning = `[SBT Model ${modelLabel(setup.model)}] ${signal.reasoning}`;
     const error = await placeOrder(engine, setup, signal, decision, settings, state, acc, now);
@@ -1552,7 +1567,8 @@ export async function placeByHand(symbol?: string, strategy?: string): Promise<s
 //  - What holds an entry back live holds it back here, as at its entry: news
 //    around its market, the trading hours, a QML against it, its Level 2
 //    broken. And the account was free: no other trade of it on this market
-//    and timeframe open at the entry or made since, and room for a position.
+//    (on any timeframe: one trade per chart) open at the entry or made since,
+//    and room for a position.
 //  - Followed from its entry on the one-minute prices since, as every open
 //    position is (runTick()): closed where the price reached its stop or its
 //    target first (within a minute the stop first; the trailing stop moves
@@ -1698,11 +1714,10 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     if (hours) return refuse(`${what}, entry at ${utcText(at)}. ${hours}`);
     const against = qmlAgainst(s, settings, candles) || level2Against(s, settings, candles);
     if (against) return refuse(`${what}. Not traded: ${against}.`);
-    const here = (x: { symbol: string; interval: string }) => onFrame(x, symbol, settings.interval);
-    const inTrade = acc.account.positions().find(here);
-    if (inTrade) return refuse(`${what}: the account is in a trade on ${name} (position ${inTrade.id}). One position per market and timeframe.`);
-    const since = acc.account.trades().find((t) => here(t) && t.closedAt > at);
-    if (since) return refuse(`${what}: the account has traded ${name} since this entry (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One position per market and timeframe.`);
+    const inTrade = acc.account.positions().find((x) => x.symbol === symbol);
+    if (inTrade) return refuse(`${what}: the account is in a trade on ${tradeOn(inTrade)} (position ${inTrade.id}). One trade per chart.`);
+    const since = acc.account.trades().find((t) => t.symbol === symbol && t.closedAt > at);
+    if (since) return refuse(`${what}: the account has traded ${tradeOn(since)} since this entry (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One trade per chart.`);
     const openThen = acc.account.trades().filter((t) => t.openedAt <= at && t.closedAt > at).length
       + acc.account.positions().filter((x) => x.openedAt <= at).length;
     if (openThen >= settings.risk.max_open_positions)
@@ -1726,13 +1741,13 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     signal.stop = s.stop;
     signal.takeProfit = target;
     signal.rewardRisk = rewardRisk(signal.action, signal.entry, signal.stop, signal.takeProfit);
-    const decision = weigh(signal, frameView(acc.account, settings, now, acc.halted), settings, now);
+    const decision = weigh(signal, accountView(acc.account, settings, now, acc.halted), settings, now);
     if (!decision.allowed) return refuse(`${what}. Not traded. ${decision.reason}`);
     const why = `Taken afterwards, on ${utcText(now)}: the bot saw this entry too late and recorded it as missed. It is the trade the bot would have made, `
       + `at the setup's own entry price and time (${utcText(at)}), followed on the one-minute prices from there.`;
     signal.reasoning = `[SBT Model ${modelLabel(s.model)}] ${signal.reasoning} ${why}`;
     const opened = acc.account.open(symbol, buy, decision.quantity, s.entry, s.stop, target, at, signal.confidence, signal.lead, signal.reasoning,
-                                    inverseOf(symbol), otherFramesOnly(acc.account, symbol, settings.interval));
+                                    inverseOf(symbol));
     if (!opened.ok) return refuse(`${what}. Not placed: ${opened.error}`);
     const p = opened.position;
     const story = setupJson(engine, s, state);
@@ -1886,10 +1901,10 @@ export async function reopenStopped(symbol: string, strategy: string | undefined
     if (buy ? newStop >= t.stop : newStop <= t.stop)
       return refuse(`${what}: it closed at its stop ${p8(t.stop)}; a stop at ${p8(newStop)} is not beyond that, so it would have been stopped all the same.`);
     if (t.takeProfit > 0 && (buy ? newStop >= t.takeProfit : newStop <= t.takeProfit)) return refuse(`${what}: the new stop is on the wrong side of its target.`);
-    const inTrade = acc.account.positions().find(here);
-    if (inTrade) return refuse(`${what}: the account is in a trade on ${name} now (position ${inTrade.id}). One position per market and timeframe.`);
-    const since = acc.account.trades().find((x) => here(x) && x.id !== t.id && x.closedAt > t.openedAt);
-    if (since) return refuse(`${what}: the account has traded ${name} again since that stop (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One position per market and timeframe.`);
+    const inTrade = acc.account.positions().find((x) => x.symbol === symbol);
+    if (inTrade) return refuse(`${what}: the account is in a trade on ${tradeOn(inTrade)} now (position ${inTrade.id}). One trade per chart.`);
+    const since = acc.account.trades().find((x) => x.symbol === symbol && x.id !== t.id && x.closedAt > t.openedAt);
+    if (since) return refuse(`${what}: the account has traded ${tradeOn(since)} again since that stop (trade ${since.id}, ${utcText(since.openedAt)} to ${utcText(since.closedAt)}). One trade per chart.`);
 
     // ---- the one-minute prices from its entry on ----
     const src = sourceFor(settings.source);

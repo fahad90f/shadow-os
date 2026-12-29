@@ -96,4 +96,30 @@ describe("an account on the QML model", () => {
     expect(log.some((t) => t.includes("the pullback reached the breaker inside the Fib zone") && t.includes("a bearish candle closed below it"))).toBe(true);
     expect(log.some((t) => /^SBT Model \S+ (BUY|SELL) on/.test(t))).toBe(false); // no SBT trade on this account
   });
+
+  it("leaves its entry while another timeframe's trade is open on the market: one trade per chart", async () => {
+    const db = await import("@/lib/db");
+    await db.accountCreate({ username: "second", passwordHash: "x", createdAt: 1, lastLogin: 0 });
+    const s = await settings.loadSettings();
+    const realNow = Date.now;
+    const base = Math.floor((realNow() - 3 * 3600_000) / MIN) * MIN;
+    await db.asUser("second", async () => {
+      await settings.saveSettings({ ...s });
+      const acc = await bot.loadAccount(s);
+      const p = acc.account.open("XAUUSD", true, 1, 2885, 2800, 2990, base + 10 * MIN, 100, "", "[SBT Model 1] x").position;
+      acc.account.describe(p.id, "15m", "{}");
+      await bot.saveAccount(acc.account, false, 0);
+      try {
+        for (let i = 20; i <= 36; i++) {
+          Date.now = () => base + i * MIN + 5_000;
+          feeds.XAUUSD = chart(base, i - 1);
+          await bot.tick(true);
+        }
+      } finally {
+        Date.now = realNow;
+      }
+      expect((await bot.loadAccount(s)).account.positions().map((x) => x.id)).toEqual([p.id]);
+      expect((await db.activity()).some((a) => /^QML model.* on XAU\/USD 1m: Not traded: one trade per chart\. The 15m BUY on XAU\/USD executed first/.test(a.text))).toBe(true);
+    });
+  });
 });

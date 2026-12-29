@@ -186,7 +186,7 @@ describe("refused, with nothing changed", () => {
     const acc = await bot.loadAccount(s);
     const next = acc.account.open("EURUSD", true, 1, 100, 95, 110, base + 6 * MIN, 100, "", "[SBT Model 1] next", false);
     expect(next.error).toBe("");
-    acc.account.describe(next.position.id, s.interval, "{}");
+    acc.account.describe(next.position.id, "15m", "{}"); // on whatever timeframe: one trade per chart
     await bot.saveAccount(acc.account, false, 0);
     expect((await reopen(97, {}, true)).error).toMatch(/is in a trade on EUR\/USD/);
     const again = await bot.loadAccount(s);
