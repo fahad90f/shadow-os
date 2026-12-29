@@ -127,6 +127,20 @@ describe("an account's MT5 login", () => {
   });
 });
 
+describe("the broker's own MT5", () => {
+  it("is chosen by the server's name where it is known; a link that was given goes first", async () => {
+    const link = "https://download.mql5.com/cdn/web/a.broker.ltd/mt5/abroker5setup.exe";
+    expect(await mt5.setLogin("bob", { login: "7012345", server: "ICMarketsSC-Demo", password: "x1" })).toBe("");
+    expect((await mt5.starting("bob"))!.installer).toBe("https://download.mql5.com/cdn/web/18040/mt5/icmarketssc5setup.exe");
+    const before = await rev("bob");
+    expect(await mt5.setLogin("bob", { login: "7012345", server: "ICMarketsSC-Demo", password: "", installer: link })).toBe("");
+    expect((await mt5.starting("bob"))!.installer).toBe(link);
+    expect(await rev("bob")).not.toBe(before);
+    expect((await mt5.starting("ann"))!.installer).toBe("");
+    await mt5.forgetMt5("bob");
+  });
+});
+
 describe("the program made for an account", () => {
   it("is the bridge EA with the account's own values in it, and new code for every change", async () => {
     const first = (await mt5.starting("ann"))!;
@@ -182,6 +196,11 @@ describe("what the VPS says and is told", () => {
     expect((await of("ann")).status!.said.length).toBe(1);
     await say("ann", report({ rev: r, stop: "offline" }));
     expect((await of("ann")).health).toBe("problem");
+    expect((await of("ann")).text).toContain("does not know the server Demo-Server"); // the terminal said nothing of a sign-in
+    const words = async (note: string) => { await mt5.hear({ now: NOW, version: "1.1", machine, accounts: { ann: { state: "running", status: report({ rev: r, stop: "offline" }), note } } }, NOW); return (await of("ann")).text; };
+    expect(await words("open chart 'EURUSDm' failed for 'Apex\\Bridge' / ''")).toContain("does not know the server"); // of a chart: not why
+    expect(await words("'5012345': connection to Demo-Server lost")).toBe("Not connected to the broker: check the server name and the password ('5012345': connection to Demo-Server lost)");
+    expect(await words("")).toContain("does not know the server");
     await say("ann", report({ rev: "old" }));
     expect((await of("ann")).text).toContain("new settings");
     await say("ann", report({ rev: r }));
