@@ -112,3 +112,22 @@ it("knows the trades opened today, and one that closed past its stop", async () 
   expect(closed.map(add.pastStop)).toEqual([0, 1.5]); // 3 lost on a risk of 2
   expect(add.pastStop({ ...closed[1], reason: "take_profit" })).toBe(0);
 });
+
+it("keeps to one trade per chart: none beside another timeframe's of the same time, but one opened since is no hindrance", async () => {
+  const t = (await db.asUser("one", account)).trades()[0];
+  for (const [user, from, to] of [["beside", IN + 1, 0], ["since", OUT + 1, 0], ["before", IN - 30, IN - 10]] as const) {
+    await db.accountCreate({ username: user, passwordHash: "x", createdAt: 1, lastLogin: 0 });
+    await db.asUser(user, async () => {
+      expect(await bot.resetAccount()).toBe("");
+      const acc = await bot.loadAccount(await settings.loadSettings());
+      const p = acc.account.open("EURUSD", false, 0.1, 3650, 3700, 3500, from, 100, "sbt", "[SBT Model 1] on 15m").position;
+      acc.account.describe(p.id, "15m", "{}");
+      if (to) acc.account.close(p.id, 3649, to, "manual");
+      await bot.saveAccount(acc.account, false, 0);
+      const done = await add.addTrade(t, "one", true);
+      if (user === "beside") expect(done.error).toMatch(/^The account was in a trade on EUR\/USD 15m then \(position .*One trade per chart\.$/);
+      else expect([user, done.error]).toEqual([user, ""]);
+      expect((await account()).positions()).toHaveLength(to ? 0 : 1);
+    });
+  }
+});

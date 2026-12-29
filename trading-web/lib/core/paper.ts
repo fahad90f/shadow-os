@@ -398,8 +398,9 @@ export class PaperAccount {
    * value (its margin, with leverage) plus its fee.
    *
    * 'allowSameSymbol' is the website's own (the C++ has one position per
-   * symbol): the bot trades one position per market AND timeframe, so a
-   * 15m trade may open beside a 5m one on the same market (lib/bot.ts).
+   * symbol): the bot never sets it for a trade it opens (one trade per chart,
+   * lib/bot.ts); a closed trade added to the history afterwards may
+   * lie beside a position opened since (lib/addtrade.ts).
    */
   open(
     symbol: string,
@@ -581,7 +582,8 @@ export class PaperAccount {
 
   /**
    * The website's own (not in the C++): onPrice() for one position, by id.
-   * Two positions can share a market (one per timeframe, see open()); each is
+   * Two positions can share a market (one per timeframe, from before the bot
+   * kept to one trade per chart); each is
    * followed from its own entry, so a minute from before one of them opened
    * never reaches it, and onPrice()'s one-position-per-symbol stop does not
    * leave the second unchecked. The same rules as onPrice().

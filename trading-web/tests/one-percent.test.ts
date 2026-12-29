@@ -51,7 +51,7 @@ describe("a trade's size", () => {
       const m = bot.onMarket(s, symbol);
       const signal = makeSignal({ action: buy ? Action.Buy : Action.Sell, leaning: buy ? Action.Buy : Action.Sell });
       Object.assign(signal, { entry, stop, takeProfit, confidence: 100, voters: 1, agreeing: 1, rewardRisk: r });
-      const decision = bot.weigh(signal, bot.frameView(account, m, Date.now(), false), m, Date.now());
+      const decision = bot.weigh(signal, bot.accountView(account, m, Date.now(), false), m, Date.now());
       const what = `${symbol} ${buy ? "buy" : "sell"} stop ${pct} % target ${r}R`;
       expect(decision.allowed, `${what}: ${decision.reason}`).toBe(true);
       expect(decision.riskAmount, what).toBeCloseTo(100, 6);

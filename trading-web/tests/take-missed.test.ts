@@ -290,7 +290,7 @@ describe("not taken", () => {
     await untouched();
   });
 
-  it("while the account is in a trade on its market and timeframe, or has traded it since the entry", async () => {
+  it("while the account is in a trade on its market, on any timeframe, or has traded it since the entry", async () => {
     const kept = await db.getJson<unknown>("account", null);
     const s = await settings.loadSettings();
     const acc = await bot.loadAccount(s);
@@ -300,12 +300,16 @@ describe("not taken", () => {
     await bot.saveAccount(acc.account, acc.halted, acc.lastCurve);
     let r = await refused(38, "PAXGUSD");
     expect(r.taken).toBeNull();
-    expect(r.error).toBe(`SBT Model 1 BUY on PAXG/USD 1m: the account is in a trade on PAXG/USD 1m (position ${opened.position.id}). One position per market and timeframe.`);
+    expect(r.error).toBe(`SBT Model 1 BUY on PAXG/USD 1m: the account is in a trade on PAXG/USD 1m (position ${opened.position.id}). One trade per chart.`);
+    acc.account.describe(opened.position.id, "5m", ""); // one trade per chart: another timeframe's counts too
+    await bot.saveAccount(acc.account, acc.halted, acc.lastCurve);
+    expect((await refused(38, "PAXGUSD")).error).toMatch(/is in a trade on PAXG\/USD 5m \(position/);
+    acc.account.describe(opened.position.id, "1m", "");
     expect(acc.account.close(opened.position.id, 103, base + 37 * MIN + 10_000, "manual")).not.toBeNull();
     await bot.saveAccount(acc.account, acc.halted, acc.lastCurve);
     r = await refused(38, "PAXGUSD");
     expect(r.taken).toBeNull();
-    expect(r.error).toMatch(/^SBT Model 1 BUY on PAXG\/USD 1m: the account has traded PAXG\/USD 1m since this entry \(trade \d+, .* UTC to .* UTC\)\. One position per market and timeframe\.$/);
+    expect(r.error).toMatch(/^SBT Model 1 BUY on PAXG\/USD 1m: the account has traded PAXG\/USD 1m since this entry \(trade \d+, .* UTC to .* UTC\)\. One trade per chart\.$/);
     await db.setJson("account", kept); // as it was: the trade by hand never happened
     await untouched();
   });

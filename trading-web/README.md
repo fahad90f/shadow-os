@@ -122,8 +122,13 @@ as before.)
   timeframes*: 3m, 5m, 15m, any of them). The scheduler then runs every one of
   them on every market of the account's watchlist, whatever browser is open,
   each timeframe with its own history and state, on the account's one paper
-  account: one position per market AND timeframe, so a setup on 5m and one on
-  15m of the same market are both traded, each followed on its own. The Live
+  account, with **one trade per chart**: when two timeframes have a setup on
+  the same market, the one that executes first is taken and the other is left
+  (*Not traded: one trade per chart*, with the trade that was first), also when
+  it is the other way, and it is not taken later. In the same minute the
+  shorter timeframe is first. Once that trade has closed, the next setup of
+  either timeframe is taken again. (Trades of two timeframes that were open on
+  one market before this rule go on, each on its own.) The Live
   page stacks a Strategy chart for each timeframe, the first on top and the
   next below it, each showing only its own timeframe's setup and trades. The
   chart and the strategy timeframe of a browser offer only those. 3m candles are built from
@@ -202,7 +207,7 @@ as before.)
   writes each trade's size in lots and what its stop loses ("0.05 lot (5 oz),
   100.00 at risk at the stop (1 % of the account)"). There are no lot sizes of
   your own any more: settings saved with them are read without them. The
-  other limits stay: one position per market and timeframe, the number of open positions,
+  other limits stay: one trade per chart (market), the number of open positions,
   the daily loss limit, the drawdown halt.
 - **Lock 1:1, then a trailing stop** (*Risk Manager → Lock 1:1, then trailing
   stop*, 1R by default; 0 switches it off; `lib/trail.ts`). R is the distance
@@ -1082,7 +1087,7 @@ running (no page open and no scheduler: what happens meanwhile is history;
 or the entry's candle closed before the next look: *missed*); the shared
 validation, when switched on, said WAIT (a momentum shift, or no valid impulse-correction at
 Level 2); a newer break of structure replaced the structure before its
-retest; the account's limits (one position per market and timeframe, the number of open
+retest; the account's limits (one trade per chart, on whichever timeframe, the number of open
 positions, the daily loss limit, the drawdown halt); news (*Not traded*); the
 strategy timeframe is not the chart's (*Settings → Strategy timeframe*: each
 browser trades its own); or the prices are another feed's than the chart you

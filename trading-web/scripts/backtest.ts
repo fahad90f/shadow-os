@@ -17,7 +17,7 @@
 //     its outcome are the engine's own decisions;
 //   - lib/core PaperAccount.open / onPriceFor: the real fill, fee, slippage and
 //     P&L arithmetic;
-//   - lib/bot weigh / frameView / riskSettings: the real risk sizing and gates
+//   - lib/bot weigh / accountView / riskSettings: the real risk sizing and gates
 //     (risk-per-trade %, reward/risk minimum, max open positions, cooldown,
 //     daily-loss and drawdown halts);
 //   - lib/trail startTrail / trailStop / moveStop: the real trailing stop;
@@ -54,7 +54,7 @@ import { accountExists } from "../lib/accounts";
 import fs from "node:fs";
 import { loadSettings, RISK_RANGES, saveSettings, SBT_RANGES, type Settings } from "../lib/settings";
 import {
-  frameView, marketKey, onMarket, otherFramesOnly, positionOnFrame, riskSettings,
+  accountView, marketKey, onMarket, positionOnFrame, riskSettings,
   scanList, signalFor, stopCheckPrice, usdRateOf, weigh,
 } from "../lib/bot";
 import { sbtRules } from "../lib/bot";
@@ -293,19 +293,18 @@ async function runBacktest(settings: Settings, args: Args): Promise<{ account: P
 
       let opposite = positionOnFrame(account, M.m.symbol, M.m.interval);
       if (opposite && opposite.isLong === (signal.action === Action.Buy)) opposite = null;
-      const view = frameView(account, M.m, at, halted);
+      const view = accountView(account, M.m, at, halted);
       if (opposite) { view.positionOnSymbol = false; view.openPositions = Math.max(0, view.openPositions - 1); }
       let decision = weigh(signal, view, M.m, at);
       if (decision.allowed && opposite) {
         account.close(opposite.id, signal.entry, at, "signal_flip");
         delete trails[opposite.id];
-        decision = weigh(signal, frameView(account, M.m, at, halted), M.m, at);
+        decision = weigh(signal, accountView(account, M.m, at, halted), M.m, at);
       }
       if (!decision.allowed) continue;
       const result = account.open(
         M.m.symbol, signal.action === Action.Buy, decision.quantity, signal.entry, signal.stop, signal.takeProfit,
         at, signal.confidence, signal.lead, signal.reasoning, inverseOf(M.m.symbol),
-        otherFramesOnly(account, M.m.symbol, M.m.interval),
       );
       if (!result.ok) continue;
       account.describe(result.position.id, M.m.interval, JSON.stringify({ model: s.model, direction: s.direction, backtest: true }));
