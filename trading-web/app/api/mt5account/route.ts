@@ -24,8 +24,8 @@ async function handlePOST(req: Request) {
   const user = currentUser(), action = body.action;
   if (action !== "login" && action !== "change" && action !== "remove") return answer("Unknown action.");
   if (!(await ownMt5(user)).ready) return answer("MetaTrader 5 cannot be connected here yet: the site's owner has to set up its server first.");
-  // Switching new trades off and removing the MT5 are always possible.
-  const always = action === "remove" || (action === "change" && body.name === "trading" && body.value === false);
+  // Switching new trades off, removing the MT5 and going on after a drawdown halt are always possible.
+  const always = action === "remove" || (action === "change" && ((body.name === "trading" && body.value === false) || body.name === "resume"));
   const turn = always ? null : action === "login" ? hourly("mt5login", user, LOGINS) : hourly("mt5change", user, CHANGES);
   if (turn?.wait) return answer(`Too many changes in an hour. Try again in ${minutes(turn.wait)} minutes.`, 429);
   const before = (await ownMt5(user)).account;

@@ -61,12 +61,12 @@
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.04"
+#property version   "1.05"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
-#define APX_VERSION "1.04"
+#define APX_VERSION "1.05"
 //@APX-HOSTED@ (the website writes the account's own values here for the Windows VPS)
 
 enum ENUM_APX_LOTS
@@ -134,6 +134,10 @@ string   g_chart = "";         // a market this broker has (the VPS opens the EA
 bool     g_signedIn = false;
 long     g_toldTime = -1;      // the newest deal the website has: its time (-1: it has not asked yet)
 long     g_toldDeal = 0;       // and its ticket
+int      g_most = 0;           // open trades allowed on this account (0: not told)
+double   g_dayFloor = 0;       // no new trade with the equity at or under this: the daily loss limit
+double   g_belowFloor = 0;     // the same: the drawdown limit
+bool     g_halted = false;     // past the drawdown limit, until resumed on the website
 #endif
 
 //+------------------------------------------------------------------+
@@ -569,14 +573,24 @@ void Poll()
    if(TerminalInfoInteger(TERMINAL_CONNECTED))
       Prepare(head[4]);
    // H|<time>|<ticket>: the newest deal of the account's history the website has.
+   // M|<open trades allowed>|<equity: daily loss limit>|<equity: drawdown limit>|<halted: 1 or 0>
    for(int i = n - 1; i > 0; i--)
      {
       string at[];
-      if(StringFind(lines[i], "H|") != 0 || StringSplit(lines[i], '|', at) < 3)
-         continue;
-      g_toldTime = StringToInteger(at[1]);
-      g_toldDeal = StringToInteger(at[2]);
-      break;
+      string told = lines[i];
+      StringTrimRight(told);
+      if(StringFind(told, "H|") == 0 && StringSplit(told, '|', at) >= 3)
+        {
+         g_toldTime = StringToInteger(at[1]);
+         g_toldDeal = StringToInteger(at[2]);
+        }
+      if(StringFind(told, "M|") == 0 && StringSplit(told, '|', at) >= 5)
+        {
+         g_most = (int)StringToInteger(at[1]);
+         g_dayFloor = StringToDouble(at[2]);
+         g_belowFloor = StringToDouble(at[3]);
+         g_halted = (at[4] == "1");
+        }
      }
 #endif
    // The first call, or the website's alerts started again: from the newest one on.
@@ -947,6 +961,22 @@ long RefIn(const string comment)
    return(StringToInteger(StringSubstr(comment, 6, end < 0 ? -1 : end - 6)));
   }
 
+// Why the account's own limits (the website's Risk page) allow no new trade now, by the
+// equity and the open trades of this moment, those placed by hand too; "" when they do.
+string Limit()
+  {
+#ifdef APX_HOSTED
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(g_halted || (g_belowFloor > 0 && equity <= g_belowFloor))
+      return("this account is past its drawdown limit (resume it on the website's Risk page)");
+   if(g_dayFloor > 0 && equity <= g_dayFloor)
+      return("this account has reached its daily loss limit");
+   if(g_most > 0 && PositionsTotal() >= g_most)
+      return(IntegerToString(PositionsTotal()) + " trades are open on this account and " + IntegerToString(g_most) + " are allowed at once");
+#endif
+   return("");
+  }
+
 void OpenTrade(string &f[], const double bePct)
   {
    long   ref = StringToInteger(f[4]);
@@ -970,6 +1000,12 @@ void OpenTrade(string &f[], const double bePct)
          GlobalVariableSet("APX_R_" + o, trailR);
          GlobalVariableSet("APX_P_" + o, bePct);
         }
+      return;
+     }
+   string limit = Limit();
+   if(limit != "")
+     {
+      Say(site + " " + (buy ? "buy" : "sell") + " (" + model + ", website #" + IntegerToString(ref) + "): not traded, " + limit + ".");
       return;
      }
    string sym = BrokerSymbol(site);
@@ -1018,6 +1054,7 @@ void OpenTrade(string &f[], const double bePct)
    string comment = StringSubstr("Apex #" + IntegerToString(ref) + " " + label, 0, 31);
    trade.SetTypeFillingBySymbol(sym);
    bool ok = false;
+   int before = PositionsTotal();
    for(int attempt = 0; attempt < 3 && !ok; attempt++)
      {
       ok = buy ? trade.Buy(lots, sym, 0.0, slP, tpP, comment) : trade.Sell(lots, sym, 0.0, slP, tpP, comment);
@@ -1036,6 +1073,9 @@ void OpenTrade(string &f[], const double bePct)
       Say(sym + " " + (buy ? "buy " : "sell ") + DoubleToString(lots, 2) + " failed: " + trade.ResultRetcodeDescription() + " (" + IntegerToString((long)trade.ResultRetcode()) + ").");
       return;
      }
+   // The terminal lists it a moment after the broker's yes; the next trade of this second is counted after it.
+   for(int i = 0; i < 20 && PositionsTotal() <= before; i++)
+      Sleep(50);
    ulong ticket = trade.ResultOrder();
    if(ticket == 0 || !PositionSelectByTicket(ticket))
       ticket = Held(ref);

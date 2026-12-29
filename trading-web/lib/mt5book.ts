@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // An account's MT5 as the pages show it: with an MT5 account connected, Live,
 // Portfolio, History and Risk show its balance, open trades, closed trades and
-// risk instead of the website's own (paper) account. Only shown: which setups
-// become trades is still decided on the website's account (lib/bot.ts), and the
-// MT5 takes those trades.
+// risk instead of the website's own (paper) account. Which setups become trades
+// is decided on the website's account (lib/bot.ts); the MT5 takes those trades
+// within its own limits (lib/mt5limits.ts).
+import type { Mt5Limits } from "./mt5limits";
 import { ownMt5, type Mt5Position, type Mt5Settings, type OwnMt5 } from "./mt5host";
 import { historyWhole } from "./mt5history";
 import { thin, type Mt5Trade } from "./mt5trades";
@@ -22,6 +23,7 @@ export interface Mt5Book {
   trading: boolean; // the bot's new trades go there
   size: Pick<Mt5Settings, "sizeBy" | "riskPct" | "fixedLots" | "multiplier">;
   closeWithSite: boolean;
+  limits: Mt5Limits; // the Risk page's limits on this account
   balance: number;
   equity: number;
   free: number; // margin
@@ -48,7 +50,7 @@ const cents = (v: number) => Math.round(v * 100) / 100 || 0;
 // Null: no MT5 account is connected, or it has not signed in at its broker yet.
 export function bookOf({ ready, online, account: a }: OwnMt5, h: Awaited<ReturnType<typeof historyWhole>>, now: number): Mt5Book | null {
   const s = a.status;
-  if (!ready || !a.login || !s?.currency) return null;
+  if (!ready || !a.login || !s?.currency || !a.limits) return null;
   const { stats, trades, curve } = h.figures;
   const floating = cents(s.equity - s.balance - h.credit);
   const closed = trades.filter((t) => t.closedAt >= Math.floor(now / DAY) * DAY), today = cents(closed.reduce((n, t) => n + t.net, 0));
@@ -56,7 +58,7 @@ export function bookOf({ ready, online, account: a }: OwnMt5, h: Awaited<ReturnT
   return {
     login: a.login, server: a.server, kind: s.kind, currency: s.currency,
     live: online && now - s.at < LOST_MS && s.stop !== "offline" && s.stop !== "login", at: s.at, text: a.text, trading: a.trading,
-    size: { sizeBy: a.settings.sizeBy, riskPct: a.settings.riskPct, fixedLots: a.settings.fixedLots, multiplier: a.settings.multiplier }, closeWithSite: a.settings.closeWithSite,
+    size: { sizeBy: a.settings.sizeBy, riskPct: a.settings.riskPct, fixedLots: a.settings.fixedLots, multiplier: a.settings.multiplier }, closeWithSite: a.settings.closeWithSite, limits: a.limits,
     balance: s.balance, equity: s.equity, free: s.freeMargin, floating,
     atRisk: cents(s.positions.reduce((n, p) => n + Math.max(0, -(p.atStop ?? 0)), 0)), noStop: s.positions.filter((p) => !(p.sl > 0)).length, positions: s.positions,
     reading: h.reading,

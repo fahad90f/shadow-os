@@ -30,7 +30,7 @@ static bool saidIt(const string &part) { for (const string &s : w.said) if (s.fi
 // The EA in use: its timer runs once a second, its tick with every new price.
 struct Ea { int (*init)(); void (*deinit)(const int); void (*timer)(); void (*tick)(); void (*fresh)(); };
 #define FRESH(ns) [] { ns::g_last = -1; ns::g_lastKey = ""; ns::g_lastError = 0; ns::g_lastCleanup = 0; ns::g_since = 0; ns::g_mapFrom.m_items.clear(); ns::g_mapTo.m_items.clear(); ns::g_cacheSite.m_items.clear(); ns::g_cacheBroker.m_items.clear(); }
-#define FRESH_VPS(ns) [] { FRESH(ns)(); ns::g_said.m_items.clear(); ns::g_trading = false; ns::g_heard = -1; ns::g_mine = false; ns::g_reported = 0; ns::g_ready.m_items.clear(); ns::g_chart = ""; ns::g_signedIn = false; ns::g_toldTime = -1; ns::g_toldDeal = 0; }
+#define FRESH_VPS(ns) [] { FRESH(ns)(); ns::g_said.m_items.clear(); ns::g_trading = false; ns::g_heard = -1; ns::g_mine = false; ns::g_reported = 0; ns::g_ready.m_items.clear(); ns::g_chart = ""; ns::g_signedIn = false; ns::g_toldTime = -1; ns::g_toldDeal = 0; ns::g_most = 0; ns::g_dayFloor = 0; ns::g_belowFloor = 0; ns::g_halted = false; }
 static Ea HOME{home::OnInit, home::OnDeinit, home::OnTimer, home::OnTick, FRESH(home)};
 static Ea VPS1{vps1::OnInit, vps1::OnDeinit, vps1::OnTimer, vps1::OnTick, FRESH_VPS(vps1)};
 static Ea VPS2{vps2::OnInit, vps2::OnDeinit, vps2::OnTimer, vps2::OnTick, FRESH_VPS(vps2)};
@@ -72,6 +72,7 @@ static void hearHistory()
     if (!g_have.empty()) g_newest = g_have.back()[2] + "|" + g_have.back()[1];
 }
 
+static string g_limits; // the line M|... of lib/mt5limits.ts
 static void put()
 {
     if (!g_agent) return;
@@ -80,6 +81,7 @@ static void put()
     w.web = t + "\n";
     t += string("|") + (g_trading ? "1" : "0") + "|EURUSD,XAUUSD,NAS100|" + ms + "\n";
     for (const string &a : g_alerts) { t += a + "\n"; w.web += a + "\n"; }
+    if (!g_limits.empty()) { t += g_limits + "\n"; w.web += g_limits + "\n"; }
     if (g_asks) { hearHistory(); t += "H|" + g_newest + "\n"; }
     w.files["apex\\alerts.txt"] = t;
 }
@@ -88,7 +90,7 @@ static void begin(const string &name, bool vps = true)
 {
     g_case = name;
     w = World();
-    g_asks = false; g_have.clear(); g_newest = "0|0"; g_told = 0; g_mostLines = 0; g_longest = 0; g_total.clear();
+    g_limits = ""; g_asks = false; g_have.clear(); g_newest = "0|0"; g_told = 0; g_mostLines = 0; g_longest = 0; g_total.clear();
     g_alerts.clear(); g_lastId = 40; g_trading = true; g_agent = true; g_running.clear();
     w.markets["EURUSD"] = {1.10000, 1.10010, 0.00001, 0.00001, 1, 100000, 0.01, 100, 0.01, 5, 0, 4};
     w.markets["GOLD"] = {2000.00, 2000.20, 0.01, 0.01, 1, 100, 0.01, 50, 0.01, 2, 0, 4};
@@ -266,6 +268,62 @@ int main()
     alert("close", 31, "EURUSD", true, 1.1001, 0, 0, 1, "manual");
     run(3);
     check(w.open.empty(), "and closed with the website");
+
+    start("VPS: the account's own limits");
+    g_limits = "M|2|9700.00|9000.00|0";
+    alert("open", 50, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 1, "within them a trade is placed");
+    alert("open", 51, "XAUUSD", true, 2000.2, 1990.2, 2030.2, 1);
+    alert("open", 52, "NAS100", false, 20000, 20100, 19700, 1);
+    run(3);
+    check(w.open.size() == 2 && w.requests == 2 && saidIt("2 trades are open on this account and 2 are allowed"), "of two at once only the one there is room for");
+    price("EURUSD", 1.1021);
+    near(w.open[0].sl, 1.1021, "the open ones are looked after");
+    alert("close", 50, "EURUSD", true, 1.1001, 0, 0, 1, "manual");
+    alert("open", 53, "NAS100", false, 20000, 20100, 19700, 1);
+    run(3);
+    check(w.open.size() == 2 && w.open[1].sym == "USTEC" && w.requests == 3, "a trade that closes makes room at once");
+    g_limits = "M|9|9700.00|9000.00|0";
+    w.equity = 9700; // before the website knows of it
+    alert("open", 54, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 2 && saidIt("reached its daily loss limit"), "none at the daily loss limit");
+    w.equity = 9700.01;
+    alert("open", 55, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 3, "one a cent above it");
+    w.equity = 8999;
+    g_limits = "M|9|0.00|9000.00|0";
+    alert("open", 56, "EURUSD", false, 1.1000, 1.1020, 1.0940, 1);
+    run(3);
+    check(w.open.size() == 3 && saidIt("past its drawdown limit"), "none past the drawdown limit");
+    w.said.clear();
+    w.equity = 10000;
+    g_limits = "M|9|0.00|9000.00|1";
+    alert("open", 57, "EURUSD", false, 1.1000, 1.1020, 1.0940, 1);
+    run(3);
+    check(w.open.size() == 3 && saidIt("past its drawdown limit"), "nor until it is resumed");
+    alert("close", 55, "EURUSD", true, 1.1001, 0, 0, 1, "manual");
+    run(3);
+    check(w.open.size() == 2, "closing goes on all the while");
+    g_limits = "M|9|0.00|9000.00|0";
+    alert("open", 58, "EURUSD", false, 1.1000, 1.1020, 1.0940, 1);
+    run(3);
+    check(w.open.size() == 3, "then again");
+    g_limits = "M|4|0.00|0.00|0";
+    w.lateMs = 300;
+    alert("open", 60, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    alert("open", 61, "XAUUSD", true, 2000.2, 1990.2, 2030.2, 1);
+    run(3);
+    check(w.open.size() == 4, "two in one second, room for one: the terminal lists the first a moment late and it counts all the same");
+
+    begin("home: a line for the VPS means nothing to it", false);
+    g_limits = "M|1|999999.00|999999.00|1";
+    run(8);
+    alert("open", 59, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 1, "placed as ever");
 
     start("VPS: another account is signed in");
     w.login = 777;

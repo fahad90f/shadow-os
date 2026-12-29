@@ -68,7 +68,13 @@ struct World {
     ulong nextTicket = 900001;
     string web;                      // the website's answer (home version)
     int selected = -1;
-    std::vector<Position> view() const { return synced ? open : std::vector<Position>(); }
+    int lateMs = 0;                  // the terminal lists a new position this much after the broker's yes
+    std::vector<Position> view() const
+    {
+        std::vector<Position> v;
+        if (synced) for (const Position &p : open) if (!lateMs || now * 1000 - double(p.ms) >= lateMs) v.push_back(p);
+        return v;
+    }
 };
 inline World w;
 inline Position g_sel;
