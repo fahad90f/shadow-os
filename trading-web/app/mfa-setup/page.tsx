@@ -5,6 +5,7 @@
 // Microsoft Authenticator, Authy, 1Password ...), type its 6-digit code, keep
 // the recovery codes. Until then the account can use nothing else.
 import { useEffect, useState } from "react";
+import { Disclaimer } from "@/components/Disclaimer";
 import { Logo } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
 
@@ -47,6 +48,7 @@ export default function MfaSetupPage() {
 
   return (
     <main className="login">
+      <Disclaimer />
       <div className="login-stage" style={{ margin: "0 auto" }}>
         <div className="login-card">
           <div className="login-form">
