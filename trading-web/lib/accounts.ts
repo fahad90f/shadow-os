@@ -158,6 +158,7 @@ export async function deleteAccount(username: unknown): Promise<string> {
   const name = cleanUsername(username);
   if (!name || !(await accountGet(name))) return "There is no such account.";
   await forgetBridgeKeysOf(name); // an MT5 EA with its key must not follow a new account of the same name
+  await (await import("./mt5host")).forgetMt5(name); // nor its MT5 on the Windows VPS (which imports this file)
   await accountDelete(name);
   return "";
 }

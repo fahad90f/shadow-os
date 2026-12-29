@@ -6,8 +6,8 @@
 //     MT5 bridge send neither and have keys of their own.
 //  2. Every page and API needs a signed-in account (a well-signed session
 //     cookie, lib/auth.ts), except the sign-in itself, the scheduler's
-//     /api/tick (lib/timer.ts), the MT5 bridge's /api/mt5 (lib/alerts.ts) and
-//     the admin dashboard (its own sign-in, lib/admin.ts). Whether the session
+//     /api/tick (lib/timer.ts), the MT5 bridge's /api/mt5 (lib/alerts.ts), the
+//     Windows VPS's /api/mt5host (lib/mt5host.ts) and the admin dashboard (its own sign-in, lib/admin.ts). Whether the session
 //     is still alive, its second step done and whose data a call reads, the
 //     API routes check against the database (lib/session.ts).
 //  3. Pages get a Content Security Policy with a fresh nonce: only the site's
@@ -16,8 +16,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, sessionUser, signInRequired } from "./lib/auth";
 
-const OPEN = ["/login", "/api/login", "/api/tick", "/api/mt5", "/admin/dashboard"];
-const KEYED = ["/api/tick", "/api/mt5"]; // their own keys; not called from a browser
+const OPEN = ["/login", "/api/login", "/api/tick", "/api/mt5", "/api/mt5host", "/admin/dashboard"];
+const KEYED = ["/api/tick", "/api/mt5", "/api/mt5host"]; // their own keys; not called from a browser
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // Only the owner account sees and uses the advanced features. Every other

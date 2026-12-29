@@ -8,6 +8,7 @@
 import { accountExists } from "@/lib/accounts";
 import { asUser } from "@/lib/db";
 import { alertBox, mt5Text, noteBridge, userOfBridgeKey } from "@/lib/alerts";
+import { tradedOnVps } from "@/lib/mt5host";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export async function GET(req: Request) {
   const keyUser = await userOfBridgeKey(url.searchParams.get("key") ?? "");
   const user = keyUser && (await accountExists(keyUser)) ? keyUser : null;
   if (!user) return text("ERR|This key is not one of this site's: make one on the Alerts page and paste it into the EA's AlertKey.\n", 401);
+  if (await tradedOnVps((url.searchParams.get("acct") ?? "").trim()))
+    return text("ERR|This MT5 account is traded from the Windows VPS now (admin dashboard, MT5 server): take this EA off its chart.\n", 409);
   return asUser(user, async () => {
     const now = Date.now();
     const after = Math.floor(Number(url.searchParams.get("after") ?? "-1"));

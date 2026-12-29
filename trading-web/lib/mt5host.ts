@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Windows VPS that runs MetaTrader 5 for the accounts of this site. A small
+// program on it (public/mt5/vps.ps1) asks this site every few seconds what to
+// run (app/api/mt5host): for every account whose MT5 login is entered on the
+// admin dashboard it keeps an MT5 of its own, with the Expert Advisor
+// (public/mt5/ApexForexBridge.mq5) made for that account: its settings built in
+// (hostedSource), compiled and started there. The VPS puts the account's alerts
+// into a file the EA reads, and brings back what the EA says of the account.
+//
+// The VPS has one key, made on the dashboard and shown once: only its SHA-256
+// is kept. The MT5 passwords are kept sealed (lib/secretbox.ts); they are given
+// out only to the VPS, when it starts that account's MT5, and never to a page.
+// Nothing is traded until an account's "New trades" is switched on.
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { botAccounts } from "./accounts";
+import { alertBox, bridgeSeen, mt5Text } from "./alerts";
+import { scanList } from "./bot";
+import { atmText } from "./brand";
+import { asUser, getJson, setJson, withLock } from "./db";
+import { open, seal, secretboxReady } from "./secretbox";
+import { loadSettings } from "./settings";
+
+const HOST = "mt5:host"; // the key (its hash) and the VPS as last seen
+const ACCOUNTS = "mt5:accounts"; // { username: Kept }
+const STATUS = "mt5:status"; // { username: Mt5Status }
+const PURPOSE = "mt5-login";
+
+export const VPS_VERSION = "1.0"; // of public/mt5/vps.ps1 ($Version there)
+export const POLL_SECONDS = 2;
+const LOST_MS = 45_000; // a VPS (or an EA) silent for this long is not running
+
+// ---- an account's settings -----------------------------------------------------------
+
+export interface Mt5Settings {
+  sizeBy: "risk" | "fixed" | "site";
+  riskPct: number; // % of the MT5 account's equity lost at the stop
+  fixedLots: number;
+  multiplier: number; // with "site": times the website's size
+  closeWithSite: boolean;
+  manageStops: boolean; // break-even, the 1:1 lock and the trailing stop
+  followStops: boolean; // a stop changed by hand on the website
+  trailR: number; // 0: the website's setting
+  maxAge: number; // seconds; an older alert is not traded
+  slippage: number; // points
+  suffix: string;
+  names: string; // NAS100=USTEC,US30=DJ30
+}
+
+export const MT5_DEFAULTS: Mt5Settings = {
+  sizeBy: "risk", riskPct: 1, fixedLots: 0.01, multiplier: 1, closeWithSite: true, manageStops: true, followStops: true,
+  trailR: 0, maxAge: 120, slippage: 50, suffix: "", names: "",
+};
+
+const RANGES: Partial<Record<keyof Mt5Settings, [string, number, number, boolean]>> = {
+  riskPct: ["The risk per trade", 0.01, 10, false],
+  fixedLots: ["The lots", 0.01, 100, false],
+  multiplier: ["The multiplier", 0.01, 100, false],
+  trailR: ["The trailing distance", 0, 10, false],
+  maxAge: ["The oldest alert", 10, 600, true],
+  slippage: ["The slippage", 0, 1000, true],
+};
+
+// What a changed setting becomes, or why it is refused.
+function setting(name: string, value: unknown): { value: Mt5Settings[keyof Mt5Settings] } | { error: string } {
+  if (name === "sizeBy") return value === "risk" || value === "fixed" || value === "site" ? { value } : { error: "Choose how the size is worked out." };
+  if (name === "closeWithSite" || name === "manageStops" || name === "followStops") return { value: value === true };
+  if (name === "suffix") {
+    const text = String(value ?? "").trim();
+    return /^[A-Za-z0-9._#+-]{0,10}$/.test(text) ? { value: text } : { error: "A broker's ending is at most 10 letters, digits or . _ # + -" };
+  }
+  if (name === "names") {
+    const text = String(value ?? "").replace(/\s+/g, "");
+    return !text || (text.length <= 400 && /^[A-Za-z0-9]{2,12}=[A-Za-z0-9._#+&-]{1,24}(,[A-Za-z0-9]{2,12}=[A-Za-z0-9._#+&-]{1,24})*$/.test(text))
+      ? { value: text } : { error: "Write names as NAS100=USTEC,US30=DJ30." };
+  }
+  const range = RANGES[name as keyof Mt5Settings];
+  if (!range) return { error: "Unknown setting." };
+  const [label, min, max, whole] = range;
+  const n = typeof value === "number" ? value : Number(String(value ?? "").trim() || NaN);
+  if (!Number.isFinite(n) || n < min || n > max || (whole && !Number.isInteger(n))) return { error: `${label} must be ${whole ? "a whole number " : ""}between ${min} and ${max}.` };
+  return { value: n };
+}
+
+// ---- what is kept --------------------------------------------------------------------
+
+interface Kept {
+  login: string;
+  server: string;
+  password: string; // sealed
+  installer: string; // the broker's own MT5, when the plain one does not know its server
+  trading: boolean; // new trades are placed
+  restarts: number;
+  since: number;
+  settings: Mt5Settings;
+}
+interface Machine { name: string; os: string; cpus: number; ramMb: number; freeRamMb: number; freeDiskGb: number; cpuPct: number }
+interface Host { hash?: string; hint?: string; since?: number; lastSeen?: number; version?: string; problem?: string; machine?: Machine }
+
+export interface Mt5Position { ticket: string; ref: number; symbol: string; side: "buy" | "sell"; lots: number; open: number; sl: number; tp: number; price: number; profit: number }
+export interface Mt5Said { time: number; text: string }
+// How an account stands, as the VPS (state, error, note) and its EA (the rest) last said.
+export interface Mt5Status {
+  seen: number; // when the VPS last spoke of it
+  state: string; // installing, compiling, starting, running, stopped, failed
+  error: string;
+  note: string; // the terminal's own words about a failed sign-in
+  rev: string; // of the EA that runs
+  at: number; // when the EA last wrote (0: not yet)
+  version: string;
+  login: string;
+  server: string;
+  company: string;
+  kind: string; // demo, real, contest
+  currency: string;
+  balance: number;
+  equity: number;
+  freeMargin: number;
+  stop: string; // why it cannot trade: offline, login, readonly, broker, algo; "": it can
+  last: number; // the newest alert handled; -1: none yet
+  hedging: boolean;
+  chart: string; // a market the broker has
+  positions: Mt5Position[];
+  said: Mt5Said[]; // the newest last
+}
+
+const kept = () => getJson<Record<string, Kept>>(ACCOUNTS, {});
+const host = async (): Promise<Host> => (await getJson<Host | null>(HOST, null)) ?? {};
+
+// One change at a time: two at once would lose one of them.
+async function changing<T>(work: () => Promise<T>): Promise<T> {
+  for (let i = 0; i < 40; i++) {
+    const done = await withLock("mt5host", 10_000, async () => ({ value: await work() }));
+    if (done) return done.value;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("Another change is being saved; try again.");
+}
+
+// The statuses change every few seconds: they live in this server's memory, and
+// are written down once a minute (and when something is said).
+const SAVE_MS = 60_000;
+interface Memory { statuses: Record<string, Mt5Status> | null; saved: number; host: Pick<Host, "lastSeen" | "version" | "problem" | "machine"> | null; hostSaved: number; markets: Map<string, { at: number; list: string[] }>; made: Map<string, { of: string; template: string; out: { source: string; rev: string } }> }
+const memory: Memory = ((globalThis as { __mt5host?: Memory }).__mt5host ??= { statuses: null, saved: 0, host: null, hostSaved: 0, markets: new Map(), made: new Map() });
+
+async function statuses(): Promise<Record<string, Mt5Status>> {
+  return (memory.statuses ??= await getJson<Record<string, Mt5Status>>(STATUS, {}));
+}
+
+// Only for the tests: as after a restart of the server.
+export function forgetMemory(): void {
+  Object.assign(memory, { statuses: null, saved: 0, host: null, hostSaved: 0, markets: new Map(), made: new Map() });
+}
+
+async function dropStatus(user: string): Promise<void> {
+  const all = await statuses();
+  if (!(user in all)) return;
+  delete all[user];
+  await setJson(STATUS, all);
+}
+
+// ---- the VPS's key ---------------------------------------------------------------------
+
+const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+
+export async function newHostKey(now = Date.now()): Promise<string> {
+  const key = randomBytes(32).toString("base64url");
+  await changing(async () => setJson(HOST, { hash: sha256(key), hint: key.slice(-4), since: now } satisfies Host));
+  memory.host = null;
+  return key;
+}
+
+export async function revokeHostKey(): Promise<void> {
+  await changing(async () => setJson(HOST, null));
+  memory.host = null;
+}
+
+export async function isHost(authorization: string | null): Promise<boolean> {
+  const key = /^Bearer ([A-Za-z0-9_-]{40,60})$/.exec(authorization ?? "")?.[1];
+  const hash = (await host()).hash;
+  if (!key || !hash) return false;
+  const a = Buffer.from(sha256(key)), b = Buffer.from(hash);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---- the accounts' MT5 logins ------------------------------------------------------------
+
+const INSTALLER = /^https:\/\/download\.mql5\.com\/cdn\/web\/[a-z0-9._-]+\/mt5\/[a-z0-9._-]+\.exe$/i;
+
+// "" when saved. A login kept already is changed with an empty password: the old one stays.
+export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now()): Promise<string> {
+  if (!secretboxReady()) return "SESSION_SECRET is not set on the server: MT5 passwords cannot be kept safely.";
+  if (!(await botAccounts()).includes(user)) return "There is no such account.";
+  const login = String(given.login ?? "").trim(), server = String(given.server ?? "").trim(), installer = String(given.installer ?? "").trim();
+  const password = String(given.password ?? "");
+  if (!/^\d{3,20}$/.test(login)) return "The MT5 login is a number.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&():-]{1,63}$/.test(server)) return "Write the server as MT5 shows it, for example Exness-MT5Trial7.";
+  if (password.length > 64 || /[\u0000-\u001f\u007f]/.test(password)) return "This password cannot be used.";
+  if (installer && !INSTALLER.test(installer)) return "The broker's MT5 link starts with https://download.mql5.com/cdn/web/ and ends with .exe.";
+  return changing(async () => {
+    const all = await kept();
+    const twin = Object.entries(all).find(([u, k]) => u !== user && k.login === login && k.server.toLowerCase() === server.toLowerCase());
+    if (twin) return `This MT5 account is already used by ${twin[0]}: each account needs an MT5 account of its own.`;
+    const old = all[user];
+    if (!password && !old) return "Enter the MT5 password.";
+    const same = old && old.login === login && old.server === server;
+    if (!password && !same) return "Another MT5 account needs its own password.";
+    all[user] = {
+      login, server, installer, password: password ? seal(password, PURPOSE) : old.password,
+      trading: same ? old.trading : false, restarts: old?.restarts ?? 0, since: old?.since ?? now, settings: { ...MT5_DEFAULTS, ...old?.settings },
+    };
+    await setJson(ACCOUNTS, all);
+    if (!same) await dropStatus(user);
+    return "";
+  });
+}
+
+// The account's MT5 is closed and removed from the VPS. Its open trades stay at the broker.
+export async function forgetMt5(user: string): Promise<void> {
+  await changing(async () => {
+    const all = await kept();
+    if (!(user in all)) return;
+    delete all[user];
+    await setJson(ACCOUNTS, all);
+    await dropStatus(user);
+  });
+}
+
+// The MT5 login the EA of another computer reports, when it is one of ours: two EAs on
+// one MT5 account would place every trade twice.
+async function elsewhere(login: string, now: number): Promise<string> {
+  for (const user of await botAccounts()) {
+    const seen = await asUser(user, bridgeSeen);
+    if (seen && seen.account === login && now - seen.lastSeen < 10 * 60_000) return user;
+  }
+  return "";
+}
+
+// A netting account joins two trades of one market into one: the stop and the close of
+// the one would be the other's too. The bot may have one trade a timeframe: not placed there.
+const nets = (s: Mt5Status | undefined) => !!s?.currency && !s.hedging;
+const NETTING = "This is a netting account: it joins two trades of one market into one. Open a hedging account at the broker and enter that login";
+
+// "" when changed: 'trading', 'restart', or one of the settings.
+export async function changeMt5(user: string, name: string, value: unknown, now = Date.now()): Promise<string> {
+  const mine = (await kept())[user];
+  if (!mine) return "Enter this account's MT5 login first.";
+  if (name === "trading" && value === true && (await elsewhere(mine.login, now)))
+    return `The EA on another computer is trading MT5 account ${mine.login} now. Take it off its chart there first, or every trade is placed twice; then try again in 10 minutes.`;
+  if (name === "trading" && value === true && nets((await statuses())[user])) return NETTING;
+  const next = name === "trading" || name === "restart" ? null : setting(name, value);
+  if (next && "error" in next) return next.error;
+  return changing(async () => {
+    const all = await kept();
+    const k = all[user];
+    if (!k) return "Enter this account's MT5 login first.";
+    if (name === "trading") k.trading = value === true;
+    else if (name === "restart") k.restarts++;
+    else k.settings = { ...MT5_DEFAULTS, ...k.settings, [name]: (next as { value: never }).value };
+    await setJson(ACCOUNTS, all);
+    return "";
+  });
+}
+
+// For /api/mt5 (the EA on another computer): is this MT5 account traded from the VPS?
+export async function tradedOnVps(login: string): Promise<boolean> {
+  if (!login) return false;
+  return Object.values(await kept()).some((k) => k.login === login && k.trading);
+}
+
+// ---- the program made for an account --------------------------------------------------------
+
+let templateRead: { mtimeMs: number; text: string } | null = null;
+
+export function eaTemplate(): string {
+  const file = path.join(process.cwd(), "public", "mt5", "ApexForexBridge.mq5");
+  const mtimeMs = fs.statSync(/*turbopackIgnore: true*/ file).mtimeMs;
+  if (templateRead?.mtimeMs !== mtimeMs) templateRead = { mtimeMs, text: fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8") };
+  return templateRead.text;
+}
+
+const LOTS = { risk: "APX_LOTS_RISK", fixed: "APX_LOTS_FIXED", site: "APX_LOTS_SITE" } as const;
+
+// The EA of one account: the source everyone gets, with what is asked in its
+// settings window replaced by the account's own values. 'rev' names this very
+// program: anything different, and the VPS makes it anew.
+type Made = Pick<Kept, "login" | "server" | "password" | "installer" | "restarts" | "settings">;
+export function hostedSource(user: string, k: Made, template = eaTemplate()): { source: string; rev: string } {
+  const of = JSON.stringify([k.login, k.server, k.password, k.installer, k.restarts, k.settings]);
+  const had = memory.made.get(user);
+  if (had && had.of === of && had.template === template) return had.out;
+  const out = makeSource(user, k, template);
+  memory.made.set(user, { of, template, out });
+  return out;
+}
+
+function makeSource(user: string, k: Made, template: string): { source: string; rev: string } {
+  const s = { ...MT5_DEFAULTS, ...k.settings };
+  const built: Record<string, string> = {
+    SiteUrl: '""', AlertKey: '""', PollSeconds: "1", SizeBy: LOTS[s.sizeBy], RiskPercent: String(s.riskPct), LotMultiplier: String(s.multiplier), FixedLots: String(s.fixedLots),
+    CloseWithSite: String(s.closeWithSite), ManageBreakEven: String(s.manageStops), FollowSiteStops: String(s.followStops), TrailROverride: String(s.trailR),
+    MaxAlertAgeSec: String(s.maxAge), MaxSlippagePoints: String(s.slippage), SymbolSuffix: JSON.stringify(s.suffix), SymbolMap: JSON.stringify(s.names),
+  };
+  const missing = new Set(Object.keys(built));
+  const body = template.replace(/\r\n/g, "\n").replace(/^input\s+(\w+)\s+(\w+)(\s*)=\s*([^;]+);/gm, (_all, type: string, name: string, gap: string, was: string) => {
+    missing.delete(name);
+    return `const ${type} ${name}${gap}= ${built[name] ?? was.trim()};`;
+  });
+  if (missing.size || !/^\/\/@APX-HOSTED@.*$/m.test(body)) throw new Error("public/mt5/ApexForexBridge.mq5 does not have the settings this site knows.");
+  const rev = sha256([body, user, k.login, k.server, k.password, k.installer, k.restarts].join("\n")).slice(0, 12);
+  return { source: body.replace(/^\/\/@APX-HOSTED@.*$/m, `// Made for the account "${user}".\n#define APX_HOSTED\n#define APX_LOGIN ${k.login}\n#define APX_REV "${rev}"`), rev };
+}
+
+// ---- what the VPS says and is told -----------------------------------------------------------
+
+const clip = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, n);
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+// What the EA wrote (Report in the .mq5). 'ahead': how far the VPS's clock is ahead of ours.
+// Null: not a status, or of another MT5 account than 'login'.
+export function readStatus(text: string, login: string, ahead = 0): Omit<Mt5Status, "seen" | "state" | "error" | "note"> | null {
+  const lines = text.split(/\r?\n/);
+  const f = lines[0].split("|");
+  if (f[0] !== "S" || f.length < 18 || f[4] !== login) return null;
+  const positions: Mt5Position[] = [], said: Mt5Said[] = [];
+  for (const line of lines.slice(1)) {
+    const p = line.split("|");
+    if (p[0] === "P" && p.length >= 11 && positions.length < 50)
+      positions.push({ ticket: clip(p[1], 24), ref: num(p[2]), symbol: clip(p[3], 32), side: p[4] === "sell" ? "sell" : "buy", lots: num(p[5]), open: num(p[6]), sl: num(p[7]), tp: num(p[8]), price: num(p[9]), profit: num(p[10]) });
+    if (p[0] === "L" && p.length >= 3 && said.length < 30) said.push({ time: num(p[1]) * 1000 - ahead, text: atmText(clip(p.slice(2).join("|"), 300)) });
+  }
+  return {
+    rev: clip(f[1], 20), version: clip(f[2], 12), at: num(f[3]) * 1000 - ahead, login: f[4], server: clip(f[5], 64), company: clip(f[6], 80), kind: clip(f[7], 10), currency: clip(f[8], 8),
+    balance: num(f[9]), equity: num(f[10]), freeMargin: num(f[11]), stop: clip(f[12], 12), last: Math.trunc(Number(f[14]) || 0), hedging: f[16] === "1", chart: clip(f[17], 32), positions, said,
+  };
+}
+
+async function marketsOf(user: string, now: number): Promise<string[]> {
+  const had = memory.markets.get(user);
+  if (had && now - had.at < 60_000) return had.list;
+  const list = await asUser(user, async () => scanList(await loadSettings()));
+  memory.markets.set(user, { at: now, list });
+  return list;
+}
+
+export interface Wanted { id: string; rev: string; head: string; lines: string; full: boolean }
+interface Report { now?: unknown; version?: unknown; problem?: unknown; machine?: Record<string, unknown>; accounts?: Record<string, { state?: unknown; error?: unknown; note?: unknown; status?: unknown }> }
+
+// One call of the VPS: how its accounts stand; the answer: what it is to run, and each account's alerts.
+export async function hear(body: Report, now = Date.now()): Promise<{ now: number; every: number; latest: string; accounts: Wanted[] }> {
+  const all = await kept();
+  const have = await statuses();
+  const ahead = Math.abs(num(body.now) - now) < 86_400_000 * 400 && num(body.now) > 0 ? num(body.now) - now : 0;
+  const m = body.machine ?? {};
+  memory.host = {
+    lastSeen: now, version: clip(body.version, 12), problem: clip(body.problem, 300),
+    machine: { name: clip(m.name, 40), os: clip(m.os, 80), cpus: num(m.cpus), ramMb: num(m.ramMb), freeRamMb: num(m.freeRamMb), freeDiskGb: num(m.freeDiskGb), cpuPct: num(m.cpuPct) },
+  };
+  let news = false;
+  const accounts: Wanted[] = [];
+  const live = new Set(await botAccounts());
+  for (const [user, k] of Object.entries(all)) {
+    if (!live.has(user)) continue;
+    const said = body.accounts?.[user];
+    const old = have[user];
+    if (said) {
+      const read = typeof said.status === "string" ? readStatus(said.status.slice(0, 20_000), k.login, ahead) : null;
+      const base: Mt5Status = old ?? { seen: 0, state: "", error: "", note: "", rev: "", at: 0, version: "", login: k.login, server: "", company: "", kind: "", currency: "", balance: 0, equity: 0, freeMargin: 0, stop: "", last: -1, hedging: false, chart: "", positions: [], said: [] };
+      const next: Mt5Status = { ...base, ...read, seen: now, state: clip(said.state, 20), error: clip(said.error, 400), note: clip(said.note, 300) };
+      if (read && !read.said.length) next.said = base.said; // sent only when they change
+      news ||= next.state !== base.state || next.error !== base.error || next.last !== base.last || next.said.at(-1)?.time !== base.said.at(-1)?.time;
+      have[user] = next;
+    }
+    const last = have[user]?.last ?? -1;
+    const { next, list } = await asUser(user, alertBox);
+    const text = mt5Text(last >= 0 ? list.filter((a) => a.id > last).slice(0, 50) : [], next - 1, now);
+    const cut = text.indexOf("\n");
+    accounts.push({
+      id: user, rev: hostedSource(user, k).rev,
+      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1), full: !have[user]?.said.length,
+    });
+  }
+  if (news || now - memory.saved > SAVE_MS) {
+    memory.saved = now;
+    await setJson(STATUS, have);
+  }
+  if (now - memory.hostSaved > SAVE_MS) {
+    memory.hostSaved = now;
+    await changing(async () => {
+      const h = await host();
+      if (h.hash) await setJson(HOST, { ...h, ...memory.host });
+    });
+  }
+  return { now, every: POLL_SECONDS, latest: VPS_VERSION, accounts };
+}
+
+// What the VPS needs to make and start one account's MT5: the only place the password is given out.
+export async function starting(user: string): Promise<{ id: string; rev: string; source: string; login: string; server: string; password: string; installer: string; chart: string; suffix: string } | null> {
+  const k = (await kept())[user];
+  if (!k || !(await botAccounts()).includes(user)) return null;
+  const password = open(k.password, PURPOSE);
+  if (password === null) return null;
+  const { source, rev } = hostedSource(user, k);
+  return { id: user, rev, source, login: k.login, server: k.server, password, installer: k.installer, chart: (await statuses())[user]?.chart ?? "", suffix: k.settings?.suffix ?? "" };
+}
+
+// ---- what the dashboard shows ----------------------------------------------------------------
+
+export interface Mt5Account {
+  user: string;
+  login: string; // "": no MT5 login yet
+  server: string;
+  installer: string;
+  trading: boolean;
+  settings: Mt5Settings;
+  health: "none" | "waiting" | "working" | "running" | "problem";
+  text: string; // how it stands, in words
+  status: Mt5Status | null;
+}
+export interface Mt5View {
+  ready: boolean; // passwords can be kept
+  host: { set: boolean; hint: string; since: number; online: boolean; lastSeen: number; version: string; latest: string; problem: string; machine: Machine | null };
+  accounts: Mt5Account[];
+}
+
+const STOPPED: Record<string, string> = {
+  offline: "Not connected to the broker: check the server name and the password",
+  login: "Not signed in: check the login, the password and the server",
+  readonly: "Signed in, but this account may not trade: use the main password, not the investor one",
+  broker: "The broker does not let Expert Advisors trade on this account",
+  algo: "Algo Trading is off in this MT5",
+};
+const WORKING: Record<string, string> = { new: "Next in line on the VPS", installing: "Installing MetaTrader 5", compiling: "Making its program", starting: "Starting MetaTrader 5", stopped: "Restarting" };
+
+function health(k: Kept | undefined, s: Mt5Status | undefined, online: boolean, rev: string, now: number): Pick<Mt5Account, "health" | "text"> {
+  if (!k) return { health: "none", text: "No MT5 login yet" };
+  if (!online) return { health: "waiting", text: "Waiting for the VPS" };
+  if (!s || !s.state) return { health: "working", text: WORKING.new };
+  if (s.state === "failed") return { health: "problem", text: s.error || "It could not be started" };
+  if (s.state in WORKING) return { health: "working", text: WORKING[s.state] };
+  if (!s.at || now - s.at > LOST_MS) return s.at ? { health: "problem", text: "The EA stopped answering; the VPS restarts it" } : { health: "working", text: "Starting MetaTrader 5" };
+  if (s.stop) return { health: "problem", text: `${STOPPED[s.stop] ?? "It cannot trade now"}${s.note ? ` (${s.note})` : ""}` };
+  if (nets(s)) return { health: "problem", text: NETTING };
+  if (s.rev !== rev) return { health: "working", text: "Taking its new settings" };
+  return { health: "running", text: k.trading ? "Connected, new trades on" : "Connected, new trades off" };
+}
+
+export async function mt5View(now = Date.now()): Promise<Mt5View> {
+  const [h, all, have, users] = [{ ...(await host()), ...memory.host }, await kept(), await statuses(), await botAccounts()];
+  const online = !!h.hash && now - (h.lastSeen ?? 0) < LOST_MS;
+  return {
+    ready: secretboxReady(),
+    host: { set: !!h.hash, hint: h.hint ?? "", since: h.since ?? 0, online, lastSeen: h.lastSeen ?? 0, version: h.version ?? "", latest: VPS_VERSION, problem: h.problem ?? "", machine: h.machine?.name ? h.machine : null },
+    accounts: users.map((user) => {
+      const k = all[user] as Kept | undefined, s = have[user] as Mt5Status | undefined;
+      return {
+        user, login: k?.login ?? "", server: k?.server ?? "", installer: k?.installer ?? "", trading: k?.trading ?? false, settings: { ...MT5_DEFAULTS, ...k?.settings },
+        ...health(k, s, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null,
+      };
+    }),
+  };
+}
