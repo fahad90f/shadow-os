@@ -45,6 +45,9 @@ public:
     enum Pace {
         Quick,    // after about two seconds
         Patient,  // after about ten, and not while the first is thinking
+        Thoughtful, // after about four, and not while the first is thinking
+        OneByOne, // never two at a time: the next takes over from one that
+                  // failed, or that has sent nothing at all for a long while
     };
 
     // 'models', best first. The caller's 'options' hold for every model.
@@ -87,6 +90,7 @@ private:
         qint64 endMs = 0;
         int slot = 0;       // its connection pool
         bool alive = false; // it has sent something (its thinking counts)
+        qint64 aliveMs = 0; // ... and when it began to
     };
 
     bool startNext();
@@ -100,6 +104,7 @@ private:
     int running() const;
     int hedgeDelay(const QString &id) const;
     void giveUp();
+    void noteUnfinished(const Entrant &e);
 
     AssistantConfig *m_config;
     ModelCatalog *m_catalog;

@@ -20,6 +20,9 @@ constexpr int kHedgeUnknownMs = 2000;
 constexpr int kHedgeMinMs = 1200;
 constexpr int kHedgeMaxMs = 3500;
 constexpr int kPatientMs = 10000;
+constexpr int kThoughtfulMs = 4000;
+// Asked one after the other: how long the one that is asked may be silent.
+constexpr int kOneByOneMs = 20000;
 // How many models may be asked for one request, and how many at a time.
 constexpr int kMaxEntrants = 7;
 constexpr int kMaxRunning = 3;
@@ -90,7 +93,7 @@ void LeadRace::send(const QStringList &models, const QJsonArray &messages, const
     m_busy = true;
     m_clock.start();
     if (!m_single) {
-        m_limit->start(pace == Patient ? kGiveUpPatientMs : kGiveUpMs);
+        m_limit->start(pace == Quick ? kGiveUpMs : kGiveUpPatientMs);
         if (QDateTime::currentMSecsSinceEpoch() - m_connectedAt > kConnectionIdleMs)
             m_nets.first()->clearConnectionCache();
     }
@@ -138,6 +141,15 @@ void LeadRace::finish()
     m_busy = false;
 }
 
+// What this one shows about the model's pace, when it was ended before it had
+// answered. One that was still thinking, as it was asked to, shows nothing.
+void LeadRace::noteUnfinished(const Entrant &e)
+{
+    if (e.alive && m_options.thinking != ChatClient::Thinking::Off)
+        return;
+    m_catalog->noteSlow(e.id, int(m_clock.elapsed() - e.startMs));
+}
+
 void LeadRace::cancel()
 {
     if (!m_busy)
@@ -147,7 +159,7 @@ void LeadRace::cancel()
     if (!m_single && m_winner < 0) {
         for (const Entrant &e : std::as_const(m_entrants))
             if (e.state == QLatin1String("working"))
-                m_catalog->noteSlow(e.id, int(m_clock.elapsed() - e.startMs));
+                noteUnfinished(e);
     }
     finish();
     Q_EMIT entrantsChanged();
@@ -186,8 +198,8 @@ int LeadRace::running() const
 
 int LeadRace::hedgeDelay(const QString &id) const
 {
-    if (m_pace == Patient)
-        return kPatientMs;
+    if (m_pace != Quick)
+        return m_pace == Patient ? kPatientMs : m_pace == OneByOne ? kOneByOneMs : kThoughtfulMs;
     const int usual = m_catalog->answerMs(id);
     return usual <= 0 ? kHedgeUnknownMs : qBound(kHedgeMinMs, usual * 3 / 2 + 300, kHedgeMaxMs);
 }
@@ -205,16 +217,16 @@ void LeadRace::onHedge()
 {
     if (!m_busy || m_winner >= 0 || m_queue.isEmpty() || m_entrants.size() >= kMaxEntrants)
         return;
-    if (m_pace == Patient) {
+    if (m_pace != Quick) {
         // A model that is thinking is given the time for it.
         for (const Entrant &e : std::as_const(m_entrants)) {
             if (e.state == QLatin1String("working") && e.alive) {
-                m_hedge->start(kPatientMs);
+                m_hedge->start(hedgeDelay(e.id));
                 return;
             }
         }
     }
-    if (running() >= kMaxRunning) {
+    if (running() >= (m_pace == OneByOne ? 1 : kMaxRunning)) {
         // As many as may run at a time: the next takes the place of the first
         // that has sent nothing at all.
         auto silent = std::find_if(m_entrants.begin(), m_entrants.end(), [](const Entrant &e) {
@@ -245,8 +257,10 @@ void LeadRace::start(const QString &id)
     ChatClient *client = entrant.client;
 
     connect(client, &ChatClient::alive, this, [this, index, generation]() {
-        if (generation == m_generation)
-            m_entrants[index].alive = true;
+        if (generation != m_generation || m_entrants.at(index).alive)
+            return;
+        m_entrants[index].alive = true;
+        m_entrants[index].aliveMs = m_clock.elapsed();
     });
     connect(client, &ChatClient::delta, this, [this, index, generation](const QString &text) {
         if (generation != m_generation)
@@ -310,15 +324,20 @@ void LeadRace::win(int index)
     m_limit->stop();
     m_queue.clear();
     const qint64 now = m_clock.elapsed();
-    if (!m_single)
-        m_catalog->noteAnswer(m_entrants.at(index).id, int(now - m_entrants.at(index).startMs));
+    if (!m_single) {
+        // How quick a model is says when it begins: how long it was allowed
+        // to think after that is not its pace.
+        const Entrant &e = m_entrants.at(index);
+        const bool thought = m_options.thinking != ChatClient::Thinking::Off && e.alive;
+        m_catalog->noteAnswer(e.id, int((thought ? e.aliveMs : now) - e.startMs));
+    }
     for (int i = 0; i < m_entrants.size(); ++i) {
         Entrant &e = m_entrants[i];
         if (i == index || e.state != QLatin1String("working"))
             continue;
         e.state = QStringLiteral("late");
         e.endMs = now;
-        m_catalog->noteSlow(e.id, int(now - e.startMs));
+        noteUnfinished(e);
         retire(e);
     }
     if (m_entrants.at(index).slot == 0)
@@ -410,7 +429,7 @@ void LeadRace::giveUp()
     const int asked = int(m_entrants.size());
     for (const Entrant &e : std::as_const(m_entrants))
         if (e.state == QLatin1String("working"))
-            m_catalog->noteSlow(e.id, int(m_clock.elapsed() - e.startMs));
+            noteUnfinished(e);
     finish();
     Q_EMIT entrantsChanged();
     Q_EMIT failed(QStringLiteral("timeout"),

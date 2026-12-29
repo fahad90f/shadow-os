@@ -67,7 +67,25 @@ Item {
     readonly property bool hasPending: pendingInfo.count > 0
     readonly property bool canSend: agent.canSend && !hasPending
     readonly property bool working: phase === "thinking" || phase === "streaming" || busy
-    readonly property bool thinkHard: agent.thinkHard
+    // How much she thinks before she answers ("off" … "high"), and save mode.
+    readonly property var thinkingLevels: ["off", "low", "medium", "high"]
+    readonly property var thinkingNames: ({ off: qsTr("No thinking"), low: qsTr("Low thinking"),
+                                            medium: qsTr("Medium thinking"), high: qsTr("High thinking") })
+    readonly property string thinking: cfg.thinking
+    readonly property string thinkingName: thinkingNames[thinking]
+    readonly property bool thinkHard: thinking === "high" && !localMode
+    readonly property bool saving: cfg.saveMode && !localMode
+    property bool thinkingOpen: false       // the list in the prompt bar
+    function thinkingNote(level: string): string {
+        switch (level) {
+        case "low": return qsTr("A short think first.")
+        case "medium": return qsTr("Takes her time over harder questions.")
+        case "high": return nvidia && !saving && cfg.teamStyle !== "solo"
+                            ? qsTr("Thinks at length, and models of every group help. Slow.")
+                            : qsTr("Thinks at length. The best answers, and the slowest.")
+        default: return qsTr("Answers at once. Costs the least.")
+        }
+    }
     readonly property bool keyConfigured: cfg.apiKeyConfigured
     readonly property var toolLog: agent.toolLog
     readonly property bool localMode: cfg.localMode
@@ -459,8 +477,8 @@ Item {
     // ---- what she is doing, in words ------------------------------------------------------------
     readonly property string modelName: {
         if (nvidia)
-            return cfg.teamStyle === "team" ? qsTr("Model team") : shortModel(agent.activeModel)
-        const id = localMode ? cfg.localModel : (thinkHard ? cfg.plannerModel : cfg.brainModel)
+            return cfg.teamStyle === "team" && !saving ? qsTr("Model team") : shortModel(agent.activeModel)
+        const id = agent.activeModel
         const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id)
         return m ? "Claude " + m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + "." + m[3] : id
     }
@@ -558,6 +576,8 @@ Item {
             t.push({ text: qsTr("OFFLINE"), tone: Pe.ok })
         if (role === "pentest")
             t.push({ text: qsTr("PENTEST"), tone: Pe.caution })
+        if (saving)
+            t.push({ text: qsTr("SAVE"), tone: Pe.ok })
         return t
     }
     readonly property string wakeText: micMuted ? qsTr("Microphone off")
@@ -731,8 +751,18 @@ Item {
     function confirmAll(run: bool) {
         agent.confirmAll(run)
     }
-    function setThinkHard(on: bool) {
-        agent.thinkHard = on
+    function setThinking(level: string) {
+        cfg.thinking = level
+    }
+    // Ctrl+T: the next level, and from the last one back to the first.
+    function nextThinking() {
+        if (localMode)
+            return
+        setThinking(thinkingLevels[(thinkingLevels.indexOf(thinking) + 1) % thinkingLevels.length])
+        whisper(thinkingName, "info")
+    }
+    function setSaveMode(on: bool) {
+        cfg.saveMode = on
     }
     function newConversation(): bool {
         if (busy) {

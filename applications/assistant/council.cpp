@@ -138,7 +138,8 @@ Council::Plan Council::plan(const QString &userText, bool thorough) const
     p.kind = m_config->role() == QLatin1String("pentest") ? QStringLiteral("agents") : classify(userText);
     p.leads = m_catalog->candidates(p.kind, thorough);
     const QString mode = m_config->teamStyle();
-    if (p.leads.isEmpty() || mode == QLatin1String("solo") || (mode == QLatin1String("fast") && !thorough))
+    if (p.leads.isEmpty() || m_config->saving() || mode == QLatin1String("solo")
+        || (mode == QLatin1String("fast") && !thorough))
         return p; // straight to the answer
     QStringList pool = m_catalog->members(p.kind);
     if (thorough) {
@@ -275,7 +276,7 @@ void Council::begin(const Plan &plan, const QJsonArray &conversation, const QJso
     if (thorough)
         options.maxTokens = options.maxTokens * 3 / 2;
     options.temperature = 0.5;
-    options.think = false; // their time is short
+    options.thinking = ChatClient::Thinking::Off; // their time is short
     const int waitMs = m_config->advisorWaitMs(m_plan.kind, voice, thorough);
     options.idleTimeoutMs = waitMs + 5000;
 

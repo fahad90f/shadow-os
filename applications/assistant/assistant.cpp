@@ -24,10 +24,16 @@ constexpr int kMaxRetries = 3;
 constexpr int kRetryWithinMs = 15000;
 // What a model is asked for at most (NVIDIA), until it says it takes less.
 constexpr int kDefaultReplyTokens = 8192;
-// The notes on the other chats. A model on this computer reads slowly.
+// ... with its thinking, which counts as part of the reply.
+constexpr int kThinkingReplyTokens = 16384;
+// Save mode: a shorter reply, and a smaller part of the chat with each request.
+constexpr int kSavingReplyTokens = 4096;
+constexpr ContextFit::Limits kSavingLimits{40000, 8000, 3000, false};
+// The notes on the other chats. A model on this computer reads slowly, and in
+// save mode every word counts.
 constexpr int kMemoryChars = 4000;
 constexpr int kRelatedChars = 2500;
-constexpr int kLocalMemoryChars = 1000;
+constexpr int kSmallMemoryChars = 1000;
 }
 
 Assistant::Assistant(QObject *parent)
@@ -191,12 +197,17 @@ QString Assistant::orbState() const
     return QStringLiteral("idle");
 }
 
-void Assistant::setThinkHard(bool v)
+ChatClient::Thinking Assistant::thinking() const
 {
-    if (v == m_thinkHard)
-        return;
-    m_thinkHard = v;
-    Q_EMIT thinkHardChanged();
+    using Thinking = ChatClient::Thinking;
+    // Nobody chose: NVIDIA's models answer at once, Claude does as it did.
+    if (m_thinkingForNow.isEmpty() && !m_config->thinkingChosen())
+        return m_config->nvidia() ? Thinking::Off : Thinking::Default;
+    const QString level = m_thinkingForNow.isEmpty() ? m_config->thinking() : m_thinkingForNow;
+    return level == QLatin1String("low")      ? Thinking::Low
+           : level == QLatin1String("medium") ? Thinking::Medium
+           : level == QLatin1String("high")   ? Thinking::High
+                                              : Thinking::Off;
 }
 
 void Assistant::prepare()
@@ -267,9 +278,9 @@ QString Assistant::activeModel() const
     if (m_config->nvidia()) {
         if (!m_turnLead.isEmpty())
             return m_turnLead;
-        return m_catalog->lead(m_thinkHard ? QStringLiteral("agents") : QStringLiteral("chat"));
+        return m_catalog->lead(thorough() ? QStringLiteral("agents") : QStringLiteral("chat"));
     }
-    return m_config->modelForRole(m_thinkHard ? QStringLiteral("planner") : QStringLiteral("brain"));
+    return m_config->modelForRole(thorough() ? QStringLiteral("planner") : QStringLiteral("brain"));
 }
 
 void Assistant::newConversation()
@@ -386,6 +397,10 @@ QString Assistant::systemPrompt() const
     }
 
     QString prompt = base.arg(approval, QDate::currentDate().toString(Qt::ISODate));
+    if (m_config->saving())
+        prompt += QStringLiteral(
+            " Every request and every word costs the user money: answer in as few words as the question allows, "
+            "do not repeat what was said, and get a task done in as few steps as it takes.");
     if (!m_turnSkillText.isEmpty())
         prompt += m_turnSkillText;
     return prompt + memoryNotes();
@@ -395,12 +410,12 @@ QString Assistant::memoryNotes() const
 {
     if (!m_config->memory())
         return {};
-    const bool local = m_config->localMode();
-    const QString recent = m_memory->recent(local ? kLocalMemoryChars : kMemoryChars);
+    const bool small = m_config->localMode() || m_config->saving();
+    const QString recent = m_memory->recent(small ? kSmallMemoryChars : kMemoryChars);
     // Looked up once for a request, not again after every tool.
     const QString request = lastUserText();
     if (m_relatedTurn != m_turn || m_relatedRequest != request) {
-        m_related = m_memory->related(request, local ? kLocalMemoryChars : kRelatedChars);
+        m_related = m_memory->related(request, small ? kSmallMemoryChars : kRelatedChars);
         m_relatedTurn = m_turn;
         m_relatedRequest = request;
     }
@@ -477,6 +492,19 @@ QString Assistant::lastUserText() const
     return {};
 }
 
+// Which skills apply to a request. The kind is the same one the team is chosen
+// by (pentest mode is always tool work). The chosen text is added to the
+// models' instructions through systemPrompt() and the advisor prompts.
+void Assistant::chooseSkills(const QString &userText)
+{
+    const QString kind = m_config->role() == QLatin1String("pentest")
+        ? QStringLiteral("agents") : Council::classify(userText);
+    m_turnSkills = m_skills->match(userText, kind);
+    if (m_config->saving())
+        m_turnSkills = m_turnSkills.mid(0, 1); // the one that fits best
+    m_turnSkillText = m_skills->render(m_turnSkills);
+}
+
 void Assistant::beginTurn(const QString &userText, bool spoken)
 {
     if (!m_config->apiKeyConfigured()) {
@@ -488,13 +516,7 @@ void Assistant::beginTurn(const QString &userText, bool spoken)
     m_turnLead.clear();
     m_race->clear();
 
-    // Which skills apply to this request. The kind is the same one the team is
-    // chosen by (pentest mode is always tool work). The chosen text is added to
-    // the models' instructions through systemPrompt() and the advisor prompts.
-    const QString kind = m_config->role() == QLatin1String("pentest")
-        ? QStringLiteral("agents") : Council::classify(userText);
-    m_turnSkills = m_skills->match(userText, kind);
-    m_turnSkillText = m_skills->render(m_turnSkills);
+    chooseSkills(userText);
 
     if (!m_config->nvidia()) {
         // Claude, or a model on this computer: one model answers.
@@ -502,7 +524,7 @@ void Assistant::beginTurn(const QString &userText, bool spoken)
         startCompletion();
         return;
     }
-    const Council::Plan plan = m_council->plan(userText, m_thinkHard);
+    const Council::Plan plan = m_council->plan(userText, thorough());
     if (plan.leads.isEmpty()) {
         const QString message = tr("NVIDIA offers none of the models configured for this kind of request. "
                                    "Open Settings and read the model list again.");
@@ -526,7 +548,7 @@ void Assistant::beginTurn(const QString &userText, bool spoken)
     // startCompletion().
     m_phase = QStringLiteral("thinking");
     const ContextFit::Fitted chat = ContextFit::fit(m_messages->apiMessages({}));
-    m_council->begin(plan, chat.messages, toolsForRequests(), m_turnSkillText + memoryNotes() + chat.notes, spoken, m_thinkHard);
+    m_council->begin(plan, chat.messages, toolsForRequests(), m_turnSkillText + memoryNotes() + chat.notes, spoken, thorough());
     Q_EMIT phaseChanged();
     Q_EMIT teamChanged();
     // Council::ready() starts the lead.
@@ -562,13 +584,7 @@ void Assistant::startCompletion()
     // message — never a stale block from an earlier turn, and never none where
     // there should be some. (It is the same block beginTurn computed for a
     // fresh turn; the last user message does not change within a turn.)
-    {
-        const QString last = lastUserText();
-        const QString kind = m_config->role() == QLatin1String("pentest")
-            ? QStringLiteral("agents") : Council::classify(last);
-        m_turnSkills = m_skills->match(last, kind);
-        m_turnSkillText = m_skills->render(m_turnSkills);
-    }
+    chooseSkills(lastUserText());
 
     QStringList models;
     LeadRace::Pace pace = LeadRace::Quick;
@@ -576,24 +592,32 @@ void Assistant::startCompletion()
         const QString kind = !m_council->kind().isEmpty() ? m_council->kind()
             : m_config->role() == QLatin1String("pentest") ? QStringLiteral("agents")
                                                            : Council::classify(lastUserText());
-        models = m_catalog->candidates(kind, m_thinkHard);
+        models = m_catalog->candidates(kind, thorough());
         if (models.isEmpty())
-            models = m_catalog->candidates(QStringLiteral("chat"), m_thinkHard);
+            models = m_catalog->candidates(QStringLiteral("chat"), thorough());
         // The next steps of a turn belong to the model that took the first.
         if (!m_turnLead.isEmpty() && !m_catalog->resting(m_turnLead) && models.removeAll(m_turnLead) > 0)
             models.prepend(m_turnLead);
-        if (m_thinkHard || m_config->teamStyle() == QLatin1String("solo"))
+        if (m_config->saving())
+            pace = LeadRace::OneByOne;
+        else if (thorough() || m_config->teamStyle() == QLatin1String("solo"))
             pace = LeadRace::Patient;
+        else if (thinking() != ChatClient::Thinking::Off)
+            pace = LeadRace::Thoughtful;
     } else {
-        models << (m_thinkHard ? m_config->modelForRole(QStringLiteral("planner"))
-                               : m_config->modelForRole(QStringLiteral("brain")));
+        models << (thorough() ? m_config->modelForRole(QStringLiteral("planner"))
+                              : m_config->modelForRole(QStringLiteral("brain")));
     }
     // Built after the skills above, which are part of it.
     QString system = systemPrompt();
     QJsonArray request;
-    if (m_config->nvidia()) {
-        const ContextFit::Fitted chat = ContextFit::fit(m_messages->apiMessages({}));
-        system += chat.notes + m_council->notes();
+    if (m_config->nvidia() || m_config->saving()) {
+        ContextFit::Limits limits = m_config->saving() ? kSavingLimits : ContextFit::Limits{};
+        limits.keepThinking = !m_config->nvidia();
+        const ContextFit::Fitted chat = ContextFit::fit(m_messages->apiMessages({}), limits);
+        system += chat.notes;
+        if (m_config->nvidia())
+            system += m_council->notes();
         request = chat.messages;
         request.prepend(QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), system}});
     } else {
@@ -610,9 +634,15 @@ void Assistant::startCompletion()
     const bool changed = m_phase != QLatin1String("thinking");
     m_phase = QStringLiteral("thinking");
     ChatClient::Options options;
+    options.thinking = thinking();
     if (m_config->nvidia()) {
-        options.maxTokens = kDefaultReplyTokens;
-        options.think = m_thinkHard;
+        const bool atLength = thorough() || options.thinking == ChatClient::Thinking::Medium;
+        options.maxTokens = atLength ? kThinkingReplyTokens : kDefaultReplyTokens;
+        // (A reply that ends before the thinking does is paid for and of no use.)
+        if (m_config->saving())
+            options.maxTokens = options.thinking == ChatClient::Thinking::Off ? kSavingReplyTokens : kDefaultReplyTokens;
+    } else {
+        options.cachePrompt = m_config->saving();
     }
     if (m_retries == 0)
         m_requestClock.start();

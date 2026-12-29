@@ -157,7 +157,7 @@ int SpeedTest::run(const Options &options)
         ChatClient::Options request;
         request.maxTokens = 1024;
         request.idleTimeoutMs = options.timeoutMs + 5000;
-        request.think = options.think;
+        request.thinking = options.think ? ChatClient::Thinking::Default : ChatClient::Thinking::Off;
         request.extra = options.extra;
         client->send(id, messages, tools, request);
     };

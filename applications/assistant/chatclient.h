@@ -49,14 +49,23 @@ public:
     // The model of the request in flight (or the last one).
     QString model() const { return m_model; }
 
+    // How much a model thinks before it answers. Every family has its own
+    // words for it; a model that cannot do a level gets the nearest one, and
+    // one that cannot be told at all does as it always does. Default says
+    // nothing to NVIDIA's models and asks Claude for a high effort. A model on
+    // this computer is never told.
+    enum class Thinking { Default, Off, Low, Medium, High };
+
     struct Options
     {
         int maxTokens = 0;         // 0 = the client's default
         double temperature = -1.0; // < 0 = the client's default
         int idleTimeoutMs = 0;     // 0 = the client's default
-        // NVIDIA: false asks a reasoning model to answer without thinking at
-        // length first, where it can be told to.
-        bool think = true;
+        Thinking thinking = Thinking::Default;
+        // Claude: have the service keep the instructions, the tools and the
+        // conversation for some minutes, so that the next request pays a tenth
+        // for reading them again.
+        bool cachePrompt = false;
         QJsonObject extra;         // further body fields (OpenAI protocol only)
     };
 
@@ -101,7 +110,7 @@ private:
     bool retryThinking(int status, const QString &apiMessage);
 
     // OpenAI <-> Anthropic translation (used only on the cloud path).
-    static QJsonArray toAnthropicMessages(const QJsonArray &messages, QString *systemOut);
+    static QJsonArray toAnthropicMessages(const QJsonArray &messages, QString *systemOut, bool withThinking);
     static QJsonArray toAnthropicTools(const QJsonArray &tools);
 
     AssistantConfig *m_config;
@@ -111,8 +120,8 @@ private:
     QPointer<QNetworkReply> m_reply;
     QString m_model;
     QNetworkRequest m_request;  // the request in flight, for sending it again
-    QJsonObject m_body;         // (kept only while m_sentThinkingOff)
-    bool m_sentThinkingOff = false; // it asks the model not to think at length
+    QJsonObject m_body;         // (kept only while m_sentThinking)
+    bool m_sentThinking = false; // it says how much to think (NVIDIA)
     bool m_sentTools = false;   // the request in flight carries tools
     bool m_sentImages = false;  // … or an image
     bool m_sentToolHistory = false; // … or earlier tool calls and their results

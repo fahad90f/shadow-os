@@ -10,7 +10,9 @@
 # It can be told, per request, to exercise each branch of the client: plain
 # streaming, a tool-call round-trip, and the 401 / 404 / timeout error paths.
 #
-#   python3 mock_api.py [--port N] [--mode MODE]
+#   python3 mock_api.py [--port N] [--mode MODE] [--log FILE]
+#
+# --log FILE: the body of every request, one JSON document per line.
 #
 # The app is pointed at it with:
 #   SHADOW_ASSISTANT_BASE_URL=http://127.0.0.1:N/v1
@@ -51,6 +53,7 @@ def sse(obj):
 
 class Handler(BaseHTTPRequestHandler):
     server_mode = DEFAULT_MODE
+    log_path = None
 
     def log_message(self, *a):
         pass
@@ -119,16 +122,20 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(raw or b"{}")
         except json.JSONDecodeError:
             req = {}
+        if self.log_path:
+            with open(self.log_path, "a") as f:
+                f.write(json.dumps(req) + "\n")
         messages = req.get("messages", [])
         has_tools = bool(req.get("tools"))
         last_user = ""
         if anthropic:
             # Tool results arrive as a user turn whose content is a list that
             # contains a tool_result block; a plain user message is a string.
+            # (Only the last message counts: earlier turns had their own.)
             had_tool_result = any(
                 m.get("role") == "user" and isinstance(m.get("content"), list)
                 and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"])
-                for m in messages
+                for m in messages[-1:]
             )
             for m in reversed(messages):
                 if m.get("role") == "user" and isinstance(m.get("content"), str):
@@ -235,8 +242,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8900)
     ap.add_argument("--mode", default=DEFAULT_MODE)
+    ap.add_argument("--log", help="write the body of every request to this file, one JSON document per line")
     args = ap.parse_args()
     Handler.server_mode = args.mode
+    Handler.log_path = args.log
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"mock_api listening on http://127.0.0.1:{args.port}/v1 (mode={args.mode})", flush=True)
     try:

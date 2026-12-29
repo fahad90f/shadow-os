@@ -87,6 +87,11 @@ mode=fast
 [behaviour]
 ; autopilot (default) | ask_risky | ask_every
 autonomy=autopilot
+; How much the model thinks before it answers: off | low | medium | high
+; (unset: off with NVIDIA's models, high with Claude)
+; thinking=off
+; Save API cost: one model at a time, smaller requests, shorter answers
+save_mode=false
 
 [tools]
 ; Comma-separated tool names to turn off
@@ -170,9 +175,35 @@ time and without being able to run a tool; the answering model gets their notes
 with its instructions and combines them. Nobody waits for the slowest: once
 half of them are done the rest have another 1.5 s, and after 10 s (15 s for
 code, 6 s when you asked by voice, `advisor_seconds=`) the answer is written
-with what is there. **Think hard** does the same for one request in any mode,
-with models from every group, more time, and thinking switched on. **One model**
-(`mode=solo`) always starts with the preferred model and gives it more time.
+with what is there. **High thinking** (below) does the same in any mode but the
+next, with models from every group and more time. **One model** (`mode=solo`)
+always starts with the preferred model and gives it more time.
+
+**How much she thinks first** — No, Low, Medium or High: the button in the
+prompt bar, Ctrl+T (the next level), Settings → Models, or `thinking=` under
+`[behaviour]`. Each family of models has its own words for it
+(`thinkingArguments()` in `chatclient.cpp`, from NVIDIA's model pages), and one
+that knows fewer levels gets the nearest: some can only be switched on or off,
+and `step-5-preview` and `glm-5.3-flash` always think a little. A model that
+rejects being told is asked again without it. A model that is thinking is not
+overtaken; one that shows nothing at all is, after 4 s (Low, Medium) or 10 s
+(High). Until a level is chosen it is No with NVIDIA's models. With Claude a
+level is an *effort*: High until one is chosen; No switches thinking off for the
+models that allow it and is the lowest effort for the others; High, when you
+choose it, uses the planner model.
+
+**Save mode** saves API cost: the switch in the same list, in Settings → Models,
+or `save_mode=true` under `[behaviour]`. One model is asked at a time: the next
+one only when that one failed, or sent nothing at all for 20 s and was ended. No
+other models contribute, whatever the Team setting and the level say (the
+setting is kept for later). With each request goes less of the conversation
+(40,000 characters of the current request, 8,000 of what was said before, 3,000
+of notes), less about earlier chats and one skill at most; the answer is asked
+to be short and may have half the length. One model looks at a picture instead
+of four, and nothing is measured in the background. Claude also keeps the tools
+and the conversation for a few minutes (prompt caching), so that the next step
+pays a tenth for reading them again. Thinking is not changed by it: No is the
+cheapest. A model on this computer costs nothing, so neither applies to it.
 
 Settings → Models shows the groups, who is asked first, how quickly each model
 answered and which are resting; *Check again* measures them now. While several
@@ -324,7 +355,7 @@ http, https and mailto links open.
 Keyboard: Enter send · Shift+Enter new line · Ctrl+Space talk · Esc stop (or
 deny the question) · Alt+Y / Alt+N run / deny · Ctrl+N new conversation ·
 Ctrl+K conversations · F2 rename · Ctrl+, settings · Ctrl+H history ·
-Ctrl+M microphone on/off · Ctrl+Shift+W wake word on/off · Ctrl+T think hard ·
+Ctrl+M microphone on/off · Ctrl+Shift+W wake word on/off · Ctrl+T next thinking level ·
 Ctrl+L prompt.
 
 ## Voice subsystem (design)
@@ -440,10 +471,14 @@ pocketsphinx, speech-dispatcher and piper are no longer used.
   racing models act once; a slow writer is left to finish; nobody answers;
   long chats are cut but every request in them is remembered; a new chat
   knows the others, `recall_chats` finds what was said, a deleted chat is
-  forgotten; `--speed-test`. In team mode all advisors are asked at
+  forgotten; `--speed-test`. The words for every thinking level in each family
+  of models and for Claude; a thinking model is given time, a silent one is
+  not; save mode: one request for one answer, never two at a time, less than
+  half the text, one look at a picture, nothing in the background, and prompt
+  caching with Claude. In team mode all advisors are asked at
   the same moment and the lead after them with every note; code / actions / conversation go to their
   teams; a tool runs once however many models planned it; yes/no before
-  acting; Think hard; solo; `max_models`; custom groups; several turns;
+  acting; High thinking; solo; `max_models`; custom groups; several turns;
   retired models left out; failing, slow or rate-limited advisors; a lead
   that rejects tools, is not offered, accepts only shorter replies, or all
   leads failing; a rejected key (answered as NVIDIA's real service answers

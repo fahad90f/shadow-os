@@ -21,6 +21,10 @@ struct Limits
     int turnChars = 90000;    // the current request and its steps
     int historyChars = 24000; // the messages before it
     int notesChars = 10000;   // the notes on what is in neither
+    // Claude gets its thoughts on the current request back with the steps they
+    // led to, as long as nothing in between was shortened (they count only
+    // together with all that was before them).
+    bool keepThinking = false;
 };
 
 struct Fitted

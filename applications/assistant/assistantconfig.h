@@ -61,6 +61,11 @@ class AssistantConfig : public QObject
     Q_PROPERTY(QString omniModel READ omniModel NOTIFY changed)
     // "ask_every" | "ask_risky" | "autopilot"
     Q_PROPERTY(QString autonomy READ autonomy WRITE setAutonomy NOTIFY changed)
+    // How much a model thinks before it answers: "off" | "low" | "medium" |
+    // "high". Until one is chosen: off with NVIDIA's models, high with Claude.
+    Q_PROPERTY(QString thinking READ thinking WRITE setThinking NOTIFY changed)
+    // Fewer and smaller requests: one model at a time, and only what it needs.
+    Q_PROPERTY(bool saveMode READ saveMode WRITE setSaveMode NOTIFY changed)
     // A chat knows what the other chats were about (ChatMemory).
     Q_PROPERTY(bool memory READ memory WRITE setMemory NOTIFY changed)
     // "general" | "pentest"  — changes the system prompt and available tools
@@ -145,6 +150,14 @@ public:
 
     QString autonomy() const { return m_autonomy; }
     void setAutonomy(const QString &value);
+    QString thinking() const;
+    void setThinking(const QString &level);
+    bool thinkingChosen() const { return !m_thinking.isEmpty(); }
+    bool saveMode() const { return m_saveMode; }
+    void setSaveMode(bool on);
+    // Save mode is in effect (a model on this computer costs nothing).
+    bool saving() const { return m_saveMode && !m_localMode; }
+    static bool isThinkingLevel(const QString &level);
     bool memory() const { return m_memory; }
     void setMemory(bool on);
     QString role() const { return m_role; }
@@ -215,6 +228,8 @@ private:
     QString m_localModel;
     QString m_brain, m_planner, m_fast, m_omni;
     QString m_autonomy;
+    QString m_thinking; // empty: none was chosen
+    bool m_saveMode = false;
     bool m_memory = true;
     QString m_role;
     QStringList m_enabledTools;

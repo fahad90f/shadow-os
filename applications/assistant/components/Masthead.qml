@@ -157,7 +157,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
                     Repeater {
-                        model: head.stage.cueTags
+                        // (one only where there is no room for two)
+                        model: leftBox.width < 220 ? head.stage.cueTags.slice(0, 1) : head.stage.cueTags
                         delegate: Rectangle {
                             id: tag
                             required property var modelData

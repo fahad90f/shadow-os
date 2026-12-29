@@ -95,6 +95,8 @@ const QStringList kTeamVision = {
 // [team] mode, the first as installed.
 const QStringList kTeamStyles = {QStringLiteral("fast"), QStringLiteral("team"), QStringLiteral("solo")};
 
+const QStringList kThinkingLevels = {QStringLiteral("off"), QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
+
 // A key somebody copied from a template without replacing it.
 bool isPlaceholderKey(const QString &key)
 {
@@ -522,6 +524,8 @@ void AssistantConfig::reload()
     if (m_autonomy != QLatin1String("ask_every") && m_autonomy != QLatin1String("ask_risky"))
         m_autonomy = QStringLiteral("autopilot");
 
+    m_thinking = oneOf(readString(ini, QStringLiteral("behaviour/thinking")), kThinkingLevels, QString());
+    m_saveMode = readBool(ini, QStringLiteral("behaviour/save_mode"), false);
     m_memory = readBool(ini, QStringLiteral("behaviour/memory"), true);
 
     // --- role ---
@@ -648,6 +652,36 @@ void AssistantConfig::setAutonomy(const QString &value)
         return;
     m_autonomy = v;
     save();
+    Q_EMIT changed();
+}
+
+bool AssistantConfig::isThinkingLevel(const QString &level)
+{
+    return kThinkingLevels.contains(level);
+}
+
+QString AssistantConfig::thinking() const
+{
+    if (!m_thinking.isEmpty())
+        return m_thinking;
+    return m_provider == QLatin1String("anthropic") ? QStringLiteral("high") : QStringLiteral("off");
+}
+
+void AssistantConfig::setThinking(const QString &level)
+{
+    if (level == m_thinking || !kThinkingLevels.contains(level))
+        return;
+    m_thinking = level;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("behaviour/thinking"), level);
+    Q_EMIT changed();
+}
+
+void AssistantConfig::setSaveMode(bool on)
+{
+    if (on == m_saveMode)
+        return;
+    m_saveMode = on;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("behaviour/save_mode"), on);
     Q_EMIT changed();
 }
 
@@ -880,6 +914,15 @@ QString AssistantConfig::configTemplate() const
         "; autopilot: run everything without asking (the default)\n"
         "; ask_risky: ask before changing the system   ask_every: ask every time\n"
         "autonomy=autopilot\n"
+        "; How much the model thinks before it answers: off, low, medium or high.\n"
+        "; More thinking: better at hard questions, slower, and more words to pay for.\n"
+        "; high also brings in the models of every group ([team], unless mode=solo).\n"
+        "; (Unset: off with NVIDIA's models, high with Claude.)\n"
+        "; thinking=off\n"
+        "; Save API cost: one model at a time, less of the old chat, shorter answers,\n"
+        "; and no small requests in the background. The [team] mode waits until it is\n"
+        "; off again.\n"
+        "save_mode=false\n"
         "; A new chat knows what the latest other chats were about, and all of them\n"
         "; can be searched (recall_chats). false: every chat stands alone.\n"
         "memory=true\n"
@@ -951,6 +994,8 @@ QJsonObject AssistantConfig::toJson() const
             {QStringLiteral("omni"), m_omni},
         }},
         {QStringLiteral("autonomy"), m_autonomy},
+        {QStringLiteral("thinking"), thinking()},
+        {QStringLiteral("saveMode"), m_saveMode},
         {QStringLiteral("memory"), m_memory},
         {QStringLiteral("enabledTools"), QJsonArray::fromStringList(m_enabledTools)},
         {QStringLiteral("disabledTools"), QJsonArray::fromStringList(m_disabledTools)},

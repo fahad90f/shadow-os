@@ -133,7 +133,7 @@ struct AskOptions
     QStringList texts;
     QString chat; // the id of a saved chat to go on with, or "latest"
     double timeoutSecs = 180;
-    bool thinkHard = false;
+    QString thinking; // a level for this run; empty: as in the settings
     QString approve;
     double stopAfterSecs = 0; // > 0: press Stop this long after the first request was sent
 };
@@ -144,7 +144,7 @@ int runAsk(const AskOptions &options)
     // With the list read first, the team is the one the service really offers.
     if (agent.config()->nvidia() && !agent.config()->localMode())
         agent.catalog()->refreshSync(15000);
-    agent.setThinkHard(options.thinkHard);
+    agent.setThinkingForNow(options.thinking);
     if (!options.chat.isEmpty()) {
         ConversationStore *store = agent.conversations();
         const QString id = options.chat != QLatin1String("latest") ? options.chat
@@ -326,8 +326,12 @@ int main(int argc, char **argv)
         QStringLiteral("text"));
     QCommandLineOption askTimeoutOpt(QStringLiteral("ask-timeout"),
         QStringLiteral("With --ask: give up after <seconds> (default 180)."), QStringLiteral("seconds"));
+    QCommandLineOption askThinkingOpt(QStringLiteral("ask-thinking"),
+        QStringLiteral("With --ask: how much the model thinks first, for this run only (with high, models of every "
+                       "group take part)."),
+        QStringLiteral("off|low|medium|high"));
     QCommandLineOption askThinkOpt(QStringLiteral("ask-think-hard"),
-        QStringLiteral("With --ask: as with \"Think hard\" switched on (models of every group take part)."));
+        QStringLiteral("With --ask: the same as --ask-thinking high."));
     QCommandLineOption askChatOpt(QStringLiteral("ask-chat"),
         QStringLiteral("With --ask: go on with a saved chat (its id, or \"latest\") instead of starting a new one."),
         QStringLiteral("id"));
@@ -344,7 +348,7 @@ int main(int argc, char **argv)
     QCommandLineOption speedToolsOpt(QStringLiteral("speed-test-tools"),
         QStringLiteral("With --speed-test: ask for an action, with the assistant's own instructions and tools."));
     QCommandLineOption speedThinkOpt(QStringLiteral("speed-test-think"),
-        QStringLiteral("With --speed-test: let the models think first, as \"Think hard\" does."));
+        QStringLiteral("With --speed-test: let the models think first, as they do by themselves."));
     QCommandLineOption speedAskOpt(QStringLiteral("speed-test-ask"),
         QStringLiteral("With --speed-test: send this message instead of the built-in one, and show the replies."),
         QStringLiteral("text"));
@@ -383,7 +387,7 @@ int main(int argc, char **argv)
     QCommandLineOption backgroundOpt(QStringLiteral("background"),
         QStringLiteral("Start without a window and listen for the wake word."));
     app.parser().addOptions({selftestOpt, sessionOpt, outOpt, timeoutOpt, actionsOpt, speechTextOpt, backgroundOpt,
-                             askOpt, askTimeoutOpt, askThinkOpt, askChatOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedAskOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
+                             askOpt, askTimeoutOpt, askThinkingOpt, askThinkOpt, askChatOpt, askApproveOpt, askStopOpt, speedOpt, speedToolsOpt, speedThinkOpt, speedAskOpt, speedExtraOpt, setKeyOpt, removeKeyOpt});
     if (!app.processArguments())
         return 0;
 
@@ -413,7 +417,11 @@ int main(int argc, char **argv)
     if (app.parser().isSet(askOpt)) {
         AskOptions ask;
         ask.texts = app.parser().values(askOpt);
-        ask.thinkHard = app.parser().isSet(askThinkOpt);
+        ask.thinking = app.parser().isSet(askThinkOpt) ? QStringLiteral("high") : app.parser().value(askThinkingOpt);
+        if (!ask.thinking.isEmpty() && !AssistantConfig::isThinkingLevel(ask.thinking)) {
+            std::fprintf(stderr, "--ask-thinking needs off, low, medium or high\n");
+            return 2;
+        }
         ask.chat = app.parser().value(askChatOpt);
         ask.approve = app.parser().value(askApproveOpt);
         if (!ask.approve.isEmpty() && ask.approve != QLatin1String("yes") && ask.approve != QLatin1String("no")) {

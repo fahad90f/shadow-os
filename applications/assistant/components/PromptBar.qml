@@ -6,7 +6,8 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import org.shadow.assistant
 
-// The cue line at the bottom of the stage: talk, type, think hard, send.
+// The cue line at the bottom of the stage: talk, type, how much to
+// think, send.
 // While she listens for a command (push-to-talk, after "Shadow", a spoken
 // yes/no) it turns into the listening bar (level, Cancel, Done), so a turn
 // can be finished early and sent (Ctrl+Space again). A follow-up listen
@@ -108,39 +109,12 @@ Item {
             }
         }
 
-        PeButton {
+        ThinkingChooser {
             Layout.alignment: Qt.AlignBottom
             Layout.bottomMargin: 11
-            visible: bar.width > 560
-            compact: true
-            kind: "ghost"
-            iconName: "lab"
-            text: bar.stage.thinkHard ? qsTr("Thinking hard") : qsTr("Think hard")
-            tip: qsTr("Route the next request to the planner model (Ctrl+T)")
-            checkable: true
-            checked: bar.stage.thinkHard
-            onClicked: bar.stage.setThinkHard(!bar.stage.thinkHard)
-            Rectangle {
-                z: -1
-                anchors.fill: parent
-                radius: height / 2
-                visible: bar.stage.thinkHard
-                color: Pe.alpha(Pe.violet, 0.16)
-                border.width: 1
-                border.color: Pe.alpha(Pe.violet, 0.5)
-            }
-        }
-        PeIconButton {
-            Layout.alignment: Qt.AlignBottom
-            Layout.bottomMargin: 11
-            visible: bar.width <= 560
-            size: 32
-            iconName: "lab"
-            checkable: true
-            checked: bar.stage.thinkHard
-            activeTint: Pe.violet
-            tip: qsTr("Think hard (Ctrl+T)")
-            onClicked: bar.stage.setThinkHard(!bar.stage.thinkHard)
+            visible: !bar.stage.localMode // a model on this computer decides for itself
+            stage: bar.stage
+            narrow: bar.width <= 560
         }
 
         // send: lit with her colours when there is something to send

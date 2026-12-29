@@ -43,7 +43,6 @@ class Assistant : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY phaseChanged)
     Q_PROPERTY(bool canSend READ canSend NOTIFY phaseChanged)
     Q_PROPERTY(bool hasPending READ hasPending NOTIFY phaseChanged)
-    Q_PROPERTY(bool thinkHard READ thinkHard WRITE setThinkHard NOTIFY thinkHardChanged)
     Q_PROPERTY(QVariantList toolLog READ toolLog NOTIFY toolLogChanged)
     // The models the service offers and the groups that follow (Settings).
     Q_PROPERTY(ModelCatalog *catalog READ catalog CONSTANT)
@@ -92,8 +91,8 @@ public:
     QString activeModel() const;
     bool canSend() const { return m_config->apiKeyConfigured() && !busy() && !hasPending(); }
     bool hasPending() const { return m_messages->hasPendingTools(); }
-    bool thinkHard() const { return m_thinkHard; }
-    void setThinkHard(bool v);
+    // A level for this run only (--ask-thinking); nothing is saved.
+    void setThinkingForNow(const QString &level) { m_thinkingForNow = level; }
     QVariantList toolLog() const { return m_log; }
     QString testView() const { return QString::fromUtf8(qgetenv("SHADOW_ASSISTANT_TEST_VIEW")); }
     QString testPrompt() const { return QString::fromUtf8(qgetenv("SHADOW_ASSISTANT_TEST_PROMPT")); }
@@ -141,7 +140,6 @@ public:
 Q_SIGNALS:
     void phaseChanged();
     void activeChanged();
-    void thinkHardChanged();
     void toolLogChanged();
     void teamChanged();
     void actionLogChanged();
@@ -180,6 +178,12 @@ private:
     QString systemPrompt() const;
     // What the instructions say about the other chats (empty: none, or off).
     QString memoryNotes() const;
+    // How much the model is asked to think, as the user chose it.
+    ChatClient::Thinking thinking() const;
+    // "High" was chosen: also models of the other groups contribute (NVIDIA),
+    // or the planner model answers (Claude).
+    bool thorough() const { return thinking() == ChatClient::Thinking::High; }
+    void chooseSkills(const QString &userText);
     bool needsConfirmation(const QString &toolName) const;
     void executeCall(int row, const ToolCallEntry &call);
     void maybeContinue(int row);
@@ -218,7 +222,7 @@ private:
     QString m_phase = QStringLiteral("idle");
     QString m_activeId;
     int m_assistantRow = -1;
-    bool m_thinkHard = false;
+    QString m_thinkingForNow;
     int m_executing = 0;   // tool calls currently running
     int m_toolRounds = 0;  // guard against runaway tool loops
     int m_retries = 0;     // transient-failure retries for the current request

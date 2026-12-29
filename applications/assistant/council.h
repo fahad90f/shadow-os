@@ -55,7 +55,7 @@ public:
         QStringList leads;     // who may answer, best first; empty when the service offers none of the group
         QStringList advisors;  // who contributes first; often nobody
     };
-    // Who works on a request. 'thorough' (Think hard) brings in the models of
+    // Who works on a request. 'thorough' (High thinking) brings in the models of
     // every group, not only the request's own.
     Plan plan(const QString &userText, bool thorough) const;
 

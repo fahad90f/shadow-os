@@ -662,16 +662,60 @@ Item {
                 }
             }
 
+            // ---- how much, and at what cost ----
+            SettingRow {
+                visible: !page.stage.localMode
+                Layout.fillWidth: true
+                divider: content.width >= 640
+                title: qsTr("Thinking")
+                note: page.stage.thinkingNote(page.stage.thinking) + " "
+                      + qsTr("Also in the prompt bar (Ctrl+T).")
+                PeSegmented {
+                    visible: content.width >= 640
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    accessibleName: qsTr("Thinking")
+                    model: page.thinkingChoices
+                    value: page.stage.thinking
+                    onPicked: (v) => page.stage.setThinking(v)
+                }
+            }
+            PeSegmented {
+                visible: !page.stage.localMode && content.width < 640
+                Layout.topMargin: 4
+                Layout.bottomMargin: 8
+                accessibleName: qsTr("Thinking")
+                model: page.thinkingChoices
+                value: page.stage.thinking
+                onPicked: (v) => page.stage.setThinking(v)
+            }
+            SettingRow {
+                visible: !page.stage.localMode
+                Layout.fillWidth: true
+                title: qsTr("Save mode")
+                note: page.stage.saving
+                      ? qsTr("On — saves API cost: one model at a time, less of the old chat with each request, shorter answers, and no small requests in the background.")
+                        + (page.stage.thinking === "off" ? "" : " " + qsTr("“No thinking” saves the most."))
+                      : qsTr("Saves API cost with fewer and smaller requests. Long chats are remembered in less detail.")
+                PeSwitch {
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    text: qsTr("Save mode")
+                    checked: page.stage.saving
+                    onToggled: page.stage.setSaveMode(checked)
+                }
+            }
+
             // ---- NVIDIA: the team ----
             SettingRow {
                 visible: page.stage.nvidia
                 Layout.fillWidth: true
                 title: qsTr("How she answers")
-                note: page.cfg.teamStyle === "team"
+                note: page.stage.saving
+                      ? qsTr("Waits while save mode is on: one model answers, and the next is asked only when it fails.")
+                      : page.cfg.teamStyle === "team"
                       ? qsTr("Several models write down their ideas first, then one of them answers and runs the tools. Thorough, but every answer takes some seconds longer.")
                       : page.cfg.teamStyle === "solo"
                         ? qsTr("The first model below answers. Another one is asked only when it fails or is stuck.")
-                        : qsTr("The model that is quickest right now answers at once; when it gets stuck the next one takes over within seconds. “Think hard” still brings in the whole team.")
+                        : qsTr("The model that is quickest right now answers at once; when it gets stuck the next one takes over within seconds. “High” thinking still brings in the whole team.")
                 PeSegmented {
                     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                     accessibleName: qsTr("How she answers")
@@ -687,7 +731,7 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     group: modelData
-                    solo: page.cfg.teamStyle === "solo"
+                    solo: page.cfg.teamStyle === "solo" || page.stage.saving
                 }
             }
             SettingRow {
@@ -713,7 +757,7 @@ Item {
             Repeater {
                 model: page.stage.nvidia || page.stage.localMode ? []
                      : [[qsTr("Brain"), qsTr("chat, tools, vision"), page.cfg.brainModel],
-                        [qsTr("Planner"), qsTr("used by Think hard"), page.cfg.plannerModel],
+                        [qsTr("Planner"), qsTr("used when you choose High thinking"), page.cfg.plannerModel],
                         [qsTr("Fast"), qsTr("background helpers"), page.cfg.fastModel],
                         [qsTr("Omni"), qsTr("voice & image"), page.cfg.omniModel]]
                 delegate: SettingRow {
@@ -955,6 +999,8 @@ Item {
         }
     }
 
+    readonly property var thinkingChoices: [{ value: "off", label: qsTr("No") }, { value: "low", label: qsTr("Low") },
+                                             { value: "medium", label: qsTr("Medium") }, { value: "high", label: qsTr("High") }]
     readonly property var autonomyChoices: [
         { value: "ask_every", label: qsTr("Ask every time") }, { value: "ask_risky", label: qsTr("Ask if it changes things") },
         { value: "autopilot", label: qsTr("Autopilot") }

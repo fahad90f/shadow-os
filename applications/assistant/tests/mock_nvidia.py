@@ -97,6 +97,7 @@ class Behaviour:
         self.tool_history_errors = {}  # model -> (status, body) for a request that carries tool results
         self.no_template_args = set()  # models that reject "chat_template_kwargs" (HTTP 400)
         self.word_delays = {}        # model -> seconds before each piece of its answer (or of its reasoning)
+        self.think_time = {}         # model -> seconds between its first thought (it streams one) and its answer
         self.fail_first = {}         # model -> how many of its first requests answer HTTP 500
 
 
@@ -252,6 +253,7 @@ class MockNvidia:
                       "roles": roles, "max_tokens": req.get("max_tokens"), "bytes": length,
                       "template_args": req.get("chat_template_kwargs"), "last_user_chars": len(str(question)),
                       "system_chars": len(system), "system": system,
+                      "chars": sum(len(str(m.get("content") or "")) for m in messages if m.get("role") != "system"),
                       "texts": [(m.get("role"), str(m.get("content", ""))[:300]) for m in messages],
                       "skills": skills, "has_skill_block": SKILL_MARK in system})
 
@@ -360,9 +362,10 @@ class MockNvidia:
                 handler.wfile.flush()
 
             chunk({"role": "assistant", "content": ""})
-            if model in b.reasoning:
-                for piece in ("Let me think. ", "The user wants an answer. "):
-                    chunk({"reasoning_content": piece})
+            if model in b.reasoning or model in b.think_time:
+                chunk({"reasoning_content": "Let me think. "})
+                time.sleep(b.think_time.get(model, 0))
+                chunk({"reasoning_content": "The user wants an answer. "})
             if call:
                 numbered = model not in b.no_index
                 for n, c in enumerate(calls):

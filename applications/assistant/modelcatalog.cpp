@@ -509,6 +509,9 @@ void ModelCatalog::measure(bool force)
 {
     if (!m_config->nvidia() || m_config->apiKey().isEmpty() || m_keyState == QLatin1String("rejected") || measuring())
         return;
+    // A small request to every model: not on its own in save mode.
+    if (!force && m_config->saving())
+        return;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (!force && now - m_measuredAt < kMeasureAgainSecs)
         return;
@@ -573,7 +576,7 @@ void ModelCatalog::measureNext()
     limit->start(kMeasureTimeoutMs);
     ChatClient::Options options;
     options.maxTokens = 64;
-    options.think = false;
+    options.thinking = ChatClient::Thinking::Off;
     options.temperature = 0;
     client->send(id, QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
                                             {QStringLiteral("content"), QStringLiteral("Say OK.")}}},

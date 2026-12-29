@@ -750,7 +750,7 @@ def asks_before_acting(suite):
 
 @test
 def think_hard_brings_everyone(suite):
-    """Think hard: also in fast mode others contribute, from every group, and nobody is told to skip thinking."""
+    """High thinking: also in fast mode others contribute, from every group, and the lead thinks."""
     r = Run(suite, "think_hard")
     try:
         d = r.ask(CHAT_Q, args=["--ask-think-hard"]).done
@@ -759,7 +759,265 @@ def think_hard_brings_everyone(suite):
         check(len(asked) == 8 and asked <= everyone - {MISTRAL}, f"{names(asked)}")
         check(asked & (set(CODING) - set(CHAT)), f"only the chat group was asked: {names(asked)}")
         check(d["model"] == MISTRAL and len(r.leads()[0]["notes"]) == 8, f"{d['model']} {r.leads()[0]['notes']}")
-        check(r.leads()[0]["template_args"] is None, f"told not to think: {r.leads()[0]['template_args']}")
+        check((r.leads()[0]["template_args"] or {}).get("enable_thinking") is True, f"{r.leads()[0]['template_args']}")
+        check(all((a["template_args"] or {}).get("enable_thinking") is False for a in r.advisors()),
+              "an advisor was not told to be quick")
+    finally:
+        r.close()
+
+
+# ----------------------------------------------------------------------------- how much she thinks
+OMNI = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+INKLING = "thinkingmachines/inkling-2-mini"
+
+
+@test
+def every_family_has_its_own_words(suite):
+    """No, low, medium and high thinking, in the words each family of models knows."""
+    on, off = {"enable_thinking": True, "thinking": True}, {"enable_thinking": False, "thinking": False}
+    want = {
+        MISTRAL: [off, on, on, on],
+        SUPER_VL: [off, dict(on, low_effort=True), on, on],
+        ULTRA: [off, dict(on, medium_effort=True), dict(on, medium_effort=True), on],
+        LIGHTNING: [off] + [dict(on, reasoning_budget=n) for n in (1024, 4096, 8192)],
+        OMNI: [off] + [dict(on, reasoning_budget=n) for n in (1024, 4096, 8192)],
+        GLM: [dict(off, reasoning_effort="low")] + [dict(on, reasoning_effort=n) for n in ("low", "medium", "high")],
+        INKLING: [dict(off, reasoning_effort="none")] + [dict(on, reasoning_effort=n) for n in ("low", "medium", "high")],
+        MINIMAX: [dict(off, thinking_mode="disabled")] + [dict(on, reasoning_effort=n) for n in ("low", "medium", "high")],
+    }
+    b = Behaviour()
+    b.models.append(INKLING)
+    r = Run(suite, "families", b)
+    try:
+        for model, bodies in want.items():
+            r.conf(f"[team]\nmode=solo\nlead_chat={model}\nchat={model}\n")
+            for level, body in zip(("off", "low", "medium", "high"), bodies):
+                r.mock.clear()
+                d = r.ask(CHAT_Q, args=["--ask-thinking", level]).done
+                sent = [(c["model"], c["template_args"]) for c in r.chats()]
+                check(d["error"] == "" and sent == [(model, body)], f"{model} {level}: {sent}, wanted {body}")
+    finally:
+        r.close()
+
+
+@test
+def chosen_level_is_kept(suite):
+    """[behaviour] thinking= counts from the first message; --ask-thinking is for one run; nonsense counts as unset."""
+    r = Run(suite, "level")
+    try:
+        check(r.dump("config")["thinking"] == "off", "as installed")
+        for value, effect, thinks in (("low", "low", True), (" Medium ", "medium", True), ("lots", "off", False)):
+            r.conf(f"[behaviour]\nthinking={value}\n")
+            r.mock.clear()
+            d = r.ask(CHAT_Q).done
+            check(r.dump("config")["thinking"] == effect, f"{value!r}: {r.dump('config')['thinking']}")
+            check(d["error"] == "" and len(r.chats()) == 1, f"{value!r}: {len(r.chats())} requests, {d['error']}")
+            check(r.chats()[0]["template_args"]["enable_thinking"] is thinks, f"{value!r}: {r.chats()[0]['template_args']}")
+        r.conf("[behaviour]\nthinking=medium\n")
+        r.mock.clear()
+        r.ask(CHAT_Q, args=["--ask-thinking", "off"])
+        check(r.chats()[0]["template_args"]["enable_thinking"] is False, "--ask-thinking off was ignored")
+        check(r.dump("config")["thinking"] == "medium", "--ask-thinking changed the setting")
+        p = r.run(["--ask", CHAT_Q, "--ask-thinking", "some"])
+        check(p.returncode == 2 and "off, low, medium or high" in p.stderr, f"{p.returncode} {p.stderr[-200:]}")
+    finally:
+        r.close()
+
+
+@test
+def thinking_model_is_given_time(suite):
+    """Asked to think, a model that does is not overtaken, and it does not count as a slow one afterwards."""
+    b = Behaviour()
+    b.think_time = {MISTRAL: 7}
+    r = Run(suite, "given_time", b)
+    try:
+        r.conf("[behaviour]\nthinking=low\n")
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and d["model"] == MISTRAL and d["t"] > 6.5, f"{d['model']} {d['error']} {d['t']} s")
+        check([c["model"] for c in r.chats()] == [MISTRAL], f"others were asked: {[c['model'] for c in r.chats()]}")
+        b.think_time = {}
+        r.mock.clear()
+        r.conf("")
+        d = r.ask(CHAT_Q).done
+        check([c["model"] for c in r.chats()] == [MISTRAL], f"without thinking: {[c['model'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+@test
+def silent_model_is_overtaken_when_thinking(suite):
+    """Asked to think, a model that shows nothing at all is still not waited for."""
+    b = Behaviour()
+    b.delays = {MISTRAL: 25}
+    r = Run(suite, "silent_thinker", b)
+    try:
+        d = r.ask(CHAT_Q, args=["--ask-thinking", "medium"]).done
+        check(d["error"] == "" and d["model"] == ULTRA and 3.5 < d["t"] < 7, f"{d['model']} {d['error']} {d['t']} s")
+    finally:
+        r.close()
+
+
+@test
+def model_that_rejects_a_level(suite):
+    """A model that rejects being told how much to think answers all the same."""
+    b = Behaviour()
+    b.no_template_args = {MISTRAL}
+    r = Run(suite, "no_level", b)
+    try:
+        res = r.ask(CHAT_Q, "And of Italy?", args=["--ask-thinking", "low"])
+        check(all(t["error"] == "" and t["model"] == MISTRAL for t in res.turns), f"{[(t['model'], t['error']) for t in res.turns]}")
+        check([c["status"] for c in r.chats()] == [400, 200, 200], f"{[c['status'] for c in r.chats()]}")
+    finally:
+        r.close()
+
+
+# ----------------------------------------------------------------------------- save mode
+SAVE = "[behaviour]\nsave_mode=true\n"
+
+
+@test
+def save_mode_asks_one_model(suite):
+    """Save mode: one request for one answer — in team mode, with high thinking — and the team setting stays."""
+    r = Run(suite, "save")
+    try:
+        r.ask(CHAT_Q)
+        usual = r.chats()[0]
+        for conf, args in ((SAVE, []), (SAVE + "[team]\nmode=team\n", []), (SAVE, ["--ask-thinking", "high"])):
+            r.conf(conf)
+            r.mock.clear()
+            d = r.ask(CODE_Q, args=args).done
+            check(d["error"] == "" and len(r.chats()) == 1 and not r.advisors(),
+                  f"{conf!r} {args}: {[(c['model'], c['advisor']) for c in r.chats()]} {d['error']}")
+            check(r.chats()[0]["max_tokens"] == (8192 if args else 4096), f"{args}: {r.chats()[0]['max_tokens']}")
+        r.conf(SAVE + "[team]\nmode=team\n")
+        c = r.dump("config")
+        check(c["saveMode"] is True and c["team"]["mode"] == "team", f"{c['saveMode']} {c['team']['mode']}")
+        check("costs the user money" in r.chats()[0]["system"] and "costs the user money" not in usual["system"],
+              "it is not told to be brief, or always is")
+        check(usual["max_tokens"] == 8192, f"without it: {usual['max_tokens']}")
+    finally:
+        r.close()
+
+
+@test
+def save_mode_never_asks_two_at_a_time(suite):
+    """Save mode: a slow model is not raced; one that shows nothing for long is ended before the next is asked."""
+    b = Behaviour()
+    b.delays = {MISTRAL: 6}
+    r = Run(suite, "save_slow", b)
+    try:
+        r.conf(SAVE)
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and [c["model"] for c in r.chats()] == [MISTRAL], f"{[c['model'] for c in r.chats()]} {d['error']}")
+        b.delays = {}
+        b.errors = {ULTRA: (500, {"status": 500, "title": "Internal Server Error"}),
+                    KIMI: (500, {"status": 500, "title": "Internal Server Error"})}
+        r.mock.clear()
+        d = r.ask(TOOL_Q).done
+        models = [c["model"] for c in r.chats()]
+        check(d["error"] == "" and "team-ok" in d["reply"], f"{d['error']} {d['reply']!r}")
+        check(len(models) == len(set(models)) + 1, f"asked: {models}")  # the one that answered took both steps
+        chats = sorted(r.chats(), key=lambda c: c["start"])
+        check(all(a["end"] <= n["start"] + 0.05 for a, n in zip(chats, chats[1:])), "two were asked at the same time")
+    finally:
+        r.close()
+
+
+@test
+def save_mode_leaves_a_stuck_model(suite):
+    """Save mode: a model that sends nothing at all does not keep the user waiting for ever."""
+    b = Behaviour()
+    b.delays = {MISTRAL: 60}
+    r = Run(suite, "save_stuck", b)
+    try:
+        r.conf(SAVE)
+        d = r.ask(CHAT_Q).done
+        check(d["error"] == "" and d["model"] != MISTRAL and 19 < d["t"] < 24, f"{d['model']} {d['error']} {d['t']} s")
+    finally:
+        r.close()
+
+
+@test
+def save_mode_sends_less(suite):
+    """Save mode: the same long chat costs less than half, what was asked before is still known, and the new message is whole."""
+    r = Run(suite, "save_less")
+    try:
+        r.save_chat("work", busy_chat(turns=14, steps=12))
+        for n in range(8):
+            r.save_chat(f"other-{n}", [said(f"The {n}th list: " + "milk eggs bread " * 40), replied("Noted. " * 60)], days_ago=n + 1)
+        question = CHAT_Q + " " + "Take your time. " * 100
+        sizes = {}
+        for conf in ("", SAVE):
+            r.conf(conf)
+            r.mock.clear()
+            shutil.copy(os.path.join(r.chats_dir, "work.json"), os.path.join(r.dir, "work.json"))
+            d = r.ask(question, args=["--ask-chat", "work"]).done
+            shutil.copy(os.path.join(r.dir, "work.json"), os.path.join(r.chats_dir, "work.json"))
+            c = r.chats()[0]
+            check(d["error"] == "" and c["last_user"].strip() == question.strip() and alternates(c), f"{conf!r}: {d['error']} {c['roles']}")
+            sizes[conf] = c["system_chars"] + c["chars"]
+        check(sizes[SAVE] < sizes[""] / 2, f"characters sent: {sizes}")
+        spoken = c["system"] + "\n".join(t for _, t in c["texts"])
+        check(all(f"please build part-{t}" in spoken for t in (0, 11, 12, 13)), "it knows too little of the chat")
+    finally:
+        r.close()
+
+
+@test
+def save_mode_measures_nothing(suite):
+    """Save mode: the open window sends no small requests to every model in the background."""
+    r = Run(suite, "save_quiet")
+
+    def open_window(seconds):
+        """The real window, on no screen, until it has asked somebody something."""
+        window = subprocess.Popen([suite.bin], env=r.env(extra={"QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software"}),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        began = time.time()
+        try:
+            while time.time() - began < seconds and not r.chats():
+                check(window.poll() is None, f"the window closed: {window.returncode}")
+                time.sleep(0.1)
+        finally:
+            window.terminate()
+            window.wait(timeout=10)
+        return time.time() - began
+
+    try:
+        took = open_window(25)
+        check(r.chats(), "nothing is measured without save mode either: this test shows nothing")
+        os.remove(r.cache_path)
+        r.mock.clear()
+        r.conf(SAVE)
+        open_window(took + 3)
+        check(not r.chats(), f"{len(r.chats())} requests, and nobody asked anything")
+        check(any(q["path"].endswith("/models") for q in r.mock.requests), "the window had not even read the list of models")
+    finally:
+        r.close()
+
+
+@test
+def save_mode_looks_once(suite):
+    """Save mode: one model looks at a picture; the next only when that one cannot."""
+    b = Behaviour()
+    b.tool_trigger = r"\blook at\b"
+    r = Run(suite, "save_vision", b)
+    try:
+        r.conf(SAVE)
+        picture = os.path.join(r.dir, "small.png")
+        png(picture, 320, 200)
+        b.tool_call = ("look_at_image", {"path": picture, "question": "What is in it?"})
+        d = r.ask("Please look at the picture").done
+        looks = [c["model"] for c in r.chats() if c["images"]]
+        check(d["tools"][0]["status"] == "done" and len(looks) == 1, f"{names(looks)} {d['tools']}")
+        r.mock.clear()
+        b.errors = {looks[0]: (500, {"status": 500, "title": "Internal Server Error"})}
+        d = r.ask("Please look at the picture").done
+        again = [c["model"] for c in r.chats() if c["images"]]
+        check(d["tools"][0]["status"] == "done" and 1 <= len(again) <= 2 and again[-1] != looks[0], f"{again} {d['tools']}")
+        r.mock.clear()
+        b.errors = {m: (500, {"status": 500, "title": "Internal Server Error"}) for m in VISION}
+        d = r.ask("Please look at the picture", timeout=90).done
+        check(d["tools"][0]["status"] in ("failed", "error"), f"nobody could look: {d['tools']}")
     finally:
         r.close()
 
@@ -1617,6 +1875,96 @@ def key_file_is_private_from_the_first_byte(suite):
             check(p.returncode == 0 and f.read().strip() == CONF_KEY, "the key was not replaced")
         check(stat.S_IMODE(os.stat(r.key_path).st_mode) == 0o600 and set(os.listdir(r.confdir)) <= {"assistant.key", "assistant.conf"}, "after replacing")
     finally:
+        r.close()
+
+
+class Claude:
+    """tests/mock_api.py on its own port, and the requests it got."""
+
+    def __init__(self, run, mode="stream"):
+        self.log = os.path.join(run.dir, "claude.jsonl")
+        port = free_port()
+        self.url = f"http://127.0.0.1:{port}/v1"
+        self.proc = subprocess.Popen([sys.executable, "-I", MOCK_ANTHROPIC, "--port", str(port), "--mode", mode, "--log", self.log],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+
+    def take(self):
+        with open(self.log) as f:
+            bodies = [json.loads(line) for line in f]
+        os.remove(self.log)
+        return bodies
+
+    def close(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=5)
+
+
+@test
+def claude_is_told_how_much_to_think(suite):
+    """With an sk-ant- key: a level is an effort; "no thinking" is off where a model can do that, else the least there is."""
+    r = Run(suite, "claude_levels", service=False)
+    claude = Claude(r)
+    adaptive, disabled = {"type": "adaptive"}, {"type": "disabled"}
+
+    def body(model, *args):
+        r.conf(f"[models]\nbrain={model}\nplanner={model}\n" if model else "")
+        d = r.ask("Hello there", key="sk-ant-test", base=claude.url, args=args).done
+        check(d["error"] == "", f"{model} {args}: {d['error']}")
+        sent = claude.take()
+        check(len(sent) == 1 and "cache_control" not in sent[0], f"{model} {args}: {len(sent)} requests")
+        check(sent[0]["model"] == (model or default["models"]["brain"]), f"{model}: {sent[0]['model']} was asked")
+        return (sent[0].get("output_config") or {}).get("effort"), sent[0].get("thinking")
+
+    try:
+        default = r.dump("config", key="sk-ant-test")
+        check(default["thinking"] == "high", f"{default['thinking']}")
+        check(body("") == ("high", adaptive), "as installed")
+        for level in ("low", "medium", "high"):
+            check(body("", "--ask-thinking", level) == (level, adaptive), level)
+        for model in ("", "claude-opus-4-8", "claude-sonnet-5", "claude-haiku-5-5"):
+            got = body(model, "--ask-thinking", "off")
+            check(got == ("low", disabled), f"{model or 'default'}: {got}")
+        for model in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2"):
+            got = body(model, "--ask-thinking", "off")
+            check(got == ("low", adaptive), f"{model}: {got}")
+        for model in ("claude-haiku-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-1"):
+            got = body(model, "--ask-thinking", "low")
+            check(got == (None, None), f"{model}: {got}")
+    finally:
+        claude.close()
+        r.close()
+
+
+@test
+def claude_in_save_mode(suite):
+    """With an sk-ant- key, save mode sends less of the chat, and has the service keep what it was sent."""
+    r = Run(suite, "claude_save", service=False)
+    claude = Claude(r)
+    keep = {"type": "ephemeral"}
+    try:
+        messages = busy_chat(turns=10, steps=12)
+        messages[-1]["thinkingJson"] = json.dumps([{"type": "thinking", "thinking": "hm " * 9000, "signature": "x"}])
+        sizes = {}
+        for conf in ("", SAVE):
+            r.conf(conf)
+            r.save_chat("work", messages)
+            d = r.ask(TOOL_Q, key="sk-ant-test", base=claude.url, args=["--ask-chat", "work"]).done
+            check(d["error"] == "", f"{conf!r}: {d['error']}")
+            sent = claude.take()
+            sizes[conf] = len(json.dumps(sent[0]["messages"])) + len(json.dumps(sent[0]["system"]))
+            marked = [b.get("cache_control") for b in sent] + [b["tools"][-1].get("cache_control") for b in sent]
+            check(len(sent) == 2 and marked == [keep if conf else None] * 4, f"{conf!r}: {marked}")
+            check(not any("cache_control" in t for b in sent for t in b["tools"][:-1]), "more than the last tool is marked")
+            check(sent[0]["tools"] == sent[1]["tools"], "the tools changed between two steps")
+        check(sizes[SAVE] < sizes[""] / 3, f"{sizes}")
+    finally:
+        claude.close()
         r.close()
 
 

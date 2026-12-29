@@ -167,9 +167,6 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
     QList<qsizetype> asked; // where each user message is, the current request last
     for (const QJsonValue &v : messages) {
         QJsonObject m = v.toObject();
-        // The thoughts of a Claude model, kept to be given back to it: no use
-        // to another one, and often more than all the rest.
-        m.remove(QStringLiteral("thinking"));
         const QString role = m.value(kRole).toString();
         if (role == QLatin1String("tool") && !units.isEmpty() && !units.last().user) {
             units.last().messages.append(m);
@@ -183,6 +180,15 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
         return {messages, {}};
     const qsizetype request = asked.last();
     const qsizetype turns = asked.size() - 1; // the ones before it
+    // The thoughts of a Claude model, kept to be given back to it: no use to
+    // another one, and often more than all the rest.
+    auto forgetThoughts = [](Unit &unit) {
+        for (QJsonObject &m : unit.messages)
+            m.remove(QStringLiteral("thinking"));
+    };
+    for (qsizetype i = 0; i < units.size(); ++i)
+        if (i < request || !limits.keepThinking)
+            forgetThoughts(units[i]);
 
     // The steps of this request, the newest first.
     QList<Unit> steps;
@@ -199,6 +205,9 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
         }
         steps.prepend(unit);
     }
+    if (firstStep > request + 1 || steps.size() > kFullSteps)
+        for (Unit &step : steps)
+            forgetThoughts(step);
 
     // What was said before it, the newest first: the user's message and how
     // that turn ended (the reply, or the last step of a turn that was stopped).
@@ -293,7 +302,7 @@ ContextFit::Fitted ContextFit::fit(const QJsonArray &messages, const Limits &lim
             space -= int(note.size());
             notes.prepend(note);
         }
-        for (space = kShortNotesChars; t > 0; --t) {
+        for (space = qMin(kShortNotesChars, limits.notesChars); t > 0; --t) {
             const QString note = QStringLiteral("- The user: ") + oneLine(textOf(units.at(asked.at(t))), kShortNoteChars);
             if (space < note.size())
                 break;
