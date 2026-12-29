@@ -195,3 +195,25 @@ export function AccountSelect({ accounts, value, onChange, all }: { accounts: Ad
     </select>
   );
 }
+
+// A text to take elsewhere, with a button that copies it.
+export function Copy({ label, text, secret, toast }: { label: string; text: string; secret?: boolean; toast: Say }) {
+  return (
+    <label className="adm-field"><span>{label}</span>
+      <span className="adm-copy">
+        <input className="adm-input" readOnly type={secret ? "password" : "text"} value={text} onFocus={(e) => e.target.select()} />
+        <button type="button" className="adm-btn" onClick={() => void navigator.clipboard.writeText(text).then(() => toast("Copied.", "success"), () => toast("It could not be copied: select it and press Ctrl+C.", "error"))}>Copy</button>
+      </span></label>
+  );
+}
+
+// What sets up the Windows VPS, and brings its program up to date.
+export const setupCommand = () => `irm ${window.location.origin}${BASE_PATH}/api/mt5host | iex`;
+
+export function OldAgent({ version, latest, toast }: { version: string; latest: string; toast: Say }) {
+  return (
+    <Panel title="Update the program on the MT5 VPS" sub={`It is version ${version}; the newest is ${latest}. Paste this command into PowerShell (Admin) on the VPS and press Enter. It keeps its key and your MT5 logins.`}>
+      <Copy label="Command" text={setupCommand()} toast={toast} />
+    </Panel>
+  );
+}

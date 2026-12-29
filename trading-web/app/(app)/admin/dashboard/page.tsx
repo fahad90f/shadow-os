@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Admin dashboard (/admin/dashboard): every account at a glance, the open trades
 // and where their stops are, the trade history, the accounts (there is no
-// sign-up: the admin makes them here), their MetaTrader 5 on the Windows VPS
-// and their settings. It has its own
+// sign-up: the admin makes them here), their MetaTrader 5 on the Windows VPS,
+// how both servers stand, and the accounts' settings. It has its own
 // sign-in, ADMIN_PASSWORD in the server's environment and an authenticator's
 // code, and its own frame; it is not linked from the site's menu.
 import { useCallback, useEffect, useState } from "react";
@@ -15,7 +15,8 @@ import { OpenTrades } from "@/components/admin/OpenTrades";
 import { Overview } from "@/components/admin/Overview";
 import { callAdmin, type AdminAccount } from "@/components/admin/parts";
 import { Settings } from "@/components/admin/Settings";
-import { IconExit, IconGrid, IconHistory, IconLive, IconServer, IconSettings, IconUsers } from "@/components/Icons";
+import { Vps } from "@/components/admin/Vps";
+import { IconExit, IconGrid, IconHistory, IconLive, IconServer, IconPulse, IconSettings, IconUsers } from "@/components/Icons";
 import { Logo } from "@/components/Shell";
 import { useApp } from "@/components/StateProvider";
 import { BASE_PATH } from "@/lib/base";
@@ -27,6 +28,7 @@ const VIEWS = [
   { id: "history", title: "Trade history", sub: "Closed trades of each account", icon: IconHistory },
   { id: "accounts", title: "Accounts", sub: "Who can sign in", icon: IconUsers },
   { id: "mt5", title: "MT5 server", sub: "Your Windows VPS, with a MetaTrader 5 for every account", icon: IconServer },
+  { id: "vps", title: "VPS status", sub: "Both servers, with all their figures", icon: IconPulse },
   { id: "settings", title: "Settings", sub: "How each account trades", icon: IconSettings },
 ] as const;
 type View = (typeof VIEWS)[number]["id"];
@@ -119,6 +121,7 @@ export default function AdminDashboard() {
         {view === "history" && <History accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
         {view === "accounts" && <Accounts accounts={accounts} now={now} expired={expired} changed={() => void load()} openTrades={(u) => go("history", u)} openSettings={(u) => go("settings", u)} toast={toast} />}
         {view === "mt5" && <Mt5Host expired={expired} toast={toast} />}
+        {view === "vps" && <Vps expired={expired} toast={toast} />}
         {view === "settings" && <Settings accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
       </main>
     </div>

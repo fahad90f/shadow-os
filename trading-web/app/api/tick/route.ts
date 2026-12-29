@@ -4,6 +4,7 @@
 // what: lib/timer.ts.
 import { NextResponse } from "next/server";
 import { tickOne, tickPlan, tickScheduled } from "@/lib/bot";
+import { noteSite } from "@/lib/siteserver";
 import { noteTimerCall, timerCaller } from "@/lib/timer";
 
 export const runtime = "nodejs";
@@ -55,6 +56,7 @@ async function handle(req: Request) {
     }
   }
   await noteTimerCall(now);
+  await noteSite(now); // how busy this server is, for the admin dashboard
   // Every strategy timeframe the browsers chose (each browser sets its own).
   const result = await tickScheduled();
   return answer({ ok: !result.error, ran: result.ran, error: result.error, intervals: result.intervals, accounts: result.accounts.length, time: now });

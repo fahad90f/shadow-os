@@ -303,6 +303,23 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
+- **VPS status** (admin dashboard → *VPS status*; `lib/vps.ts`,
+  `/api/admin/vps`, `components/admin/Vps.tsx`): both servers with all their
+  figures, read again every 5 seconds. First what needs a look (a server that
+  does not answer, a disk or memory almost full, a stopped program, a backup
+  that did not run, an MT5 that is not connected). *MT5 VPS*, as its program
+  tells it (`Get-Machine`, `Get-Usage`, `Get-Agent` in `public/mt5/vps.ps1`,
+  version 1.3 on; an older one tells processor, memory and free disk only):
+  processor, memory, disk, network, running since, whether Windows waits for a
+  restart, how long this site takes to answer it, its clock against ours; and
+  each account's MetaTrader with its memory, processor, ping to the broker,
+  MT5 build and EA version (1.06 on). *Website server*
+  (`lib/siteserver.ts`): the same from Linux itself, the trading site's own
+  memory and database, and the programs and timed jobs of both websites as
+  `systemctl show` tells them. A chart of processor and memory over the last
+  24 hours for each server, with the times it did not answer, and the same
+  hour by hour as a table: a step of five minutes each, saved once a minute
+  (`lib/vpsload.ts`); the website server is measured by the bot's timer.
 - **MetaTrader 5 on a Windows VPS** (admin dashboard → *MT5 server*;
   `lib/mt5host.ts`, `public/mt5/vps.ps1`, `POST /api/mt5host`,
   `/api/admin/mt5`). A Windows VPS runs a MetaTrader 5 of its own for every

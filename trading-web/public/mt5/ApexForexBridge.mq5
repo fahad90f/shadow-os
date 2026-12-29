@@ -61,12 +61,12 @@
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.05"
+#property version   "1.06"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
-#define APX_VERSION "1.05"
+#define APX_VERSION "1.06"
 //@APX-HOSTED@ (the website writes the account's own values here for the Windows VPS)
 
 enum ENUM_APX_LOTS
@@ -407,7 +407,8 @@ void Report()
                  + Plain(AccountInfoString(ACCOUNT_SERVER)) + "|" + Plain(AccountInfoString(ACCOUNT_COMPANY)) + "|" + kind + "|" + AccountInfoString(ACCOUNT_CURRENCY) + "|"
                  + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "|" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "|"
                  + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "|" + stop + "|" + (g_trading ? "1" : "0") + "|" + IntegerToString(g_last) + "|"
-                 + IntegerToString(g_heard) + "|" + (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ? "1" : "0") + "|" + Plain(g_chart) + "\n";
+                 + IntegerToString(g_heard) + "|" + (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ? "1" : "0") + "|" + Plain(g_chart) + "|"
+                 + IntegerToString(TerminalInfoInteger(TERMINAL_PING_LAST)) + "|" + IntegerToString(TerminalInfoInteger(TERMINAL_BUILD)) + "\n";
    // Every open trade of the account: first the ones of this EA, then the others.
    int shown = 0, total = PositionsTotal();
    for(int k = 0; k < 2 * total && shown < 50; k++)

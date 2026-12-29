@@ -29,7 +29,7 @@ param([string]$Do = "", [string]$Who = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # a progress bar makes downloads many times slower
-$Version = "1.2"
+$Version = "1.3"
 $Site = "https://trading.apexacademypk.com/trading"
 $Root = "C:\ApexMT5"
 $TaskPath = "\ApexMT5\"
@@ -246,20 +246,102 @@ function Start-Worker([string]$job, [string]$id) {
   Start-Program $PowerShell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(At 'apexmt5.ps1')`" $job $id" $Root
 }
 
+# ---- how busy the VPS is, for the dashboard -----------------------------------------------
+
+# Every reading is a few milliseconds' work, at most every 10 seconds: it never holds up an alert.
+# One that Windows does not give is left out ($null), and never stops the program.
+function Try-Get([scriptblock]$read) { try { & $read } catch { $null } }
+function To-Ms([DateTime]$time) { [int64]($time.ToUniversalTime() - (New-Object DateTime(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))).TotalMilliseconds }
+
+# The time the processors were busy and the time that went by, both since Windows started.
+function Get-Busy {
+  if (-not ("Apex.Clock" -as [type])) { Add-Type -Namespace Apex -Name Clock -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);' }
+  [int64]$idle = 0; [int64]$kernel = 0; [int64]$user = 0
+  if (-not [Apex.Clock]::GetSystemTimes([ref]$idle, [ref]$kernel, [ref]$user)) { throw "GetSystemTimes" }
+  return @{ all = $kernel + $user; busy = $kernel + $user - $idle } # (Windows counts the idle time as the kernel's)
+}
+
+# What the network cards brought in and sent out since Windows started, in bytes.
+function Get-Traffic {
+  $all = @{ in = [int64]0; out = [int64]0 }
+  foreach ($card in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ([string]$card.OperationalStatus -ne "Up" -or @("Loopback", "Tunnel") -contains [string]$card.NetworkInterfaceType) { continue }
+    $n = $card.GetIPv4Statistics()
+    $all.in += $n.BytesReceived
+    $all.out += $n.BytesSent
+  }
+  return $all
+}
+
 $script:machine = $null
 $script:machineAt = [int64]0
+$script:fixed = $null # what does not change while this program runs
+$script:busy = $null
+$script:noClock = $false
+$script:traffic = $null
+$script:slowCpu = @{ at = [int64]0; pct = 0 }
 function Get-Machine {
-  if ($script:machine -and (Now-Ms) - $script:machineAt -lt 60000) { return $script:machine }
+  if ($script:machine -and (Now-Ms) - $script:machineAt -lt 10000) { return $script:machine }
   $os = Get-CimInstance Win32_OperatingSystem
-  $cpu = @(Get-CimInstance Win32_Processor)
-  $script:machine = @{
-    name = $env:COMPUTERNAME; os = [string]$os.Caption; cpus = [Environment]::ProcessorCount; cpuPct = [int]($cpu | Measure-Object -Property LoadPercentage -Average).Average
-    ramMb = [int]($os.TotalVisibleMemorySize / 1024); freeRamMb = [int]($os.FreePhysicalMemory / 1024)
-    freeDiskGb = [math]::Round((New-Object IO.DriveInfo($Root.Substring(0, 1))).AvailableFreeSpace / 1GB, 1)
+  if (-not $script:fixed) {
+    $script:fixed = @{ cpuName = [string](Try-Get { @(Get-CimInstance Win32_Processor)[0].Name }); bootAt = (Try-Get { To-Ms $os.LastBootUpTime }) }
   }
+  $at = Now-Ms
+  $drive = New-Object IO.DriveInfo($Root.Substring(0, 1))
+  $m = @{
+    name = $env:COMPUTERNAME; os = [string]$os.Caption; cpus = [Environment]::ProcessorCount; cpuPct = 0; cpuName = $script:fixed.cpuName.Trim(); bootAt = $script:fixed.bootAt
+    ramMb = [int]($os.TotalVisibleMemorySize / 1024); freeRamMb = [int]($os.FreePhysicalMemory / 1024)
+    swapMb = (Try-Get { [int]($os.SizeStoredInPagingFiles / 1024) }); freeSwapMb = (Try-Get { [int]($os.FreeSpaceInPagingFiles / 1024) })
+    diskGb = [math]::Round($drive.TotalSize / 1GB, 1); freeDiskGb = [math]::Round($drive.AvailableFreeSpace / 1GB, 1)
+    processes = (Try-Get { [int]$os.NumberOfProcesses })
+    restartNeeded = [bool](Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired")
+  }
+  # The processors since the last reading; the first time, and where that cannot be had, as Windows sees them (once a minute: it takes a second).
+  $busy = $null
+  if (-not $script:noClock) {
+    $busy = Try-Get { Get-Busy }
+    if (-not $busy) { $script:noClock = $true } # not tried again: making it takes a second each time
+  }
+  if ($busy -and $script:busy -and $busy.all -gt $script:busy.all) {
+    $m.cpuPct = [math]::Round([math]::Max(0, 100 * ($busy.busy - $script:busy.busy) / ($busy.all - $script:busy.all)), 1)
+  } else {
+    if ($at - $script:slowCpu.at -gt 60000) { $script:slowCpu = @{ at = $at; pct = [int](Try-Get { (@(Get-CimInstance Win32_Processor) | Measure-Object -Property LoadPercentage -Average).Average }) } }
+    $m.cpuPct = $script:slowCpu.pct
+  }
+  $script:busy = $busy
+  $traffic = Try-Get { Get-Traffic }
+  if ($traffic) {
+    $m.inBytes = $traffic.in
+    $m.outBytes = $traffic.out
+    $had = $script:traffic
+    if ($had -and $at -gt $had.at -and $traffic.in -ge $had.in -and $traffic.out -ge $had.out) {
+      $m.inBps = [int64](1000 * ($traffic.in - $had.in) / ($at - $had.at))
+      $m.outBps = [int64](1000 * ($traffic.out - $had.out) / ($at - $had.at))
+    }
+    $script:traffic = @{ at = $at; in = $traffic.in; out = $traffic.out }
+  }
+  $script:machine = $m
   $script:machineAt = Now-Ms
-  return $script:machine
+  return $m
 }
+
+# What one account's MetaTrader 5 takes: its memory, its share of all the processors, since when it runs, and whether on the screen.
+$script:usage = @{}
+function Get-Usage([string]$id, $process) {
+  $had = $script:usage[$id]
+  $at = Now-Ms
+  if ($had -and $had.pid -eq $process.Id -and $at - $had.at -lt 10000) { return $had.told }
+  $spent = Try-Get { $process.TotalProcessorTime.TotalMilliseconds }
+  $told = @{ ramMb = (Try-Get { [int]($process.WorkingSet64 / 1MB) }); since = (Try-Get { To-Ms $process.StartTime }); screen = (Try-Get { $process.SessionId -ne 0 }) }
+  if ($had -and $had.pid -eq $process.Id -and $null -ne $spent -and $null -ne $had.spent) { $told.cpuPct = [math]::Round([math]::Max(0, 100 * ($spent - $had.spent) / ($at - $had.at) / [Environment]::ProcessorCount), 1) }
+  $script:usage[$id] = @{ pid = $process.Id; at = $at; spent = $spent; told = $told }
+  return $told
+}
+
+# This program itself: since when it runs, its memory, and how long the website took to answer it last.
+$script:began = Now-Ms
+$script:answerMs = $null
+function Get-Agent { @{ since = $script:began; ramMb = (Try-Get { [int]([Diagnostics.Process]::GetCurrentProcess().WorkingSet64 / 1MB) }); answerMs = $script:answerMs } }
 
 # ---- MetaTrader 5: the copy the accounts' own are made from ------------------------------
 
@@ -542,7 +624,8 @@ function Get-Report([hashtable]$running) {
     $s = Get-State $id
     $one = @{ state = $s.state; error = $s.error }
     if ($s.state -eq "running") {
-      if (-not $running[(Join-Path (Mt5-Of $id) "terminal64.exe").ToLowerInvariant()]) { $one.state = "stopped" }
+      $process = $running[(Join-Path (Mt5-Of $id) "terminal64.exe").ToLowerInvariant()]
+      if ($process) { $one.usage = Get-Usage $id $process } else { $one.state = "stopped" }
       $text = (Read-Text (Join-Path (Files-Of $id) "status.txt")) -replace "`r", ""
       if ($text -match "^S\|") {
         $f = ($text -split "`n")[0] -split "\|"
@@ -628,7 +711,10 @@ function Invoke-Round {
     $send[$id] = @{}
     foreach ($k in $report[$id].Keys) { if ($k -ne "mark") { $send[$id][$k] = $report[$id][$k] } }
   }
-  $answer = Ask-Site @{ ask = "work"; now = (Now-Ms); version = $Version; problem = $script:problem; machine = (Get-Machine); accounts = $send }
+  $machine = Get-Machine
+  $asked = [Diagnostics.Stopwatch]::StartNew()
+  $answer = Ask-Site @{ ask = "work"; now = (Now-Ms); version = $Version; problem = $script:problem; machine = $machine; agent = (Get-Agent); accounts = $send }
+  $script:answerMs = [int]$asked.ElapsedMilliseconds
   $script:problem = ""
   foreach ($id in $report.Keys) { if ($report[$id].status) { $script:told[$id] = @{ mark = $report[$id].mark; at = Now-Ms } } }
   $script:full = @{}
