@@ -5,7 +5,9 @@
 // sign-up: the admin makes them here), their MetaTrader 5 on the Windows VPS,
 // how both servers stand, and the accounts' settings. It has its own
 // sign-in, ADMIN_PASSWORD in the server's environment and an authenticator's
-// code, and its own frame; it is not linked from the site's menu.
+// code, and its own frame; it is not linked from the site's menu. A manager
+// (lib/managers.ts) signs in here too and gets only the pages of what the admin
+// ticked; the API refuses the rest whatever the page shows.
 import { useCallback, useEffect, useState } from "react";
 import { Accounts } from "@/components/admin/Accounts";
 import { History } from "@/components/admin/History";
@@ -20,6 +22,7 @@ import { IconExit, IconGrid, IconHistory, IconLive, IconServer, IconPulse, IconS
 import { Logo } from "@/components/Shell";
 import { useApp } from "@/components/StateProvider";
 import { BASE_PATH } from "@/lib/base";
+import { may, type Power, type Staff } from "@/lib/powers";
 import "@/components/admin/admin.css";
 
 const VIEWS = [
@@ -32,23 +35,27 @@ const VIEWS = [
   { id: "settings", title: "Settings", sub: "How each account trades", icon: IconSettings },
 ] as const;
 type View = (typeof VIEWS)[number]["id"];
+// The pages a manager gets, each for any of these; the others are the admin's.
+const FOR: Partial<Record<View, Power[]>> = { trades: ["trades"], accounts: ["accounts"], settings: ["risk", "pairs", "switch"] };
+const pagesOf = (me: Staff) => VIEWS.filter((v) => me.admin || FOR[v.id]?.some((p) => may(me, p)));
 type Phase = { kind: "loading" } | { kind: "login"; note?: string } | { kind: "shut"; note: string } | { kind: "ready" };
 const POLL_MS = 5000;
 
 const viewIn = (hash: string): View => VIEWS.find((v) => `#${v.id}` === hash)?.id ?? "overview";
+const ADMIN: Staff = { admin: true, name: "admin", can: [] };
 
 export default function AdminDashboard() {
   const { toast } = useApp();
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [view, setView] = useState<View>("overview");
   const [who, setWho] = useState(""); // the account looked at; "": all of them, or the first
-  const [data, setData] = useState<{ now: number; accounts: AdminAccount[] } | null>(null);
+  const [data, setData] = useState<{ now: number; accounts: AdminAccount[]; me: Staff } | null>(null);
   const [lost, setLost] = useState(""); // why the last read failed, while older figures are shown
 
   const update = useCallback((body: Record<string, unknown>) => {
-    if (Array.isArray(body.accounts)) setData({ now: Number(body.now) || Date.now(), accounts: body.accounts as AdminAccount[] });
+    if (Array.isArray(body.accounts)) setData({ now: Number(body.now) || Date.now(), accounts: body.accounts as AdminAccount[], me: (body.me as Staff | undefined) ?? ADMIN });
   }, []);
-  const expired = useCallback(() => setPhase((p) => (p.kind === "ready" ? { kind: "login", note: "Your admin sign-in has ended. Sign in again." } : { kind: "login" })), []);
+  const expired = useCallback(() => setPhase((p) => (p.kind === "ready" ? { kind: "login", note: "Your sign-in has ended. Sign in again." } : { kind: "login" })), []);
   const load = useCallback(async () => {
     const a = await callAdmin("positions");
     if (a.status === 503) return setPhase({ kind: "shut", note: a.error });
@@ -92,16 +99,17 @@ export default function AdminDashboard() {
   if (phase.kind === "shut") return <div className="adm"><div className="adm-gate"><div className="adm-gate-card"><h1>The admin dashboard is shut</h1><p className="adm-text">{phase.note}</p></div></div></div>;
   if (phase.kind === "login") return <div className="adm"><Login note={phase.note} onDone={() => void load()} /></div>;
 
-  const accounts = data?.accounts ?? [], now = data?.now ?? Date.now();
+  const accounts = data?.accounts ?? [], now = data?.now ?? Date.now(), me = data?.me ?? ADMIN;
+  const pages = pagesOf(me);
+  const here = pages.find((v) => v.id === view) ?? pages[0];
   const open = accounts.reduce((s, a) => s + a.positions.length, 0);
-  const here = VIEWS.find((v) => v.id === view)!;
   return (
     <div className="adm adm-frame">
       <aside className="adm-nav">
-        <div className="adm-brand"><Logo height={32} /><span>Apex Forex<small>Admin</small></span></div>
+        <div className="adm-brand"><Logo height={32} /><span>Apex Forex<small>{me.admin ? "Admin" : me.name}</small></span></div>
         <nav aria-label="Admin pages">
-          {VIEWS.map(({ id, title, icon: Icon }) => (
-            <a key={id} href={`#${id}`} className={id === view ? "on" : ""} aria-current={id === view ? "page" : undefined}>
+          {pages.map(({ id, title, icon: Icon }) => (
+            <a key={id} href={`#${id}`} className={id === here.id ? "on" : ""} aria-current={id === here.id ? "page" : undefined}>
               <Icon aria-hidden /><span>{title}</span>{id === "trades" && open > 0 && <em>{open}</em>}
             </a>
           ))}
@@ -116,13 +124,13 @@ export default function AdminDashboard() {
           <div><h1>{here.title}</h1><p>{here.sub}</p></div>
           <span className={`adm-live${lost ? " lost" : ""}`} role="status">{lost ? "Not up to date: the server did not answer" : "Up to date"}</span>
         </header>
-        {view === "overview" && <Overview accounts={accounts} now={now} openAccount={(u) => go("history", u)} openTrades={(u) => go("trades", u)} />}
-        {view === "trades" && <OpenTrades accounts={accounts} who={who} setWho={setWho} now={now} update={update} expired={expired} toast={toast} />}
-        {view === "history" && <History accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
-        {view === "accounts" && <Accounts accounts={accounts} now={now} expired={expired} changed={() => void load()} openTrades={(u) => go("history", u)} openSettings={(u) => go("settings", u)} toast={toast} />}
-        {view === "mt5" && <Mt5Host expired={expired} toast={toast} />}
-        {view === "vps" && <Vps expired={expired} toast={toast} />}
-        {view === "settings" && <Settings accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
+        {here.id === "overview" && <Overview accounts={accounts} now={now} openAccount={(u) => go("history", u)} openTrades={(u) => go("trades", u)} />}
+        {here.id === "trades" && <OpenTrades me={me} accounts={accounts} who={who} setWho={setWho} now={now} update={update} expired={expired} toast={toast} />}
+        {here.id === "history" && <History accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
+        {here.id === "accounts" && <Accounts me={me} accounts={accounts} now={now} expired={expired} changed={() => void load()} openTrades={(u) => go("history", u)} openSettings={(u) => go("settings", u)} toast={toast} />}
+        {here.id === "mt5" && <Mt5Host expired={expired} toast={toast} />}
+        {here.id === "vps" && <Vps expired={expired} toast={toast} />}
+        {here.id === "settings" && <Settings me={me} accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
       </main>
     </div>
   );

@@ -260,6 +260,22 @@ as before.)
   was reached in them is not changed (the bot closes it). A cTrader copy
   follows at once; the MT5 EA from version 1.03 on (a `stop` alert); an older
   EA ignores it and closes its copy when the website closes the trade.
+- **Managers of the admin dashboard** (admin dashboard → *Accounts* →
+  *Managers*; `lib/managers.ts`, `lib/powers.ts`, `/api/admin/managers`). A
+  person the admin lets in to do a few things and nothing else. The admin makes
+  the manager with a username and a password and ticks what they may do: make
+  accounts; the risk settings; add and remove pairs; open and close today's
+  trades; turn auto-trade on and off (not ticked for a new one). A manager signs
+  in on the same page (*Sign in as a manager*), sets up an authenticator of
+  their own, and gets only those pages, without the accounts' balances. The API
+  checks every call again (`staffOf()` in `lib/adminapi.ts`: a route that names
+  no power is the admin's alone), so a tick taken away, a new password or a
+  removed manager counts at once. What managers do is listed under them.
+- **A trade opened or closed by hand** (admin dashboard → *Open trades*; `POST
+  /api/admin/positions`). *Close* closes an open trade at the price now, and its
+  copy on MT5 or cTrader. *Entries that can be opened now* lists the entries the
+  bot made and did not take (auto-trade off, as a rule), for two candles each.
+  A manager closes only what was opened today (UTC: from 05:00 Pakistan time).
 - **Setup alerts in a Discord channel** (admin dashboard → *Settings* →
   *Discord alerts*; `lib/discord.ts`, `POST /api/admin/discord`). Three
   messages, each with an `@everyone` ping and each once: *Setup made* (pair,
@@ -1007,7 +1023,8 @@ there.
    activity log names each one. Trade History itself is read-only. The page
    is not in the menu. The browser keeps only a hash of the password, in an
    httpOnly cookie for 12 hours; changing the password signs everyone out.
-   The dashboard needs no account sign-in, only the admin password.
+   The dashboard needs no account sign-in, only the admin password
+   (or a manager's, made there under *Accounts*).
 7. **Move to Supabase (once).** Add `SUPABASE_URL` and `SUPABASE_SECRET_KEY`
    (table above) in *Settings → Environment Variables* (all environments)
    and redeploy. **Keep the Blob store connected until the import is done.**
@@ -1069,6 +1086,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/market/` | OANDA (token), Kraken (public), demo prices |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
+| `lib/managers.ts`, `lib/powers.ts` | The managers of the admin dashboard: their sign-in, what each may do, and what they did |
 | `lib/admin.ts` | The admin dashboard's password (`ADMIN_PASSWORD`) and its cookie; `app/api/admin/` signs in, changes the stops of open trades, and removes closed trades or changes their result; its pages are in `components/admin/` |
 | `lib/shutdown.ts` | Ending quickly when the service is stopped (`instrumentation.ts` starts it): requests under way get their whole answer, then kept connections are closed |
 | `lib/timer.ts` | The timer that runs the bot with no page open: who may call `/api/tick` (a key known by its SHA-256 in `lib/timer-keys.ts`, or `CRON_SECRET`), and what the pages show of its calls |

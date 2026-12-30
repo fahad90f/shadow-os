@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every account at a glance, for the admin dashboard: its balance, its open
-// trades with where their stops are, and how it has done.
+// trades with where their stops are, and how it has done; and the entries the
+// bot has left, which can still be opened by hand.
 import { listAccounts } from "./accounts";
 import { mfaEnabled } from "./authstore";
-import { loadAccount } from "./bot";
+import { loadAccount, onMarket, scanList, viewOf } from "./bot";
 import { accountViewOf, drawdownPct } from "./core";
 import { asUser, getJson } from "./db";
-import { offeredTimeframes } from "./market";
+import { displayName, intervalMs, offeredTimeframes } from "./market";
 import { loadSettings } from "./settings";
 import { positionViewsOf } from "./state";
 import type { Trail } from "./trail";
@@ -61,4 +62,31 @@ export async function adminAccounts(now = Date.now()): Promise<AdminAccount[]> {
       lastRun: Math.max(0, ...runs), positions,
     };
   })));
+}
+
+// What a manager gets of it (lib/managers.ts): the open trades and what the pages need, not how much money there is.
+export const forManager = (a: AdminAccount): AdminAccount =>
+  ({ ...a, balance: 0, equity: 0, unrealized: 0, realizedToday: 0, totalPnl: 0, trades: 0, wins: 0, losses: 0, winRatePct: 0, drawdownPct: 0 });
+
+export interface OpenEntry {
+  user: string; symbol: string; name: string; interval: string; setup: string; // the setup's id
+  model: string; side: "buy" | "sell"; time: number; entry: number; stop: number; takeProfit: number; rewardRisk: number;
+  why: string; // why the bot did not take it
+}
+
+// The entries that lib/bot.ts placeByHand() would take: made on live prices no more than two candles ago,
+// within the risk rules, and not taken by the bot (auto-trade is off, as a rule).
+export async function openEntries(now = Date.now()): Promise<OpenEntry[]> {
+  const found = await Promise.all((await listAccounts()).map((a) => asUser(a.username, async () => {
+    const settings = await loadSettings();
+    const views = await Promise.all(offeredTimeframes(settings).flatMap((interval) =>
+      scanList(settings).map((symbol) => viewOf(onMarket({ ...settings, interval }, symbol)))));
+    return views.flatMap((v): OpenEntry[] => {
+      const s = v?.sbt, g = v?.signal;
+      if (!s || !g?.placeable || now - s.entryTime > 2 * intervalMs(g.interval)) return [];
+      return [{ user: a.username, symbol: g.symbol, name: displayName(g.symbol), interval: g.interval, setup: s.id, model: s.label, side: s.direction === "bullish" ? "buy" : "sell",
+        time: s.entryTime, entry: g.entry, stop: g.stop, takeProfit: g.takeProfit, rewardRisk: g.rewardRisk, why: s.outcome }];
+    });
+  })));
+  return found.flat().sort((a, b) => b.time - a.time);
 }

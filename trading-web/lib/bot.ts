@@ -1512,12 +1512,14 @@ function replay(settings: Settings, candles: Candle[], state: MarketState, event
 // Place the current entry on the paper account by hand, once
 // (TradingEngine::placeSuggestedTrade).
 // 'symbol': the market on the chart of the browser that asked; 'strategy': its timeframe.
-export async function placeByHand(symbol?: string, strategy?: string): Promise<string> {
+// 'wanted': the setup that was looked at; when another has taken its place meanwhile, nothing is placed.
+export async function placeByHand(symbol?: string, strategy?: string, wanted = ""): Promise<string> {
   const result = await withLock("tick", 55_000, async () => {
     const settings = onChart(forDevice(await loadSettings(), strategy), symbol);
     const state = await marketState(settings);
     const last = state?.lastDecision;
     if (!state || !last || last.signal.action === Action.Hold) return "There is no trade signal for this market.";
+    if (wanted && last.id !== wanted) return "That entry is no longer there.";
     if (state.placed.includes(last.id) || state.traded.includes(last.id)) return "This setup was placed already.";
     const candles = await history(sourceFor(settings.source), settings.symbol, settings.interval);
     if (!candles.length) return "No prices.";

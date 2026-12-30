@@ -468,15 +468,26 @@ describe("the bot", () => {
     let view = await bot.viewOf(bot.onMarket(s, "XAUTUSD"));
     expect(view?.sbt?.outcome).toBe("Passes the risk rules. Auto trade is off, so nothing was placed.");
     expect(view?.signal.placeable).toBe(true);
+    // The admin dashboard lists it, to be opened by hand (lib/adminview.ts); only the setup that was looked at.
+    const { openEntries } = await import("@/lib/adminview");
+    expect(await (await import("@/lib/accounts")).createAccount("fahad", "a long password")).toBe("");
+    expect(await settings.changeSetting("market", "timeframes", ["1m"])).toBe("");
+    expect(await openEntries()).toMatchObject([{ user: "fahad", symbol: "XAUTUSD", interval: "1m", side: "buy", model: "1", setup: view!.sbt!.id, entry: view!.signal.entry, stop: view!.signal.stop,
+      why: "Passes the risk rules. Auto trade is off, so nothing was placed." }]);
+    expect(await openEntries(Date.now() + 5 * 60_000)).toEqual([]); // two candles later it is too late
+    expect(await bot.placeByHand("XAUTUSD", "1m", "another setup")).toBe("That entry is no longer there.");
     // By hand: once.
-    expect(await bot.placeByHand("XAUTUSD")).toBe("");
+    expect(await bot.placeByHand("XAUTUSD", "1m", view!.sbt!.id)).toBe("");
     expect((await positionsOn("XAUTUSD")).length).toBe(1);
     expect(await bot.placeByHand("XAUTUSD")).toBe("This setup was placed already.");
+    expect(await openEntries()).toMatchObject([{ setup: view!.sbt!.id }]); // as of the bot's last look
     await bot.tick(true);
     expect((await positionsOn("XAUTUSD")).length).toBe(1);
     view = await bot.viewOf(bot.onMarket(s, "XAUTUSD"));
     expect(view?.sbt?.outcome).toBe("Placed on the paper account by hand.");
     expect(view?.signal.placeable).toBe(false);
+    expect(await openEntries()).toEqual([]);
+    expect(await settings.changeSetting("market", "timeframes", [])).toBe("");
     expect(await settings.changeSetting("engine", "autoTrade", true)).toBe("");
   });
 

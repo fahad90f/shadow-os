@@ -1,10 +1,13 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The accounts: there is no sign-up, the admin makes every one here, sets its
-// password, resets its second sign-in step, and deletes it.
+// password, resets its second sign-in step, and deletes it. A manager only
+// makes new ones; the managers themselves are under it, for the admin.
 import { useEffect, useState } from "react";
 import { stamp } from "@/lib/format";
 import { TIMEFRAMES } from "@/lib/market/types";
+import type { Staff } from "@/lib/powers";
+import { Managers } from "./Managers";
 import { Ask, callAdmin, Dialog, Empty, Panel, RowMenu, type AdminAccount, type Question, type Say } from "./parts";
 import { status } from "./Overview";
 
@@ -12,15 +15,15 @@ const OWNER = "fahad"; // new accounts are a copy of it (app/api/admin/accounts)
 const MIN_PASSWORD = 12;
 const DATABASE: Record<string, string> = { postgres: "PostgreSQL on this server", supabase: "Supabase", blob: "Vercel Blob" };
 
-export function Accounts({ accounts, now, expired, changed, openTrades, openSettings, toast }: {
-  accounts: AdminAccount[]; now: number; expired: () => void; changed: () => void;
+export function Accounts({ me, accounts, now, expired, changed, openTrades, openSettings, toast }: {
+  me: Staff; accounts: AdminAccount[]; now: number; expired: () => void; changed: () => void;
   openTrades: (who: string) => void; openSettings: (who: string) => void; toast: Say;
 }) {
   const [creating, setCreating] = useState(false);
   const [ask, setAsk] = useState<Question | null>(null);
   const [about, setAbout] = useState("");
   useEffect(() => {
-    void callAdmin("accounts").then((a) => {
+    if (me.admin) void callAdmin("accounts").then((a) => {
       if (a.status === 401) return expired();
       if (!a.ok) return;
       const from = a.body.imported as { state?: string; from?: string; values?: number; logLines?: number; users?: string[] } | null;
@@ -28,7 +31,7 @@ export function Accounts({ accounts, now, expired, changed, openTrades, openSett
       setAbout(`Stored in ${DATABASE[kind] ?? kind}.${from?.state === "done" && from.from && from.from !== "none"
         ? ` Imported from ${from.from === "vercel-blob" ? "Vercel Blob" : "the local file"}: ${from.values ?? 0} values and ${from.logLines ?? 0} log lines.` : ""}`);
     });
-  }, [expired]);
+  }, [expired, me.admin]);
 
   const act = async (body: Record<string, string>, done: string): Promise<string> => {
     const a = await callAdmin("accounts", body);
@@ -76,7 +79,7 @@ export function Accounts({ accounts, now, expired, changed, openTrades, openSett
                       <td data-label="Two-step sign-in">{a.mfa ? "On" : <span className="dim">Not set up</span>}</td>
                       <td data-label="Last sign-in" className="dim">{a.lastLogin ? stamp(a.lastLogin) : "Never"}</td>
                       <td data-label="Created" className="dim">{a.createdAt ? stamp(a.createdAt) : "—"}</td>
-                      <td className="end"><RowMenu label={`Actions for ${a.username}`} items={menu(a)} /></td>
+                      <td className="end">{me.admin && <RowMenu label={`Actions for ${a.username}`} items={menu(a)} />}</td>
                     </tr>
                   );
                 })}
@@ -85,6 +88,7 @@ export function Accounts({ accounts, now, expired, changed, openTrades, openSett
           </div>
         )}
       </Panel>
+      {me.admin && <Managers expired={expired} toast={toast} />}
       {creating && <NewAccount act={act} onClose={() => setCreating(false)} />}
       {ask && <Ask q={ask} onClose={() => setAsk(null)} />}
     </>

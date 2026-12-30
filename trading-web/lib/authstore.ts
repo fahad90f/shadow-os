@@ -12,7 +12,8 @@
 //    row lock the account name for 15 minutes, then 30, 60 ... up to 24 hours;
 //    30 wrong tries from one address in an hour block the address for an hour.
 //    The lock does not tell whether the name exists;
-//  - the admin dashboard's sessions and second step, in the shared rows.
+//  - the admin dashboard's sessions and second step, in the shared rows (its
+//    managers': lib/managers.ts).
 import { randomBytes } from "node:crypto";
 import { asUser, deleteKey, deleteKeys, getJson, listJson, setJson } from "./db";
 import { keyedHash, open, seal, secretboxReady } from "./secretbox";
@@ -145,26 +146,31 @@ export function mfaRequired(): boolean {
   return mfaAvailable() && (process.env.MFA_REQUIRED ?? "1").trim() !== "0";
 }
 
-function mfaKeys(scope: "user" | "admin") {
-  return scope === "admin"
-    ? { owner: SHARED, record: "auth:admin-mfa", pending: "auth:admin-mfa-pending", purpose: "mfa:admin" }
-    : { owner: "", record: "auth:mfa", pending: "auth:mfa-pending", purpose: "mfa" };
+// Whose second step: an account's, the admin's, or a manager's on the admin dashboard (lib/managers.ts).
+export type MfaScope = "user" | "admin" | "manager";
+
+function mfaKeys(scope: MfaScope, username: string) {
+  switch (scope) {
+    case "admin": return { record: "auth:admin-mfa", pending: "auth:admin-mfa-pending", purpose: "mfa:admin" };
+    case "manager": return { record: `auth:manager-mfa:${username}`, pending: `auth:manager-mfa-pending:${username}`, purpose: "mfa:manager" };
+    default: return { record: "auth:mfa", pending: "auth:mfa-pending", purpose: "mfa" };
+  }
 }
 
-const ownerFor = (scope: "user" | "admin", username: string) => (scope === "admin" ? SHARED : username);
+const ownerFor = (scope: MfaScope, username: string) => (scope === "user" ? username : SHARED);
 
-async function readMfa(scope: "user" | "admin", username: string): Promise<MfaRecord | null> {
-  const k = mfaKeys(scope);
+async function readMfa(scope: MfaScope, username: string): Promise<MfaRecord | null> {
+  const k = mfaKeys(scope, username);
   return asUser(ownerFor(scope, username), () => getJson<MfaRecord | null>(k.record, null));
 }
 
-export async function mfaEnabled(scope: "user" | "admin", username: string): Promise<boolean> {
+export async function mfaEnabled(scope: MfaScope, username: string): Promise<boolean> {
   return !!(await readMfa(scope, username))?.secret;
 }
 
 // A new secret to scan, kept for 10 minutes until a code from it is entered.
-export async function startMfa(scope: "user" | "admin", username: string, now = Date.now()): Promise<string> {
-  const k = mfaKeys(scope);
+export async function startMfa(scope: MfaScope, username: string, now = Date.now()): Promise<string> {
+  const k = mfaKeys(scope, username);
   const secret = newSecret();
   await asUser(ownerFor(scope, username), () => setJson(k.pending, { secret: seal(secret, `${k.purpose}:${username}`), until: now + PENDING_MS } satisfies PendingMfa));
   return secret;
@@ -172,8 +178,8 @@ export async function startMfa(scope: "user" | "admin", username: string, now = 
 
 // Turns the second step on when the code matches the secret being set up;
 // the recovery codes (shown once) or null.
-export async function finishMfa(scope: "user" | "admin", username: string, code: unknown, now = Date.now()): Promise<string[] | null> {
-  const k = mfaKeys(scope);
+export async function finishMfa(scope: MfaScope, username: string, code: unknown, now = Date.now()): Promise<string[] | null> {
+  const k = mfaKeys(scope, username);
   return asUser(ownerFor(scope, username), async () => {
     const p = await getJson<PendingMfa | null>(k.pending, null);
     if (!p || now > p.until) return null;
@@ -193,8 +199,8 @@ export async function finishMfa(scope: "user" | "admin", username: string, code:
 
 // Whether a code (6 digits) or an unused recovery code is right; a code or
 // recovery code is used up by a right answer.
-export async function checkMfa(scope: "user" | "admin", username: string, given: unknown, now = Date.now()): Promise<"code" | "recovery" | null> {
-  const k = mfaKeys(scope);
+export async function checkMfa(scope: MfaScope, username: string, given: unknown, now = Date.now()): Promise<"code" | "recovery" | null> {
+  const k = mfaKeys(scope, username);
   return asUser(ownerFor(scope, username), async () => {
     const rec = await getJson<MfaRecord | null>(k.record, null);
     if (!rec) return null;
@@ -219,12 +225,12 @@ export async function checkMfa(scope: "user" | "admin", username: string, given:
   });
 }
 
-export async function recoveryLeft(scope: "user" | "admin", username: string): Promise<number> {
+export async function recoveryLeft(scope: MfaScope, username: string): Promise<number> {
   return (await readMfa(scope, username))?.recovery.length ?? 0;
 }
 
-export async function newRecovery(scope: "user" | "admin", username: string): Promise<string[] | null> {
-  const k = mfaKeys(scope);
+export async function newRecovery(scope: MfaScope, username: string): Promise<string[] | null> {
+  const k = mfaKeys(scope, username);
   return asUser(ownerFor(scope, username), async () => {
     const rec = await getJson<MfaRecord | null>(k.record, null);
     if (!rec) return null;
@@ -234,8 +240,8 @@ export async function newRecovery(scope: "user" | "admin", username: string): Pr
   });
 }
 
-export async function removeMfa(scope: "user" | "admin", username: string): Promise<void> {
-  const k = mfaKeys(scope);
+export async function removeMfa(scope: MfaScope, username: string): Promise<void> {
+  const k = mfaKeys(scope, username);
   await asUser(ownerFor(scope, username), async () => {
     await deleteKey(k.record);
     await deleteKey(k.pending);
