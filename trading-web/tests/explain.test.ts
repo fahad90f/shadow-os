@@ -48,6 +48,9 @@ describe("why this setup", () => {
     expect(step(steps, "The Level 2 zone").text).toContain("lowest bearish candle between Level 1 and the BOS");
     expect(step(steps, "Conditions").text).toContain("not mitigated");
     expect(step(steps, "Level 3")).toMatchObject({ state: "done" });
+    // The default: a new high before the test still moves it. Off: it stays.
+    expect(step(steps, "Level 3").text).toContain("of the candle that made it. A new high before the test moves it, and the target.");
+    expect(step(explainSetup(setup(), ctx({ level3_follows: false })), "Level 3").text).toContain("of the candle that made it, so it stays there.");
     const retest = step(steps, "The retest");
     expect(retest.state).toBe("waiting");
     // The default: no trade on the test candle; a wick into the zone is the test (it closes inside

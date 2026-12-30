@@ -26,7 +26,9 @@
 //     zone (its range: low to high, or low to open with zone = body).
 //  4. Level 3 is the high of the leg after the BOS; it is confirmed by a
 //     valid pullback (a candle closing below the low of the candle that made
-//     it) without a new high first. Once confirmed it stays where it is.
+//     it) without a new high first. Once confirmed it stays where it is; with
+//     'level3Follows' (the website's) a new high made before the zone is
+//     tested still moves it, and the target with it.
 //  5. Wait for a closed candle whose low reaches the zone (without making a
 //     new high) AND that CLOSES INSIDE it (for Models 3 to 5 also inside its
 //     fair value gap). A candle that CLOSES below the zone invalidates it.
@@ -1962,6 +1964,12 @@ export class Engine {
     } else if (!s.level3Confirmed && (pullback || reached)) {
       // Once confirmed, Level 3 (the target) stays where it is.
       s.level3Confirmed = true;
+    } else if (newExtreme && this.m_settings.level3Follows === true) {
+      // The website's option (Settings.level3Follows): the leg went on after
+      // that pullback, before any test of the zone. Its new extreme is Level 3,
+      // and the target; what the pullback left (an inducement) stands.
+      s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
+      s.level3Body = bodyEdge(c, bull);
     }
     s.updated = c.openTime;
     // Models 9 and 10 wait for the previous PD array.

@@ -202,6 +202,12 @@ export interface Settings {
   // mitigation (then only its previous PD array is gone). Unset or false: the
   // C++ rule (that touch is not counted, a later one is the test).
   pdFirstTest?: boolean;
+  // The website's option (not in the C++, where a confirmed Level 3 stays):
+  // while a setup waits for its test, a new extreme of the leg after the BOS
+  // (a buy: a new high; a sell: a new low) made after the pullback that
+  // confirmed Level 3 is Level 3 from then on, and the target is that candle's
+  // body. Unset or false: Level 3 and the target stay at the first one.
+  level3Follows?: boolean;
   // The website's option (not in the C++, which changes the trend only at a
   // break of the external structure): five waves against the trend, inside
   // its own range, end it. In a bullish structure, from its top: wave 1 down,

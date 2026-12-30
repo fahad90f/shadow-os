@@ -32,6 +32,9 @@
 //                           array is not traded again, Models 9 and 10);
 //                           printed only when on, and a setup's "pdMitigated"
 //                           only when true
+//   set level3Follows 0|1   the website's option (Level 3 and the target move
+//                           with a new extreme until the test); printed only
+//                           when on
 //   set fiveWaves 0|1       the website's option (five waves against the
 //                           trend end it; the fifth wave's break is traded);
 //                           printed only when on, a setup's "waves" only when
@@ -287,6 +290,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("twoCandleShift"), s.twoCandleShift);
     if (s.pdFirstTest)
         boolean(j.key("pdFirstTest"), s.pdFirstTest);
+    if (s.level3Follows)
+        boolean(j.key("level3Follows"), s.level3Follows);
     if (s.fiveWaves)
         boolean(j.key("fiveWaves"), s.fiveWaves);
     j.close();
@@ -308,6 +313,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "stopEndsStructure") s.stopEndsStructure = b;
     else if (key == "twoCandleShift") s.twoCandleShift = b;
     else if (key == "pdFirstTest") s.pdFirstTest = b;
+    else if (key == "level3Follows") s.level3Follows = b;
     else if (key == "fiveWaves") s.fiveWaves = b;
     else if (key == "model1") s.model1 = b;
     else if (key == "model2") s.model2 = b;
@@ -404,6 +410,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.stopEndsStructure = true;
     other.twoCandleShift = true;
     other.pdFirstTest = true;
+    other.level3Follows = true;
     other.fiveWaves = true;
     other.model1 = false;
     other.model3 = false;

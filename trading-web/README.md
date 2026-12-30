@@ -534,6 +534,16 @@ as before.)
   Model 10 ends too, unless it can still wait for a sweep of the mitigation.
   Off: that touch is not counted and a later wick into the same PD array is
   the test, as the desktop app.
+- **Level 3 and the target follow a new extreme** (*Settings → Strategy*, on
+  by default; the website's own, `level3Follows` in `lib/sbt`): Level 3 is the
+  low of the leg after a bearish break of structure (a buy: the high), and the
+  target is its candle's body. The first pullback confirms it. When the price
+  then goes on to a new low before it tests the zone, that low is Level 3 and
+  the target moves to its candle's body; the chart's mark 3, the break-even
+  line and the reward/risk follow. Which setups are traded, their entries and
+  their stops stay the same, and a trade already open keeps its target. Off:
+  Level 3 and the target stay at the first extreme once it is confirmed, as
+  the desktop app.
 - **The 5 waves rule** (*Settings → Strategy*, off by default; the website's
   own, `fiveWaves` in `lib/sbt`): five waves against the trend, inside its
   own range, end it. In a bullish structure, from its top: wave 1 down, wave
