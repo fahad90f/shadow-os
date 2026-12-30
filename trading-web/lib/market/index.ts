@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which price service the site reads: OANDA with the server's token, else
-// Kraken's public data, or the made-up demo prices.
+// Kraken's public data, or the made-up demo prices. The broker's own candles
+// (mt5.ts) are only for the chart that shows them: no account can choose them.
 import { demoSource } from "./demo";
 import { krakenSource } from "./kraken";
+import { mt5Source } from "./mt5";
 import { oandaSource } from "./oanda";
 import type { MarketSource, SourceName } from "./types";
 
@@ -34,6 +36,7 @@ export function setTestSource(source: MarketSource | null): void {
 }
 
 export function sourceFor(name: SourceName): MarketSource {
+  if (name === "mt5") return mt5Source(); // never another service's prices in its name
   if (testSource) return testSource;
   // With a token the live site uses OANDA for everything real (never Kraken);
   // demo is the one exception. Without a token, Kraken is the fallback.

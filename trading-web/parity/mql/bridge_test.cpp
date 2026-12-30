@@ -73,6 +73,7 @@ static void hearHistory()
 }
 
 static string g_limits; // the line M|... of lib/mt5limits.ts
+static string g_wants;  // the line C|... of lib/market/mt5.ts
 static void put()
 {
     if (!g_agent) return;
@@ -82,6 +83,7 @@ static void put()
     t += string("|") + (g_trading ? "1" : "0") + "|EURUSD,XAUUSD,NAS100|" + ms + "\n";
     for (const string &a : g_alerts) { t += a + "\n"; w.web += a + "\n"; }
     if (!g_limits.empty()) { t += g_limits + "\n"; w.web += g_limits + "\n"; }
+    if (!g_wants.empty()) { t += g_wants + "\n"; w.web += g_wants + "\n"; }
     if (g_asks) { hearHistory(); t += "H|" + g_newest + "\n"; }
     w.files["apex\\alerts.txt"] = t;
 }
@@ -90,7 +92,7 @@ static void begin(const string &name, bool vps = true)
 {
     g_case = name;
     w = World();
-    g_limits = ""; g_asks = false; g_have.clear(); g_newest = "0|0"; g_told = 0; g_mostLines = 0; g_longest = 0; g_total.clear();
+    g_limits = ""; g_wants = ""; g_asks = false; g_have.clear(); g_newest = "0|0"; g_told = 0; g_mostLines = 0; g_longest = 0; g_total.clear();
     g_alerts.clear(); g_lastId = 40; g_trading = true; g_agent = true; g_running.clear();
     w.markets["EURUSD"] = {1.10000, 1.10010, 0.00001, 0.00001, 1, 100000, 0.01, 100, 0.01, 5, 0, 4};
     w.markets["GOLD"] = {2000.00, 2000.20, 0.01, 0.01, 1, 100, 0.01, 50, 0.01, 2, 0, 4};
@@ -124,8 +126,18 @@ static void price(const string &sym, double bid)
     w.now += 0.2;
 }
 
-int main()
+int main(int argc, char **argv)
 {
+    // candles <question> <seconds later>: what the EA answers (run-bridge.ts asks, and reads it as the website does).
+    if (argc > 3 && string(argv[1]) == "candles") {
+        begin("candles");
+        w.now += std::atof(argv[3]);
+        run(8);
+        g_wants = argv[2];
+        run(6);
+        std::printf("%.0f\n%s", w.now, w.files["apex\\status.txt"].c_str());
+        return 0;
+    }
     for (bool vps : {true, false}) {
         const string v = vps ? "VPS: " : "home: ";
         start(v + "a trade is placed once, sized by the risk", vps);

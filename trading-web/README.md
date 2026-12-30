@@ -324,6 +324,25 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
+- **The broker's own candles** (*Live* → *IC Markets (MT5)*;
+  `lib/market/mt5.ts`, `lib/brokerlook.ts`, `/api/broker`,
+  `/api/candles?source=mt5`): the chart of the accounts' own broker, candle for
+  candle as its MetaTrader 5 shows it (Bid prices), with the setups the
+  account's rules make of these candles, explained, and with bar replay. **Only
+  to be looked at:** the bot reads and trades the candles of its own price
+  service (the *Strategy chart*); prices differ between brokers, so do some
+  setups. No account can choose these candles for its bot. One MT5 on the
+  Windows VPS sends them for everybody: the first account whose server is an
+  IC Markets one (another takes over when it is silent for 45 seconds). The
+  site asks for the markets and timeframes somebody looks at, in a line of the
+  file the EA reads for its alerts; the EA (1.07 on) answers behind its status,
+  so the VPS's program needs no new version (1.0 on brings it). First come the
+  newest 1,000 candles, then older ones, 8,000 and, scrolled back, up to
+  40,000; they are kept in the server's memory and asked for again after a
+  restart. IC Markets' clock is 7 hours ahead of New York (GMT+2, +3 in New
+  York's summer time); the chart's times are UTC, and an MT5 whose clock is
+  another one is not used. While the VPS is off, no new candles come and the
+  page says since when; no other service's prices are put in their place.
 - **VPS status** (admin dashboard → *VPS status*; `lib/vps.ts`,
   `/api/admin/vps`, `components/admin/Vps.tsx`): both servers with all their
   figures, read again every 5 seconds. First what needs a look (a server that
@@ -1100,7 +1119,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/edittrade.ts`, `lib/edited.ts` | A closed trade's result worked out again with another stop rule, and the mark it then carries |
 | `lib/report.ts` | A trade's story and the CSV report |
-| `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
+| `app/api/*` | `state`, `candles`, `broker`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
 | `lib/base.ts` | Where the app is mounted (`/trading`) |
 | `app/(app)/*` | The pages |
 | `components/Shell.tsx`, `app/(app)/template.tsx` | The frame of every page: the command deck (the Apex Forex Academy logo, the pages with a gold line that slides to the open one, the clock, the account menu), the ticker of the watchlist's prices, the status bar, the dock on a phone; each page comes in through a short 3D move |

@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { eaTemplate, hostedSource, MT5_DEFAULTS, readStatus } from "../../lib/mt5host";
+import { candleLine, feedsCandles, mt5Source, takeCandles } from "../../lib/market/mt5";
 import { figures, readDeal, toUtc } from "../../lib/mt5trades";
 import { CXXFLAGS } from "../cpp";
 import { mqlToCpp } from "./mql2cpp";
@@ -26,7 +27,7 @@ function cpp(source: string, name: string): string {
     // MQL5 joins two literals with +; C++ needs a string on one side.
     .replace(/^(#define\s+\w+\s+)(".*?")/gm, "$1string($2)").replace(/\(("[^"\n]*") \+ \(/g, "(string($1) + ("), name);
   // MQL5 lets a function be used above the place it is written.
-  const heads = [...out.matchAll(/^((?:int|void|bool|double|string|ulong|long) \w+\([^\n;]*\))\n\s*\{/gm)].map((m) => `${m[1]};`);
+  const heads = [...out.matchAll(/^((?:int|void|bool|double|string|ulong|long|ENUM_TIMEFRAMES) \w+\([^\n;]*\))\n\s*\{/gm)].map((m) => `${m[1]};`);
   return `${[...new Set(heads)].join("\n")}\n${out}`;
 }
 const home = eaTemplate().replace(/(input string\s+AlertKey\s+= )"";/, '$1"a-key-for-the-simulated-website";');
@@ -57,4 +58,54 @@ const h = figures(list, utc, { since: 0, market: "", by: "", tz: 0 }), t = h.tra
 const same = list.length === 7 && h.stats.deposits === 10000 && h.money[0].text === "Deposit / bank" && h.trades.length === 3 && h.stats.net === 895.8 && h.trades.filter((x) => !x.bot).length === 1
   && t.ref === 2 && t.model === "7A" && t.side === "buy" && t.symbol === "GOLD" && t.lots === 0.1 && t.open === 2000.25 && t.close === 2030.25 && t.sl === 1990.25 && t.reason === "take_profit" && t.closedAt === 1766000150000 - 7_200_000;
 if (!same) console.log("FAIL: the website does not read the EA's history:", list.length, h.stats, h.trades);
-process.exit(ran.status === 0 && right && same ? 0 : 1);
+
+// The broker's candles: the website asks, the EA answers, until all are there; then an hour later, after a break.
+const points = (t: number) => 110_000 + ((t / 60) * 7919) % 2003;
+async function candles(): Promise<string> {
+  const start = 1_767_000_000, wants: [string, string, number, number][] = [["EURUSD", "5m", 8000, 5], ["XAUUSD", "1h", 900, 2], ["NAS100", "1m", 5000, 1], ["USOIL", "5m", 10, 0]];
+  const clock = Date.now;
+  let later = 0, rounds = 0, now = start * 1000;
+  Date.now = () => now;
+  feedsCandles("sim", "ICMarketsSC-Demo", true);
+  const reads = wants.map(([symbol, interval, count]) => mt5Source(true).candles(symbol, interval, count).then((c) => c, (e: Error) => e.message));
+  const ask = () => {
+    const r = spawnSync(program, ["candles", candleLine(now).trim(), String(later)], { encoding: "utf8", maxBuffer: 1e8 });
+    const cut = r.stdout.indexOf("\n");
+    now = Number(r.stdout.slice(0, cut)) * 1000;
+    feedsCandles("sim", "ICMarketsSC-Demo", true, now);
+    takeCandles(r.stdout.slice(cut + 1), now);
+    if (r.stdout.length > 200_000) throw new Error(`too much at a time: ${r.stdout.length}`);
+  };
+  try {
+    for (; rounds < 12; rounds++) ask();
+    const got = await Promise.all(reads);
+    if (!/no USOIL/.test(String(got[3]))) return `a market the broker has not: ${JSON.stringify(got[3]).slice(0, 200)}`;
+    for (const pause of [0, 7200, 86_400 * 3]) {
+      later += pause;
+      now += pause * 1000;
+      // Somebody looks again: what is there is shown, and what is missing asked for.
+      for (const [symbol, interval, count] of wants.slice(0, 3)) await mt5Source(true).candles(symbol, interval, count);
+      for (let i = 0; i < 6; i++) ask();
+      for (const [symbol, interval, count, digits] of wants.slice(0, 3)) {
+        const list = await mt5Source(true).candles(symbol, interval, count), step = interval === "1h" ? 3600 : interval === "5m" ? 300 : 60, scale = 10 ** digits;
+        if (list.length !== count) return `${symbol}: ${list.length} candles of ${count}`;
+        // The broker's clock is two hours ahead: its weekend is Saturday and Sunday there.
+        let t = Math.floor((now / 1000 + 7200) / step) * step;
+        for (let i = list.length - 1; i >= 0; i--, t -= step) {
+          while ([0, 6].includes(new Date(t * 1000).getUTCDay())) t -= step;
+          const c = list[i], a = points(t), b = points(t + step), h = Math.max(a, b) + (t / 60) % 13, l = Math.min(a, b) - (t / 60) % 11;
+          const forming = i === list.length - 1;
+          if (c.openTime !== (t - 7200) * 1000 || c.open !== a / scale || c.high !== h / scale || c.low !== l / scale || c.close !== b / scale || c.closed === forming || (!forming && c.volume !== 1000 + (t / 60) % 100))
+            return `${symbol} ${interval} candle ${i} of ${count} after ${later} s: ${JSON.stringify(c)}, not ${JSON.stringify([t, a, h, l, b])}`;
+        }
+      }
+    }
+    return "";
+  } finally {
+    Date.now = clock;
+  }
+}
+void candles().then((wrong) => {
+  console.log(wrong ? `FAIL: the website does not read the broker's candles: ${wrong}` : "PASS: the broker's candles are read as the EA tells them.");
+  process.exit(ran.status === 0 && right && same && !wrong ? 0 : 1);
+});

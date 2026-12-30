@@ -1359,6 +1359,15 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
   };
 }
 
+// The strategy over candles that are not the bot's own (lib/brokerlook.ts: the
+// broker's, on the chart), every one of them read as live: nothing is traded,
+// said or kept.
+export async function viewOn(settings: Settings, candles: Candle[], now = Date.now()): Promise<BotView> {
+  const state: MarketState = { liveSince: 0, lastTick: 0, traded: [], placed: [], outcomes: {}, logged: [], lastDecision: null };
+  const { account, halted } = await loadAccount(settings);
+  return buildView(replay(settings, candles, state), settings, state, account, halted, candles[candles.length - 1].close, candles.length, now, marketKey(settings));
+}
+
 export async function viewOf(settings: Settings): Promise<BotView | null> {
   return getJson<BotView | null>(`view:${marketKey(settings)}`, null);
 }
