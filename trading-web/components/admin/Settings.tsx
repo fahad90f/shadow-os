@@ -2,24 +2,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One account's settings, with the limits of its own Settings page: each
 // change is saved at once, and its bot uses it on its next look at the market.
+// A manager sees the tabs of what the admin ticked.
 import { useCallback, useEffect, useState } from "react";
 import { DiscordAlerts } from "./DiscordAlerts";
 import { Line, PickLine, SwitchLine } from "./lines";
+import { may, type Power, type Staff } from "@/lib/powers";
 import { AccountSelect, callAdmin, Panel, type AdminAccount, type Say } from "./parts";
 
 type Range = [number, number, boolean];
 type Ranges = Record<string, Range>;
 interface Meta { risk: Ranges; paper: Ranges; sbt: Ranges; news: Ranges; sources: string[]; timeframes: string[] }
 interface UserSettings {
-  source: string; timeframes: string[]; autoTrade: boolean; strategy: string;
+  source: string; watchlist: Record<string, string[]>; timeframes: string[]; autoTrade: boolean; strategy: string;
   news: { enabled: boolean; impact: string; before_minutes: number; after_minutes: number };
   hours: { enabled: boolean; currencies_from: string; all_from: string; until: string };
   risk: Record<string, number>; paper: Record<string, number>; sbt: Record<string, number | boolean | string>;
 }
 type Change = (group: string, name: string, value: unknown) => void;
 
-const TABS = [["trading", "Trading"], ["risk", "Risk"], ["times", "News and hours"], ["strategy", "Strategy rules"], ["discord", "Discord alerts"]] as const;
+interface Pair { symbol: string; name: string }
+
+const TABS = [["trading", "Trading"], ["risk", "Risk"], ["pairs", "Pairs"], ["times", "News and hours"], ["strategy", "Strategy rules"], ["discord", "Discord alerts"]] as const;
 type Tab = (typeof TABS)[number][0];
+// What a manager needs for a tab; the others are the admin's.
+const FOR: Partial<Record<Tab, Power>> = { trading: "switch", risk: "risk", pairs: "pairs" };
+const MOST_PAIRS = 12;
 
 // The name of each setting, its unit, and a line on what it does.
 const ABOUT: Record<string, [string, string?, string?]> = {
@@ -66,17 +73,45 @@ function TimeLine({ name, value, save, busy }: { name: string; value: string; sa
   return <Line name={name}><input key={value} className="adm-input mono" type="time" aria-label={name} defaultValue={value} disabled={busy} onBlur={(e) => { if (e.target.value && e.target.value !== value) save(e.target.value); }} /></Line>;
 }
 
-export function Settings({ accounts, who, setWho, expired, changed, toast }: {
-  accounts: AdminAccount[]; who: string; setWho: (who: string) => void; expired: () => void; changed: () => void; toast: Say;
+// The pairs an account trades, each taken off with a press, and another added.
+function Pairs({ user, chosen, offered, change, busy }: { user: string; chosen: string[]; offered: Pair[]; change: Change; busy: boolean }) {
+  const [adding, setAdding] = useState("");
+  const nameOfPair = (symbol: string) => offered.find((p) => p.symbol === symbol)?.name ?? symbol;
+  const left = offered.filter((p) => !chosen.includes(p.symbol));
+  return (
+    <Panel title={`Pairs of ${user}`} sub={`${chosen.length} of ${MOST_PAIRS}. The bot trades every pair in this list. A trade already open on a pair you remove is still followed to its end.`}>
+      {chosen.map((symbol) => (
+        <Line key={symbol} name={nameOfPair(symbol)}>
+          <button type="button" className="adm-btn" aria-label={`Remove ${nameOfPair(symbol)}`} disabled={busy || chosen.length <= 1} title={chosen.length <= 1 ? "An account keeps at least one pair" : undefined} onClick={() => change("market", "remove", symbol)}>Remove</button>
+        </Line>
+      ))}
+      {chosen.length < MOST_PAIRS && left.length > 0 && (
+        <form className="adm-line" onSubmit={(e) => { e.preventDefault(); if (adding) { change("market", "add", adding); setAdding(""); } }}>
+          <select className="adm-input" aria-label="Pair to add" value={adding} disabled={busy} onChange={(e) => setAdding(e.target.value)}>
+            <option value="">Choose a pair to add</option>
+            {left.map((p) => <option key={p.symbol} value={p.symbol}>{p.name}</option>)}
+          </select>
+          <button type="submit" className="adm-btn primary" disabled={busy || !adding}>Add pair</button>
+        </form>
+      )}
+    </Panel>
+  );
+}
+
+export function Settings({ me, accounts, who, setWho, expired, changed, toast }: {
+  me: Staff; accounts: AdminAccount[]; who: string; setWho: (who: string) => void; expired: () => void; changed: () => void; toast: Say;
 }) {
   const user = accounts.some((a) => a.username === who) ? who : accounts[0]?.username ?? "";
-  const [tab, setTab] = useState<Tab>("trading");
-  const [data, setData] = useState<{ user: string; settings: UserSettings; meta: Meta } | null>(null);
+  const tabs = TABS.filter(([id]) => me.admin || (FOR[id] && may(me, FOR[id])));
+  const [asked, setTab] = useState<Tab>("trading");
+  const tab = tabs.some(([id]) => id === asked) ? asked : tabs[0]?.[0];
+  // (A manager is sent only the settings of the tabs shown.)
+  const [data, setData] = useState<{ user: string; settings: UserSettings; meta: Meta; pairs: Pair[] } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const url = `settings?user=${encodeURIComponent(user)}`;
   const take = useCallback((of: string, body: Record<string, unknown>) => {
-    if (body.settings && body.meta) setData({ user: of, settings: body.settings as UserSettings, meta: body.meta as Meta });
+    if (body.settings && body.meta) setData({ user: of, settings: body.settings as UserSettings, meta: body.meta as Meta, pairs: (body.pairs ?? []) as Pair[] });
   }, []);
   useEffect(() => {
     let on = true;
@@ -98,13 +133,13 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
     if (!a.error) changed();
   };
   const s = data?.user === user ? data.settings : null, meta = data?.meta;
-  const switches = s ? Object.keys(s.sbt).filter((k) => typeof s.sbt[k] === "boolean") : [];
+  const switches = s?.sbt ? Object.keys(s.sbt).filter((k) => typeof s.sbt[k] === "boolean") : [];
   return (
     <>
       <div className="adm-toolbar">
         {tab !== "discord" && <AccountSelect accounts={accounts} value={user} onChange={setWho} />}
         <div className="adm-seg" role="tablist" aria-label="Settings">
-          {TABS.map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{text}</button>)}
+          {tabs.map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{text}</button>)}
         </div>
         <span className="adm-space" />
         <span className="adm-note">Each change is saved at once.</span>
@@ -116,6 +151,7 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
           {tab === "trading" && (
             <Panel title={`Trading of ${user}`}>
               <SwitchLine name="Auto-trade" hint="The bot places this account's entries." on={s.autoTrade} busy={busy} save={(v) => change("engine", "autoTrade", v)} />
+              {me.admin && <>
               <Line name="Timeframes" hint="The bot trades each one chosen. None: the timeframe chosen in the browser.">
                 <div className="adm-seg" role="group" aria-label="Timeframes">
                   {meta.timeframes.map((t) => {
@@ -127,6 +163,7 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
               <PickLine name="Strategy" value={s.strategy} options={[["sbt", "ATM models"], ["qml", "QML model"]]} busy={busy} save={(v) => change("engine", "strategy", v)} />
               <PickLine name="Price source" value={s.source} options={meta.sources.map((x): [string, string] => [x, x.toUpperCase()])} busy={busy} save={(v) => change("market", "source", v)} />
               {(["starting_balance", "leverage"] as const).map((k) => <NumberLine key={k} k={k} value={Number(s.paper[k])} range={meta.paper[k]} busy={busy} save={(n) => change("paper", k, n)} />)}
+              </>}
             </Panel>
           )}
           {tab === "risk" && (
@@ -134,6 +171,7 @@ export function Settings({ accounts, who, setWho, expired, changed, toast }: {
               {Object.entries(meta.risk).map(([k, range]) => <NumberLine key={k} k={k} value={Number(s.risk[k])} range={range} busy={busy} save={(n) => change("risk", k, n)} />)}
             </Panel>
           )}
+          {tab === "pairs" && <Pairs user={user} chosen={s.watchlist[s.source] ?? []} offered={data.pairs} change={change} busy={busy} />}
           {tab === "times" && (
             <>
               <Panel title="Around news">

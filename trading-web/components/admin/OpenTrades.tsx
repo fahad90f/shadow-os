@@ -1,11 +1,15 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The open trades of every account, the same trade on several accounts under
-// one heading, and changing where their stops are.
+// one heading: changing where their stops are, and closing them by hand; and
+// the entries the bot left, to open by hand. A manager opens and closes, and
+// closes only what was opened today.
 import { useMemo, useState } from "react";
 import { ago, price, signedMoney, stamp } from "@/lib/format";
+import { dayStart, may, type Staff } from "@/lib/powers";
 import type { PositionView } from "@/lib/view";
-import { AccountSelect, Empty, Panel, Side, tone, type AdminAccount, type OpenTrade, type Say } from "./parts";
+import { Entries } from "./Entries";
+import { AccountSelect, Ask, callAdmin, Empty, Panel, Side, tone, type AdminAccount, type OpenTrade, type Question, type Say } from "./parts";
 import { StopDialog } from "./StopDialog";
 import { MODE_NAME, rOf, rText, sameTrade } from "./stops";
 
@@ -21,12 +25,13 @@ export function grouped(trades: OpenTrade[]): OpenTrade[][] {
 export const kindOf = (p: PositionView) => [p.interval, /^\d/.test(p.model) ? `Model ${p.model}` : p.model].filter(Boolean).join(" · ");
 const keyOf = (t: OpenTrade) => `${t.user}#${t.p.id}`;
 
-export function OpenTrades({ accounts, who, setWho, now, update, expired, toast }: {
-  accounts: AdminAccount[]; who: string; setWho: (who: string) => void; now: number;
+export function OpenTrades({ me, accounts, who, setWho, now, update, expired, toast }: {
+  me: Staff; accounts: AdminAccount[]; who: string; setWho: (who: string) => void; now: number;
   update: (body: Record<string, unknown>) => void; expired: () => void; toast: Say;
 }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [changing, setChanging] = useState<OpenTrade[] | null>(null);
+  const [ask, setAsk] = useState<Question | null>(null);
   const all = useMemo(() => tradesOf(accounts), [accounts]);
   const shown = who ? all.filter((t) => t.user === who) : all;
   const groups = useMemo(() => grouped(shown), [shown]);
@@ -36,6 +41,24 @@ export function OpenTrades({ accounts, who, setWho, now, update, expired, toast 
     const on = list.every((t) => next.has(keyOf(t)));
     for (const t of list) if (on) next.delete(keyOf(t)); else next.add(keyOf(t));
     setPicked(next);
+  };
+  const closable = (t: OpenTrade) => may(me, "trades") && (me.admin || t.p.openedAt >= dayStart(now));
+  const close = (list: OpenTrade[]) => {
+    const p = list[0].p, on = list.map((t) => t.user).join(", ");
+    setAsk({
+      title: list.length > 1 ? `Close ${p.name} on ${list.length} accounts?` : `Close ${p.name} on ${on}?`,
+      text: `The ${p.side} trade is closed at the price now, on ${on}. Its copy on MT5 or cTrader is closed too. This cannot be undone.`,
+      yes: "Close now", danger: true,
+      run: async () => {
+        const a = await callAdmin("positions", { action: "close", trades: list.map((t) => ({ user: t.user, id: t.p.id })) });
+        if (a.status === 401) { expired(); return "Sign in again."; }
+        update(a.body);
+        if (a.error) return a.error;
+        const left = (a.body.results as { user: string; error: string }[]).filter((x) => x.error);
+        toast(left.length ? `Not closed on ${left.map((x) => `${x.user}: ${x.error}`).join(" ")}` : list.length > 1 ? `${p.name} was closed on ${list.length} accounts.` : `${p.name} was closed on ${on}.`, left.length ? "error" : "success");
+        return "";
+      },
+    });
   };
   const checked = Math.max(0, ...accounts.map((a) => a.lastRun));
   return (
@@ -52,15 +75,20 @@ export function OpenTrades({ accounts, who, setWho, now, update, expired, toast 
           </div>
         )}
       </div>
+      <Entries who={who} update={update} expired={expired} toast={toast} />
       {!groups.length && <Panel><Empty title="No open trades">{who ? `${who} has nothing open now.` : "When the bot opens a trade, it is listed here."}</Empty></Panel>}
       {groups.map((list) => {
         const p = list[0].p;
         const on = list.every((t) => picked.has(keyOf(t)));
+        const mine = list.filter(closable);
         return (
           <Panel key={sameTrade(p)} flush
-                 title={<span className="adm-trade"><input type="checkbox" className="adm-check" aria-label={`Choose ${p.name} on every account shown`} checked={on} onChange={() => toggle(list)} />
+                 title={<span className="adm-trade">{me.admin && <input type="checkbox" className="adm-check" aria-label={`Choose ${p.name} on every account shown`} checked={on} onChange={() => toggle(list)} />}
                    {p.name} <Side side={p.side} /> <span className="adm-tag">{kindOf(p)}</span></span>}
-                 right={list.length > 1 ? <button type="button" className="adm-btn" onClick={() => setChanging(list)}>Change stop on all {list.length}</button> : undefined}>
+                 right={list.length > 1 ? <>
+                   {me.admin && <button type="button" className="adm-btn" onClick={() => setChanging(list)}>Change stop on all {list.length}</button>}
+                   {mine.length > 1 && <button type="button" className="adm-btn" onClick={() => close(mine)}>Close on all {mine.length}</button>}
+                 </> : undefined}>
             <div className="adm-scroll">
               <table className="adm-table dense">
                 <thead><tr>
@@ -70,7 +98,7 @@ export function OpenTrades({ accounts, who, setWho, now, update, expired, toast 
                 <tbody>
                   {list.map((t) => (
                     <tr key={keyOf(t)} className={picked.has(keyOf(t)) ? "on" : ""}>
-                      <td className="check"><input type="checkbox" className="adm-check" aria-label={`Choose ${t.p.name} on ${t.user}`} checked={picked.has(keyOf(t))} onChange={() => toggle([t])} /></td>
+                      <td className="check">{me.admin && <input type="checkbox" className="adm-check" aria-label={`Choose ${t.p.name} on ${t.user}`} checked={picked.has(keyOf(t))} onChange={() => toggle([t])} />}</td>
                       <td data-label="Account"><strong>{t.user}</strong></td>
                       <td data-label="Entry" className="num">{price(t.p.entry)}</td>
                       <td data-label="Price" className="num">{price(t.p.price)}</td>
@@ -80,7 +108,10 @@ export function OpenTrades({ accounts, who, setWho, now, update, expired, toast 
                       <td data-label="Progress"><Track t={t} /></td>
                       <td data-label="Profit" className={`num ${tone(t.p.pnl)}`}>{signedMoney(t.p.pnl)} <small>{rText(rOf(t.p, t.p.price))}</small></td>
                       <td data-label="Opened" className="dim">{stamp(t.p.openedAt)}</td>
-                      <td className="end"><button type="button" className="adm-btn" onClick={() => setChanging([t])}>Change stop</button></td>
+                      <td className="end adm-stay"><span className="adm-hand">
+                        {me.admin && <button type="button" className="adm-btn" onClick={() => setChanging([t])}>Change stop</button>}
+                        {closable(t) ? <button type="button" className="adm-btn" onClick={() => close([t])}>Close</button> : <span className="dim">Not opened today</span>}
+                      </span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -89,6 +120,7 @@ export function OpenTrades({ accounts, who, setWho, now, update, expired, toast 
           </Panel>
         );
       })}
+      {ask && <Ask q={ask} onClose={() => setAsk(null)} />}
       {changing && (
         <StopDialog trades={changing} others={changing.every((t) => sameTrade(t.p) === sameTrade(changing[0].p))
           ? all.filter((t) => sameTrade(t.p) === sameTrade(changing[0].p) && !changing.some((c) => keyOf(c) === keyOf(t))) : []}

@@ -4,12 +4,14 @@
 // second sign-in step (lost phone) or deleting it with all its data (POST
 // { action, username, password }). A new password or a reset second step
 // signs the account out everywhere. There is no sign-up: this is the only way
-// an account is made.
+// an account is made. A manager (lib/managers.ts) with "accounts" may create
+// one, and nothing else here.
 import { NextResponse } from "next/server";
 import { accountExists, createAccount, deleteAccount, ensureFirstAccount, listAccounts, setPassword } from "@/lib/accounts";
-import { denied } from "@/lib/adminapi";
+import { denied, staffOf } from "@/lib/adminapi";
 import { endAllSessions, mfaEnabled, removeMfa } from "@/lib/authstore";
 import { databaseKind, DEFAULT_USER, importStatus } from "@/lib/db";
+import { noteManager } from "@/lib/managers";
 
 // An optional number from the form: "" or missing means "copy the source
 // account's value", so it is left out (undefined), not read as 0.
@@ -38,25 +40,29 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const no = await denied(req);
-  if (no) return no;
   const body = (await req.json().catch(() => ({}))) as {
     action?: unknown; username?: unknown; password?: unknown; confirm?: unknown;
     copyFrom?: unknown; timeframe?: unknown; balance?: unknown; risk?: unknown; dailyLoss?: unknown; maxDrawdown?: unknown;
   };
+  const who = await staffOf(req, ...(body.action === "create" ? ["accounts" as const] : []));
+  if (who instanceof NextResponse) return who;
   let error: string;
   if (body.action === "create") {
     // New accounts are a copy of fahad (markets, price service, strategy rules,
     // hours, news) with auto-trade on, so they trade at once. The form may
     // override the balance, the risk per trade, the daily loss limit, the max
     // drawdown and the timeframe; anything left blank keeps fahad's value.
-    const copyFrom = body.copyFrom !== undefined && String(body.copyFrom).trim() ? String(body.copyFrom).trim().toLowerCase() : DEFAULT_USER;
+    const copyFrom = who.admin && body.copyFrom !== undefined && String(body.copyFrom).trim() ? String(body.copyFrom).trim().toLowerCase() : DEFAULT_USER;
     const timeframe = body.timeframe !== undefined && String(body.timeframe).trim() ? [String(body.timeframe).trim()] : undefined;
     error = await createAccount(body.username, body.password, {
       copyFrom, timeframes: timeframe, autoTrade: true,
       startingBalance: optNum(body.balance), riskPerTradePct: optNum(body.risk),
       maxDailyLossPct: optNum(body.dailyLoss), maxDrawdownPct: optNum(body.maxDrawdown),
     });
+    if (!who.admin) {
+      if (!error) await noteManager(who.name, `made the account ${String(body.username).trim().toLowerCase()}`);
+      return NextResponse.json({ error }, { status: error ? 400 : 200 });
+    }
   }
   else if (body.action === "password") {
     error = await setPassword(body.username, body.password);

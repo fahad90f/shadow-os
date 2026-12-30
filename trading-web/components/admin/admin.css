@@ -200,6 +200,24 @@
 .adm-also small { display: block; margin-top: 2px; }
 .adm-plan { border: 1px solid var(--a-line); border-radius: 10px; }
 
+/* ---- what a manager may do, and did ---- */
+.adm-ticks { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; }
+.adm-ticks legend { padding: 0; margin-bottom: 12px; }
+.adm-ticks label { display: flex; align-items: flex-start; gap: 11px; cursor: pointer; }
+.adm-ticks .adm-check { margin-top: 2px; }
+.adm-ticks b { font-weight: 550; }
+.adm-ticks small { display: block; margin-top: 2px; }
+/* The buttons of a trade stay in sight when its table is wider than the page. */
+.adm-hand { display: inline-flex; align-items: center; gap: 6px; }
+.adm-hand .adm-btn { padding: 6px 11px; }
+@media (min-width: 761px) {
+  .adm-table tbody tr td.adm-stay { position: sticky; right: 0; background: var(--a-panel); }
+  .adm-table tbody tr:hover td.adm-stay { background: linear-gradient(rgba(160, 178, 224, 0.045), rgba(160, 178, 224, 0.045)), var(--a-panel); }
+  .adm-table tbody tr.on td.adm-stay { background: linear-gradient(rgba(212, 168, 76, 0.08), rgba(212, 168, 76, 0.08)), var(--a-panel); }
+}
+.adm-acts { max-height: 320px; overflow-y: auto; }
+.adm-table td.adm-why { white-space: normal; min-width: 150px; font-size: 12.5px; }
+
 /* ---- settings ---- */
 .adm-lines-wrap { display: flex; flex-direction: column; gap: 18px; max-width: 860px; }
 .adm-line { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 13px 0; border-top: 1px solid var(--a-line); }

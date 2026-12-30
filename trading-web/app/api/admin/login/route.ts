@@ -7,11 +7,15 @@
 //     answer carries a QR code, and the next POST brings its first code
 //     ({password, setupCode}); the recovery codes come back once;
 //   - then every sign-in needs a code (or a recovery code): {password, code}.
+// With a {username} it is a manager's sign-in (lib/managers.ts): the same steps,
+// with the manager's own password and authenticator.
 import { NextResponse } from "next/server";
 import QRCode from "qrcode";
+import { cleanUsername } from "@/lib/accounts";
 import { ADMIN_COOKIE, ADMIN_HOURS, ADMIN_UNSET, adminPassword, cookieOf } from "@/lib/admin";
 import { adminTries, unproven } from "@/lib/adminapi";
 import { createAdminSession, endAdminSession, finishMfa, mfaEnabled, mfaRequired, noteFailure, noteSuccess, requestInfo, startMfa } from "@/lib/authstore";
+import { createManagerSession, endManagerSession } from "@/lib/managers";
 import { otpauthUri } from "@/lib/totp";
 
 export const runtime = "nodejs";
@@ -25,20 +29,22 @@ const answer = (body: unknown, status = 200) => NextResponse.json(body, { status
 export async function POST(req: Request) {
   const password = adminPassword();
   if (!password) return answer({ error: ADMIN_UNSET }, 503);
-  const body = (await req.json().catch(() => ({}))) as { password?: unknown; code?: unknown; setupCode?: unknown };
-  const no = await unproven(req, body);
+  const body = (await req.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown; setupCode?: unknown };
+  const manager = body.username === undefined ? undefined : cleanUsername(body.username);
+  const no = await unproven(req, body, manager);
   if (no) return no;
-  const keys = adminTries(req);
+  const keys = adminTries(req, manager);
+  const [scope, name] = manager === undefined ? ["admin", "admin"] as const : ["manager", manager] as const;
 
   let recoveryCodes: string[] | undefined;
-  if (mfaRequired() && !(await mfaEnabled("admin", "admin"))) {
+  if (mfaRequired() && !(await mfaEnabled(scope, name))) {
     if (body.setupCode === undefined || body.setupCode === "") {
-      // First admin sign-in with the second step required: set it up now.
-      const secret = await startMfa("admin", "admin");
-      const svg = await QRCode.toString(otpauthUri(secret, "admin", "Apex Forex Trading (admin)"), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+      // First sign-in with the second step required: set it up now.
+      const secret = await startMfa(scope, name);
+      const svg = await QRCode.toString(otpauthUri(secret, name, "Apex Forex Trading (admin)"), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
       return answer({ mfaSetup: true, secret, qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` });
     } else {
-      const codes = await finishMfa("admin", "admin", body.setupCode);
+      const codes = await finishMfa(scope, name, body.setupCode);
       if (!codes) {
         await noteFailure(keys);
         return answer({ mfaSetup: true, error: "That code does not match (or the setup took more than 10 minutes: sign in again)." }, 401);
@@ -48,12 +54,14 @@ export async function POST(req: Request) {
   }
   await noteSuccess(keys);
   const res = answer({ ok: true, recoveryCodes });
-  res.cookies.set(ADMIN_COOKIE, await createAdminSession(requestInfo(req.headers), password), cookieOptions(ADMIN_HOURS * 3600));
+  const info = requestInfo(req.headers);
+  res.cookies.set(ADMIN_COOKIE, await (manager === undefined ? createAdminSession(info, password) : createManagerSession(manager, info)), cookieOptions(ADMIN_HOURS * 3600));
   return res;
 }
 
 export async function DELETE(req: Request) {
-  await endAdminSession(cookieOf(req, ADMIN_COOKIE)).catch(() => undefined);
+  const sid = cookieOf(req, ADMIN_COOKIE);
+  await Promise.all([endAdminSession(sid), endManagerSession(sid)]).catch(() => undefined);
   const res = answer({ ok: true });
   res.cookies.set(ADMIN_COOKIE, "", cookieOptions(0));
   return res;
