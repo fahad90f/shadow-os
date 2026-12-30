@@ -132,7 +132,7 @@ as before.)
   page stacks a Strategy chart for each timeframe, the first on top and the
   next below it, each showing only its own timeframe's setup and trades. The
   chart and the strategy timeframe of a browser offer only those. 3m candles are built from
-  one-minute candles (OANDA has none of its own). An account without bot
+  one-minute candles (OANDA and Capital.com have none of their own). An account without bot
   timeframes offers 5m and 15m and works as below.
 - **Each browser has its own strategy timeframe:** *Settings → Strategy
   timeframe* is kept in that browser's cookie (`st_strategy`) and changes no
@@ -324,25 +324,6 @@ as before.)
   found by themselves (NAS100 → USTEC, US100 …), or set with `SymbolMap` and
   `SymbolSuffix`. In MT5 the site's address has to be allowed under
   *Tools → Options → Expert Advisors → Allow WebRequest for listed URL*.
-- **The broker's own candles** (*Live* → *IC Markets (MT5)*;
-  `lib/market/mt5.ts`, `lib/brokerlook.ts`, `/api/broker`,
-  `/api/candles?source=mt5`): the chart of the accounts' own broker, candle for
-  candle as its MetaTrader 5 shows it (Bid prices), with the setups the
-  account's rules make of these candles, explained, and with bar replay. **Only
-  to be looked at:** the bot reads and trades the candles of its own price
-  service (the *Strategy chart*); prices differ between brokers, so do some
-  setups. No account can choose these candles for its bot. One MT5 on the
-  Windows VPS sends them for everybody: the first account whose server is an
-  IC Markets one (another takes over when it is silent for 45 seconds). The
-  site asks for the markets and timeframes somebody looks at, in a line of the
-  file the EA reads for its alerts; the EA (1.07 on) answers behind its status,
-  so the VPS's program needs no new version (1.0 on brings it). First come the
-  newest 1,000 candles, then older ones, 8,000 and, scrolled back, up to
-  40,000; they are kept in the server's memory and asked for again after a
-  restart. IC Markets' clock is 7 hours ahead of New York (GMT+2, +3 in New
-  York's summer time); the chart's times are UTC, and an MT5 whose clock is
-  another one is not used. While the VPS is off, no new candles come and the
-  page says since when; no other service's prices are put in their place.
 - **VPS status** (admin dashboard → *VPS status*; `lib/vps.ts`,
   `/api/admin/vps`, `components/admin/Vps.tsx`): both servers with all their
   figures, read again every 5 seconds. First what needs a look (a server that
@@ -675,6 +656,7 @@ elsewhere).
 
 - **OANDA:** set `OANDA_TOKEN` in `.env.local` to get gold (XAU/USD and
   XAU/GBP), silver, the dollar pairs, NAS100, US30 and USOIL from OANDA.
+- **Capital.com:** connected on the admin dashboard, not here (below).
 - **AI review and AI Desk:** set `NVIDIA_API_KEY`.
 - **Demo prices:** `MARKET_SOURCE=demo` uses made-up prices and needs no
   network.
@@ -690,6 +672,38 @@ npx tsx parity/run-parity.ts
 
 The second command needs `g++`. It compiles the desktop C++ engine and
 compares it with the TypeScript port.
+
+### Prices from Capital.com
+
+*Admin dashboard → Settings → Prices* connects a Capital.com key and moves
+the whole site to its prices: the charts, the setups and the bot's trades of
+every account at once. Until the switch there is on, nothing changes.
+
+1. On capital.com turn on two-factor sign-in, then *Settings → API
+   integrations → Generate new key*. The key gets a password of its own (the
+   *custom password*); the key itself is shown only once. A demo account is
+   enough: the site signs in and reads prices, and never sends an order.
+2. Type the account's e-mail, the key and its custom password on that page.
+   They are kept encrypted (AES-256-GCM, with `SESSION_SECRET`) and are not
+   shown again. The site looks which of its markets the account has, compares
+   their prices with OANDA's when it has an OANDA token, and reads a few
+   pages of candles before it keeps the key.
+3. Switch it on. Every market's history is read again there, so a setup in
+   play on the other candles is not carried over; open trades go on with
+   their stops and targets. A market Capital.com does not have (gold in
+   pounds may be one) leaves the accounts' lists; with a trade open on it the
+   switch is refused. Switched off, the site is back on OANDA.
+
+The candles are those of its own charts, by the Bid price. A candle that has
+just ended can still change there for a moment: in a public measurement of
+78,000 candles its Bid prices were final 15 seconds after the end, those of an
+hour and more after 60. The strategy decides on closed candles, so a candle
+counts as closed only 16 seconds after its end (61 for an hour and more), and
+the scheduler's run waits for that. An entry therefore comes about 15 to 20
+seconds after the candle closes. 3m and 2h candles are built from its
+one-minute and one-hour candles. The candles are kept in the server's memory
+and only the newest are asked for again, under the 10 requests a second it
+allows.
 
 ## Run it on your own server (VPS)
 
@@ -1102,7 +1116,8 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/sbt/` | The SBT engine (TypeScript port of `core/sbt.{h,cpp}`) |
 | `lib/core/` | Signals and consensus, the risk rules, the paper account (port of `core/signal`, `risk`, `paper`) |
 | `lib/ai/` | Indicators, the market snapshot, the prompts and seats, verdict parsing, the NVIDIA client |
-| `lib/market/` | OANDA (token), Kraken (public), demo prices |
+| `lib/market/` | Capital.com (connected by the admin), OANDA (token), Kraken (public), demo prices |
+| `lib/capital.ts`, `lib/capitalrow.ts` | Capital.com on the admin dashboard: connecting its key, the switch for the whole site, and what is kept of it |
 | `lib/bot.ts` | One run of the bot: the candles of every watchlist market → strategy → live entries → paper account; stops and targets of every open position; manual actions |
 | `lib/repair.ts` | Stop and target closes at a price the trade never reached after its entry: checked once on one-minute prices and undone |
 | `lib/managers.ts`, `lib/powers.ts` | The managers of the admin dashboard: their sign-in, what each may do, and what they did |
@@ -1119,7 +1134,7 @@ missed; `--market <symbol>` previews one (a dry run), and `--commit` takes it.
 | `lib/settings.ts` | Every setting with the desktop's defaults and ranges |
 | `lib/edittrade.ts`, `lib/edited.ts` | A closed trade's result worked out again with another stop rule, and the mark it then carries |
 | `lib/report.ts` | A trade's story and the CSV report |
-| `app/api/*` | `state`, `candles`, `broker`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
+| `app/api/*` | `state`, `candles`, `settings`, `action`, `trades/[id]`, `report`, `review`, `desk`, `models`, `tick`, `login` (served under `/trading/api/…`) |
 | `lib/base.ts` | Where the app is mounted (`/trading`) |
 | `app/(app)/*` | The pages |
 | `components/Shell.tsx`, `app/(app)/template.tsx` | The frame of every page: the command deck (the Apex Forex Academy logo, the pages with a gold line that slides to the open one, the clock, the account menu), the ticker of the watchlist's prices, the status bar, the dock on a phone; each page comes in through a short 3D move |
@@ -1145,7 +1160,7 @@ and every server instance reads from that candle. The start moves forward
 only when more than 7,000 candles follow it. Kraken keeps only the newest
 720 candles of an interval and has no older ones to give: there a server
 instance keeps what it has seen, and a new instance starts from the 720 it
-gets, so OANDA is the service to use for the same reading everywhere.
+gets, so OANDA or Capital.com is the service to use for the same reading everywhere.
 
 **A serverless function may keep nothing between requests.** A new server
 instance reads the whole history once and replays it; one that has read a

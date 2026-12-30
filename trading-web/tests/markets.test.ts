@@ -50,6 +50,11 @@ describe("the US indices and US oil", () => {
     expect(tradingViewSymbol("XAUUSD")).toBe("FOREXCOM:XAUUSD");
   });
 
+  it("are Capital.com's own charts there with Capital.com's prices", () => {
+    expect(["XAUUSD", "XAGUSD", "NAS100", "US30"].map((s) => tradingViewSymbol(s, "capital"))).toEqual(["CAPITALCOM:GOLD", "CAPITALCOM:SILVER", "CAPITALCOM:US100", "CAPITALCOM:US30"]);
+    expect(["EURUSD", "USOIL"].map((s) => tradingViewSymbol(s, "capital"))).toEqual(["FOREXCOM:EURUSD", "OANDA:WTICOUSD"]);
+  });
+
   it("have made-up demo prices near the real levels", async () => {
     for (const m of ["NAS100", "US30", "USOIL"]) expect(DEMO_MARKETS).toContain(m);
     const nas = await demoSource().candles("NAS100", "15m", 50);

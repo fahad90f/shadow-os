@@ -102,7 +102,7 @@ export default function AlertsPage() {
           <Card title="The EA's settings">
             <ul className="small" style={{ lineHeight: 1.8, paddingLeft: 18 }}>
               <li><b>SizeBy</b>: <i>the risk per trade of this MT5 account</i> (default: <b>RiskPercent</b> of your MT5 account&apos;s equity is what a trade loses at its stop loss, whatever the website&apos;s paper account risks; never more than your free margin covers), <i>same size as the website</i> (its position in units, turned into your broker&apos;s lots by its contract size, times <b>LotMultiplier</b>), or <i>fixed lots</i>. The Experts tab says what every trade risks.</li>
-              <li><b>StopsMode</b>: the website&apos;s SL and TP prices (default), or the same distances from your fill. Broker prices differ a little from the website&apos;s (OANDA).</li>
+              <li><b>StopsMode</b>: the website&apos;s SL and TP prices (default), or the same distances from your fill. Broker prices differ a little from the website&apos;s.</li>
               <li><b>ManageBreakEven</b>: the 1:1 lock and the trailing stop as on the website (on). <b>CloseWithSite</b>: close when the website closes the trade (on). <b>FollowSiteStops</b>: follow a stop changed by hand on the website (on).</li>
               <li><b>MaxAlertAgeSec</b>: an alert older than this (120 s) is not traded late. A new EA starts from the newest alert: it never places old trades.</li>
               <li><b>SymbolSuffix</b> / <b>SymbolMap</b>: when your broker names a market differently, e.g. suffix <code className="mono">.m</code>, or <code className="mono">NAS100=USTEC,US30=DJ30</code>. Common names are found by themselves.</li>

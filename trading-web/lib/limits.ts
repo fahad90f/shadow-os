@@ -16,7 +16,6 @@ export const RULES = {
   models: { perMinute: 30, inFlight: 3 }, // testing the panel's models
   candles: { perMinute: 240 }, // a chart asks every 5 seconds; several charts and tabs fit
   replay: { perMinute: 60, inFlight: 4 }, // the setups of a bar replay: the strategy read over thousands of candles
-  broker: { perMinute: 60, inFlight: 4 }, // the strategy on the broker's candles, for the chart that shows them
   forcedRun: { perMinute: 6 }, // a bot run asked for by a settings change
 } satisfies Record<string, Rule>;
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which price service the site reads: OANDA with the server's token, else
-// Kraken's public data, or the made-up demo prices. The broker's own candles
-// (mt5.ts) are only for the chart that shows them: no account can choose them.
+// Which price service the site reads: Capital.com when the admin has connected
+// it and switched it on (lib/capital.ts), for every account at once; else OANDA
+// with the server's token, else Kraken's public data; or the made-up demo prices.
+import { capitalOn, capitalSource } from "./capital";
 import { demoSource } from "./demo";
 import { krakenSource } from "./kraken";
-import { mt5Source } from "./mt5";
 import { oandaSource } from "./oanda";
 import type { MarketSource, SourceName } from "./types";
 
@@ -14,19 +14,16 @@ export function oandaToken(): string {
   return (process.env.OANDA_TOKEN ?? "").trim();
 }
 
-// With an OANDA token (the live site) OANDA is the only real price service;
-// Kraken is not offered. Without a token (offline/dev) Kraken's public data is
-// the fallback. Demo (made-up prices) is always available.
+// The one real price service, and demo (made-up prices), which is always
+// available. Kraken's public data is the fallback without any key (offline/dev).
 export function availableSources(): SourceName[] {
-  return oandaToken() ? ["oanda", "demo"] : ["kraken", "demo"];
+  return [realSource(), "demo"];
 }
+const realSource = (): SourceName => (capitalOn() ? "capital" : oandaToken() ? "oanda" : "kraken");
 
-// The main source: OANDA whenever a token is set (MARKET_SOURCE=demo forces the
-// demo feed); without a token, Kraken, or demo if MARKET_SOURCE asks for it.
+// The main source: the real one, unless MARKET_SOURCE=demo forces the demo feed.
 export function defaultSource(): SourceName {
-  const wanted = (process.env.MARKET_SOURCE ?? "").trim().toLowerCase();
-  if (oandaToken()) return wanted === "demo" ? "demo" : "oanda";
-  return wanted === "demo" ? "demo" : "kraken";
+  return (process.env.MARKET_SOURCE ?? "").trim().toLowerCase() === "demo" ? "demo" : realSource();
 }
 
 // For the tests: a scripted price feed in place of the real services.
@@ -36,12 +33,15 @@ export function setTestSource(source: MarketSource | null): void {
 }
 
 export function sourceFor(name: SourceName): MarketSource {
-  if (name === "mt5") return mt5Source(); // never another service's prices in its name
   if (testSource) return testSource;
-  // With a token the live site uses OANDA for everything real (never Kraken);
-  // demo is the one exception. Without a token, Kraken is the fallback.
-  if (oandaToken() && name !== "demo")
-    return oandaSource(oandaToken(), process.env.OANDA_ACCOUNT?.trim().toLowerCase() === "live" ? "live" : "practice");
   if (name === "demo") return demoSource();
+  if (capitalOn()) return capitalSource();
+  return otherSource();
+}
+
+// The real source without Capital.com: what the site reads while that is off.
+export function otherSource(): MarketSource {
+  // With a token the live site uses OANDA for everything real (never Kraken).
+  if (oandaToken()) return oandaSource(oandaToken(), process.env.OANDA_ACCOUNT?.trim().toLowerCase() === "live" ? "live" : "practice");
   return krakenSource();
 }

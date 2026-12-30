@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The chart's candles, straight from the price service; with source=mt5 the
-// broker's own (lib/market/mt5.ts).
+// The chart's candles, straight from the price service.
 import { limited, RULES } from "@/lib/limits";
 import { NextResponse } from "next/server";
 import { INTERVALS, MarketError, sourceFor } from "@/lib/market";
-import { mt5Source } from "@/lib/market/mt5";
 import { forDevice } from "@/lib/bot";
 import { chartOfRequest } from "@/lib/chart";
 import { loadSettings } from "@/lib/settings";
@@ -20,11 +18,11 @@ async function handleGET(req: Request) {
   const interval = url.searchParams.get("interval") || settings.interval;
   const count = Math.max(1, Math.min(1000, Number(url.searchParams.get("count")) || 500));
   const before = Number(url.searchParams.get("before")) || undefined;
-  const src = url.searchParams.get("source") === "mt5" ? mt5Source(true) : sourceFor(settings.source);
+  const src = sourceFor(settings.source);
   if (!src.markets().includes(symbol) || !(INTERVALS as readonly string[]).includes(interval))
     return NextResponse.json({ error: `${symbol} ${interval} is not offered by ${src.label}.` }, { status: 400 });
   try {
-    return NextResponse.json({ symbol, interval, candles: await src.candles(symbol, interval, count, before) });
+    return NextResponse.json({ symbol, interval, candles: await (src.chart ?? src.candles)(symbol, interval, count, before) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof MarketError ? e.message : `The prices could not be read: ${(e as Error).message}` }, { status: 502 });
   }

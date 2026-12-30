@@ -73,6 +73,7 @@ beforeAll(async () => {
   routes.positions = await import("@/app/api/admin/positions/route");
   routes.trades = await import("@/app/api/admin/trades/route");
   routes.discord = await import("@/app/api/admin/discord/route");
+  routes.prices = await import("@/app/api/admin/prices/route");
   routes.mt5 = await import("@/app/api/admin/mt5/route");
   routes["mt5/history"] = await import("@/app/api/admin/mt5/history/route");
   routes.vps = await import("@/app/api/admin/vps/route");
@@ -161,7 +162,7 @@ describe("what a manager may do", () => {
       ["accounts"], ["accounts", { action: "password", username: "ali-5m", password: "a stolen password" }], ["accounts", { action: "reset-mfa", username: "ali-5m" }],
       ["accounts", { action: "delete", username: "ali-5m", confirm: "ali-5m" }], ["accounts", {}],
       ["trades?user=ali-5m"], ["trades?user=ali-5m", { action: "remove", ids: [1] }], ["trades", { action: "edit", mode: "be", value: 50, trades: [{ user: "ali-5m", id }] }],
-      ["discord"], ["discord", { action: "test" }], ["mt5"], ["mt5", { action: "key" }], ["mt5", { action: "login", user: "ali-5m" }], ["mt5/history?user=ali-5m"],
+      ["discord"], ["discord", { action: "test" }], ["prices"], ["prices", { action: "switch", on: true }], ["prices", { action: "connect", login: "a", key: "b", password: "c" }], ["mt5"], ["mt5", { action: "key" }], ["mt5", { action: "login", user: "ali-5m" }], ["mt5/history?user=ali-5m"],
       ["vps"], ["vps/commands"], ["vps/commands", { action: "unlock", password: process.env.ADMIN_PASSWORD }], ["vps/commands", { action: "run", text: "whoami" }],
       ["positions", { mode: "be", trades: [{ user: "ali-5m", id }] }], ["positions", { mode: "sl", trades: [{ user: "ali-5m", id }] }], ["positions", {}],
       ["settings?user=ali-5m", { group: "sbt", name: "model1", value: false }], ["settings?user=ali-5m", { group: "paper", name: "leverage", value: 5 }],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
+import { readyCapital } from "./capitalrow";
 import { getJson, saveNow, setJson } from "./db";
 import { HOURS_DEFAULTS, hhmmOf, minutesOf, type HoursSettings } from "./hours";
 import { availableSources, defaultSource, INTERVALS, isTimeframe, offeredTimeframes, sourceFor, TIMEFRAMES, type SourceName } from "./market";
@@ -250,8 +251,11 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
   if (!sources.includes(s.source)) s.source = d.source;
   const offered = sourceFor(s.source).markets();
   const watch: Partial<Record<SourceName, string[]>> = {};
+  // The site moved to another real price service (Capital.com on or off): the
+  // account goes on with its markets, those the new one has.
+  const before = (["capital", "oanda"] as const).map((name) => raw?.watchlist?.[name]).find((list) => list?.length);
   for (const name of sources) {
-    const list = (raw?.watchlist?.[name] ?? []).filter((m) => sourceFor(name).markets().includes(m));
+    const list = (raw?.watchlist?.[name] ?? (name === "demo" ? undefined : before) ?? []).filter((m) => sourceFor(name).markets().includes(m));
     watch[name] = list.length ? [...new Set(list)].slice(0, 12) : defaultWatchlist(name);
   }
   s.watchlist = watch;
@@ -314,6 +318,7 @@ export function normalize(raw: Partial<Settings> | null | undefined): Settings {
 }
 
 export async function loadSettings(): Promise<Settings> {
+  await readyCapital(); // which price service the site reads, before the account's markets are looked at
   const raw = await getJson<Partial<Settings> | null>("settings", null);
   const s = normalize(raw);
   // Settings from before the cost change (kept with no costs from now on) or

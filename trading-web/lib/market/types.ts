@@ -19,7 +19,7 @@ export interface Ticker {
   changePct: number; // against the previous day's close
 }
 
-export type SourceName = "oanda" | "kraken" | "demo" | "mt5";
+export type SourceName = "capital" | "oanda" | "kraken" | "demo";
 
 export interface MarketSource {
   name: SourceName;
@@ -35,6 +35,12 @@ export interface MarketSource {
   // lib/history.ts: the strategy reads a long history).
   page?: number;
   older?: boolean;
+  // How long after a candle's end its prices can still change there: until
+  // then the candle is given as the forming one (none: closed at its end). The
+  // scheduler waits for it (lib/bot.ts).
+  settle?(interval: string): number;
+  // candles() for a page's chart: also the candle that has begun meanwhile.
+  chart?(symbol: string, interval: string, count: number, beforeMs?: number): Promise<Candle[]>;
 }
 
 export class MarketError extends Error {
@@ -216,8 +222,8 @@ export function combineCandles(parts: readonly Candle[], stepMs: number, nowMs: 
 export async function builtCandles(
   interval: string, count: number, beforeMs: number | undefined,
   read: (from: string, n: number, beforeMs?: number) => Promise<Candle[]>, nowMs = Date.now(),
+  built: { from: string; factor: number } | undefined = BUILT_INTERVALS[interval],
 ): Promise<Candle[]> {
-  const built = BUILT_INTERVALS[interval];
   if (!built) throw new MarketError(`No ${interval} candles.`, "unlisted");
   const step = intervalMs(interval);
   // Whole candles: up to the end of the one 'beforeMs' falls in.

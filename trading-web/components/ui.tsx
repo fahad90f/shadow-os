@@ -159,7 +159,7 @@ export function Notices() {
     <>
       {error && <div className="notice error">The server could not be reached: {error}</div>}
       {state.dataError && <div className="notice error">{state.dataError}</div>}
-      {state.source.demo && <div className="notice">Demo prices: made up by the site, not a real market. Choose OANDA or Kraken under Settings for real prices.</div>}
+      {state.source.demo && <div className="notice">Demo prices: made up by the site, not a real market. Choose another price service under Settings for real prices.</div>}
       {state.database === "temporary" && (
         <div className="notice info">
           The database is a JSON file in the server&apos;s temporary folder: the paper account, the settings and the log last only as long as this server

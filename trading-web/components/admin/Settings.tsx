@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DiscordAlerts } from "./DiscordAlerts";
 import { Line, PickLine, SwitchLine } from "./lines";
+import { Prices } from "./Prices";
 import { may, type Power, type Staff } from "@/lib/powers";
 import { AccountSelect, callAdmin, Panel, type AdminAccount, type Say } from "./parts";
 
@@ -22,7 +23,7 @@ type Change = (group: string, name: string, value: unknown) => void;
 
 interface Pair { symbol: string; name: string }
 
-const TABS = [["trading", "Trading"], ["risk", "Risk"], ["pairs", "Pairs"], ["times", "News and hours"], ["strategy", "Strategy rules"], ["discord", "Discord alerts"]] as const;
+const TABS = [["trading", "Trading"], ["risk", "Risk"], ["pairs", "Pairs"], ["times", "News and hours"], ["strategy", "Strategy rules"], ["prices", "Prices"], ["discord", "Discord alerts"]] as const;
 type Tab = (typeof TABS)[number][0];
 // What a manager needs for a tab; the others are the admin's.
 const FOR: Partial<Record<Tab, Power>> = { trading: "switch", risk: "risk", pairs: "pairs" };
@@ -137,14 +138,14 @@ export function Settings({ me, accounts, who, setWho, expired, changed, toast }:
   return (
     <>
       <div className="adm-toolbar">
-        {tab !== "discord" && <AccountSelect accounts={accounts} value={user} onChange={setWho} />}
+        {tab !== "discord" && tab !== "prices" && <AccountSelect accounts={accounts} value={user} onChange={setWho} />}
         <div className="adm-seg" role="tablist" aria-label="Settings">
           {tabs.map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{text}</button>)}
         </div>
         <span className="adm-space" />
         <span className="adm-note">Each change is saved at once.</span>
       </div>
-      {tab === "discord" ? <DiscordAlerts accounts={accounts} expired={expired} toast={toast} /> : <>
+      {tab === "discord" ? <DiscordAlerts accounts={accounts} expired={expired} toast={toast} /> : tab === "prices" ? <Prices expired={expired} toast={toast} /> : <>
       {error && <p className="adm-error" role="alert">{error}</p>}
       {!s || !meta ? (error ? null : <Panel><div className="adm-empty"><span className="spin" /></div></Panel>) : (
         <div className="adm-lines-wrap" key={user}>
@@ -161,7 +162,7 @@ export function Settings({ me, accounts, who, setWho, expired, changed, toast }:
                 </div>
               </Line>
               <PickLine name="Strategy" value={s.strategy} options={[["sbt", "ATM models"], ["qml", "QML model"]]} busy={busy} save={(v) => change("engine", "strategy", v)} />
-              <PickLine name="Price source" value={s.source} options={meta.sources.map((x): [string, string] => [x, x.toUpperCase()])} busy={busy} save={(v) => change("market", "source", v)} />
+              <PickLine name="Price source" value={s.source} options={meta.sources.map((x): [string, string] => [x, { capital: "Capital.com", oanda: "OANDA", kraken: "Kraken", demo: "Demo (made-up prices)" }[x] ?? x])} busy={busy} save={(v) => change("market", "source", v)} />
               {(["starting_balance", "leverage"] as const).map((k) => <NumberLine key={k} k={k} value={Number(s.paper[k])} range={meta.paper[k]} busy={busy} save={(n) => change("paper", k, n)} />)}
               </>}
             </Panel>
