@@ -61,12 +61,12 @@
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.06"
+#property version   "1.07"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
-#define APX_VERSION "1.06"
+#define APX_VERSION "1.07"
 //@APX-HOSTED@ (the website writes the account's own values here for the Windows VPS)
 
 enum ENUM_APX_LOTS
@@ -122,6 +122,7 @@ datetime g_since = 0;          // connected to the broker since (this computer's
 #define APX_SAID   30                   // messages kept for the website
 #define APX_DEALS  100                  // deals of the account's history told at a time
 #define APX_KEPT   10000                // of the history: only the newest ones
+#define APX_BARS   6000                 // candles told at a time
 string   g_said[];             // the last messages, for the website
 bool     g_trading = false;    // new trades: switched on or off on the website
 long     g_heard = -1;         // how old the alerts file is, in seconds (-1: none yet)
@@ -138,6 +139,7 @@ int      g_most = 0;           // open trades allowed on this account (0: not to
 double   g_dayFloor = 0;       // no new trade with the equity at or under this: the daily loss limit
 double   g_belowFloor = 0;     // the same: the drawdown limit
 bool     g_halted = false;     // past the drawdown limit, until resumed on the website
+string   g_ask = "";           // the candles the website asks for (see Candles)
 #endif
 
 //+------------------------------------------------------------------+
@@ -375,8 +377,106 @@ string Deals()
    return(text);
   }
 
+// The broker's own candles, for the website's chart. It asks (in the alerts file):
+// C|<market>:<minutes>:<from>:<before>:<count>,...   times by the broker's clock
+//   from: the candles from that one on (0: the newest <count>); before: also the <count> ones before that one (0: none)
+// and is told, behind everything else in the status file:
+// F|<the broker's time>|<seconds its clock is ahead of GMT>|<seconds connected>
+// B|<market>|<minutes>|<digits>|<n, o or x>|<before>|<the first one's time>|<the candles>
+//   n: the newest ones, the forming one last; o: the older ones asked for; x: this broker has no such market
+// Trading goes first: history the terminal has to fetch from the broker can take a
+// moment, so after one slow answer the rest waits for the next time.
+string Candles()
+  {
+   if(g_ask == "" || g_since == 0 || TimeLocal() - g_since < 10)
+      return("");
+   string asks[];
+   int n = StringSplit(g_ask, ',', asks);
+   long ahead = (long)MathRound((double)(TimeTradeServer() - TimeGMT()) / 900.0) * 900;
+   string text = "F|" + IntegerToString((long)TimeTradeServer()) + "|" + IntegerToString(ahead) + "|" + IntegerToString((long)(TimeLocal() - g_since)) + "\n";
+   int left = APX_BARS;
+   uint start = GetTickCount();
+   for(int k = 0; k < 2 * n && left > 0 && GetTickCount() - start < 700; k++) // first everybody's newest ones, then the older ones
+     {
+      string f[];
+      if(StringSplit(asks[k % n], ':', f) < 5)
+         continue;
+      bool older = (k >= n);
+      datetime from = (datetime)StringToInteger(f[2]), before = (datetime)StringToInteger(f[3]);
+      int count = (int)MathMin(StringToInteger(f[4]), left);
+      if(older && (before == 0 || count <= 0))
+         continue;
+      string symbol = BrokerSymbol(f[0]);
+      if(symbol == "")
+        {
+         if(!older)
+            text += "B|" + f[0] + "|" + f[1] + "|0|x|0|0|\n";
+         continue;
+        }
+      int minutes = (int)StringToInteger(f[1]);
+      ENUM_TIMEFRAMES frame = Frame(minutes);
+      if(frame == PERIOD_CURRENT)
+         continue;
+      MqlRates r[];
+      int got;
+      if(older)
+         got = CopyRates(symbol, frame, (datetime)(before - 1), count, r);
+      else
+         if(from == 0)
+            got = CopyRates(symbol, frame, 0, count, r);
+         else
+           {
+            got = CopyRates(symbol, frame, from, (datetime)(TimeTradeServer() + 86400), r);
+            if(got > left)
+               got = CopyRates(symbol, frame, 0, left, r); // too many at once: the newest ones
+           }
+      if(got <= 0 && !older)
+         continue; // not there yet
+      text += "B|" + f[0] + "|" + f[1] + "|" + IntegerToString(SymbolInfoInteger(symbol, SYMBOL_DIGITS)) + "|" + (older ? "o" : "n") + "|"
+              + IntegerToString((long)before) + "|" + IntegerToString(got > 0 ? (long)r[0].time : 0) + "|" + BarText(r, got, minutes * 60, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)) + "\n";
+      if(got > 0)
+         left -= got;
+     }
+   return(text);
+  }
+
+// <candles since the one before>,<open>,<high>,<low>,<close>,<volume>;... in points: the
+// open from the close before it (the first one's as it is), the others from the open.
+string BarText(MqlRates &r[], const int n, const int step, const int digits)
+  {
+   string text = "";
+   double scale = MathPow(10, digits);
+   long was = 0;
+   for(int i = 0; i < n; i++)
+     {
+      long open = (long)MathRound(r[i].open * scale), close = (long)MathRound(r[i].close * scale);
+      text += (i > 0 ? ";" : "") + IntegerToString(i > 0 ? (long)(r[i].time - r[i - 1].time) / step : 0) + "," + IntegerToString(open - was) + ","
+              + IntegerToString((long)MathRound(r[i].high * scale) - open) + "," + IntegerToString(open - (long)MathRound(r[i].low * scale)) + ","
+              + IntegerToString(close - open) + "," + IntegerToString(r[i].tick_volume);
+      was = close;
+     }
+   return(text);
+  }
+
+ENUM_TIMEFRAMES Frame(const int minutes)
+  {
+   switch(minutes)
+     {
+      case 1:    return(PERIOD_M1);
+      case 3:    return(PERIOD_M3);
+      case 5:    return(PERIOD_M5);
+      case 15:   return(PERIOD_M15);
+      case 30:   return(PERIOD_M30);
+      case 60:   return(PERIOD_H1);
+      case 120:  return(PERIOD_H2);
+      case 240:  return(PERIOD_H4);
+      case 1440: return(PERIOD_D1);
+     }
+   return(PERIOD_CURRENT);
+  }
+
 // How the account stands, for the website: one line of figures, the open
-// trades, the last messages and what is new in its history.
+// trades, the last messages, what is new in its history and the candles asked for.
 void Report()
   {
    uint tick = GetTickCount();
@@ -436,7 +536,7 @@ void Report()
    for(int i = 0; i < ArraySize(g_said); i++)
       text += g_said[i] + "\n";
    if(stop != "offline" && stop != "login")
-      text += Deals();
+      text += Deals() + Candles();
    uchar raw[];
    int n = StringToCharArray(text, raw, 0, WHOLE_ARRAY, CP_UTF8) - 1; // without the 0 at its end
    // Written beside it and moved over it, so that the VPS never reads half a file.
@@ -575,11 +675,15 @@ void Poll()
       Prepare(head[4]);
    // H|<time>|<ticket>: the newest deal of the account's history the website has.
    // M|<open trades allowed>|<equity: daily loss limit>|<equity: drawdown limit>|<halted: 1 or 0>
+   // C|...: the candles it wants (see Candles)
+   g_ask = "";
    for(int i = n - 1; i > 0; i--)
      {
       string at[];
       string told = lines[i];
       StringTrimRight(told);
+      if(StringFind(told, "C|") == 0)
+         g_ask = StringSubstr(told, 2);
       if(StringFind(told, "H|") == 0 && StringSplit(told, '|', at) >= 3)
         {
          g_toldTime = StringToInteger(at[1]);

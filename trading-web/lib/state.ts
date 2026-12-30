@@ -8,6 +8,7 @@ import { forDevice, loadAccount, marketKey, marketState, onMarket, reviewOf, ris
 import { availableSources, displayName, oandaToken, offeredTimeframes, sourceFor } from "./market";
 import { comingNews, heldUntil, keptCalendar, newsNear } from "./news";
 import { hoursUntil } from "./hours";
+import { mt5Feed } from "./market/mt5";
 import { mt5Book } from "./mt5book";
 import { editedOf } from "./edited";
 import { modelOfReasoning } from "./report";
@@ -166,6 +167,7 @@ export async function buildState(wanted: BrowserChoice = {}): Promise<AppState> 
     databaseStatus: databaseStatus(),
     locked: false,
     source: { name: src.name, label: src.label, available: availableSources(), hasOandaToken: !!oandaToken(), demo: src.name === "demo" },
+    broker: mt5Feed(now),
     settings: shared,
     chart,
     ai: { hasKey: hasNvidiaKey() },

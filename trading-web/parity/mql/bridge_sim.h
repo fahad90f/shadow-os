@@ -22,6 +22,7 @@ typedef long long datetime;
 #define INIT_PARAMETERS_INCORRECT 32767
 enum { FILE_READ = 1, FILE_WRITE = 2, FILE_BIN = 4, FILE_SHARE_READ = 128, FILE_SHARE_WRITE = 256, FILE_REWRITE = 512 };
 
+enum ENUM_TIMEFRAMES { PERIOD_CURRENT = 0, PERIOD_M1 = 1, PERIOD_M3 = 3, PERIOD_M5 = 5, PERIOD_M15 = 15, PERIOD_M30 = 30, PERIOD_H1 = 16385, PERIOD_H2 = 16386, PERIOD_H4 = 16388, PERIOD_D1 = 16408 };
 enum ENUM_SYMBOL_INFO_DOUBLE { SYMBOL_BID, SYMBOL_ASK, SYMBOL_POINT, SYMBOL_TRADE_TICK_SIZE, SYMBOL_TRADE_TICK_VALUE, SYMBOL_TRADE_TICK_VALUE_LOSS, SYMBOL_TRADE_CONTRACT_SIZE, SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_VOLUME_STEP };
 enum ENUM_SYMBOL_INFO_INTEGER { SYMBOL_DIGITS, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_TRADE_FREEZE_LEVEL, SYMBOL_TRADE_MODE };
 enum { SYMBOL_TRADE_MODE_DISABLED = 0, SYMBOL_TRADE_MODE_FULL = 4 };
@@ -97,6 +98,7 @@ inline datetime TimeTradeServer() { return datetime(w.now) + 7201; } // a broker
 inline void MathSrand(uint) {}
 inline int MathRand() { static unsigned x = 7; x = x * 1103515245u + 12345u; return int((x >> 16) & 32767); }
 inline double MathMax(double a, double b) { return a > b ? a : b; }
+inline double MathPow(double a, double b) { return std::pow(a, b); }
 inline double MathMin(double a, double b) { return a < b ? a : b; }
 inline double MathLog10(double x) { return std::log10(x); }
 
@@ -169,6 +171,25 @@ inline long long SymbolInfoInteger(const string n, ENUM_SYMBOL_INFO_INTEGER p)
     if (i == w.markets.end()) return 0;
     return p == SYMBOL_DIGITS ? i->second.digits : p == SYMBOL_TRADE_MODE ? i->second.mode : p == SYMBOL_TRADE_STOPS_LEVEL ? i->second.stops : 0;
 }
+// The broker's candles: made up from their time alone (run-bridge.ts works out the same), none on Saturdays and Sundays, 60 days of them.
+struct MqlRates { datetime time; double open, high, low, close; long long tick_volume; int spread; long long real_volume; };
+inline long long pointsAt(long long t) { return 110000 + t / 60 * 7919 % 2003; }
+inline int copyRates(const string &n, ENUM_TIMEFRAMES tf, long long from, long long to, int most, MqlArray<MqlRates> &out)
+{
+    out.m_items.clear();
+    if (!w.markets.count(n)) return -1;
+    const long long step = tf > 16384 ? (tf - 16384) * 3600 : tf * 60, now = (long long)TimeTradeServer(), scale = (long long)std::llround(std::pow(10, w.markets[n].digits));
+    for (long long t = std::min(to, now) / step * step; t >= std::max(from, now - 60 * 86400) && int(out.m_items.size()) < most; t -= step) {
+        if ((t / 86400 + 4) % 7 % 6 == 0) continue; // the weekend
+        const long long a = pointsAt(t), b = pointsAt(t + step), h = std::max(a, b) + t / 60 % 13, l = std::min(a, b) - t / 60 % 11;
+        out.m_items.push_back({datetime(t), double(a) / scale, double(h) / scale, double(l) / scale, double(b) / scale, t + step > now ? now - t : 1000 + t / 60 % 100, 0, 0});
+    }
+    std::reverse(out.m_items.begin(), out.m_items.end());
+    return int(out.m_items.size());
+}
+inline int CopyRates(const string n, ENUM_TIMEFRAMES tf, int pos, int count, MqlArray<MqlRates> &out) { return pos ? -1 : copyRates(n, tf, 0, LLONG_MAX, count, out); }
+inline int CopyRates(const string n, ENUM_TIMEFRAMES tf, datetime from, int count, MqlArray<MqlRates> &out) { return copyRates(n, tf, 0, (long long)from, count, out); }
+inline int CopyRates(const string n, ENUM_TIMEFRAMES tf, datetime from, datetime to, MqlArray<MqlRates> &out) { return copyRates(n, tf, (long long)from, (long long)to, INT_MAX, out); }
 inline bool OrderCalcProfit(ENUM_ORDER_TYPE t, const string n, double lots, double a, double b, double &out) { const Market &m = w.markets.at(n); out = (t == ORDER_TYPE_BUY ? b - a : a - b) / m.tick * m.value * lots; return true; }
 inline bool OrderCalcMargin(ENUM_ORDER_TYPE, const string n, double lots, double price, double &out) { out = lots * w.markets.at(n).contract * price / 500; return true; }
 

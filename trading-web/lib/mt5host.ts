@@ -19,6 +19,7 @@ import { alertBox, bridgeSeen, mt5Text } from "./alerts";
 import { scanList } from "./bot";
 import { atmText } from "./brand";
 import { asUser, getJson, setJson, withLock } from "./db";
+import { candleLine, feedsCandles, takeCandles } from "./market/mt5";
 import { brokerOfLink, brokerOfServer } from "./mt5brokers";
 import { dropLimits, limitLine, limitsView, resumeMt5, watchMt5, type Mt5Limits } from "./mt5limits";
 import { dropHistory, historyAsk, historyCsv, historyView, takeHistory, type Mt5HistoryView } from "./mt5history";
@@ -155,7 +156,8 @@ async function changing<T>(work: () => Promise<T>): Promise<T> {
 // The statuses change every few seconds: they live in this server's memory, and
 // are written down once a minute (and when something is said).
 const SAVE_MS = 60_000;
-const STATUS_CHARS = 60_000; // of what an EA writes: its figures, open trades, messages and up to 100 deals
+const STATUS_CHARS = 60_000; // of what an EA writes: its figures, open trades, messages and up to 100 deals (the candles come behind them)
+const CANDLE_CHARS = 600_000;
 interface Memory { statuses: Record<string, Mt5Status> | null; saved: number; host: Said | null; hostSaved: number; markets: Map<string, { at: number; list: string[] }>; made: Map<string, { of: string; template: string; out: { source: string; rev: string } }> }
 const memory: Memory = ((globalThis as { __mt5host?: Memory }).__mt5host ??= { statuses: null, saved: 0, host: null, hostSaved: 0, markets: new Map(), made: new Map() });
 
@@ -424,12 +426,17 @@ export async function hear(body: Report, now = Date.now()): Promise<{ now: numbe
     }
     const last = have[user]?.last ?? -1;
     const { next, list } = await asUser(user, alertBox);
+    // The candles of the broker (lib/market/mt5.ts): one MT5 sends them for all.
+    const s = have[user], connected = !!s && s.seen === now && s.state === "running" && now - s.at < LOST_MS && s.stop !== "offline" && s.stop !== "login";
+    const feeds = feedsCandles(user, k.server, connected, now, s ? Math.min(now, s.at) : 0);
+    if (feeds && connected && typeof said?.status === "string") takeCandles(said.status.slice(0, CANDLE_CHARS), now);
+    const asked = feeds ? candleLine(now) : "";
     const text = mt5Text(last >= 0 ? list.filter((a) => a.id > last).slice(0, 50) : [], next - 1, now);
     const cut = text.indexOf("\n"), past = await historyAsk(user, k.login, k.server);
     accounts.push({
       id: user, rev: hostedSource(user, k).rev,
-      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1) + (await limitLine(user, k.login, k.server)) + past.line,
-      full: !have[user]?.said.length || past.more, // (its history comes in parts: the next one at once)
+      head: `${text.slice(0, cut)}|${k.trading && !nets(have[user]) ? 1 : 0}|${(await marketsOf(user, now)).join(",")}`, lines: text.slice(cut + 1) + (await limitLine(user, k.login, k.server)) + past.line + asked,
+      full: !have[user]?.said.length || past.more || !!asked, // all it wrote, each time (its history comes in parts: the next one at once)
     });
   }
   if (news || now - memory.saved > SAVE_MS) {

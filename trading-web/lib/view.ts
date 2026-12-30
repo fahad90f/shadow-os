@@ -247,6 +247,17 @@ export interface AccountView {
   halted: boolean;
 }
 
+// The account's models on the broker's own candles (lib/brokerlook.ts).
+export interface BrokerFrame { interval: string; price: number; sbt: SetupView | null; qml: QmlDraw | null; signal: SignalView | null; validation: ValidationView | null; error: string }
+export interface BrokerLook {
+  label: string; // "IC Markets (MT5)"
+  server: string;
+  at: number; // when its MT5 was last connected
+  silent: boolean; // it sends nothing now
+  symbol: string;
+  frames: BrokerFrame[];
+}
+
 // A release of the economic calendar that holds trades back (lib/news.ts).
 export interface NewsView {
   time: number;
@@ -273,6 +284,7 @@ export interface AppState {
   databaseStatus: { kind: "postgres" | "supabase" | "file" | "blob" | "temporary"; savedAt: number; unsaved: number; saveEveryMinutes: number; error: string; variables: string[] };
   locked: boolean; // a password is set and this browser is not signed in
   source: { name: SourceName; label: string; available: SourceName[]; hasOandaToken: boolean; demo: boolean };
+  broker: { label: string; server: string; at: number; silent: boolean } | null; // the broker whose own candles can be shown (lib/market/mt5.ts); null: none
   settings: Settings; // the site's (shared): the bot, the account, the strategy and its timeframe (settings.interval)
   chart: { symbol: string; interval: string }; // this browser's own chart: its market and timeframe
   ai: { hasKey: boolean };

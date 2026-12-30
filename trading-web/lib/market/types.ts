@@ -19,7 +19,7 @@ export interface Ticker {
   changePct: number; // against the previous day's close
 }
 
-export type SourceName = "oanda" | "kraken" | "demo";
+export type SourceName = "oanda" | "kraken" | "demo" | "mt5";
 
 export interface MarketSource {
   name: SourceName;
