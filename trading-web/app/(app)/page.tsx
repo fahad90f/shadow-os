@@ -14,21 +14,14 @@ import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { TradingViewWidget } from "@/components/TradingViewWidget";
 import { Card, Notices, Stat, Switch, TopBar } from "@/components/ui";
-import { useBroker } from "@/components/useBroker";
 import { MarketCarousel, Sparkline, WinRing } from "@/components/Hud";
 import { money, price, signedMoney, signedPct } from "@/lib/format";
 
-const NONE: never[] = []; // no trades on the broker's chart: they were made on other prices
-
 export default function LivePage() {
   const { state, setSetting, setChart, refresh, toast } = useApp();
-  const [view, setView] = useState<"strategy" | "broker" | "tradingview">("strategy");
+  const [view, setView] = useState<"strategy" | "tradingview">("strategy");
   const [picked, setPicked] = useState<number | null>(null);
   const mt5 = useMt5();
-  // The broker's own candles with the setups on them (the bot does not trade on these).
-  const onBroker = view === "broker" && !!state?.broker;
-  const intervals = !state ? "" : state.frames.length > 1 ? state.frames.map((f) => f.interval).join(",") : state.chart.interval;
-  const { look, error: lookError } = useBroker(onBroker, state?.chart.symbol ?? "", intervals);
   const pick = useCallback((p: { id: number }) => setPicked(p.id), []);
   const review = useCallback(async () => {
     toast("The AI team is reviewing the setup (progress on AI Analysis).", "info");
@@ -75,45 +68,13 @@ export default function LivePage() {
                   // setup and trades. One timeframe: the chart of this browser's.
                   const tabs = (
                     <div className="tabs">
-                      <button className={view === "strategy" || (view === "broker" && !onBroker) ? "on" : ""} onClick={() => setView("strategy")}>Strategy chart</button>
-                      {state.broker && <button className={onBroker ? "on" : ""} onClick={() => setView("broker")}>{state.broker.label}</button>}
+                      <button className={view === "strategy" ? "on" : ""} onClick={() => setView("strategy")}>Strategy chart</button>
                       <button className={view === "tradingview" ? "on" : ""} onClick={() => setView("tradingview")}>TradingView</button>
                     </div>
                   );
                   const frames = state.frames.length > 1 ? state.frames
                     : [{ interval: state.chart.interval, sbt: state.sbt, inTrade: state.inTrade, qml: state.qml, signal: null, validation: null }];
                   const stacked = frames.length > 1;
-                  if (onBroker) return (
-                    <>
-                      {frames.map(({ interval }, i) => {
-                        const f = look?.frames.find((x) => x.interval === interval);
-                        const trouble = f?.error || lookError;
-                        return (
-                          <Card key={`broker ${interval}`} className="chart-card"
-                            title={<>{state.quote.name} · {interval} <span className="mono dim">{f?.price ? price(f.price) : "…"}</span>
-                              <span className="badge">{state.broker!.label}</span></>}
-                            right={i === 0 ? tabs : undefined}>
-                            {i === 0 && state.broker!.silent && (
-                              <p className="notice small" style={{ marginBottom: 10 }}>
-                                The MetaTrader 5 on the Windows VPS has sent nothing since {new Date(state.broker!.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. No new candles come here until the VPS is on again.
-                              </p>
-                            )}
-                            <Chart source="mt5" symbol={state.chart.symbol} interval={interval} setup={f?.sbt ?? null} qml={f?.qml ?? null}
-                                   touchEntry={state.settings.sbt.touch_entry} wickTest={state.settings.sbt.wick_test} trades={NONE} positions={NONE} />
-                            {trouble && !state.broker!.silent && <p className="tiny muted" style={{ marginTop: 8 }}>{trouble}</p>}
-                            {i === frames.length - 1 && (
-                              <p className="tiny muted" style={{ marginTop: 8 }}>
-                                The candles of {state.broker!.server}, sent by the MetaTrader 5 on the Windows VPS: the same as on its own chart (Bid prices), with the ATM setups they make. Only to be looked at: the bot still reads the candles of the Strategy chart and trades on those, so a setup here can differ from the one there. The times are UTC; MetaTrader&apos;s own clock is 2 hours ahead of it, 3 in summer.
-                              </p>
-                            )}
-                          </Card>
-                        );
-                      })}
-                      {look?.frames.map((f) => f.sbt && (
-                        <SetupExplain key={`broker ${f.interval}:${f.sbt.id}`} state={state} setup={f.sbt} interval={f.interval} signal={f.signal} validation={f.validation} candles={state.broker!.label} />
-                      ))}
-                    </>
-                  );
                   return (
                     <>
                       {frames.map((f, i) => (
@@ -127,7 +88,7 @@ export default function LivePage() {
                                    touchEntry={state.settings.sbt.touch_entry} wickTest={state.settings.sbt.wick_test}
                                    trades={state.trades} positions={state.positions} qml={f.qml} onPick={pick} />
                           ) : (
-                            <TradingViewWidget symbol={state.chart.symbol} interval={f.interval} />
+                            <TradingViewWidget symbol={state.chart.symbol} interval={f.interval} source={state.source.name} />
                           )}
                           {i === frames.length - 1 && (
                             <p className="tiny muted" style={{ marginTop: 8 }}>

@@ -1166,7 +1166,7 @@ cmd_backtest() {
   [ -n "$oanda" ] || die "The backtest needs an OANDA token for the prices (sudo apexforex secrets)."
   cd "$APP/current" || die "The app folder is missing."
   runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-    DATABASE_URL="$db" OANDA_TOKEN="$oanda" \
+    DATABASE_URL="$db" OANDA_TOKEN="$oanda" SESSION_SECRET="$(env_get SESSION_SECRET || true)" \
     OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
     "$tsx" scripts/backtest.ts "$@"
 }
@@ -1189,7 +1189,7 @@ cmd_take_missed() {
   [ -n "$oanda" ] || die "It needs an OANDA token for the prices (sudo apexforex secrets)."
   cd "$APP/current" || die "The app folder is missing."
   runuser -u "$SVC_USER" -- env HOME="$STATE" NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-    DATABASE_URL="$db" OANDA_TOKEN="$oanda" \
+    DATABASE_URL="$db" OANDA_TOKEN="$oanda" SESSION_SECRET="$(env_get SESSION_SECRET || true)" \
     OANDA_ACCOUNT="$(env_get OANDA_ACCOUNT || true)" MARKET_SOURCE="$(env_get MARKET_SOURCE || true)" \
     "$tsx" scripts/take-missed.ts "$@"
 }

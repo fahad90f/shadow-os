@@ -25,6 +25,7 @@ const MODELS: { key: string; title: string; sub: string }[] = [
 ];
 
 const SOURCES: Record<string, string> = {
+  capital: "Capital.com: gold, silver, the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL), by its Bid prices, as its own charts show them.",
   oanda: "OANDA: gold in dollars and in pounds (XAU/GBP), silver, the dollar pairs, the Nasdaq 100 (NAS100), the Dow Jones 30 (US30) and US oil (USOIL), with the server's OANDA token (OANDA_TOKEN).",
   kraken: "Kraken: public prices of the dollar pairs and the gold tokens (PAXG, XAUT); no account needed.",
   demo: "Demo: made-up prices from the site itself, for trying it without any price service.",
@@ -86,10 +87,10 @@ export default function SettingsPage() {
             ? "Kraken keeps only the newest 720 candles of a timeframe, so the strategy's reading of the structure starts there; OANDA gives the 5,000 and more it reads for the same structure on every run."
             : "The strategy reads at least 5,000 candles of every market, always from the same first candle, so that every run finds the same structure."}`}>
             <select className="select" aria-label="Price service" value={state.settings.source} onChange={(e) => setSetting("market", "source", e.target.value)}>
-              {state.source.available.map((s) => <option key={s} value={s}>{s === "oanda" ? "OANDA" : s === "kraken" ? "Kraken" : "Demo"}</option>)}
+              {state.source.available.map((s) => <option key={s} value={s}>{{ capital: "Capital.com", oanda: "OANDA", kraken: "Kraken", demo: "Demo" }[s]}</option>)}
             </select>
           </Setting>
-          {!state.source.hasOandaToken && (
+          {!state.source.hasOandaToken && !state.source.available.includes("capital") && (
             <p className="small muted" style={{ lineHeight: 1.5 }}>
               OANDA needs your own token in the server&apos;s environment: OANDA_TOKEN (and OANDA_ACCOUNT=live for a live account; practice is the
               default). A free practice account is enough: oanda.com → open a demo account → My Services → Manage API Access → Generate. The token

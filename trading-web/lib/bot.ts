@@ -31,9 +31,9 @@ import { lotText } from "./lots";
 import { ctraderSync } from "./ctrader/sync";
 import { Engine, afterInvalidation, level3Target, modelLabel, pdName, plannedStop, statusName, zoneName, type Event as SbtEvent, type Setup, type WaveShift } from "./sbt";
 import {
-  displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
+  defaultSource, displayName, dollarPair, higherInterval, intervalMs, offeredTimeframes, inverseOf, lotUnits, MarketError, pipSize, quoteCurrency, sourceFor, type Candle, type MarketSource, type Ticker,
 } from "./market";
-import { history } from "./history";
+import { history, HISTORY_MIN } from "./history";
 import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
 import { discordWants, noteSetup, sendDiscord, sendNoted, type SetupAlert } from "./discord";
@@ -517,6 +517,7 @@ const BUSY_TRIES = 40; // a quarter of a second each
 // market read once (lib/sameprices.ts).
 export async function tickScheduled(): Promise<TickResult & { intervals: string[]; accounts: string[] }> {
   const accounts = await botAccounts();
+  await pricesIn().catch(() => undefined); // (what cannot be read is said by the run itself)
   const all = new Set<string>();
   let ran = false;
   let error = "";
@@ -542,6 +543,34 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
   // After every account has traded, so that Discord never holds an entry up.
   await sendDiscord().catch((e) => log("error", `Discord: ${(e as Error).message}`));
   return { ran, error, intervals: [...all], accounts };
+}
+
+// Capital.com's candles are final a little after their end (lib/market/capital.ts:
+// 16 seconds, an hour's a minute). When a candle some account trades on has just
+// ended, the run waits for that, so that its entry comes now and not with the next
+// run a minute later. (An hour's is final by the next run, which is in time for it.)
+// Then every market is read, all at once: the accounts find the prices there.
+const WAIT_MOST_MS = 20_000;
+const FIRST_READ_MS = 60_000; // a server that has just started reads the whole history: at most this long before the accounts run
+async function pricesIn(): Promise<void> {
+  const plan = await tickPlan();
+  const src = sourceFor(defaultSource());
+  if (!src.settle) return;
+  const now = Date.now(), offered = src.markets();
+  const wanted = new Map<string, [string, string]>();
+  let until = now;
+  for (const { intervals, markets } of plan) for (const interval of intervals) {
+    for (const symbol of markets) if (offered.includes(symbol)) wanted.set(`${symbol}|${interval}`, [symbol, interval]);
+    const settle = src.settle(interval), ended = now - (now % intervalMs(interval));
+    if (settle <= WAIT_MOST_MS) until = Math.max(until, ended + settle);
+  }
+  if (until > now) await new Promise((done) => setTimeout(done, until - now + 50));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled([...wanted.values()].map(([symbol, interval]) => src.candles(symbol, interval, HISTORY_MIN))),
+    new Promise((done) => { timer = setTimeout(done, FIRST_READ_MS); }),
+  ]);
+  clearTimeout(timer);
 }
 
 // For a timer that runs the work in small pieces (on Cloudflare's Free plan a
@@ -1357,15 +1386,6 @@ function buildView(engine: Engine, settings: Settings, state: MarketState, accou
     signal,
     error: "",
   };
-}
-
-// The strategy over candles that are not the bot's own (lib/brokerlook.ts: the
-// broker's, on the chart), every one of them read as live: nothing is traded,
-// said or kept.
-export async function viewOn(settings: Settings, candles: Candle[], now = Date.now()): Promise<BotView> {
-  const state: MarketState = { liveSince: 0, lastTick: 0, traded: [], placed: [], outcomes: {}, logged: [], lastDecision: null };
-  const { account, halted } = await loadAccount(settings);
-  return buildView(replay(settings, candles, state), settings, state, account, halted, candles[candles.length - 1].close, candles.length, now, marketKey(settings));
 }
 
 export async function viewOf(settings: Settings): Promise<BotView | null> {

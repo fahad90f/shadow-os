@@ -62,7 +62,6 @@ interface Props {
   wickTest?: boolean; // Settings: a wick into the zone is the test (it may close back on the trade side)
   onPick?: (trade: { kind: "trade" | "position"; id: number }) => void;
   qml?: QmlDraw | null; // the QML setup the bot is watching (a QML account)
-  source?: "mt5"; // the broker's own candles (lib/market/mt5.ts); none: those the bot reads
 }
 
 const DONE: Record<string, string> = {
@@ -118,7 +117,7 @@ function Countdown({ interval, newest, series, chart }: {
   );
 }
 
-export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, positions: livePositions, touchEntry = false, wickTest = false, onPick, qml: liveQml = null, source }: Props) {
+export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, positions: livePositions, touchEntry = false, wickTest = false, onPick, qml: liveQml = null }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -217,15 +216,14 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     redraw();
   }, [precision]);
 
-  const key = `${symbol}|${interval}|${source ?? ""}`;
-  const from = source ? `&source=${source}` : "";
+  const key = `${symbol}|${interval}`;
   // Up to 'count' candles that opened before 'before' (none: the newest).
   const read = useCallback(async (count: number, before = 0): Promise<Candle[]> => {
-    const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=${count}${before ? `&before=${before}` : ""}${from}`, { cache: "no-store" });
+    const r = await fetch(`${BASE_PATH}/api/candles?symbol=${symbol}&interval=${interval}&count=${count}${before ? `&before=${before}` : ""}`, { cache: "no-store" });
     const body = await r.json();
     if (!r.ok) throw new Error(body.error || `error ${r.status}`);
     return body.candles as Candle[];
-  }, [symbol, interval, from]);
+  }, [symbol, interval]);
 
   // ---- live candles: all at a market change, then the newest ones ----
   useEffect(() => {
@@ -254,7 +252,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
       try {
         let fresh = await read(3);
         const last = data.current[data.current.length - 1];
-        // Longer away than these cover (a page in the background, a broker that was silent): all that came meanwhile.
+        // Longer away than these cover (a page in the background, a price service that was silent): all that came meanwhile.
         if (last && fresh.length && fresh[0].openTime > last.openTime) fresh = await read(PAGE);
         const s = candles.current;
         if (stopped || !s || !data.current.length || loadedFor.current !== key) return;
@@ -423,7 +421,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     const start = held ? p.until : at;
     void (async () => {
       try {
-        const r = await fetch(`${BASE_PATH}/api/replay?symbol=${symbol}&interval=${interval}&at=${start}${from}`, { cache: "no-store" });
+        const r = await fetch(`${BASE_PATH}/api/replay?symbol=${symbol}&interval=${interval}&at=${start}`, { cache: "no-store" });
         const body = await r.json() as { points: ReplayPoint[]; trades: ReplayTrade[]; until: number };
         if (!r.ok) throw new Error();
         points.current = held ? { ...p, until: body.until, list: [...p.list, ...body.points], trades: joinTrades(p.trades, body.trades, start) }
@@ -437,7 +435,7 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
         redraw();
       }
     })();
-  }, [at, version, key, symbol, interval, from]);
+  }, [at, version, key, symbol, interval]);
 
   // Choosing the starting point: the line follows the pointer; a click on a candle starts there.
   const picking = replaying && session.picking;

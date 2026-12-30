@@ -15,9 +15,8 @@ const SAY: Record<StepState, string> = { done: "met", waiting: "waiting", failed
 
 // 'signal' and 'validation': the setup's own timeframe's (a stacked chart of
 // another timeframe), else the state's.
-export function SetupExplain({ state, setup, interval, signal, validation, candles }: {
+export function SetupExplain({ state, setup, interval, signal, validation }: {
   state: AppState; setup: SetupView; interval: string; signal?: SignalView | null; validation?: ValidationView | null;
-  candles?: string; // whose candles, when not the bot's own
 }) {
   const [open, setOpen] = useState(true);
   const bull = setup.direction === "bullish";
@@ -30,7 +29,7 @@ export function SetupExplain({ state, setup, interval, signal, validation, candl
   return (
     <Card
       title={<>Why this setup: {setup.modelName} <span className={`badge ${bull ? "up" : "down"}`}>{side}</span>
-        <span className="tiny muted">{state.chart.symbol} · {interval} {candles ? `on ${candles}` : "strategy"}</span></>}
+        <span className="tiny muted">{state.chart.symbol} · {interval} strategy</span></>}
       right={<button className="btn small ghost" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide" : "Show"}</button>}>
       <p className="small dim" style={{ lineHeight: 1.5, marginBottom: open ? 8 : 0 }}>
         The point: the structure broke {bull ? "up" : "down"} through Level 1, so the strategy {bull ? "buys" : "sells"} when the price comes
