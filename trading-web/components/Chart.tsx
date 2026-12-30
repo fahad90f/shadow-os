@@ -599,8 +599,12 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
       // While replaying, a trade's box shows it.
       if (setup.level3 && setup.target > 0 && data.current.length && !(at && setup.entryTime > 0)) {
         const body = Math.abs(setup.target - setup.level3Body) < 1e-12;
+        // From the candle of the leg whose body it is (not always the one with the furthest wick, mark 3).
+        const since = setup.bos?.time ?? setup.level3.time, until = Math.max(setup.level3.time, setup.retest?.time ?? 0, setup.updated);
+        const made = data.current.find((c) => c.openTime >= since && c.openTime <= until
+          && Math.abs((bull ? Math.max(c.open, c.close) : Math.min(c.open, c.close)) - setup.level3Body) < 1e-9);
         boxes.push({
-          from: snap(setup.level3.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
+          from: snap(made?.openTime ?? setup.level3.time), top: setup.target, bottom: setup.target, color: UP, strength: 0.5,
           label: `TP ${setup.target.toFixed(precision(setup.target))}${body ? " · Level 3 body"
             : setup.targetMovedFrom ? ` · your TP (Level 3 body ${setup.targetMovedFrom.toFixed(precision(setup.targetMovedFrom))})` : ""}`, labelAbove: !bull,
         });

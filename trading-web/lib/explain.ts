@@ -141,7 +141,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const l3 = !!(s.level3 && s.level3.time);
   add("Level 3 (mark 3)", l3
     ? `${at(s.level3)}: the ${bull ? "high" : "low"} of the leg after the BOS. `
-      + (s.level3Confirmed ? `Confirmed: a later candle closed ${bull ? "below the low" : "above the high"} of the candle that made it${ctx.sbt.level3_follows ? `. A new ${bull ? "high" : "low"} before the test moves it, and the target.` : ", so it stays there."}`
+      + (s.level3Confirmed ? `Confirmed: a later candle closed ${bull ? "below the low" : "above the high"} of the candle that made it${ctx.sbt.level3_follows ? `. A new ${bull ? "high" : "low"} before the test still moves it.` : ", so it stays there."}`
         : "Still forming: it follows the leg until a pullback confirms it. No entry before that.")
     : "The leg after the BOS has not made it yet.", s.level3Confirmed ? "done" : "waiting");
 
@@ -216,6 +216,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const rr = entry > 0 && stop > 0 && target > 0 && Math.abs(entry - stop) > 0 ? Math.abs(target - entry) / Math.abs(entry - stop) : 0;
   add("Take profit", `${target > 0 ? price(target) : "—"}: ${s.targetMovedFrom ? `your take profit for this trade, moved from Level 3's body (${price(s.targetMovedFrom)})`
     : sbt.tp_pips > 0 ? `a fixed distance from the entry, set in Settings (${sbt.tp_pips} pips)`
+    : ctx.sbt.level3_follows ? `Level 3's body, the ${bull ? "highest" : "lowest"} candle body of the leg after the BOS (not a wick)`
     : `Level 3's body, the ${bull ? "top" : "bottom"} of the Level 3 candle's body (not its wick)`}.`
     + `${rr > 0 ? ` Reward to risk ${rr.toFixed(2)}.` : ""} There is no reward-to-risk minimum.`, target > 0 ? "done" : "waiting");
 

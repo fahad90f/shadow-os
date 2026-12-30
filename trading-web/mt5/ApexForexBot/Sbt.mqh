@@ -630,8 +630,10 @@ struct SbtSettings
    // The website's option (not in the C++, where a confirmed Level 3 stays):
    // while a setup waits for its test, a new extreme of the leg after the BOS
    // (a buy: a new high; a sell: a new low) made after the pullback that
-   // confirmed Level 3 is Level 3 from then on, and the target is that
-   // candle's body. False: Level 3 and the target stay at the first one.
+   // confirmed Level 3 is Level 3 from then on. The target is the furthest
+   // body of the leg (a buy: the highest open or close since the BOS candle),
+   // also when the furthest wick is another candle's. False: Level 3 stays at
+   // the first one and the target is its candle's body.
    bool              level3Follows;
    // The website's option (not in the C++, which changes the trend only at a
    // break of the external structure): five waves against the trend, inside
@@ -1025,6 +1027,12 @@ double SbtLevel3Target(const SbtSetup &s)
 double SbtBodyEdge(const SbtCandle &c, bool bull)
   {
    return bull ? SbtMax(c.open, c.close) : SbtMin(c.open, c.close);
+  }
+
+// The further of two body edges of a leg: the higher (bearish: the lower).
+double SbtFurtherBody(const double a, const double b, bool bull)
+  {
+   return bull ? SbtMax(a, b) : SbtMin(a, b);
   }
 
 // The stop of a setup before its entry: just below the top of its previous
@@ -2120,6 +2128,7 @@ void CSbtEngine::Close(const SbtCandle &candle, SbtEvent &events[])
          // the area (its wick into the area of 1 is the gap's own edge),
          // not a return to it, so it only extends Level 3.
          bool bull = waiting[w].direction == SBT_BULLISH;
+         double body = waiting[w].level3Body;
          if(c.high > waiting[w].level3.price && bull)
            {
             SbtSetPoint(waiting[w].level3, c.openTime, c.high, n);
@@ -2131,6 +2140,8 @@ void CSbtEngine::Close(const SbtCandle &candle, SbtEvent &events[])
                SbtSetPoint(waiting[w].level3, c.openTime, c.low, n);
                waiting[w].level3Body = SbtBodyEdge(c, false);
               }
+         if(m_settings.level3Follows)
+            waiting[w].level3Body = SbtFurtherBody(body, SbtBodyEdge(c, bull), bull);
          if(waiting[w].model == 4)
            {
             // Model 1 and Model 4 never share a structure: one that Model 1
@@ -3657,6 +3668,7 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
    bool reached = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
    bool pullback = InWindow(s.level3.index)
                    && (bull ? c.close < m_window[s.level3.index - m_first].low : c.close > m_window[s.level3.index - m_first].high);
+   double body = s.level3Body;
    if(newExtreme && !s.level3Confirmed)
      {
       SbtSetPoint(s.level3, c.openTime, bull ? c.high : c.low, n);
@@ -3681,11 +3693,14 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
            {
             // The website's option (SbtSettings::level3Follows): the leg went
             // on after that pullback, before any test of the zone. Its new
-            // extreme is Level 3, and the target; what the pullback left (an
-            // inducement) stands.
+            // extreme is Level 3; what the pullback left (an inducement) stands.
             SbtSetPoint(s.level3, c.openTime, bull ? c.high : c.low, n);
-            s.level3Body = SbtBodyEdge(c, bull);
            }
+   // The same option: the target is the furthest body of the leg, which need
+   // not be that of the candle with the furthest wick. A candle that comes
+   // back to the zone counts with its open only: the rest is the test.
+   if(m_settings.level3Follows)
+      s.level3Body = SbtFurtherBody(body, reached && !newExtreme ? c.open : SbtBodyEdge(c, bull), bull);
    s.updated = c.openTime;
    // Models 9 and 10 wait for the previous PD array.
    bool nine = s.model == 9 || s.model == 10;

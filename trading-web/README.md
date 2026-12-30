@@ -536,14 +536,16 @@ as before.)
   the test, as the desktop app.
 - **Level 3 and the target follow a new extreme** (*Settings → Strategy*, on
   by default; the website's own, `level3Follows` in `lib/sbt`): Level 3 is the
-  low of the leg after a bearish break of structure (a buy: the high), and the
-  target is its candle's body. The first pullback confirms it. When the price
-  then goes on to a new low before it tests the zone, that low is Level 3 and
-  the target moves to its candle's body; the chart's mark 3, the break-even
-  line and the reward/risk follow. Which setups are traded, their entries and
-  their stops stay the same, and a trade already open keeps its target. Off:
-  Level 3 and the target stay at the first extreme once it is confirmed, as
-  the desktop app.
+  low of the leg after a bearish break of structure (a buy: the high). The
+  first pullback confirms it; when the price then goes on to a new low before
+  it tests the zone, that low is Level 3. The target is the leg's lowest body
+  (a buy: the highest open or close since the break's candle), also when the
+  longest wick is another candle's: a candle with a long wick and a small body
+  does not pull the target in. The candle that tests the zone counts with its
+  open only. The break-even line and the reward/risk follow. Entries and stops
+  stay the same, and a trade already open keeps its target. Off: Level 3 stays
+  at the first extreme once it is confirmed and the target is that candle's
+  body, as the desktop app.
 - **The 5 waves rule** (*Settings → Strategy*, off by default; the website's
   own, `fiveWaves` in `lib/sbt`): five waves against the trend, inside its
   own range, end it. In a bullish structure, from its top: wave 1 down, wave

@@ -28,7 +28,7 @@
 //     valid pullback (a candle closing below the low of the candle that made
 //     it) without a new high first. Once confirmed it stays where it is; with
 //     'level3Follows' (the website's) a new high made before the zone is
-//     tested still moves it, and the target with it.
+//     tested still moves it, and the target is the highest body of the leg.
 //  5. Wait for a closed candle whose low reaches the zone (without making a
 //     new high) AND that CLOSES INSIDE it (for Models 3 to 5 also inside its
 //     fair value gap). A candle that CLOSES below the zone invalidates it.
@@ -184,6 +184,11 @@ export function level3Target(s: Setup): number {
 // bottom for a bearish one.
 function bodyEdge(c: Candle, bull: boolean): number {
   return bull ? max(c.open, c.close) : min(c.open, c.close);
+}
+
+// The further of two body edges of a leg: the higher (bearish: the lower).
+function furtherBody(a: number, b: number, bull: boolean): number {
+  return bull ? max(a, b) : min(a, b);
 }
 
 // The stop of a setup before its entry: just below the top of its previous
@@ -609,6 +614,7 @@ export class Engine {
         // the area (its wick into the area of 1 is the gap's own edge),
         // not a return to it, so it only extends Level 3.
         const bull = m.direction === Direction.Bullish;
+        const body = m.level3Body;
         if (c.high > m.level3.price && bull) {
           m.level3 = makePoint(c.openTime, c.high, n);
           m.level3Body = bodyEdge(c, true);
@@ -616,6 +622,8 @@ export class Engine {
           m.level3 = makePoint(c.openTime, c.low, n);
           m.level3Body = bodyEdge(c, false);
         }
+        if (this.m_settings.level3Follows === true)
+          m.level3Body = furtherBody(body, bodyEdge(c, bull), bull);
         if (m.model === 4) {
           // Model 1 and Model 4 never share a structure: one that Model 1
           // already traded (or is trading) is not Model 4's; once Model 4
@@ -1951,6 +1959,7 @@ export class Engine {
     const reached = bull ? c.low <= s.zoneTop : c.high >= s.zoneBottom;
     const pullback = this.inWindow(s.level3.index)
       && (bull ? c.close < this.at(s.level3.index).low : c.close > this.at(s.level3.index).high);
+    const body = s.level3Body;
     if (newExtreme && !s.level3Confirmed) {
       s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
       s.level3Body = bodyEdge(c, bull);
@@ -1966,11 +1975,15 @@ export class Engine {
       s.level3Confirmed = true;
     } else if (newExtreme && this.m_settings.level3Follows === true) {
       // The website's option (Settings.level3Follows): the leg went on after
-      // that pullback, before any test of the zone. Its new extreme is Level 3,
-      // and the target; what the pullback left (an inducement) stands.
+      // that pullback, before any test of the zone. Its new extreme is Level 3;
+      // what the pullback left (an inducement) stands.
       s.level3 = makePoint(c.openTime, bull ? c.high : c.low, n);
-      s.level3Body = bodyEdge(c, bull);
     }
+    // The same option: the target is the furthest body of the leg, which need
+    // not be that of the candle with the furthest wick. A candle that comes
+    // back to the zone counts with its open only: the rest is the test.
+    if (this.m_settings.level3Follows === true)
+      s.level3Body = furtherBody(body, reached && !newExtreme ? c.open : bodyEdge(c, bull), bull);
     s.updated = c.openTime;
     // Models 9 and 10 wait for the previous PD array.
     const nine = s.model === 9 || s.model === 10;

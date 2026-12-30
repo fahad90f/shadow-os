@@ -3,8 +3,9 @@
 // website's own, on by default; Settings.level3Follows in lib/sbt): the price
 // pulls back after the break of structure (that confirms Level 3), goes on to
 // a new high (a sell: a new low) and only then comes back to the zone. The
-// extreme of the leg is the new one, and the target is its candle's body, not
-// the first one's. Checked on the hand-drawn charts of the engine's own tests,
+// extreme of the leg is the new one, not the first. And the target is the
+// highest body of the leg (a sell: the lowest), also when the longest wick,
+// Level 3 itself, is another candle's. Checked on the hand-drawn charts of the engine's own tests,
 // both ways, and on the GBP/USD 3m candles of the trade that showed it.
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { Engine, type Candle, type Event, type Settings } from "@/lib/sbt";
 import { normalize, SBT_DEFAULTS, type SbtSettings } from "@/lib/settings";
 import { sbtRules } from "@/lib/bot";
-import { all, level3FollowsCharts, MODEL_CHARTS, modelOne, side } from "./fixtures/sbt-charts";
+import { all, bar, level3BodyCharts, level3FollowsCharts, MODEL_CHARTS, modelOne, side } from "./fixtures/sbt-charts";
 
 const on = (s: Settings = all()): Settings => ({ ...s, level3Follows: true });
 
@@ -63,6 +64,37 @@ describe("Level 3 and the target follow a new extreme until the zone is tested",
       });
     }
   }
+
+  for (const chart of level3BodyCharts()) {
+    for (const bull of [true, false]) {
+      it(`${chart.name} (${bull ? "buy" : "sell"}): the target is the leg's furthest body, whichever candle's`, () => {
+        const v = side(chart.candles, bull);
+        const at = (x: number) => (bull ? x : side([bar(0, x, x, x, x)], false)[0].close);
+        const rules = chart.model === 1 ? modelOne() : all();
+        const was = of(run(v, rules), "entered", chart.model)!, is = of(run(v, on(rules)), "entered", chart.model)!;
+        // Level 3 itself is the furthest wick, on or off.
+        for (const s of [was, is]) expect(s.level3.time).toBe(v[30].openTime);
+        expect(was.target).toBeCloseTo(at(chart.first), 10);
+        expect(is.target).toBeCloseTo(at(chart.target), 10);
+        expect(is.target).toBeCloseTo(bodyOf(v[chart.body], bull), 10);
+        // No body of the leg goes further, and the wick does.
+        for (const c of v.slice(28, 34)) expect(bull ? bodyOf(c, true) <= is.target : bodyOf(c, false) >= is.target).toBe(true);
+        expect(bull ? is.level3.price > is.target : is.level3.price < is.target).toBe(true);
+        expect([is.entryTime, is.entry, is.stop]).toEqual([was.entryTime, was.entry, was.stop]);
+      });
+    }
+  }
+
+  it("counts the candle that tests the zone with its open only", () => {
+    for (const bull of [true, false]) {
+      const chart = level3BodyCharts()[0].candles;
+      chart[34] = bar(34, 102.2, 106.3, 101.2, 106.1); // into the zone, and closes above every body of the leg
+      const v = side(chart, bull);
+      const s = of(run(v, { ...on(modelOne()), wickTest: true }), "triggered", 1)!;
+      expect(s.retest.time).toBe(v[34].openTime);
+      expect(s.target).toBeCloseTo(bodyOf(v[29], bull), 10);
+    }
+  });
 
   it("GBP/USD 3m of 30 December 2026 (Model 4 sell): the target is the 10:06 candle's body, not the 09:48 one's", () => {
     const v = fs.readFileSync(path.join(__dirname, "fixtures/gbpusd-3m-2026-12-30.csv"), "utf8").split("\n")

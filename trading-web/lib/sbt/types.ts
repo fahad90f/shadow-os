@@ -205,8 +205,10 @@ export interface Settings {
   // The website's option (not in the C++, where a confirmed Level 3 stays):
   // while a setup waits for its test, a new extreme of the leg after the BOS
   // (a buy: a new high; a sell: a new low) made after the pullback that
-  // confirmed Level 3 is Level 3 from then on, and the target is that candle's
-  // body. Unset or false: Level 3 and the target stay at the first one.
+  // confirmed Level 3 is Level 3 from then on. The target is the furthest body
+  // of the leg (a buy: the highest open or close since the BOS candle), also
+  // when the furthest wick is another candle's. Unset or false: Level 3 stays
+  // at the first one and the target is its candle's body.
   level3Follows?: boolean;
   // The website's option (not in the C++, which changes the trend only at a
   // break of the external structure): five waves against the trend, inside

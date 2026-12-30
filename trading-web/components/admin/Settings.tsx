@@ -37,7 +37,7 @@ const ABOUT: Record<string, [string, string?, string?]> = {
   swing_strength: ["Swing strength"], stop_buffer_atr: ["Stop buffer", "ATR"], pd_distance_atr: ["PD array distance", "ATR"],
   max_wait_candles: ["Longest wait", "candles"], min_correction_atr: ["Smallest correction", "ATR"], sl_pips: ["Fixed stop", "pips", "0: from the setup."], tp_pips: ["Fixed target", "pips", "0: from the setup."],
   qml_filter: ["No trade against an opposite QML"], two_candle_shift: ["Two candles through Level 2 end the structure"], stop_ends_structure: ["A stop ends the structure"],
-  pd_first_test: ["A mitigated PD array is not traded again", "", "Models 9 and 10."], level3_follows: ["Level 3 and the target follow a new extreme", "", "Until the zone is tested."], five_waves: ["5 waves rule"],
+  pd_first_test: ["A mitigated PD array is not traded again", "", "Models 9 and 10."], level3_follows: ["Level 3 and the target follow a new extreme", "", "Until the zone is tested; the target is the leg's furthest body."], five_waves: ["5 waves rule"],
   model_order: ["Models in order, 1 to 10"], next_after_close: ["Next model at once after a close"], conditions: ["Model conditions"],
   strict_impulse: ["Strict impulse"], wick_test: ["A wick counts as the test"], test_after_leave: ["Test only after the price leaves the zone"],
   touch_entry: ["Enter on the first touch"], require_pd_array: ["A PD array is required"], validation: ["Shared validation"],

@@ -49,7 +49,7 @@ describe("why this setup", () => {
     expect(step(steps, "Conditions").text).toContain("not mitigated");
     expect(step(steps, "Level 3")).toMatchObject({ state: "done" });
     // The default: a new high before the test still moves it. Off: it stays.
-    expect(step(steps, "Level 3").text).toContain("of the candle that made it. A new high before the test moves it, and the target.");
+    expect(step(steps, "Level 3").text).toContain("of the candle that made it. A new high before the test still moves it.");
     expect(step(explainSetup(setup(), ctx({ level3_follows: false })), "Level 3").text).toContain("of the candle that made it, so it stays there.");
     const retest = step(steps, "The retest");
     expect(retest.state).toBe("waiting");
@@ -95,7 +95,8 @@ describe("why this setup", () => {
     expect(step(steps, "Entry")).toMatchObject({ state: "done" });
     expect(step(steps, "Entry").text).toContain(`SELL at ${price(19_850)}`);
     expect(step(steps, "Stop loss").text).toContain("above the MCOB zone and Level 2");
-    expect(step(steps, "Take profit").text).toContain("bottom of the Level 3 candle's body");
+    expect(step(steps, "Take profit").text).toContain("the lowest candle body of the leg after the BOS (not a wick)");
+    expect(step(explainSetup(s, ctx({ level3_follows: false })), "Take profit").text).toContain("bottom of the Level 3 candle's body");
     expect(step(steps, "Take profit").text).toContain("Reward to risk 3.07");
     expect(steps.at(-1)).toMatchObject({ title: "Now", state: "done", text: "In the trade." });
   });
