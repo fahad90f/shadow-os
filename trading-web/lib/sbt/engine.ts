@@ -1878,6 +1878,10 @@ export class Engine {
       }
       return;
     }
+    if (this.m_settings.stopNearest === true && this.m_settings.stopFarEdge === true) {
+      this.markNearest(s);
+      return;
+    }
     let next: PdArray | null = null;
     for (const a of this.m_arrays) {
       if (a.bullish !== bull || a.broken || (a.kind === PdKind.FairValueGap && a.filled))
@@ -1891,6 +1895,55 @@ export class Engine {
       s.previousTop = next.top;
       s.previousBottom = next.bottom;
       s.previousTime = next.time;
+    }
+  }
+
+  // The website's option (Settings.stopNearest): the stop goes beyond the
+  // nearest structure whose far side is past the zone (bullish: below it): a
+  // PD array of the setup's side, also one that overlaps the zone, Model 2's
+  // own order block (the last opposite candle before the BOS), a swing low
+  // (bearish: high) or Level 2. One the price has traded through since, by a
+  // wick too, does not count. At the area of 2 the zone reaches to Level 2.
+  private markNearest(s: Setup): void {
+    const bull = s.direction === Direction.Bullish;
+    const n = this.m_count - 1;
+    let edge = bull ? s.zoneBottom : s.zoneTop;
+    if (s.model === 1 || s.model === 71 || s.model === 72)
+      edge = bull ? min(edge, s.level2.price) : max(edge, s.level2.price);
+    s.previousTop = s.previousBottom = 0;
+    s.previousTime = 0;
+    s.previousKind = "";
+    let best = 0;
+    const consider = (top: number, bottom: number, time: number, index: number, kind: string): void => {
+      const far = bull ? bottom : top;
+      if (top <= bottom || (bull ? far >= edge : far <= edge))
+        return;
+      if (s.previousKind !== "" && (bull ? far <= best : far >= best))
+        return;
+      for (let i = max(index + 1, this.m_first); i <= n; ++i) {
+        if (bull ? this.at(i).low < far : this.at(i).high > far)
+          return;
+      }
+      best = far;
+      s.previousTop = top;
+      s.previousBottom = bottom;
+      s.previousTime = time;
+      s.previousKind = kind;
+    };
+    if (s.model === 2)
+      consider(s.demandHigh, s.demandLow, s.demand.time, s.demand.index, "order_block");
+    for (const a of this.m_arrays) {
+      if (a.bullish === bull && !a.broken && !(a.kind === PdKind.FairValueGap && a.filled))
+        consider(a.top, a.bottom, a.time, a.index, pdName(a.kind, a.bullish));
+    }
+    const swing = (p: Point): void => {
+      if (this.inWindow(p.index))
+        consider(this.at(p.index).high, this.at(p.index).low, p.time, p.index, bull ? "low" : "high");
+    };
+    swing(s.level2);
+    for (const w of this.m_swings) {
+      if (w.high !== bull)
+        swing(w.point);
     }
   }
 
@@ -1984,6 +2037,10 @@ export class Engine {
     // back to the zone counts with its open only: the rest is the test.
     if (this.m_settings.level3Follows === true)
       s.level3Body = furtherBody(body, reached && !newExtreme ? c.open : bodyEdge(c, bull), bull);
+    // The nearest structure for the stop, read again once the BOS candle's own
+    // gap is complete, and at the test.
+    if (this.m_settings.stopNearest === true && (n === s.bos.index + 1 || reached))
+      this.markPrevious(s);
     s.updated = c.openTime;
     // Models 9 and 10 wait for the previous PD array.
     const nine = s.model === 9 || s.model === 10;

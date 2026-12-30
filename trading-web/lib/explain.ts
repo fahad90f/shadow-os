@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean; level3_follows?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; sl_nearest_pd?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean; level3_follows?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -25,6 +25,12 @@ export interface ExplainContext {
 
 const at = (p: { price: number; time: number } | null | undefined) => (p && p.time ? `${price(p.price)} at ${stamp(p.time)}` : "—");
 const range = (bottom: number, top: number) => (price(bottom) === price(top) ? price(top) : `${price(bottom)} – ${price(top)}`);
+
+// What the stop sits behind, by SetupView.previous.kind.
+const STRUCTURE: Record<string, string> = {
+  order_block: "the order block", fvg: "the fair value gap", demand: "the demand", supply: "the supply",
+  low: "the low of the candle", high: "the high of the candle",
+};
 
 export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const bull = s.direction === "bullish";
@@ -201,13 +207,15 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
     ? `${bull ? "below the bottom" : "above the top"} of the previous PD array ${bull ? "below" : "above"} the zone (and of the zone), by ${buffer}; without one, ${bull ? "below" : "above"} ${beyondOf()}`
     : `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${bull ? "below" : "above"} `
     + `the zone, by ${buffer}; without one, ${bull ? "below" : "above"} ${beyondOf()}`;
+  else if (prev?.kind && sbt.sl_far_edge) why = `just ${bull ? "below" : "above"} ${STRUCTURE[prev.kind] ?? "the previous PD array"} ${range(prev.bottom, prev.top)} `
+    + `(${stamp(prev.time)}), by ${buffer}: the nearest structure that reaches ${bull ? "below" : "above"} the ${s.zoneName} (an order block, a fair value gap, ${bull ? "a demand or a low" : "a supply or a high"})`;
   else if (prev && sbt.sl_far_edge) why = `${bull ? "below the bottom" : "above the top"} of the previous PD array ${range(prev.bottom, prev.top)} `
     + `(${stamp(prev.time)}) and of the ${s.zoneName}, by ${buffer}: beyond the far side of both, so the price has to break through the whole PD array to stop the trade`
     + `${nine ? "" : ` (the nearest unbroken one ${bull ? "below" : "above"} the zone)`}`;
   else if (prev) why = `just ${bull ? "below the top" : "above the bottom"} of the previous PD array ${range(prev.bottom, prev.top)} `
     + `(${stamp(prev.time)}), by ${buffer}${nine ? "" : `: the nearest unbroken one ${bull ? "below" : "above"} the zone`}`;
   else {
-    why = `${bull ? "below" : "above"} ${beyondOf()}, by ${buffer}. There is no previous PD array ${bull ? "below" : "above"} the zone to put it behind`;
+    why = `${bull ? "below" : "above"} ${beyondOf()}, by ${buffer}. There is no ${sbt.sl_nearest_pd && sbt.sl_far_edge ? "nearer structure" : "previous PD array"} ${bull ? "below" : "above"} the zone to put it behind`;
     if (m === 1 && !sbt.touch_entry) why += `; Model 1 also puts it beyond the testing candle's ${bull ? "low" : "high"}`;
   }
   if (m === 10 && s.mitigation?.swept && sbt.sl_pips <= 0)

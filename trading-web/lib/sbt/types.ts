@@ -91,6 +91,7 @@ export interface Setup {
   previousTop: number;
   previousBottom: number;
   previousTime: number;
+  previousKind: string; // Settings.stopNearest only: "fvg", "order_block", "demand" ("supply") or "low" ("high", a swing point); "" otherwise
   demand: Point; // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
   demandLow: number; // Model 2: that candle's range
   demandHigh: number;
@@ -152,6 +153,12 @@ export interface Settings {
   // previous PD array's near edge): the stop beyond the far edge of the
   // previous PD array and of the zone. Unset or false: the C++ rule.
   stopFarEdge?: boolean;
+  // The website's option, with stopFarEdge (the C++ takes only a PD array that
+  // lies wholly beyond the zone): the previous PD array is the nearest
+  // structure that reaches beyond the zone: an order block, demand (supply) or
+  // fair value gap, also one that overlaps the zone, or a swing low (bearish:
+  // high), Level 2 included. Unset or false: the C++ rule.
+  stopNearest?: boolean;
   // The website's option (not in the C++, whose area of 1 is the Level 1
   // candle alone, from its extreme to its body): the area of 1 reaches out
   // to the furthest wick beyond Level 1 before the BOS (a sweep beyond Level
@@ -366,6 +373,7 @@ export function makeSetup(): Setup {
     previousTop: 0,
     previousBottom: 0,
     previousTime: 0,
+    previousKind: "",
     demand: makePoint(),
     demandLow: 0,
     demandHigh: 0,

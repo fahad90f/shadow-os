@@ -406,6 +406,7 @@ struct SbtSetup
    double            previousTop;
    double            previousBottom;
    long              previousTime;
+   string            previousKind; // SbtSettings::stopNearest only: "fvg", "order_block", "demand" ("supply") or "low" ("high", a swing point); "" otherwise
    SbtPoint          demand;      // Model 2: the demand (supply) candle; Model 4: the MCOB; Model 5: the SCOB
                                   // (its time and its low, bearish high)
    double            demandLow;   // Model 2: that candle's range
@@ -481,6 +482,7 @@ struct SbtSetup
       previousTop = o.previousTop;
       previousBottom = o.previousBottom;
       previousTime = o.previousTime;
+      previousKind = o.previousKind;
       demand = o.demand;
       demandLow = o.demandLow;
       demandHigh = o.demandHigh;
@@ -540,6 +542,7 @@ struct SbtSetup
       previousTop = 0;
       previousBottom = 0;
       previousTime = 0;
+      previousKind = "";
       demandLow = 0;
       demandHigh = 0;
       direction = SBT_BULLISH;
@@ -581,6 +584,12 @@ struct SbtSettings
    // the previous PD array's near edge): the stop beyond the far edge of the
    // previous PD array and of the zone. False: the C++ rule.
    bool              stopFarEdge;
+   // The website's option, with stopFarEdge (the C++ takes only a PD array
+   // that lies wholly beyond the zone): the previous PD array is the nearest
+   // structure that reaches beyond the zone: an order block, demand (supply)
+   // or fair value gap, also one that overlaps the zone, or a swing low
+   // (bearish: high), Level 2 included. False: the C++ rule.
+   bool              stopNearest;
    // The website's option (not in the C++, whose area of 1 is the Level 1
    // candle alone, from its extreme to its body): the area of 1 reaches out
    // to the furthest wick beyond Level 1 before the BOS (a sweep beyond
@@ -683,6 +692,7 @@ struct SbtSettings
       zoneBody = o.zoneBody;
       stopBufferAtr = o.stopBufferAtr;
       stopFarEdge = o.stopFarEdge;
+      stopNearest = o.stopNearest;
       areaFullWick = o.areaFullWick;
       wickTest = o.wickTest;
       testAfterLeave = o.testAfterLeave;
@@ -724,6 +734,7 @@ struct SbtSettings
       zoneBody = false;
       stopBufferAtr = 0.25;
       stopFarEdge = false;
+      stopNearest = false;
       areaFullWick = false;
       wickTest = false;
       testAfterLeave = false;
@@ -1674,6 +1685,9 @@ private:
    void              Arm(const SbtSetup &setup, SbtEvent &events[]);
    void              Add(const SbtSetup &setup, SbtEvent &events[]);
    void              MarkPrevious(SbtSetup &s);
+   void              MarkNearest(SbtSetup &s);
+   void              ConsiderStop(SbtSetup &s, double edge, double top, double bottom, long time, int index, string kind);
+   void              ConsiderSwing(SbtSetup &s, double edge, const SbtPoint &p);
    bool              ArmModel3(const SbtSetup &setup, int from, int to, SbtEvent &events[]);
    bool              ArmModel4(const SbtSetup &setup, int from, int to, SbtEvent &events[]);
    // 'self': the setup's index in setups[], or -1 for a copy (Follow()).
@@ -3565,6 +3579,11 @@ void CSbtEngine::MarkPrevious(SbtSetup &s)
         }
       return;
      }
+   if(m_settings.stopNearest && m_settings.stopFarEdge)
+     {
+      MarkNearest(s);
+      return;
+     }
    int next = -1;
    for(int k = 0; k < ArraySize(arrays); ++k)
      {
@@ -3581,6 +3600,67 @@ void CSbtEngine::MarkPrevious(SbtSetup &s)
       s.previousBottom = arrays[next].bottom;
       s.previousTime = arrays[next].time;
      }
+  }
+
+// The website's option (SbtSettings::stopNearest): the stop goes beyond the
+// nearest structure whose far side is past the zone (bullish: below it): a PD
+// array of the setup's side, also one that overlaps the zone, Model 2's own
+// order block (the last opposite candle before the BOS), a swing low
+// (bearish: high) or Level 2. One the price has traded through since, by a
+// wick too, does not count. At the area of 2 the zone reaches to Level 2.
+void CSbtEngine::MarkNearest(SbtSetup &s)
+  {
+   bool bull = s.direction == SBT_BULLISH;
+   double edge = bull ? s.zoneBottom : s.zoneTop;
+   if(s.model == 1 || s.model == 71 || s.model == 72)
+      edge = bull ? SbtMin(edge, s.level2.price) : SbtMax(edge, s.level2.price);
+   s.previousTop = 0;
+   s.previousBottom = 0;
+   s.previousTime = 0;
+   s.previousKind = "";
+   if(s.model == 2)
+      ConsiderStop(s, edge, s.demandHigh, s.demandLow, s.demand.time, s.demand.index, "order_block");
+   for(int k = 0; k < ArraySize(arrays); ++k)
+     {
+      if(arrays[k].bullish == bull && !arrays[k].broken && !(arrays[k].kind == SBT_PD_GAP && arrays[k].filled))
+         ConsiderStop(s, edge, arrays[k].top, arrays[k].bottom, arrays[k].time, arrays[k].index, SbtPdName(arrays[k].kind, arrays[k].bullish));
+     }
+   ConsiderSwing(s, edge, s.level2);
+   for(int w = 0; w < ArraySize(swings); ++w)
+     {
+      if(swings[w].high != bull)
+         ConsiderSwing(s, edge, swings[w].point);
+     }
+  }
+
+// One structure for the stop: kept when its far side is past 'edge', nearer
+// than the one kept so far, and no candle since has traded through it.
+void CSbtEngine::ConsiderStop(SbtSetup &s, double edge, double top, double bottom, long time, int index, string kind)
+  {
+   bool bull = s.direction == SBT_BULLISH;
+   double far = bull ? bottom : top;
+   if(top <= bottom || (bull ? far >= edge : far <= edge))
+      return;
+   if(s.previousKind != "" && (bull ? far <= s.previousBottom : far >= s.previousTop))
+      return;
+   for(int i = (index + 1 > m_first ? index + 1 : m_first); i < m_count; ++i)
+     {
+      if(bull ? m_window[i - m_first].low < far : m_window[i - m_first].high > far)
+         return;
+     }
+   s.previousTop = top;
+   s.previousBottom = bottom;
+   s.previousTime = time;
+   s.previousKind = kind;
+  }
+
+// A swing point as such a structure: the candle that made it.
+void CSbtEngine::ConsiderSwing(SbtSetup &s, double edge, const SbtPoint &p)
+  {
+   if(!InWindow(p.index))
+      return;
+   int i = p.index - m_first;
+   ConsiderStop(s, edge, m_window[i].high, m_window[i].low, p.time, p.index, s.direction == SBT_BULLISH ? "low" : "high");
   }
 
 // Arms a Model 3 setup when a fair value gap whose third candle is one of
@@ -3701,6 +3781,10 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
    // back to the zone counts with its open only: the rest is the test.
    if(m_settings.level3Follows)
       s.level3Body = SbtFurtherBody(body, reached && !newExtreme ? c.open : SbtBodyEdge(c, bull), bull);
+   // The nearest structure for the stop, read again once the BOS candle's own
+   // gap is complete, and at the test.
+   if(m_settings.stopNearest && (n == s.bos.index + 1 || reached))
+      MarkPrevious(s);
    s.updated = c.openTime;
    // Models 9 and 10 wait for the previous PD array.
    bool nine = s.model == 9 || s.model == 10;

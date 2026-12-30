@@ -49,6 +49,9 @@
 //   set stopFarEdge 0|1     the website's option; "stopFarEdge" is printed in
 //                           the settings only when it is on (the TypeScript
 //                           harness prints it only when it was given)
+//   set stopNearest 0|1     the website's option, with stopFarEdge (the stop
+//                           beyond the nearest structure); printed only when
+//                           on, a setup's "previousKind" only when set
 // Every double is printed with %.17g, so it reads back exactly. A division
 // by zero (also 0/0) stops the driver, as it stops an MQL5 program.
 #include "mql_prelude.h"
@@ -182,6 +185,8 @@ void setup(std::string &o, const SbtSetup &s)
     num(j.key("previousTop"), s.previousTop);
     num(j.key("previousBottom"), s.previousBottom);
     integer(j.key("previousTime"), s.previousTime);
+    if (s.previousKind != "")
+        str(j.key("previousKind"), s.previousKind);
     point(j.key("demand"), s.demand);
     num(j.key("demandLow"), s.demandLow);
     num(j.key("demandHigh"), s.demandHigh);
@@ -276,6 +281,8 @@ void settings(std::string &o, const SbtSettings &s)
     integer(j.key("keepFinished"), s.keepFinished);
     if (s.stopFarEdge)
         boolean(j.key("stopFarEdge"), s.stopFarEdge);
+    if (s.stopNearest)
+        boolean(j.key("stopNearest"), s.stopNearest);
     if (s.areaFullWick)
         boolean(j.key("areaFullWick"), s.areaFullWick);
     if (s.wickTest)
@@ -306,6 +313,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "zoneBody") s.zoneBody = b;
     else if (key == "stopBufferAtr") s.stopBufferAtr = d;
     else if (key == "stopFarEdge") s.stopFarEdge = b;
+    else if (key == "stopNearest") s.stopNearest = b;
     else if (key == "areaFullWick") s.areaFullWick = b;
     else if (key == "wickTest") s.wickTest = b;
     else if (key == "testAfterLeave") s.testAfterLeave = b;
@@ -403,6 +411,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.zoneBody = true;
     other.stopBufferAtr = 0.7;
     other.stopFarEdge = true;
+    other.stopNearest = true;
     other.areaFullWick = true;
     other.wickTest = true;
     other.testAfterLeave = true;

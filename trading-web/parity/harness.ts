@@ -123,6 +123,7 @@ export function setupJson(s: Setup): Json {
     previousTop: num(s.previousTop),
     previousBottom: num(s.previousBottom),
     previousTime: s.previousTime,
+    ...(s.previousKind ? { previousKind: s.previousKind } : {}), // the website's stopNearest: not in the C++, so only when set
     demand: pointJson(s.demand),
     demandLow: num(s.demandLow),
     demandHigh: num(s.demandHigh),

@@ -462,6 +462,16 @@ as before.)
   edge (a BUY below its top, a SELL above its bottom), which can be right next
   to the entry. The lot size follows the stop, so the risk per trade is the
   same either way.
+- **Stop loss at the nearest structure** (*Settings → Strategy*, on by
+  default; `stopNearest` in `lib/sbt`, the website's own, with the rule
+  above). The structure behind which the stop sits is the nearest one that
+  reaches past the zone: for a BUY the closest order block, demand, unfilled
+  fair value gap or swing low (Level 2 too) below it, also one that overlaps
+  the zone, for a SELL the mirror. Model 2's own order block, the last
+  opposite candle before the break of structure, is one of them. One the price
+  has traded through since does not count. Models 9 and 10 keep the PD array
+  they wait for. Off: only a PD array that lies wholly beyond the zone, which
+  can be much further away.
 - **The area of 1 to the whole wick** (*Settings → Strategy*, on by default;
   the website's own, `areaFullWick` in `lib/sbt`): Models 2, 3, 5, 8A, 8B and 9
   take the area of 1 from the Level 1 candle's body out to the furthest wick

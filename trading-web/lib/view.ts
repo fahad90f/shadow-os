@@ -35,7 +35,8 @@ export interface SetupView {
   mitigation: { price: number; swept: boolean; sweep: number } | null;
   demand: { high: number; low: number; time: number } | null;
   // The previous PD array beyond the zone, behind which the stop sits (none: beyond the zone).
-  previous?: { top: number; bottom: number; time: number } | null;
+  // kind (sl_nearest_pd): "fvg", "order_block", "demand", "supply", or "low" / "high" (a swing point's candle).
+  previous?: { top: number; bottom: number; time: number; kind?: string } | null;
   inducement: { time: number; price: number; top: number; bottom: number; orderBlock: boolean } | null;
   entry: number;
   entryTime: number;

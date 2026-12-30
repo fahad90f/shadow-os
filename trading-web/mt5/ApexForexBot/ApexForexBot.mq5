@@ -143,6 +143,7 @@ input bool              InpValidation       = true;  // The shared validation (m
 input bool              InpStrictImpulse    = false; // Strict impulse-correction
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
+input bool              InpSlNearest        = true;  // Stop beyond the nearest structure (order block, FVG or swing low/high)
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
 input bool              InpWickTest         = true;  // A wick into the zone is the test (it may close back outside, not through)
 input bool              InpTestAfterLeave   = true;  // The first test comes after the price leaves the zone (not the breaking move)
@@ -411,6 +412,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.zoneBody = InpZone == AFB_ZONE_BODY;
    s.stopBufferAtr = InpStopBufferAtr;
    s.stopFarEdge = InpSlFarEdge;
+   s.stopNearest = InpSlNearest;
    s.areaFullWick = InpAreaFullWick;
    s.wickTest = InpWickTest;
    s.testAfterLeave = InpTestAfterLeave;
