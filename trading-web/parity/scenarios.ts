@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type Candle, type Settings } from "../lib/sbt";
-import { all, bar, fiveWavesCharts, formingOf, level3FollowsCharts, longBase, longRun, modelOne, namedCharts, only, pdFirstTestCharts, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
+import { all, bar, fiveWavesCharts, formingOf, level3BodyCharts, level3FollowsCharts, longBase, longRun, modelOne, namedCharts, only, pdFirstTestCharts, side, MODEL_CHARTS } from "../tests/fixtures/sbt-charts";
 import { type Op, type Scenario } from "./harness";
 
 const PARITY = path.dirname(fileURLToPath(import.meta.url));
@@ -455,9 +455,10 @@ export function chartScenarios(): Scenario[] {
         list.push({ name: `chart/${chart.name}/${bull ? "bull" : "bear"}/${name}`, settings: s, ops: feed(candles, PLAIN) });
     }
   }
-  // The website's level3Follows: a new extreme after Level 3 was confirmed (the
-  // option itself is set by run-parity-mql.ts).
-  for (const chart of level3FollowsCharts()) {
+  // The website's level3Follows: a new extreme after Level 3 was confirmed, and
+  // the leg's furthest body on another candle than Level 3's (the option itself
+  // is set by run-parity-mql.ts).
+  for (const chart of [...level3FollowsCharts(), ...level3BodyCharts()]) {
     for (const bull of [true, false]) {
       const candles = side(chart.candles, bull);
       for (const [name, s] of [["all", all()], ["own", only(chart.model)], ["default", {}]] as [string, Partial<Settings>][])

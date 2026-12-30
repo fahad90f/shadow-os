@@ -32,9 +32,9 @@
 //                           array is not traded again, Models 9 and 10);
 //                           printed only when on, and a setup's "pdMitigated"
 //                           only when true
-//   set level3Follows 0|1   the website's option (Level 3 and the target move
-//                           with a new extreme until the test); printed only
-//                           when on
+//   set level3Follows 0|1   the website's option (Level 3 moves with a new
+//                           extreme until the test, the target is the leg's
+//                           furthest body); printed only when on
 //   set fiveWaves 0|1       the website's option (five waves against the
 //                           trend end it; the fifth wave's break is traded);
 //                           printed only when on, a setup's "waves" only when

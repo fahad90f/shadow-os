@@ -524,6 +524,31 @@ function goesOnAfterLevel3(v: readonly Candle[], confirmed: number): Candle[] {
   return out;
 }
 
+// The same option, the target's other half: the leg's furthest body is not
+// that of the candle with the furthest wick (30, up to 106.5).
+// 30 has a long wick and a small body (up to 105.1): 29's body (105.8) is higher.
+function longWickAtLevel3(v: Candle[]): Candle[] {
+  v[30] = bar(30, 105.1, 106.5, 104.9, 105.0);
+  return v;
+}
+
+// 31, after Level 3, opens higher (106.2) than 30's body reaches (105.8) and
+// makes no new high.
+function higherBodyAfterLevel3(v: Candle[]): Candle[] {
+  v[31] = bar(31, 106.2, 106.4, 104.0, 104.2);
+  return v;
+}
+
+// 'body': the candle with the leg's highest body, 'first' what its Level 3 candle's own body gives.
+export function level3BodyCharts(): { name: string; model: number; body: number; first: number; target: number; candles: Candle[] }[] {
+  return [
+    { name: "model1/longWick", model: 1, body: 29, first: 105.1, target: 105.8, candles: longWickAtLevel3(bullish()) },
+    { name: "model4/longWick", model: 4, body: 29, first: 105.1, target: 105.8, candles: longWickAtLevel3(model4Bullish()) },
+    { name: "model1/higherBody", model: 1, body: 31, first: 105.8, target: 106.2, candles: higherBodyAfterLevel3(bullish()) },
+    { name: "model4/higherBody", model: 4, body: 31, first: 105.8, target: 106.2, candles: higherBodyAfterLevel3(model4Bullish()) },
+  ];
+}
+
 // 'extreme': the candle that makes the new high.
 export function level3FollowsCharts(): { name: string; model: number; extreme: number; candles: Candle[] }[] {
   return [
