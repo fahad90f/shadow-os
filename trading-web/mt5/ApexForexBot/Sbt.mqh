@@ -627,6 +627,12 @@ struct SbtSettings
    // mitigation (then only its previous PD array is gone). False: the C++ rule
    // (that touch is not counted, a later one is the test).
    bool              pdFirstTest;
+   // The website's option (not in the C++, where a confirmed Level 3 stays):
+   // while a setup waits for its test, a new extreme of the leg after the BOS
+   // (a buy: a new high; a sell: a new low) made after the pullback that
+   // confirmed Level 3 is Level 3 from then on, and the target is that
+   // candle's body. False: Level 3 and the target stay at the first one.
+   bool              level3Follows;
    // The website's option (not in the C++, which changes the trend only at a
    // break of the external structure): five waves against the trend, inside
    // its own range, end it. In a bullish structure, from its top: wave 1 down,
@@ -682,6 +688,7 @@ struct SbtSettings
       stopEndsStructure = o.stopEndsStructure;
       twoCandleShift = o.twoCandleShift;
       pdFirstTest = o.pdFirstTest;
+      level3Follows = o.level3Follows;
       fiveWaves = o.fiveWaves;
       model1 = o.model1;
       model2 = o.model2;
@@ -722,6 +729,7 @@ struct SbtSettings
       stopEndsStructure = false;
       twoCandleShift = false;
       pdFirstTest = false;
+      level3Follows = false;
       fiveWaves = false;
       model1 = true;
       model2 = true;
@@ -3668,6 +3676,16 @@ void CSbtEngine::Advance(SbtSetup &s, int self, const SbtCandle &c, SbtEvent &ev
          // Once confirmed, Level 3 (the target) stays where it is.
          s.level3Confirmed = true;
         }
+      else
+         if(newExtreme && m_settings.level3Follows)
+           {
+            // The website's option (SbtSettings::level3Follows): the leg went
+            // on after that pullback, before any test of the zone. Its new
+            // extreme is Level 3, and the target; what the pullback left (an
+            // inducement) stands.
+            SbtSetPoint(s.level3, c.openTime, bull ? c.high : c.low, n);
+            s.level3Body = SbtBodyEdge(c, bull);
+           }
    s.updated = c.openTime;
    // Models 9 and 10 wait for the previous PD array.
    bool nine = s.model == 9 || s.model == 10;

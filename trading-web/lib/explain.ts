@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean; level3_follows?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -141,7 +141,7 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const l3 = !!(s.level3 && s.level3.time);
   add("Level 3 (mark 3)", l3
     ? `${at(s.level3)}: the ${bull ? "high" : "low"} of the leg after the BOS. `
-      + (s.level3Confirmed ? `Confirmed: a later candle closed ${bull ? "below the low" : "above the high"} of the candle that made it, so it stays there.`
+      + (s.level3Confirmed ? `Confirmed: a later candle closed ${bull ? "below the low" : "above the high"} of the candle that made it${ctx.sbt.level3_follows ? `. A new ${bull ? "high" : "low"} before the test moves it, and the target.` : ", so it stays there."}`
         : "Still forming: it follows the leg until a pullback confirms it. No entry before that.")
     : "The leg after the BOS has not made it yet.", s.level3Confirmed ? "done" : "waiting");
 

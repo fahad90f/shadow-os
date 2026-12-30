@@ -505,6 +505,34 @@ export function pdFirstTestCharts(): { name: string; candles: Candle[] }[] {
   ];
 }
 
+// The website's level3Follows (Level 3 and the target follow a new extreme):
+// a chart whose Level 3 (30) is confirmed by candle 'confirmed', and then
+// three candles more before the way back to the zone: the first makes a new
+// high (107.6) and closes at 106.3 (under 30's high: no new break of
+// structure), the other two come back to where the pullback was. The chart's
+// own candles follow, and one more that goes above the new high.
+function goesOnAfterLevel3(v: readonly Candle[], confirmed: number): Candle[] {
+  const p = v[confirmed].close;
+  const out = v.slice(0, confirmed + 1);
+  const add = (o: number, h: number, l: number, c: number) => out.push(bar(out.length, o, h, l, c));
+  add(p, 107.6, p - 0.1, 106.3);
+  add(106.3, 106.4, 105.0, 105.1);
+  add(105.1, 105.2, p - 0.1, p);
+  for (const c of v.slice(confirmed + 1)) add(c.open, c.high, c.low, c.close);
+  const last = out[out.length - 1].close;
+  add(last, 107.8, last - 0.2, 107.7);
+  return out;
+}
+
+// 'extreme': the candle that makes the new high.
+export function level3FollowsCharts(): { name: string; model: number; extreme: number; candles: Candle[] }[] {
+  return [
+    { name: "model1/goesOn", model: 1, extreme: 32, candles: goesOnAfterLevel3(bullish(), 31) },
+    { name: "model3/goesOn", model: 3, extreme: 33, candles: goesOnAfterLevel3(model3Bullish(), 32) },
+    { name: "model4/goesOn", model: 4, extreme: 32, candles: goesOnAfterLevel3(model4Bullish(), 31) },
+  ];
+}
+
 // The website's fiveWaves (the 5 waves rule): five waves down inside the
 // bullish structure of bullish() (Level 1 103.5, Level 2 100.0, the BOS at 28).
 // The top 106.5 at 29; wave 1 down to 103.9 (31), a turn at 32; wave 2 up to
