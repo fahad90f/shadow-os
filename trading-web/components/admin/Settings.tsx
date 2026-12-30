@@ -41,7 +41,7 @@ const ABOUT: Record<string, [string, string?, string?]> = {
   model_order: ["Models in order, 1 to 10"], next_after_close: ["Next model at once after a close"], conditions: ["Model conditions"],
   strict_impulse: ["Strict impulse"], wick_test: ["A wick counts as the test"], test_after_leave: ["Test only after the price leaves the zone"],
   touch_entry: ["Enter on the first touch"], require_pd_array: ["A PD array is required"], validation: ["Shared validation"],
-  sl_far_edge: ["Stop beyond the far edge"], area_full_wick: ["Area to the full wick"],
+  sl_far_edge: ["Stop beyond the far edge"], sl_nearest_pd: ["Stop at the nearest structure", "", "Order block, gap, demand/supply or swing low/high."], area_full_wick: ["Area to the full wick"],
 };
 const nameOf = (k: string) => ABOUT[k]?.[0]
   ?? (isModel(k) ? `Model ${k.slice(5).toUpperCase()}` : k.replace(/_/g, " ").replace(/\b(pd|qml|atr|sl|tp|ai)\b/gi, (m) => m.toUpperCase()).replace(/^./, (c) => c.toUpperCase()));

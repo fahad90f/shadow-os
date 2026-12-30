@@ -176,6 +176,10 @@ export default function SettingsPage() {
                    sub="On (the default): a BUY's stop goes below the bottom of the previous demand and of the zone, a SELL's above the top of the previous supply and of the zone, plus the stop buffer (0.25 ATR): the price has to break through the whole PD array to stop the trade. Off: just inside the previous PD array's near edge (a BUY below its top, a SELL above its bottom), as the desktop app does; that stop can sit very close to the entry. The lot size follows the stop, so the risk per trade stays the same either way.">
             {sw("sl_far_edge", "Stop loss beyond the whole previous PD array")}
           </Setting>
+          <Setting title="Stop loss at the nearest PD array, order block, gap or low (every model but 9 and 10)"
+                   sub="On (the default): the stop goes a few points (the stop buffer) past the nearest structure that reaches beyond the zone: for a BUY the closest order block, demand, fair value gap or swing low below it, for a SELL the closest order block, supply, gap or swing high above it. A structure the price already traded through does not count. Off: only a PD array that lies wholly beyond the zone counts, which can be much further away. It works with the switch above on. The lot size follows the stop, so the risk per trade stays the same either way.">
+            {sw("sl_nearest_pd", "Stop loss at the nearest structure")}
+          </Setting>
           <Setting title="Area of 1 to the whole wick (Models 2, 3, 5, 8A, 8B, 9)"
                    sub="On (the default): the area of 1 runs from the Level 1 candle's body out to the furthest wick beyond Level 1 before the break of structure, so a candle that swept beyond Level 1 without closing beyond it is part of it (the whole wick). Off: the Level 1 candle alone, from its extreme to its body, as the desktop app does.">
             {sw("area_full_wick", "Area of 1 to the whole wick")}

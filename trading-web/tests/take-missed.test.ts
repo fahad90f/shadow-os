@@ -349,6 +349,9 @@ describe("with break-even on", () => {
 describe("with the trailing stop on", () => {
   it("the stop moves as it does live: +1R locked in candle 35, and candle 36 opens there", async () => {
     expect(await settings.changeSetting("risk", "trail_r", 1)).toBe("");
+    // The stop just beyond the zone, near enough for candle 35 to reach +1R (the
+    // nearest structure, the base under the zone, would put it 0.5 lower).
+    expect(await settings.changeSetting("sbt", "sl_nearest_pd", false)).toBe("");
     let r: Awaited<ReturnType<typeof bot.takeMissed>>;
     try {
       feeds.PAXGUSD = chart(base, 37, 38, [bar(36, 102.9, 106.6, 102.8, 106.2), bar(37, 106.2, 106.3, 106.0, 106.1), bar(38, 106.1, 106.2, 106.0, 106.1)]);
