@@ -527,6 +527,8 @@ as before.)
   BOS, to that candle's own wick, as the desktop app; it can stand several
   candles after Level 2 and leave Level 2's wick outside the zone. For Model 10
   a PD array that starts right where Level 2's wick ended lies beyond the zone.
+  Models 2 to 5, 8A, 8B and 9 are the same either way: their condition "the area
+  of 2 overlaps the previous structure's area of 1" reads it as with this off.
 - **After a trade closes, the next model at once** (*Settings → Strategy*, on
   by default; the website's own, `nextAfterClose` in `lib/sbt`): with the
   order of the models, when the trade on a structure closes, at its target,

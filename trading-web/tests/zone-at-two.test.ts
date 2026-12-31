@@ -72,6 +72,26 @@ describe("the area of 2 at point 2", () => {
     expect(s.zoneTop).toBeCloseTo(2.12 - 1.05966, 9);
   });
 
+  it("leaves every other model alone: Models 2 to 5, 8A, 8B and 9 have the same setups, areas and conditions with it on and off", () => {
+    const files: [string, string][] = [["XAUUSD", "../parity/data/paxg-1h.csv"], ["EURUSD", "fixtures/eurusd-3m-2026-12-31.csv"], ["GBPUSD", "fixtures/gbpusd-15m-2026-12-31.csv"], ["EURUSD", "fixtures/eurusd-30m-2026-12-31.csv"]];
+    let blocked = 0, armed = 0;
+    for (const [symbol, file] of files) for (const o of [{}, { validation: true, strict_impulse: false }]) {
+      const v = read(file), setups = (on: boolean) => {
+        const first = new Map<string, unknown[]>();
+        for (const { kind, setup: x } of run(symbol, v, { ...o, zone_at_two: on })) {
+          const overlap = kind === "invalidated" && x.note.startsWith("the area of 2 overlaps");
+          if (AREA2.includes(x.model) || !x.model || !(kind === "armed" || overlap) || first.has(x.id)) continue;
+          first.set(x.id, [kind, x.zoneBottom, x.zoneTop, x.zoneTime, x.gapBottom, x.gapTop, x.previousBottom, x.previousTop, x.level3Body]);
+          if (overlap) blocked++; else armed++;
+        }
+        return [...first];
+      };
+      expect(setups(true)).toEqual(setups(false));
+    }
+    expect(armed).toBeGreaterThan(200);
+    expect(blocked).toBeGreaterThan(20);
+  });
+
   it("on a year of real gold candles: every area of 2 reaches point 2, and its candle is the last opposite one there", () => {
     const v = read("../parity/data/paxg-1h.csv"), at = new Map(v.map((c, i) => [c.openTime, i]));
     const list = run("XAUUSD", v).filter((e) => e.kind === "armed" && AREA2.includes(e.setup.model)).map((e) => e.setup);
