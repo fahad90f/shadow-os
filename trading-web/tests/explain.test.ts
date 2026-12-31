@@ -88,7 +88,7 @@ describe("why this setup", () => {
     expect(step(steps, "Level 1").text).toContain("external low");
     expect(step(steps, "Break of structure").text).toContain("below Level 1");
     expect(step(steps, "Break of structure").text).toContain("looks for a SELL");
-    expect(step(steps, "The MCOB").text).toContain("last bullish candle before the BOS");
+    expect(step(steps, "The MCOB").text).toContain("highest bullish candle before the BOS");
     expect(step(steps, "The fair value gap after it")).toMatchObject({ state: "done" });
     expect(step(steps, "The fair value gap after it").text).toContain("MCOB plus the gap make Model 4");
     expect(step(steps, "The retest").text).toBe(`The test candle of ${stamp(min(50))} closed at ${price(19_850)}, inside the MCOB zone, `

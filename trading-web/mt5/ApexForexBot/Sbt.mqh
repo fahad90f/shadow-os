@@ -585,6 +585,10 @@ struct SbtSettings
    // is marked at Level 2: the last opposite candle at or before it, and out
    // to Level 2's own wick. False: the C++ rule.
    bool              zoneAtTwo;
+   // The website's option (the C++ takes the last opposite candle before the
+   // BOS): the order block of Models 4 (MCOB) and 5 (SCOB) is the lowest
+   // bearish candle, for a sell the highest bullish one. False: the C++ rule.
+   bool              blockExtreme;
    double            stopBufferAtr;     // the stop beyond the zone, in ATRs
    // The website's option (not in the C++, which keeps the stop just inside
    // the previous PD array's near edge): the stop beyond the far edge of the
@@ -697,6 +701,7 @@ struct SbtSettings
       swingStrength = o.swingStrength;
       zoneBody = o.zoneBody;
       zoneAtTwo = o.zoneAtTwo;
+      blockExtreme = o.blockExtreme;
       stopBufferAtr = o.stopBufferAtr;
       stopFarEdge = o.stopFarEdge;
       stopNearest = o.stopNearest;
@@ -740,6 +745,7 @@ struct SbtSettings
       swingStrength = 2;
       zoneBody = false;
       zoneAtTwo = false;
+      blockExtreme = false;
       stopBufferAtr = 0.25;
       stopFarEdge = false;
       stopNearest = false;
@@ -3285,14 +3291,18 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
       bool fourMade = false;
       if(m_settings.model4)
         {
+         // The website's option (SbtSettings::blockExtreme): the lowest bearish
+         // (highest bullish) candle of the move, not the last one.
          int mc = -1;
          for(int i = n - 1; i > one.index; --i)
            {
-            if(bull ? SbtBearishCandle(m_window[i - m_first]) : SbtBullishCandle(m_window[i - m_first]))
-              {
+            int w = i - m_first;
+            if(!(bull ? SbtBearishCandle(m_window[w]) : SbtBullishCandle(m_window[w])))
+               continue;
+            if(mc < 0 || (bull ? m_window[w].low < m_window[mc - m_first].low : m_window[w].high > m_window[mc - m_first].high))
                mc = i;
+            if(!m_settings.blockExtreme)
                break;
-              }
            }
          // On the area of 1 the candle is a SCOB: Model 5's setup.
          if(mc >= 0 && m_settings.model5 && mc > l2 && SbtOnArea(m_window[mc - m_first], oneTop, oneBottom))
@@ -3329,11 +3339,12 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          for(int i = n - 1; i > l2; --i)
            {
             int w = i - m_first;
-            if((bull ? SbtBearishCandle(m_window[w]) : SbtBullishCandle(m_window[w])) && SbtOnArea(m_window[w], oneTop, oneBottom))
-              {
+            if(!(bull ? SbtBearishCandle(m_window[w]) : SbtBullishCandle(m_window[w])) || !SbtOnArea(m_window[w], oneTop, oneBottom))
+               continue;
+            if(sc < 0 || (bull ? m_window[w].low < m_window[sc - m_first].low : m_window[w].high > m_window[sc - m_first].high))
                sc = i;
+            if(!m_settings.blockExtreme) // the option: the lowest (highest) one on the area
                break;
-              }
            }
          SbtSetup m;
          m = base;

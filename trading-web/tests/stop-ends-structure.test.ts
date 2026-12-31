@@ -29,12 +29,15 @@ function run(candles: Candle[], stopEndsStructure: boolean, release: "" | "stop"
   const engine = new Engine({ ...sbtRules(normalize({})), stopEndsStructure, validation: false });
   const handed: Handed[] = [];
   const all: Event[] = [];
+  const ended = new Map<string, Setup>(); // closed because the model ahead was stopped, over the whole run
   for (const c of candles) {
     if (release)
       for (const s of engine.setups())
         if (statusName(s.status) === "entered" && s.entryTime < c.openTime) engine.release(s.id, c.openTime, release === "stop");
     const events = engine.close(c);
     all.push(...events);
+    for (const s of engine.setups())
+      if (s.note.includes("was stopped out on the structure: a market structure shift ended it")) ended.set(s.id, { ...s });
     for (const e of events) {
       if ((e.kind !== "armed" && e.kind !== "triggered" && e.kind !== "entered") || !(e.setup.shiftedFrom > 0) || !e.setup.shiftedOnStop) continue;
       const from = engine.setups().find((x) => x.model === e.setup.shiftedFrom && x.direction === e.setup.direction
@@ -42,7 +45,7 @@ function run(candles: Candle[], stopEndsStructure: boolean, release: "" | "stop"
       handed.push({ setup: e.setup, from: from ? statusName(from.status) : "" });
     }
   }
-  return { handed, all, setups: engine.setups() };
+  return { handed, all, ended: [...ended.values()] };
 }
 
 describe("a stop ends the structure", () => {
@@ -59,9 +62,8 @@ describe("a stop ends the structure", () => {
     expect(off.handed.filter((h) => h.from === "stopped").length).toBeGreaterThan(0); // the old rule, on these candles
     expect(on.handed.filter((h) => h.from === "stopped")).toEqual([]);
     // The models held back behind a stopped trade are closed, and say why.
-    const ended = on.setups.filter((s) => s.note.includes("was stopped out on the structure: a market structure shift ended it"));
-    expect(ended.length).toBeGreaterThan(0);
-    for (const s of ended) expect(statusName(s.status)).toBe("invalidated");
+    expect(on.ended.length).toBeGreaterThan(20);
+    for (const s of on.ended) expect(statusName(s.status)).toBe("invalidated");
   });
 
   it("still hands it on at a target, and from Models 2 to 5 to Model 1 before any trade", () => {

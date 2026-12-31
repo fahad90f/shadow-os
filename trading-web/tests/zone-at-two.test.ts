@@ -17,8 +17,10 @@ const read = (file: string): Candle[] => fs.readFileSync(path.join(__dirname, fi
   .map((f) => ({ openTime: +f[0], open: +f[1], high: +f[2], low: +f[3], close: +f[4], volume: 1, closed: true }));
 const flip = (v: Candle[], mid: number): Candle[] =>
   v.map((c) => ({ ...c, open: 2 * mid - c.open, high: 2 * mid - c.low, low: 2 * mid - c.high, close: 2 * mid - c.close }));
+// With the MCOB as the last candle before the break (ob_extreme off), so that
+// Model 1 has these structures: at the extreme candle they are Model 4's.
 function run(symbol: string, v: readonly Candle[], o: Partial<SbtSettings> = {}): Event[] {
-  const e = new Engine(sbtRules(normalize({ symbol, sbt: { ...SBT_DEFAULTS, ...o } } as never)));
+  const e = new Engine(sbtRules(normalize({ symbol, sbt: { ...SBT_DEFAULTS, ob_extreme: false, ...o } } as never)));
   e.setLive(true);
   return v.flatMap((c) => e.close(c).map((x) => ({ ...x, setup: { ...x.setup } })));
 }

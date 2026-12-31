@@ -1587,12 +1587,17 @@ export class Engine {
       // A structure Model 4 takes is not Model 1's (and the other way round).
       let fourMade = false;
       if (this.m_settings.model4) {
+        // The website's option (Settings.blockExtreme): the lowest bearish
+        // (highest bullish) candle of the move, not the last one.
         let mc = -1;
         for (let i = n - 1; i > one.index; --i) {
-          if (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i))) {
+          const x = this.at(i);
+          if (bull ? !bearishCandle(x) : !bullishCandle(x))
+            continue;
+          if (mc < 0 || (bull ? x.low < this.at(mc).low : x.high > this.at(mc).high))
             mc = i;
+          if (!this.m_settings.blockExtreme)
             break;
-          }
         }
         // On the area of 1 the candle is a SCOB: Model 5's setup.
         if (mc >= 0 && this.m_settings.model5 && mc > l2 && onArea(this.at(mc)))
@@ -1624,10 +1629,12 @@ export class Engine {
         let sc = -1;
         for (let i = n - 1; i > l2; --i) {
           const x = this.at(i);
-          if ((bull ? bearishCandle(x) : bullishCandle(x)) && onArea(x)) {
+          if ((bull ? !bearishCandle(x) : !bullishCandle(x)) || !onArea(x))
+            continue;
+          if (sc < 0 || (bull ? x.low < this.at(sc).low : x.high > this.at(sc).high))
             sc = i;
+          if (!this.m_settings.blockExtreme) // the option: the lowest (highest) one on the area
             break;
-          }
         }
         const m = copySetup(base);
         m.model = 5;
