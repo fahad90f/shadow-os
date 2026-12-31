@@ -45,7 +45,8 @@ describe("why this setup", () => {
     expect(bos.text).toContain("looks for a BUY");
     expect(step(steps, "Shared structure validation")).toMatchObject({ state: "info" });
     expect(step(steps, "Shared structure validation").text).toContain("Off in Settings");
-    expect(step(steps, "The Level 2 zone").text).toContain("lowest bearish candle between Level 1 and the BOS");
+    expect(step(steps, "The Level 2 zone").text).toContain("the bearish candle at Level 2");
+    expect(step(explainSetup(setup(), ctx({ zone_at_two: false })), "The Level 2 zone").text).toContain("lowest bearish candle between Level 1 and the BOS");
     expect(step(steps, "Conditions").text).toContain("not mitigated");
     expect(step(steps, "Level 3")).toMatchObject({ state: "done" });
     // The default: a new high before the test still moves it. Off: it stays.

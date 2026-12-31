@@ -1463,8 +1463,18 @@ export class Engine {
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
       // (bearish setup) between Level 1 and the BOS.
+      // The website's option (Settings.zoneAtTwo): the one the price made
+      // Level 2 with, the last such candle at or before Level 2; only when
+      // there is none, the lowest (highest) one after it.
       let z = -1;
-      for (let i = one.index + 1; i < n; ++i) {
+      if (this.m_settings.zoneAtTwo) {
+        for (let i = l2; i > one.index && z < 0; --i) {
+          if (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i)))
+            z = i;
+        }
+      }
+      const atTwo = z >= 0;
+      for (let i = one.index + 1; i < n && !atTwo; ++i) {
         const x = this.at(i);
         if (bull ? !bearishCandle(x) : !bullishCandle(x))
           continue;
@@ -1480,6 +1490,11 @@ export class Engine {
         } else {
           zTop = zc.high;
           zBottom = this.m_settings.zoneBody ? min(zc.open, zc.close) : zc.low;
+        }
+        // The website's option: out to Level 2 itself, its whole wick.
+        if (this.m_settings.zoneAtTwo) {
+          if (bull) zBottom = min(zBottom, base.level2.price);
+          else zTop = max(zTop, base.level2.price);
         }
       }
       // When Models 1 to 5 do not apply (the trader's conditions; Models
@@ -1715,8 +1730,11 @@ export class Engine {
               pd = true;
             if (a.kind === PdKind.FairValueGap && a.filled)
               continue;
-            if (bull ? a.top >= zBottom : a.bottom <= zTop)
-              continue;
+            if (bull ? a.top >= zBottom : a.bottom <= zTop) {
+              // One that starts right where Level 2's wick ended lies beyond the area.
+              if (!this.m_settings.zoneAtTwo || (bull ? a.top > zBottom : a.bottom < zTop))
+                continue;
+            }
             if (!next || (bull ? a.top > next.top : a.bottom < next.bottom))
               next = a;
           }
