@@ -1463,18 +1463,8 @@ export class Engine {
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
       // (bearish setup) between Level 1 and the BOS.
-      // The website's option (Settings.zoneAtTwo): the one the price made
-      // Level 2 with, the last such candle at or before Level 2; only when
-      // there is none, the lowest (highest) one after it.
       let z = -1;
-      if (this.m_settings.zoneAtTwo) {
-        for (let i = l2; i > one.index && z < 0; --i) {
-          if (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i)))
-            z = i;
-        }
-      }
-      const atTwo = z >= 0;
-      for (let i = one.index + 1; i < n && !atTwo; ++i) {
+      for (let i = one.index + 1; i < n; ++i) {
         const x = this.at(i);
         if (bull ? !bearishCandle(x) : !bullishCandle(x))
           continue;
@@ -1482,7 +1472,7 @@ export class Engine {
           z = i;
       }
       let zTop = 0, zBottom = 0;
-      if (z >= 0) {
+      const mark = (): void => {
         const zc = this.at(z);
         if (bull) {
           zBottom = zc.low;
@@ -1491,11 +1481,24 @@ export class Engine {
           zTop = zc.high;
           zBottom = this.m_settings.zoneBody ? min(zc.open, zc.close) : zc.low;
         }
-        // The website's option: out to Level 2 itself, its whole wick.
-        if (this.m_settings.zoneAtTwo) {
-          if (bull) zBottom = min(zBottom, base.level2.price);
-          else zTop = max(zTop, base.level2.price);
+      };
+      if (z >= 0)
+        mark();
+      // Condition 4 of Models 1 to 5 (below) reads the area as marked here.
+      const overTop = zTop, overBottom = zBottom;
+      // The website's option (Settings.zoneAtTwo): the candle the price made
+      // Level 2 with, the last such one at or before Level 2 (when there is
+      // none, the one above), and out to Level 2 itself, its whole wick.
+      if (this.m_settings.zoneAtTwo && z >= 0) {
+        for (let i = l2; i > one.index; --i) {
+          if (bull ? bearishCandle(this.at(i)) : bullishCandle(this.at(i))) {
+            z = i;
+            mark();
+            break;
+          }
         }
+        if (bull) zBottom = min(zBottom, base.level2.price);
+        else zTop = max(zTop, base.level2.price);
       }
       // When Models 1 to 5 do not apply (the trader's conditions; Models
       // 7A to 10 are for these markets). 4: the area of 2 overlaps the
@@ -1506,7 +1509,7 @@ export class Engine {
       if (bull) this.m_previousOneBull = area; else this.m_previousOneBear = area;
       const conditions = this.m_settings.conditions;
       let overlap = "";
-      if (conditions && prev.valid && z >= 0 && zTop >= prev.bottom && zBottom <= prev.top)
+      if (conditions && prev.valid && z >= 0 && overTop >= prev.bottom && overBottom <= prev.top)
         overlap = "the area of 2 overlaps the previous structure's area of 1";
       // 1: a zone already tested before the BOS (price left it and came
       // back into it) is mitigated.

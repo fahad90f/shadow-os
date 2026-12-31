@@ -1692,6 +1692,7 @@ private:
    bool              Mitigated(int zoneIndex, double top, double bottom, int n, bool bull);
    void              Arm(const SbtSetup &setup, SbtEvent &events[]);
    void              Add(const SbtSetup &setup, SbtEvent &events[]);
+   void              MarkZone(const SbtCandle &zc, bool bull, double &zTop, double &zBottom);
    void              MarkPrevious(SbtSetup &s);
    void              MarkNearest(SbtSetup &s);
    void              ConsiderStop(SbtSetup &s, double edge, double top, double bottom, long time, int index, string kind);
@@ -3166,20 +3167,8 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
       // (bearish setup) between Level 1 and the BOS.
-      // The website's option (SbtSettings::zoneAtTwo): the one the price made
-      // Level 2 with, the last such candle at or before Level 2; only when
-      // there is none, the lowest (highest) one after it.
       int z = -1;
-      if(m_settings.zoneAtTwo)
-        {
-         for(int i = l2; i > one.index && z < 0; --i)
-           {
-            if(bull ? SbtBearishCandle(m_window[i - m_first]) : SbtBullishCandle(m_window[i - m_first]))
-               z = i;
-           }
-        }
-      bool atTwo = z >= 0;
-      for(int i = one.index + 1; i < n && !atTwo; ++i)
+      for(int i = one.index + 1; i < n; ++i)
         {
          int w = i - m_first;
          if(bull ? !SbtBearishCandle(m_window[w]) : !SbtBullishCandle(m_window[w]))
@@ -3189,27 +3178,27 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
         }
       double zTop = 0, zBottom = 0;
       if(z >= 0)
+         MarkZone(m_window[z - m_first], bull, zTop, zBottom);
+      // Condition 4 of Models 1 to 5 (below) reads the area as marked here.
+      double overTop = zTop, overBottom = zBottom;
+      // The website's option (SbtSettings::zoneAtTwo): the candle the price
+      // made Level 2 with, the last such one at or before Level 2 (when there
+      // is none, the one above), and out to Level 2 itself, its whole wick.
+      if(m_settings.zoneAtTwo && z >= 0)
         {
-         SbtCandle zc;
-         zc = m_window[z - m_first];
+         for(int i = l2; i > one.index; --i)
+           {
+            if(bull ? SbtBearishCandle(m_window[i - m_first]) : SbtBullishCandle(m_window[i - m_first]))
+              {
+               z = i;
+               MarkZone(m_window[z - m_first], bull, zTop, zBottom);
+               break;
+              }
+           }
          if(bull)
-           {
-            zBottom = zc.low;
-            zTop = m_settings.zoneBody ? SbtMax(zc.open, zc.close) : zc.high;
-           }
+            zBottom = SbtMin(zBottom, base.level2.price);
          else
-           {
-            zTop = zc.high;
-            zBottom = m_settings.zoneBody ? SbtMin(zc.open, zc.close) : zc.low;
-           }
-         // The website's option: out to Level 2 itself, its whole wick.
-         if(m_settings.zoneAtTwo)
-           {
-            if(bull)
-               zBottom = SbtMin(zBottom, base.level2.price);
-            else
-               zTop = SbtMax(zTop, base.level2.price);
-           }
+            zTop = SbtMax(zTop, base.level2.price);
         }
       // When Models 1 to 5 do not apply (the trader's conditions; Models
       // 7A to 10 are for these markets). 4: the area of 2 overlaps the
@@ -3230,7 +3219,7 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
          m_previousOneBear = areaOne;
       bool conditions = m_settings.conditions;
       string overlap = "";
-      if(conditions && prev.valid && z >= 0 && zTop >= prev.bottom && zBottom <= prev.top)
+      if(conditions && prev.valid && z >= 0 && overTop >= prev.bottom && overBottom <= prev.top)
          overlap = "the area of 2 overlaps the previous structure's area of 1";
       // SBT Model 2: the area of 1 (the Level 1 candle from its extreme to
       // its body) and the last opposite candle before the BOS whose body
@@ -3631,6 +3620,23 @@ void CSbtEngine::MarkPrevious(SbtSetup &s)
       s.previousTop = arrays[next].top;
       s.previousBottom = arrays[next].bottom;
       s.previousTime = arrays[next].time;
+     }
+  }
+
+// The Level 2 zone of the candle that marks it: from its low up to its high or
+// the top of its body (bearish: from its high down to its low or the bottom
+// of its body), by zoneBody.
+void CSbtEngine::MarkZone(const SbtCandle &zc, bool bull, double &zTop, double &zBottom)
+  {
+   if(bull)
+     {
+      zBottom = zc.low;
+      zTop = m_settings.zoneBody ? SbtMax(zc.open, zc.close) : zc.high;
+     }
+   else
+     {
+      zTop = zc.high;
+      zBottom = m_settings.zoneBody ? SbtMin(zc.open, zc.close) : zc.low;
      }
   }
 
