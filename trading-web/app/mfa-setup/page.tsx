@@ -49,52 +49,48 @@ export default function MfaSetupPage() {
   return (
     <main className="login">
       <Disclaimer />
-      <div className="login-stage" style={{ margin: "0 auto" }}>
-        <div className="login-card">
-          <div className="login-form">
-            <div className="login-brand">
-              <Logo height={48} />
-              <div>
-                <h2>Two-step sign-in</h2>
-                <div className="tiny muted">Required for every account</div>
-              </div>
-            </div>
-            {!codes && (
-              <>
-                <p className="small muted">
-                  1. Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy …) and scan this code.
-                </p>
-                {started ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={started.qr} alt="QR code for the authenticator app" width={200} height={200} style={{ background: "#fff", borderRadius: 8, alignSelf: "center" }} />
-                ) : !error ? <span className="spin" /> : null}
-                {started && (
-                  <p className="tiny muted" style={{ wordBreak: "break-all" }}>
-                    No camera? Type this key in the app instead: <code className="mono">{started.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
-                  </p>
-                )}
-                <p className="small muted">2. Type the 6-digit code the app shows.</p>
-                <div className="login-field">
-                  <label htmlFor="mfa-code">Code</label>
-                  <input id="mfa-code" className="input mono" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="123456"
-                         value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
-                </div>
-                {error && <p className="small down" role="alert">{error}</p>}
-                <button className="btn primary" disabled={busy || code.length !== 6 || !started} onClick={enable}>{busy ? <span className="spin" /> : "Turn on"}</button>
-                <button className="btn" onClick={async () => { await fetch(`${BASE_PATH}/api/login`, { method: "DELETE" }); window.location.href = `${BASE_PATH}/login`; }}>Sign out</button>
-              </>
-            )}
-            {codes && (
-              <>
-                <p className="small">Two-step sign-in is on. <b>Keep these recovery codes</b> somewhere safe (a password manager or on paper). Each one signs you in once if you lose your phone. They are shown only now.</p>
-                <pre className="mono" style={{ columns: 2, background: "rgba(255,255,255,.06)", padding: 12, borderRadius: 8 }}>{codes.join("\n")}</pre>
-                <button className="btn" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy the codes</button>
-                <label className="small"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I have saved them</label>
-                <button className="btn primary" disabled={!saved} onClick={() => { window.location.href = `${BASE_PATH}/`; }}>Continue</button>
-              </>
-            )}
+      <div className="login-card">
+        <div className="login-brand">
+          <Logo height={48} />
+          <div>
+            <h1>Two-step sign-in</h1>
+            <p className="small muted">Required for every account</p>
           </div>
         </div>
+        {!codes && (
+          <>
+            <p className="small muted">
+              1. Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy …) and scan this code.
+            </p>
+            {started ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={started.qr} alt="QR code for the authenticator app" width={200} height={200} style={{ background: "#fff", borderRadius: 8, alignSelf: "center" }} />
+            ) : !error ? <span className="spin" /> : null}
+            {started && (
+              <p className="tiny muted" style={{ wordBreak: "break-all" }}>
+                No camera? Type this key in the app instead: <code className="mono">{started.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              </p>
+            )}
+            <p className="small muted">2. Type the 6-digit code the app shows.</p>
+            <div className="login-field">
+              <label htmlFor="mfa-code">Code</label>
+              <input id="mfa-code" className="input mono" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="123456"
+                     value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+            </div>
+            {error && <p className="small down" role="alert">{error}</p>}
+            <button className="btn primary" disabled={busy || code.length !== 6 || !started} onClick={enable}>{busy ? <span className="spin" /> : "Turn on"}</button>
+            <button className="btn" onClick={async () => { await fetch(`${BASE_PATH}/api/login`, { method: "DELETE" }); window.location.href = `${BASE_PATH}/login`; }}>Sign out</button>
+          </>
+        )}
+        {codes && (
+          <>
+            <p className="small">Two-step sign-in is on. <b>Keep these recovery codes</b> somewhere safe (a password manager or on paper). Each one signs you in once if you lose your phone. They are shown only now.</p>
+            <pre className="codes">{codes.join("\n")}</pre>
+            <button className="btn" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy the codes</button>
+            <label className="small"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I have saved them</label>
+            <button className="btn primary" disabled={!saved} onClick={() => { window.location.href = `${BASE_PATH}/`; }}>Continue</button>
+          </>
+        )}
       </div>
     </main>
   );

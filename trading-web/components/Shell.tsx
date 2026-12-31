@@ -1,11 +1,12 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The frame around every page: the command deck at the top (the mark, the
-// pages, the clock, the account), the ticker of the watchlist under it, the
-// status bar at the bottom, and on a phone a dock of the pages.
+// The frame around every page: the pages at the left (icons only on a narrow
+// window, a bar at the bottom on a phone), a header with the page's name, the
+// prices' state, the clock and the account, the watchlist's prices under it,
+// and the status bar at the bottom.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconAbout, IconAlerts, IconAnalysis, IconBroker, IconDesk, IconHistory, IconLive, IconModels, IconPortfolio, IconRisk, IconServer, IconSettings } from "./Icons";
 import logo from "./apex-logo.png";
 import { Disclaimer } from "./Disclaimer";
@@ -18,19 +19,20 @@ import { ago, price, signedPct } from "@/lib/format";
 // sees Live, History, Portfolio, Risk, its own MT5 and About. The pages
 // are also enforced on the server (proxy.ts), so this only hides the links.
 const OWNER = "fahad";
+// The menu, in groups: trading, the broker's side, the AI, the site itself.
 const PAGES = [
-  { href: "/", title: "Live", long: "Live Trading", icon: IconLive, owner: false },
-  { href: "/analysis", title: "Analysis", long: "AI Analysis", icon: IconAnalysis, owner: true },
-  { href: "/desk", title: "Desk", long: "AI Desk", icon: IconDesk, owner: true },
-  { href: "/history", title: "History", long: "Trade History", icon: IconHistory, owner: false },
-  { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio, owner: false },
-  { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk, owner: false },
-  { href: "/mt5", title: "MT5", long: "Your MetaTrader 5 account", icon: IconServer, owner: false },
-  { href: "/alerts", title: "Alerts", long: "Alerts and the MT5 bridge", icon: IconAlerts, owner: true },
-  { href: "/broker", title: "Broker", long: "Broker: cTrader", icon: IconBroker, owner: true },
-  { href: "/models", title: "Models", long: "Model Panel", icon: IconModels, owner: true },
-  { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings, owner: true },
-  { href: "/about", title: "About", long: "About", icon: IconAbout, owner: false },
+  { href: "/", title: "Live", long: "Live Trading", icon: IconLive, owner: false, group: 0 },
+  { href: "/history", title: "History", long: "Trade History", icon: IconHistory, owner: false, group: 0 },
+  { href: "/portfolio", title: "Portfolio", long: "Portfolio", icon: IconPortfolio, owner: false, group: 0 },
+  { href: "/risk", title: "Risk", long: "Risk Manager", icon: IconRisk, owner: false, group: 0 },
+  { href: "/mt5", title: "MT5", long: "MetaTrader 5", icon: IconServer, owner: false, group: 1 },
+  { href: "/broker", title: "Broker", long: "Broker", icon: IconBroker, owner: true, group: 1 },
+  { href: "/alerts", title: "Alerts", long: "Alerts", icon: IconAlerts, owner: true, group: 1 },
+  { href: "/analysis", title: "Analysis", long: "AI Analysis", icon: IconAnalysis, owner: true, group: 2 },
+  { href: "/desk", title: "Desk", long: "AI Desk", icon: IconDesk, owner: true, group: 2 },
+  { href: "/models", title: "Models", long: "Model Panel", icon: IconModels, owner: true, group: 2 },
+  { href: "/settings", title: "Settings", long: "Settings", icon: IconSettings, owner: true, group: 3 },
+  { href: "/about", title: "About", long: "About", icon: IconAbout, owner: false, group: 3 },
 ];
 
 const pagesFor = (user: string | undefined) => PAGES.filter((p) => !p.owner || user === OWNER);
@@ -50,10 +52,10 @@ function Clock() {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  if (!now) return <span className="deck-clock mono">--:--:--</span>;
+  if (!now) return <span className="clock mono">--:--:--</span>;
   const utc = now.toISOString().slice(11, 19);
   return (
-    <span className="deck-clock mono" title={`Your time ${now.toLocaleTimeString("en-GB")} · UTC ${utc}`}>
+    <span className="clock mono" title={`Your time ${now.toLocaleTimeString("en-GB")} · UTC ${utc}`}>
       {now.toLocaleTimeString("en-GB")}<small>UTC {utc.slice(0, 5)}</small>
     </span>
   );
@@ -93,74 +95,60 @@ function UserMenu({ user }: { user: string }) {
   );
 }
 
-function Deck() {
+function Side() {
   const path = usePathname();
   const { state } = useApp();
-  const rail = useRef<HTMLDivElement>(null);
-  // The light under the page that is open slides to it.
-  useLayoutEffect(() => {
-    const place = () => {
-      const r = rail.current;
-      const on = r?.querySelector<HTMLElement>(".rail-link.active");
-      if (!r) return;
-      if (!on) { r.style.setProperty("--w", "0px"); return; }
-      r.style.setProperty("--x", `${on.offsetLeft}px`);
-      r.style.setProperty("--w", `${on.offsetWidth}px`);
-    };
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [path, state?.user]);
-  const live = state && !state.dataError;
+  const pages = pagesFor(state?.user);
   return (
-    <header className="deck">
-      <Link href="/" className="deck-brand" aria-label="Apex Forex Trading: Live Trading">
-        <Logo />
-        <span className="deck-word">APEX<b>FOREX</b></span>
-      </Link>
-      <nav className="rail" ref={rail} aria-label="Pages">
-        <span className="rail-light" aria-hidden />
-        {pagesFor(state?.user).map(({ href, title, long, icon: Icon }) => (
-          <Link key={href} href={href} className={`rail-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={long}>
-            <Icon aria-hidden />
-            <span>{title}</span>
-          </Link>
+    <aside className="side">
+      <Link href="/" className="brand" aria-label="Apex Forex Trading: Live Trading"><Logo height={32} /><span>Apex Forex</span></Link>
+      <nav aria-label="Pages">
+        {pages.map(({ href, title, long, icon: Icon, group }, i) => (
+          <Fragment key={href}>
+            {i > 0 && pages[i - 1].group !== group && <hr />}
+            <Link href={href} className={`side-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={long}>
+              <Icon aria-hidden /><span>{title}</span>
+            </Link>
+          </Fragment>
         ))}
       </nav>
-      <div className="deck-right">
-        <span className={`live-pill${live ? "" : " off"}`} title={state ? state.dataError || `Prices: ${state.source.label}` : "Connecting"}>
-          <span className="dot" />{state ? (state.dataError ? "No prices" : state.source.demo ? "Demo" : "Live") : "…"}
+    </aside>
+  );
+}
+
+function Header() {
+  const path = usePathname();
+  const { state } = useApp();
+  const feed = !state ? "" : state.dataError ? " off" : state.source.demo ? " demo" : "";
+  return (
+    <header className="head">
+      <Link href="/" className="head-brand" aria-label="Apex Forex Trading: Live Trading"><Logo height={32} /></Link>
+      <h1>{PAGES.find((p) => p.href === path)?.long ?? "Apex Forex Trading"}</h1>
+      {state && (
+        <span className={`feed${feed}`} title={state.dataError || `Prices: ${state.source.label}`}>
+          <span className="dot" />{state.dataError ? "No prices" : state.source.demo ? "Demo prices" : "Live prices"}
         </span>
-        <Clock />
-        {state?.signIn && <UserMenu user={state.user} />}
-      </div>
+      )}
+      <Clock />
+      {state?.signIn && <UserMenu user={state.user} />}
     </header>
   );
 }
 
-function Ticker() {
+// The watchlist's prices under the header; one opens its chart. The Live page
+// has them in its own watchlist.
+function Quotes() {
   const { state, setChart } = useApp();
   const router = useRouter();
-  const path = usePathname();
-  if (!state || !state.watchlist.length) return <div className="ticker" aria-hidden />;
-  const items = state.watchlist;
-  const go = (symbol: string) => {
-    void setChart({ symbol });
-    if (path !== "/") router.push("/");
-  };
-  const row = (copy: number) => items.map((w) => (
-    <button key={`${copy}-${w.symbol}`} className={`tick${w.symbol === state.chart.symbol ? " on" : ""}`} onClick={() => go(w.symbol)}
-            tabIndex={copy ? -1 : 0} aria-hidden={copy ? true : undefined} title={`Chart ${w.name}`}>
-      <span className="tick-name">{w.name}</span>
-      <span className="mono">{price(w.price)}</span>
-      <span className={`mono ${w.changePct >= 0 ? "up" : "down"}`}>{w.changePct >= 0 ? "▲" : "▼"} {signedPct(w.changePct)}</span>
-    </button>
-  ));
+  if (usePathname() === "/" || !state?.watchlist.length) return null;
   return (
-    <div className="ticker" aria-label="Watchlist prices">
-      <div className="ticker-track" style={{ animationDuration: `${Math.max(24, items.length * 7)}s` }}>
-        {row(0)}{row(1)}
-      </div>
+    <div className="quotes" aria-label="Watchlist prices">
+      {state.watchlist.map((w) => (
+        <button key={w.symbol} className="quote" title={`Open the chart of ${w.name}`}
+                onClick={() => { void setChart({ symbol: w.symbol }); router.push("/"); }}>
+          <b>{w.name}</b><span>{price(w.price)}</span><span className={w.changePct >= 0 ? "up" : "down"}>{signedPct(w.changePct)}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -172,7 +160,7 @@ function StatusBar() {
   const t = state.bot.timer;
   return (
     <footer className="statusbar">
-      <span className={state.dataError ? "down" : "up"}><span className="dot" /> {state.source.label}</span>
+      <span className={state.dataError ? "down" : ""}>Prices: {state.source.label}</span>
       <span>Bot checked {ago(state.bot.lastTick, state.now)}</span>
       <span className={t.state === "stopped" ? "down" : ""} title="What runs the bot with no page open: Settings → Automation">
         {t.state === "never" ? "Timer: none (runs with a page open)"
@@ -192,8 +180,14 @@ function StatusBar() {
 function Dock() {
   const path = usePathname();
   const { state } = useApp();
+  const bar = useRef<HTMLElement>(null);
+  // More pages than fit: the open one is brought into sight.
+  useEffect(() => {
+    const on = bar.current?.querySelector<HTMLElement>(".active");
+    if (bar.current && on) bar.current.scrollLeft = on.offsetLeft - (bar.current.clientWidth - on.offsetWidth) / 2;
+  }, [path, state?.user]);
   return (
-    <nav className="dock" aria-label="Pages">
+    <nav className="dock" aria-label="Pages" ref={bar}>
       {pagesFor(state?.user).map(({ href, title, long, icon: Icon }) => (
         <Link key={href} href={href} className={`dock-link${path === href ? " active" : ""}`} aria-current={path === href ? "page" : undefined} title={long}>
           <Icon aria-hidden /><span>{title}</span>
@@ -209,28 +203,16 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 function Frame({ children }: { children: ReactNode }) {
-  // A soft light follows the pointer across the page.
-  useEffect(() => {
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-    let frame = 0;
-    const move = (e: PointerEvent) => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        document.documentElement.style.setProperty("--cx", `${e.clientX}px`);
-        document.documentElement.style.setProperty("--cy", `${e.clientY}px`);
-      });
-    };
-    window.addEventListener("pointermove", move, { passive: true });
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("pointermove", move); };
-  }, []);
   return (
     <div className="app">
-      <div className="spotlight" aria-hidden />
-      <Deck />
-      <Disclaimer />
-      <Ticker />
-      <main className="stage">{children}</main>
-      <StatusBar />
+      <Side />
+      <div className="column">
+        <Header />
+        <Disclaimer />
+        <Quotes />
+        <main className="stage">{children}</main>
+        <StatusBar />
+      </div>
       <Dock />
     </div>
   );

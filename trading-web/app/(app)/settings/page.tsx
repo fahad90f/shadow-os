@@ -4,7 +4,7 @@
 import { SecurityCard } from "@/components/SecurityCard";
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, Switch, TimeField, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Switch, TimeField } from "@/components/ui";
 import { utcOf } from "@/lib/hours";
 import { displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
@@ -65,7 +65,7 @@ function DatabaseInfo({ status, onSave }: { status: AppState["databaseStatus"]; 
 export default function SettingsPage() {
   const { state, setSetting, setChart, setStrategy, act, toast } = useApp();
   const [adding, setAdding] = useState("");
-  if (!state) return (<><TopBar title="Settings" /><div className="page"><Notices /></div></>);
+  if (!state) return <div className="page narrow"><Notices /></div>;
   const sbt = state.settings.sbt;
   const sym = state.chart.symbol; // this browser's chart
   const pip = pipSize(sym);
@@ -79,8 +79,7 @@ export default function SettingsPage() {
   );
   return (
     <>
-      <TopBar title="Settings" />
-      <div className="page">
+      <div className="page narrow">
         <Notices />
         <Card title="Prices">
           <Setting title="Price service" sub={`${SOURCES[state.settings.source]} ${state.settings.source === "kraken"

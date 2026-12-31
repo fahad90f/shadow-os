@@ -5,8 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "./StateProvider";
 import { offeredTimeframes, TIMEFRAMES } from "@/lib/market/types";
 import { displayName } from "@/lib/market/types";
-import { price, signedPct, stamp } from "@/lib/format";
-import { CountUp, useTilt } from "./fx";
+import { stamp } from "@/lib/format";
 
 export function Card({ title, right, children, className = "" }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -57,10 +56,11 @@ export function NumberField({ value, onSave, step = 1, min, max, unit, label }: 
     void Promise.resolve(onSave(n)).then((error) => { if (error) setText(String(value)); });
   };
   return (
-    <div className="row" style={{ gap: 6 }}>
+    <div className="number">
       <input className="input mono" type="number" inputMode="decimal" step={step} min={min} max={max} value={text} aria-label={label}
+             style={unit ? { paddingRight: `calc(${unit.length}ch + 18px)` } : undefined}
              onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
-      {unit && <span className="muted small" style={{ minWidth: 32 }}>{unit}</span>}
+      {unit && <span className="unit">{unit}</span>}
     </div>
   );
 }
@@ -79,24 +79,31 @@ export function TimeField({ value, onSave, label }: { value: string; onSave: (v:
   );
 }
 
-// A readout: its label, a large number that counts to each new value, a line
-// under it; 'aside' goes on its right (a gauge), 'children' under it (a line).
-export function Stat({ label, value, tone, sub, aside, children }: {
-  label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode; aside?: ReactNode; children?: ReactNode;
+// A key figure: its label, the number, a line under it; 'aside' goes on its
+// right. Several of them stand in one panel (.stats).
+export function Stat({ label, value, tone = "", sub, aside }: {
+  label: string; value: ReactNode; tone?: "up" | "down" | ""; sub?: ReactNode; aside?: ReactNode;
 }) {
-  const tilt = useTilt<HTMLDivElement>(8);
   return (
-    <div ref={tilt} className={`card stat tilt${aside ? " with-aside" : ""}`}>
-      <span className={`stat-glow ${tone ?? ""}`} aria-hidden />
+    <div className="stat">
       <div className="stat-main">
         <div className="stat-label">{label}</div>
-        <div className={`stat-value ${tone ?? ""}`}>{typeof value === "string" ? <CountUp text={value} /> : value}</div>
+        <div className={`stat-value ${tone}`}>{value}</div>
         {sub && <div className="stat-sub">{sub}</div>}
-        {children}
       </div>
       {aside}
     </div>
   );
+}
+
+// A small line of values (the account value over time).
+export function Sparkline({ values, tone = "" }: { values: number[]; tone?: "up" | "down" | "" }) {
+  if (values.length < 2) return null;
+  const w = 160, h = 40;
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const span = hi - lo || 1;
+  const d = values.map((v, i) => `${i ? "L" : "M"}${((i / (values.length - 1)) * w).toFixed(1)} ${(h - 3 - ((v - lo) / span) * (h - 6)).toFixed(1)}`).join(" ");
+  return <svg className={`spark ${tone}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden><path d={d} className="spark-line" /></svg>;
 }
 
 export function SideBadge({ side, model }: { side: "buy" | "sell" | "hold"; model?: string }) {
@@ -104,57 +111,40 @@ export function SideBadge({ side, model }: { side: "buy" | "sell" | "hold"; mode
   return <span className={`badge ${side === "buy" ? "up" : "down"}`}>{side === "buy" ? "BUY" : "SELL"}{model ? ` ${model}` : ""}</span>;
 }
 
-// The page header: title, the market and interval on the chart, the source.
-export function TopBar({ title, children }: { title: string; children?: ReactNode }) {
+// The controls on top of a page that is about one market: which market and which
+// interval the chart shows; 'children' go on the right.
+export function MarketBar({ children }: { children?: ReactNode }) {
   const { state, setSetting, setChart } = useApp();
+  if (!state) return null;
   // A market not in the watchlist is added to it (the markets the bot reads),
   // then charted here; the market and timeframe on the chart are this
   // browser's own.
   const chartMarket = async (symbol: string) => {
-    const listed = state?.watchlist.some((w) => w.symbol === symbol);
+    const listed = state.watchlist.some((w) => w.symbol === symbol);
     if (!listed && (await setSetting("market", "add", symbol))) return;
     await setChart({ symbol });
   };
   return (
-    <header className="topbar">
-      <div className="topbar-title">
-        <span className="crumb">Apex Forex // {title}</span>
-        <h1>{title}</h1>
+    <div className="toolbar">
+      <select className="select" aria-label="Market" value={state.chart.symbol} onChange={(e) => void chartMarket(e.target.value)}>
+        {state.markets.map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
+      </select>
+      <div className="tabs" role="tablist" aria-label="Interval">
+        {offeredTimeframes(state.settings).map((i) => (
+          <button key={i} role="tab" aria-selected={state.chart.interval === i} className={state.chart.interval === i ? "on" : ""}
+                  title={i === state.settings.interval ? "The strategy's timeframe" : undefined}
+                  onClick={() => void setChart({ interval: i })}>{i}</button>
+        ))}
       </div>
       <span className="spacer" />
       {children}
-      {state && (
-        <>
-          <select className="select" aria-label="Market" value={state.chart.symbol} onChange={(e) => void chartMarket(e.target.value)}>
-            {state.markets.map((m) => <option key={m} value={m}>{displayName(m)}</option>)}
-          </select>
-          <div className="tabs" role="tablist" aria-label="Interval">
-            {offeredTimeframes(state.settings).map((i) => (
-              <button key={i} role="tab" aria-selected={state.chart.interval === i} className={state.chart.interval === i ? "on" : ""}
-                      title={i === state.settings.interval ? "The strategy's timeframe" : undefined}
-                      onClick={() => void setChart({ interval: i })}>{i}</button>
-            ))}
-          </div>
-          <span className={`badge ${state.quote.changePct >= 0 ? "up" : "down"}`} title="The price now and its change today">
-            <span className="mono">{price(state.quote.price)}</span> {signedPct(state.quote.changePct)}
-          </span>
-          <span className={`badge ${state.settings.autoTrade ? "accent" : ""}`} title="Auto trade: the strategy's entries are placed on the paper account">
-            <span className="dot" /> Auto trade {state.settings.autoTrade ? "on" : "off"}
-          </span>
-        </>
-      )}
-    </header>
+    </div>
   );
-}
-
-// Five candles that rise and fall while something loads.
-export function Loader() {
-  return <span className="loader" aria-hidden><i /><i /><i /><i /><i /></span>;
 }
 
 export function Notices() {
   const { state, error } = useApp();
-  if (!state) return error ? <div className="notice error">The server could not be reached: {error}</div> : <div className="empty"><Loader /> Loading…</div>;
+  if (!state) return error ? <div className="notice error">The server could not be reached: {error}</div> : <div className="empty"><span className="spin" /> Loading…</div>;
   return (
     <>
       {error && <div className="notice error">The server could not be reached: {error}</div>}

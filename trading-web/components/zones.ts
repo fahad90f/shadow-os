@@ -105,7 +105,7 @@ export class ZoneBoxes implements ISeriesPrimitive<Time> {
         }
         if (!b.label) continue;
         // The label: on a dark tag just outside the box, at its left end.
-        ctx.font = "600 11px Inter, system-ui, sans-serif";
+        ctx.font = "600 11px 'IBM Plex Sans Variable', system-ui, sans-serif";
         const w = ctx.measureText(b.label).width + 10, h = 17;
         const lx = Math.min(x1 + 4, Math.max(0, x2 - w - 4));
         const ly = b.labelAbove ? y1 - h - 3 : y2 + 3;

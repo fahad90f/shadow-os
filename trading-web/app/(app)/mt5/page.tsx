@@ -10,7 +10,7 @@ import { Mt5Open } from "@/components/Mt5Account";
 import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "@/components/mt5login";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Switch } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 import { money, stamp } from "@/lib/format";
 import { BROKERS } from "@/lib/mt5brokers";
@@ -54,11 +54,10 @@ export default function Mt5Page() {
     return wrong;
   };
 
-  if (!data) return (<><TopBar title="MT5" /><div className="page"><div className="empty">{failed ? "Your MT5 could not be loaded; trying again…" : <span className="spin" />}</div></div></>);
+  if (!data) return <div className="page"><div className="empty">{failed ? "Your MT5 could not be loaded; trying again…" : <span className="spin" />}</div></div>;
   const a = data.account;
   return (
     <>
-      <TopBar title="MT5" />
       <div className="page">
         <Notices />
         {!data.ready && <div className="notice">MetaTrader 5 cannot be connected here yet: the site&apos;s owner has to set up its server first.</div>}

@@ -5,7 +5,7 @@
 // them to MetaTrader 5 (lib/alerts.ts, public/mt5/ApexForexBridge.mq5).
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, SideBadge, TopBar } from "@/components/ui";
+import { Card, Notices, SideBadge } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 import { ago, price, signedMoney, stamp } from "@/lib/format";
 import { displayName } from "@/lib/market/types";
@@ -54,7 +54,6 @@ export default function AlertsPage() {
 
   return (
     <>
-      <TopBar title="Alerts" />
       <div className="page">
         <Notices />
         <div className="grid grid-2">

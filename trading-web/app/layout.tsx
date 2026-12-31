@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/montserrat";
+import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource-variable/jetbrains-mono";
-import { Backdrop } from "@/components/Backdrop";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,15 +13,12 @@ export const metadata: Metadata = {
 // (proxy.ts) is new each time and has to be in the page's scripts.
 export const dynamic = "force-dynamic";
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#02071e" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#060d26" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>
-        <Backdrop />
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

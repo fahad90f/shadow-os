@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { AccountStrip, plusMinus, riskNote, useMt5, useMt5Change } from "@/components/Mt5Account";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, Stat, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Stat } from "@/components/ui";
 import { money, pct, signedMoney, stamp } from "@/lib/format";
 import type { Mt5Book } from "@/lib/mt5book";
 import type { AppState } from "@/lib/view";
@@ -13,24 +13,23 @@ import type { AppState } from "@/lib/view";
 export default function RiskPage() {
   const { state, setSetting, act, toast } = useApp();
   const mt5 = useMt5(), change = useMt5Change();
-  if (!state) return (<><TopBar title="Risk Manager" /><div className="page"><Notices /></div></>);
+  if (!state) return <div className="page"><Notices /></div>;
   const r = state.settings.risk, p = state.settings.paper;
   const set = (name: string) => (v: number) => setSetting("risk", name, v);
   return (
     <>
-      <TopBar title="Risk Manager" />
       <div className="page">
         <Notices />
         <AccountStrip />
         {mt5 ? (
-          <div className="grid grid-4">
+          <div className="stats">
             <Stat label="Drawdown now" value={pct(mt5.limits.belowPct, 2)} tone={mt5.limits.why === "halt" ? "down" : ""} sub={`halt at ${pct(mt5.limits.belowLimit, 0)}`} />
             <Stat label="Today" value={plusMinus(mt5.today.net)} tone={mt5.today.net >= 0 ? "up" : "down"}
                   sub={`${mt5.currency}; ${mt5.limits.dayPct ? `${pct(mt5.limits.dayPct, 2)} lost with open trades` : "nothing lost"}, limit ${pct(mt5.limits.dayLimit, 1)}`} />
             <Stat label="Open positions" value={`${mt5.positions.length} / ${mt5.limits.most}`} sub={`open P&L ${plusMinus(mt5.floating)}`} />
             <Stat label="At risk now" value={money(mt5.atRisk)} sub={riskNote(mt5)} />
           </div>
-        ) : <div className="grid grid-4">
+        ) : <div className="stats">
           <Stat label="Drawdown now" value={pct(state.account.drawdownPct, 2)} tone={state.account.drawdownPct >= r.max_drawdown_pct ? "down" : ""}
                 sub={`halt at ${pct(r.max_drawdown_pct, 0)}`} />
           <Stat label="Today" value={signedMoney(state.account.realizedToday)} tone={state.account.realizedToday >= 0 ? "up" : "down"}

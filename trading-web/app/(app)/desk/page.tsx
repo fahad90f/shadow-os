@@ -4,7 +4,7 @@
 // chart, the strategy's setup and the account as they are now.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, TopBar } from "@/components/ui";
+import { Card, MarketBar, Notices } from "@/components/ui";
 import { clock } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 
@@ -53,8 +53,8 @@ export default function DeskPage() {
 
   return (
     <>
-      <TopBar title="AI Desk" />
       <div className="page">
+        <MarketBar />
         <Notices />
         {state && !state.ai.hasKey && <div className="notice">The desk needs an NVIDIA key: set NVIDIA_API_KEY on the server (see the README).</div>}
         <Card title="Conversation" right={
