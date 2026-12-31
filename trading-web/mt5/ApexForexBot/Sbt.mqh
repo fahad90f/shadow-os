@@ -579,6 +579,12 @@ struct SbtSettings
 {
    int               swingStrength;     // candles on each side of a recorded (internal) swing point: context only
    bool              zoneBody;          // zone = low..open of the bearish candle instead of its whole range
+   // The website's option (the C++ takes the lowest bearish candle between
+   // Level 1 and the BOS, bearish: the highest bullish one, wherever it
+   // stands, and ends the zone at that candle's own wick): the Level 2 zone
+   // is marked at Level 2: the last opposite candle at or before it, and out
+   // to Level 2's own wick. False: the C++ rule.
+   bool              zoneAtTwo;
    double            stopBufferAtr;     // the stop beyond the zone, in ATRs
    // The website's option (not in the C++, which keeps the stop just inside
    // the previous PD array's near edge): the stop beyond the far edge of the
@@ -690,6 +696,7 @@ struct SbtSettings
      {
       swingStrength = o.swingStrength;
       zoneBody = o.zoneBody;
+      zoneAtTwo = o.zoneAtTwo;
       stopBufferAtr = o.stopBufferAtr;
       stopFarEdge = o.stopFarEdge;
       stopNearest = o.stopNearest;
@@ -732,6 +739,7 @@ struct SbtSettings
      {
       swingStrength = 2;
       zoneBody = false;
+      zoneAtTwo = false;
       stopBufferAtr = 0.25;
       stopFarEdge = false;
       stopNearest = false;
@@ -3158,8 +3166,20 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
       // The Level 2 zone (Model 1) and the area of 2 (Models 7A, 7B): the
       // lowest bearish candle (bullish setup) or the highest bullish candle
       // (bearish setup) between Level 1 and the BOS.
+      // The website's option (SbtSettings::zoneAtTwo): the one the price made
+      // Level 2 with, the last such candle at or before Level 2; only when
+      // there is none, the lowest (highest) one after it.
       int z = -1;
-      for(int i = one.index + 1; i < n; ++i)
+      if(m_settings.zoneAtTwo)
+        {
+         for(int i = l2; i > one.index && z < 0; --i)
+           {
+            if(bull ? SbtBearishCandle(m_window[i - m_first]) : SbtBullishCandle(m_window[i - m_first]))
+               z = i;
+           }
+        }
+      bool atTwo = z >= 0;
+      for(int i = one.index + 1; i < n && !atTwo; ++i)
         {
          int w = i - m_first;
          if(bull ? !SbtBearishCandle(m_window[w]) : !SbtBullishCandle(m_window[w]))
@@ -3181,6 +3201,14 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
            {
             zTop = zc.high;
             zBottom = m_settings.zoneBody ? SbtMin(zc.open, zc.close) : zc.low;
+           }
+         // The website's option: out to Level 2 itself, its whole wick.
+         if(m_settings.zoneAtTwo)
+           {
+            if(bull)
+               zBottom = SbtMin(zBottom, base.level2.price);
+            else
+               zTop = SbtMax(zTop, base.level2.price);
            }
         }
       // When Models 1 to 5 do not apply (the trader's conditions; Models
@@ -3433,7 +3461,11 @@ void CSbtEngine::CheckBos(const SbtCandle &c, SbtEvent &events[])
                if(arrays[k].kind == SBT_PD_GAP && arrays[k].filled)
                   continue;
                if(bull ? arrays[k].top >= zBottom : arrays[k].bottom <= zTop)
-                  continue;
+                 {
+                  // One that starts right where Level 2's wick ended lies beyond the area.
+                  if(!m_settings.zoneAtTwo || (bull ? arrays[k].top > zBottom : arrays[k].bottom < zTop))
+                     continue;
+                 }
                if(next < 0 || (bull ? arrays[k].top > arrays[next].top : arrays[k].bottom < arrays[next].bottom))
                   next = k;
               }

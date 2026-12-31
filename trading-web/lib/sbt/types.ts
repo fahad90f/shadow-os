@@ -159,6 +159,12 @@ export interface Settings {
   // fair value gap, also one that overlaps the zone, or a swing low (bearish:
   // high), Level 2 included. Unset or false: the C++ rule.
   stopNearest?: boolean;
+  // The website's option (the C++ takes the lowest bearish candle between Level
+  // 1 and the BOS, bearish: the highest bullish one, wherever it stands, and
+  // ends the zone at that candle's own wick): the Level 2 zone is marked at
+  // Level 2: the last opposite candle at or before it, and out to Level 2's
+  // own wick. Unset or false: the C++ rule.
+  zoneAtTwo?: boolean;
   // The website's option (not in the C++, whose area of 1 is the Level 1
   // candle alone, from its extreme to its body): the area of 1 reaches out
   // to the furthest wick beyond Level 1 before the BOS (a sweep beyond Level

@@ -49,6 +49,8 @@
 //   set stopFarEdge 0|1     the website's option; "stopFarEdge" is printed in
 //                           the settings only when it is on (the TypeScript
 //                           harness prints it only when it was given)
+//   set zoneAtTwo 0|1       the website's option (the area of 2 at Level 2);
+//                           printed only when on
 //   set stopNearest 0|1     the website's option, with stopFarEdge (the stop
 //                           beyond the nearest structure); printed only when
 //                           on, a setup's "previousKind" only when set
@@ -281,6 +283,8 @@ void settings(std::string &o, const SbtSettings &s)
     integer(j.key("keepFinished"), s.keepFinished);
     if (s.stopFarEdge)
         boolean(j.key("stopFarEdge"), s.stopFarEdge);
+    if (s.zoneAtTwo)
+        boolean(j.key("zoneAtTwo"), s.zoneAtTwo);
     if (s.stopNearest)
         boolean(j.key("stopNearest"), s.stopNearest);
     if (s.areaFullWick)
@@ -313,6 +317,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "zoneBody") s.zoneBody = b;
     else if (key == "stopBufferAtr") s.stopBufferAtr = d;
     else if (key == "stopFarEdge") s.stopFarEdge = b;
+    else if (key == "zoneAtTwo") s.zoneAtTwo = b;
     else if (key == "stopNearest") s.stopNearest = b;
     else if (key == "areaFullWick") s.areaFullWick = b;
     else if (key == "wickTest") s.wickTest = b;
@@ -411,6 +416,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.zoneBody = true;
     other.stopBufferAtr = 0.7;
     other.stopFarEdge = true;
+    other.zoneAtTwo = true;
     other.stopNearest = true;
     other.areaFullWick = true;
     other.wickTest = true;

@@ -17,7 +17,7 @@ export interface Step {
 }
 
 export interface ExplainContext {
-  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; sl_nearest_pd?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean; level3_follows?: boolean };
+  sbt: Pick<SbtSettings, "touch_entry" | "validation" | "conditions" | "require_pd_array" | "sl_pips" | "tp_pips" | "stop_buffer_atr"> & { sl_far_edge?: boolean; sl_nearest_pd?: boolean; zone_at_two?: boolean; area_full_wick?: boolean; wick_test?: boolean; test_after_leave?: boolean; level3_follows?: boolean };
   validation: ValidationView | null; // of the newest break of structure
   // The planned entry, stop and target while the setup waits (the signal's).
   planned?: { entry: number; stop: number; takeProfit: number } | null;
@@ -75,7 +75,9 @@ export function explainSetup(s: SetupView, ctx: ExplainContext): Step[] {
   const demand = s.demand && s.demand.time ? `${range(s.demand.low, s.demand.high)} (${stamp(s.demand.time)})` : "";
   switch (m) {
     case 1:
-      add("The Level 2 zone (shaded box)", `${zone}: the ${bull ? "lowest bearish" : "highest bullish"} candle between Level 1 and the BOS `
+      if (sbt.zone_at_two && !(s.level2 && s.zone.time > s.level2.time)) add("The Level 2 zone (shaded box)", `${zone}: the ${bull ? "bearish" : "bullish"} candle at Level 2 (${stamp(s.zone.time)}), the last one at or before it. `
+        + `The zone goes from Level 2's own ${bull ? "low" : "high"} to the ${bull ? "top" : "bottom"} of that candle's body (or its whole range, by Settings → Strategy), and it is Model 1's.`);
+      else add("The Level 2 zone (shaded box)", `${zone}: the ${bull ? "lowest bearish" : "highest bullish"} candle between Level 1 and the BOS `
         + `(${stamp(s.zone.time)}). The zone goes from its ${bull ? "low" : "high"} to the ${bull ? "top" : "bottom"} of its body, its ${bull ? "upper" : "lower"} wick left out (or the whole candle, by Settings → Strategy), and it is Model 1's.`);
       break;
     case 2:

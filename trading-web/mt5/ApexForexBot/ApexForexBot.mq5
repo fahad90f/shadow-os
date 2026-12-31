@@ -142,6 +142,7 @@ input bool              InpModelOrder       = true;  // The order of the models 
 input bool              InpValidation       = true;  // The shared validation (momentum shift, BOS, impulse-correction, HH/HL)
 input bool              InpStrictImpulse    = false; // Strict impulse-correction
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
+input bool              InpZoneAtTwo        = true;  // Area of 2 at point 2: its own candle, out to its wick
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
 input bool              InpSlNearest        = true;  // Stop beyond the nearest structure (order block, FVG or swing low/high)
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
@@ -410,6 +411,7 @@ void AfbRules(const string canon, SbtSettings &s)
    int k = InpSwingStrength < 1 ? 1 : (InpSwingStrength > 10 ? 10 : InpSwingStrength);
    s.swingStrength = k;
    s.zoneBody = InpZone == AFB_ZONE_BODY;
+   s.zoneAtTwo = InpZoneAtTwo;
    s.stopBufferAtr = InpStopBufferAtr;
    s.stopFarEdge = InpSlFarEdge;
    s.stopNearest = InpSlNearest;

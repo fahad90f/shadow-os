@@ -48,6 +48,7 @@ export interface SbtSettings {
   validation: boolean;
   strict_impulse: boolean;
   qml_filter: boolean; // no trade when an opposite QML lies inside the setup's zone (lib/qml.ts)
+  zone_at_two: boolean; // that zone is marked at Level 2: the last opposite candle at or before it, out to Level 2's own wick (off: the lowest bearish, for a sell the highest bullish, candle between Level 1 and the BOS, to its own wick, as the desktop)
   sl_far_edge: boolean; // the stop beyond the far edge of the previous PD array and the zone (off: just inside its near edge, as the desktop)
   sl_nearest_pd: boolean; // with sl_far_edge: the stop just beyond the nearest order block, demand/supply, fair value gap or swing low/high that reaches past the zone (off: the nearest PD array wholly beyond the zone)
   area_full_wick: boolean; // the area of 1 out to the furthest wick beyond Level 1 before the BOS (off: the Level 1 candle alone, as the desktop)
@@ -132,6 +133,8 @@ export const SBT_DEFAULTS: SbtSettings = {
   conditions: true, model_order: true, validation: false, strict_impulse: true, sl_pips: 0, tp_pips: 0,
   // An opposite QML inside the zone: the setup is not traded (the website's own rule).
   qml_filter: true,
+  // The Level 2 zone at Level 2 itself: the candle the price made it with, out to its whole wick (the website's own).
+  zone_at_two: true,
   // The stop beyond the whole previous PD array (the website's own; the desktop keeps it inside the near edge).
   sl_far_edge: true,
   // That PD array is the nearest structure past the zone, a swing low (high) too (the website's own).
@@ -198,7 +201,7 @@ export const PAPER_RANGES: Record<keyof PaperValues, [number, number, boolean]> 
 };
 
 const SBT_SWITCHES = ["require_pd_array", "touch_entry", "model1", "model2", "model3", "model4", "model5", "model7a", "model7b",
-  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "sl_far_edge", "sl_nearest_pd", "area_full_wick", "wick_test", "test_after_leave", "next_after_close", "stop_ends_structure", "two_candle_shift", "pd_first_test", "level3_follows", "five_waves"] as const;
+  "model8a", "model8b", "model9", "model10", "conditions", "model_order", "validation", "strict_impulse", "qml_filter", "zone_at_two", "sl_far_edge", "sl_nearest_pd", "area_full_wick", "wick_test", "test_after_leave", "next_after_close", "stop_ends_structure", "two_candle_shift", "pd_first_test", "level3_follows", "five_waves"] as const;
 
 export function defaultWatchlist(source: SourceName): string[] {
   if (source === "kraken") return ["PAXGUSD", "EURUSD", "GBPUSD"];

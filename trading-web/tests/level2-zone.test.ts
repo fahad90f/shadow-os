@@ -60,7 +60,7 @@ describe("the Level 2 zone", () => {
   it("on real gold candles: every setup of Models 1, 7A, 7B and 10; the stop's side does not change", () => {
     const gold = fs.readFileSync(path.join(__dirname, "../parity/data/paxg-1h.csv"), "utf8").split("\n").map((l) => l.trim().split(","))
       .filter((f) => f.length >= 5 && /^\d+$/.test(f[0])).map((f) => ({ openTime: +f[0], open: +f[1], high: +f[2], low: +f[3], close: +f[4], volume: 0, closed: true }));
-    const list = ofLevel2(armed(gold));
+    const list = ofLevel2(armed(gold, { zone_at_two: false })); // on, the zone also reaches Level 2 itself: tests/zone-at-two.test.ts
     expect(list.length).toBeGreaterThan(20);
     for (const { s, two } of list) {
       const bull = s.direction === "bullish";

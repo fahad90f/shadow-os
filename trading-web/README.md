@@ -518,6 +518,15 @@ as before.)
   wick (a sell: from its high down to the bottom of its body). *Whole candle*:
   both wicks, as the desktop app's default. Settings saved before this were
   set to it once; a choice made after that stays.
+- **The area of 2 at point 2** (*Settings → Strategy*, on by default; the
+  website's own, `zoneAtTwo` in `lib/sbt`): the Level 2 zone of Models 1, 7A,
+  7B and 10 is the last bearish candle at or before Level 2 (a sell: the last
+  bullish one), the candle the price made Level 2 with, and the zone reaches
+  Level 2's own wick. Only when there is none, the lowest one after it. Off:
+  the lowest bearish (highest bullish) candle anywhere between Level 1 and the
+  BOS, to that candle's own wick, as the desktop app; it can stand several
+  candles after Level 2 and leave Level 2's wick outside the zone. For Model 10
+  a PD array that starts right where Level 2's wick ended lies beyond the zone.
 - **After a trade closes, the next model at once** (*Settings → Strategy*, on
   by default; the website's own, `nextAfterClose` in `lib/sbt`): with the
   order of the models, when the trade on a structure closes, at its target,
