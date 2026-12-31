@@ -4,7 +4,7 @@
 // its trading accounts, and copy the bot's trades there (lib/ctrader).
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, Setting, SideBadge, Switch, TopBar } from "@/components/ui";
+import { Card, Notices, Setting, SideBadge, Switch } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 import { ago, money, price, stamp } from "@/lib/format";
 import { displayName } from "@/lib/market/types";
@@ -82,11 +82,10 @@ export default function BrokerPage() {
     await post("copy", { on }, on ? "The bot's next trades will be copied to cTrader." : "Copying turned off.");
   };
 
-  if (!data) return (<><TopBar title="Broker" /><div className="page"><div className="empty"><span className="spin" /></div></div></>);
+  if (!data) return <div className="page"><div className="empty"><span className="spin" /></div></div>;
 
   return (
     <>
-      <TopBar title="Broker" />
       <div className="page">
         <Notices />
         {!data.configured && (

@@ -22,7 +22,7 @@ import { MeasureBox, measure, measureLines, type MeasurePoint } from "./measure"
 import { candlesAfter, closedBy, firstCandles, joinTrades, pointAt, randomCandle, replay, replayTime, setupsThen, tradesThen, useReplay } from "./replay";
 import { ReplayBar, ReplayIcon, StartLine } from "./ReplayBar";
 
-const UP = "#2ee6a8", DOWN = "#ff5a7e", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c", TRAIL_DIM = "#8a7a52";
+const UP = "#2ebd85", DOWN = "#f6566a", ACCENT = "#8b7cff", MUTED = "#8a93ab", TEXT = "#b9c1d6", BLUE = "#3ccaff", TRAIL = "#ffc35c", TRAIL_DIM = "#8a7a52";
 const sec = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 const barOf = (c: Candle) => ({ time: sec(c.openTime), open: c.open, high: c.high, low: c.low, close: c.close });
 const PAGE = 1000; // candles in one answer of /api/candles
@@ -77,8 +77,7 @@ function left(ms: number): string {
   return h ? `${h}:${two(m)}:${two(sec2)}` : `${two(m)}:${two(sec2)}`;
 }
 
-// How long the newest candle has to run: in the chart's header with a bar of
-// the part gone, and under the price on the price scale (as TradingView does).
+// How long the newest candle has to run: in the chart's header, and under the price on the price scale (as TradingView does).
 function Countdown({ interval, newest, series, chart }: {
   interval: string; newest: () => Candle | undefined;
   series: { current: ISeriesApi<"Candlestick"> | null }; chart: { current: IChartApi | null };
@@ -96,7 +95,6 @@ function Countdown({ interval, newest, series, chart }: {
   // No newer candle a minute after this one's close: the market is shut (a weekend, a holiday).
   const shut = rest < -60_000 || (c.closed && rest <= 0);
   const text = shut ? "Market closed" : rest > 0 ? left(rest) : "closing…";
-  const done = Math.min(1, Math.max(0, (now - c.openTime) / step));
   const y = series.current?.priceToCoordinate(c.close) ?? null;
   const width = chart.current?.priceScale("right").width() ?? 0;
   return (
@@ -105,7 +103,6 @@ function Countdown({ interval, newest, series, chart }: {
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.6V8l2.3 1.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         <span className="mono">{shut ? text : `${text}`}</span>
         {!shut && <span className="countdown-label">to close</span>}
-        {!shut && <span className="countdown-bar"><i style={{ width: `${done * 100}%` }} /></span>}
       </span>
       {!shut && y !== null && width > 0 && chart.current && (
         createPortal(
@@ -159,15 +156,15 @@ export function Chart({ symbol, interval, setup: liveSetup, trades: liveTrades, 
     const c = createChart(box.current, {
       autoSize: true,
       // The box behind it (.chart-box) gives the background.
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: TEXT, fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
-      grid: { vertLines: { color: "rgba(255, 255, 255, 0.045)" }, horzLines: { color: "rgba(255, 255, 255, 0.045)" } },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: TEXT, fontFamily: "'IBM Plex Sans Variable', system-ui, sans-serif", attributionLogo: true },
+      grid: { vertLines: { color: "rgba(160, 178, 224, 0.06)" }, horzLines: { color: "rgba(160, 178, 224, 0.06)" } },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "rgba(212, 168, 76, 0.55)", labelBackgroundColor: "#a8832e" },
-        horzLine: { color: "rgba(212, 168, 76, 0.55)", labelBackgroundColor: "#a8832e" },
+        vertLine: { color: "rgba(160, 178, 224, 0.5)", labelBackgroundColor: "#33426f" },
+        horzLine: { color: "rgba(160, 178, 224, 0.5)", labelBackgroundColor: "#33426f" },
       },
-      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
-      timeScale: { borderColor: "rgba(255, 255, 255, 0.08)", timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      rightPriceScale: { borderColor: "rgba(160, 178, 224, 0.16)" },
+      timeScale: { borderColor: "rgba(160, 178, 224, 0.16)", timeVisible: true, secondsVisible: false, rightOffset: 6 },
     });
     const s = c.addSeries(CandlestickSeries, {
       upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,

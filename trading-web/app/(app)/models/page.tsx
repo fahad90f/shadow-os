@@ -3,7 +3,7 @@
 // Model Panel: NVIDIA's hosted models by role, on and off, tested.
 import { useState } from "react";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, NumberField, Setting, Switch, TopBar } from "@/components/ui";
+import { Card, Notices, NumberField, Setting, Switch } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 
 const ROLES = [
@@ -18,7 +18,7 @@ export default function ModelsPage() {
   const [tests, setTests] = useState<Record<string, string>>({});
   const [newModel, setNewModel] = useState("");
   const [newRole, setNewRole] = useState("analysis");
-  if (!state) return (<><TopBar title="Model Panel" /><div className="page"><Notices /></div></>);
+  if (!state) return <div className="page narrow"><Notices /></div>;
   const test = async (model: string) => {
     setTests((t) => ({ ...t, [model]: "testing…" }));
     const r = await fetch(`${BASE_PATH}/api/models`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "test", model }) });
@@ -27,8 +27,7 @@ export default function ModelsPage() {
   };
   return (
     <>
-      <TopBar title="Model Panel" />
-      <div className="page">
+      <div className="page narrow">
         <Notices />
         <Card title="NVIDIA key">
           <p className="small" style={{ lineHeight: 1.55 }}>
@@ -58,7 +57,7 @@ export default function ModelsPage() {
                 <tbody>
                   {state.settings.panel.filter((m) => m.role === role.key).map((m) => (
                     <tr key={m.model + m.role}>
-                      <td className="mono small">{m.model}</td>
+                      <td className="small" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{m.model}</td>
                       <td className="small muted">{tests[m.model] ?? ""}</td>
                       <td style={{ width: 1 }}><button className="btn small" disabled={!state.ai.hasKey} onClick={() => test(m.model)}>Test</button></td>
                       <td style={{ width: 1 }}><button className="btn small ghost" onClick={() => setSetting("panel", "remove", { model: m.model, role: m.role })}>Remove</button></td>

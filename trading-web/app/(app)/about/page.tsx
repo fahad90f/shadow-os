@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { TopBar } from "@/components/ui";
 import { BASE_PATH } from "@/lib/base";
 
 export default function AboutPage() {
   return (
     <>
-      <TopBar title="About" />
       <div className="page" style={{ maxWidth: 860 }}>
         <section className="card col" style={{ gap: 12, lineHeight: 1.6 }}>
           <h2 style={{ fontSize: 18 }}>Apex Forex Trading</h2>

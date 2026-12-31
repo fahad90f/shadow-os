@@ -7,7 +7,7 @@ import { AccountStrip, Mt5Open, plusMinus, useMt5 } from "@/components/Mt5Accoun
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
-import { Card, Notices, Stat, TopBar } from "@/components/ui";
+import { Card, Notices, Stat } from "@/components/ui";
 import { money, pct, signedMoney, signedPct } from "@/lib/format";
 
 export default function PortfolioPage() {
@@ -17,13 +17,12 @@ export default function PortfolioPage() {
   const mt5 = useMt5();
   return (
     <>
-      <TopBar title="Portfolio" />
       <div className="page">
         <Notices />
         <AccountStrip />
         {mt5 ? (
           <>
-            <div className="grid grid-4">
+            <div className="stats">
               <Stat label="Account value" value={money(mt5.equity)} sub={`${mt5.currency} · balance ${money(mt5.balance)}`} />
               <Stat label="Return" value={mt5.growthPct === null ? "—" : signedPct(mt5.growthPct)} tone={mt5.net >= 0 ? "up" : "down"} sub={`${plusMinus(mt5.net)} ${mt5.currency} from ${mt5.trades} closed trade${mt5.trades === 1 ? "" : "s"}`} />
               <Stat label="Available" value={money(mt5.free)} sub="free margin" />
@@ -36,7 +35,7 @@ export default function PortfolioPage() {
           </>
         ) : state && (
           <>
-            <div className="grid grid-4">
+            <div className="stats">
               <Stat label="Account value" value={money(state.account.equity)} sub={`started at ${money(state.account.startingBalance)} ${state.account.currency}`} />
               <Stat label="Return" value={pct(((state.account.equity - state.account.startingBalance) / state.account.startingBalance) * 100, 2)}
                     tone={state.account.equity >= state.account.startingBalance ? "up" : "down"} />

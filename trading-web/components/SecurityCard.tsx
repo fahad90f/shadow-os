@@ -81,7 +81,7 @@ export function SecurityCard({ toast }: { toast: (text: string, kind?: "info" | 
         {codes && (
           <div className="col" style={{ gap: 6 }}>
             <p className="small"><b>Your new recovery codes</b> — keep them somewhere safe; each signs you in once. Shown only now.</p>
-            <pre className="mono" style={{ columns: 2, background: "rgba(255,255,255,.06)", padding: 12, borderRadius: 8 }}>{codes.join("\n")}</pre>
+            <pre className="codes">{codes.join("\n")}</pre>
             <div className="row" style={{ gap: 8 }}>
               <button className="btn small" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy</button>
               <button className="btn small" onClick={() => setCodes(null)}>I have saved them</button>

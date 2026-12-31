@@ -13,9 +13,12 @@ import { useApp } from "@/components/StateProvider";
 import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
 import { TradingViewWidget } from "@/components/TradingViewWidget";
-import { Card, Notices, Stat, Switch, TopBar } from "@/components/ui";
-import { MarketCarousel, Sparkline, WinRing } from "@/components/Hud";
-import { money, price, signedMoney, signedPct } from "@/lib/format";
+import { Card, MarketBar, Notices, Sparkline, Stat, Switch } from "@/components/ui";
+import { Watchlist } from "@/components/Watchlist";
+import { money, pct, price, signedMoney, signedPct } from "@/lib/format";
+
+// Green for a gain, red for a loss, plain for nothing.
+const tone = (v: number) => (v > 0 ? "up" : v < 0 ? "down" : "");
 
 export default function LivePage() {
   const { state, setSetting, setChart, refresh, toast } = useApp();
@@ -32,36 +35,33 @@ export default function LivePage() {
 
   return (
     <>
-      <TopBar title="Live Trading" />
-      <div className="page live">
+      <div className="page">
+        <MarketBar />
         <Notices />
         {state && (
           <>
             <AccountStrip />
             {mt5 ? (
-              <div className="grid grid-4 readouts">
-                <Stat label="Equity" value={money(mt5.equity)} sub={`${mt5.currency} · balance ${money(mt5.balance)}`}>
-                  <Sparkline values={mt5.curve.slice(-120).map((p) => p.v)} tone={mt5.net < 0 ? "down" : "up"} />
-                </Stat>
-                <Stat label="Open P&L" value={plusMinus(mt5.floating)} tone={mt5.floating >= 0 ? "up" : "down"} sub={`${mt5.positions.length} open position${mt5.positions.length === 1 ? "" : "s"}`} />
-                <Stat label="Today" value={plusMinus(mt5.today.net)} tone={mt5.today.net >= 0 ? "up" : "down"} sub={`${mt5.today.trades} closed trade${mt5.today.trades === 1 ? "" : "s"} today`} />
-                <Stat label="Win rate" value={`${mt5.wins} / ${mt5.losses}`} sub="won / lost" aside={<WinRing pct={mt5.winRate} wins={mt5.wins} losses={mt5.losses} />} />
+              <div className="stats">
+                <Stat label="Equity" value={money(mt5.equity)} sub={`${mt5.currency} · balance ${money(mt5.balance)}`}
+                      aside={<Sparkline values={mt5.curve.slice(-120).map((p) => p.v)} tone={mt5.net < 0 ? "down" : "up"} />} />
+                <Stat label="Open P&L" value={plusMinus(mt5.floating)} tone={tone(mt5.floating)} sub={`${mt5.positions.length} open position${mt5.positions.length === 1 ? "" : "s"}`} />
+                <Stat label="Today" value={plusMinus(mt5.today.net)} tone={tone(mt5.today.net)} sub={`${mt5.today.trades} closed trade${mt5.today.trades === 1 ? "" : "s"} today`} />
+                <Stat label="Win rate" value={mt5.winRate === null ? "—" : pct(mt5.winRate)} sub={`${mt5.wins} won · ${mt5.losses} lost`} />
               </div>
-            ) : <div className="grid grid-4 readouts">
-              <Stat label="Equity" value={money(state.account.equity)} sub={`${state.account.currency} · balance ${money(state.account.balance)}`}>
-                <Sparkline values={state.equityCurve.slice(-120).map((p) => p.v)}
-                           tone={state.equityCurve.length > 1 && state.equityCurve[state.equityCurve.length - 1].v < state.equityCurve[0].v ? "down" : "up"} />
-              </Stat>
-              <Stat label="Open P&L" value={signedMoney(state.account.unrealized)} tone={state.account.unrealized >= 0 ? "up" : "down"}
-                    sub={`${state.positions.length} open position${state.positions.length === 1 ? "" : "s"}`} />
-              <Stat label="Today" value={signedMoney(state.account.realizedToday)} tone={state.account.realizedToday >= 0 ? "up" : "down"} sub="closed trades today" />
-              <Stat label="Win rate" value={`${state.account.wins} / ${state.account.losses}`} sub="won / lost"
-                    aside={<WinRing pct={state.account.trades ? state.account.winRatePct : null} wins={state.account.wins} losses={state.account.losses} />} />
-            </div>}
-            <MarketCarousel watchlist={state.watchlist} positions={state.positions} active={state.chart.symbol}
-                            onPick={(symbol) => void setChart({ symbol })} />
+            ) : (
+              <div className="stats">
+                <Stat label="Equity" value={money(state.account.equity)} sub={`${state.account.currency} · balance ${money(state.account.balance)}`}
+                      aside={<Sparkline values={state.equityCurve.slice(-120).map((p) => p.v)}
+                                        tone={state.equityCurve.length > 1 && state.equityCurve[state.equityCurve.length - 1].v < state.equityCurve[0].v ? "down" : "up"} />} />
+                <Stat label="Open P&L" value={signedMoney(state.account.unrealized)} tone={tone(state.account.unrealized)}
+                      sub={`${state.positions.length} open position${state.positions.length === 1 ? "" : "s"}`} />
+                <Stat label="Today" value={signedMoney(state.account.realizedToday)} tone={tone(state.account.realizedToday)} sub="closed trades today" />
+                <Stat label="Win rate" value={state.account.trades ? pct(state.account.winRatePct) : "—"} sub={`${state.account.wins} won · ${state.account.losses} lost`} />
+              </div>
+            )}
             <div className="live-grid">
-              <div className="col" style={{ gap: 18, minWidth: 0 }}>
+              <div className="main-col">
                 {(() => {
                   // Several strategy timeframes: a Strategy chart for each, the first
                   // timeframe on top and the next below it, each with only its own
@@ -91,11 +91,17 @@ export default function LivePage() {
                             <TradingViewWidget symbol={state.chart.symbol} interval={f.interval} source={state.source.name} />
                           )}
                           {i === frames.length - 1 && (
-                            <p className="tiny muted" style={{ marginTop: 8 }}>
-                              {view === "strategy"
-                                ? `${stacked ? "One chart per timeframe the bot trades, the first on top: each shows only its own timeframe's setup and trades. One trade per market at a time: the setup that executes first is taken, one on another timeframe meanwhile is left. " : ""}The candles the ATM models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition. Right-click the chart to reset its view; scroll left for older candles. Replay goes back to a past candle and plays the market again from there, with every setup that became a trade: its entry, SL, TP and how it ended (a solid box is a trade the account took, a dashed one a setup it did not). Charting by TradingView.`
-                                : "TradingView's chart of the broker's prices. The ATM setup and trades are on the Strategy chart."}
-                            </p>
+                            <details className="chart-about">
+                              <summary>How to read the chart</summary>
+                              {view === "strategy" ? (
+                                <>
+                                  {stacked && <p>One chart per timeframe the bot trades, the first on top: each shows only its own timeframe&apos;s setup and trades. One trade per market at a time: the setup that executes first is taken, one on another timeframe meanwhile is left.</p>}
+                                  <p>It shows the candles the ATM models read, the setup in play and the paper trades made on live prices (no history). The shaded box is the area the setup is waiting for; its label says what has to happen there. Why this setup, below, explains every point and condition.</p>
+                                  <p>Right-click the chart to reset its view; scroll left for older candles. Replay goes back to a past candle and plays the market again from there, with every setup that became a trade: its entry, SL, TP and how it ended (a solid box is a trade the account took, a dashed one a setup it did not).</p>
+                                </>
+                              ) : <p>TradingView&apos;s chart of the broker&apos;s prices. The ATM setup and trades are on the Strategy chart.</p>}
+                              <p>Charting by TradingView.</p>
+                            </details>
                           )}
                         </Card>
                       ))}
@@ -112,14 +118,16 @@ export default function LivePage() {
                 })()}
                 {mt5 ? <Mt5Open positions={mt5.positions} /> : (
                   <Card title={`Open positions (${state.positions.length})`}>
-                    <PositionsTable positions={state.positions} onPick={setPicked} />
+                    <PositionsTable positions={state.positions} onPick={setPicked} compact />
                   </Card>
                 )}
                 <Card title="Recent trades" right={<Link className="btn small ghost" href="/history">View all</Link>}>
                   {mt5 ? <Mt5Recent trades={mt5.recent} /> : <TradesTable trades={state.trades} onPick={setPicked} limit={8} />}
                 </Card>
               </div>
-              <div className="col side-col" style={{ gap: 18 }}>
+              <div className="side-col">
+                <Watchlist watchlist={state.watchlist} positions={state.positions} active={state.chart.symbol}
+                           onPick={(symbol) => void setChart({ symbol })} />
                 <Card title="Auto trade" right={state.user === "fahad"
                     ? <Switch label="Auto trade" checked={state.settings.autoTrade} onChange={(on) => setSetting("engine", "autoTrade", on)} />
                     : <span className={`badge ${state.settings.autoTrade ? "up" : ""}`}>{state.settings.autoTrade ? "on" : "off"}</span>}>
@@ -129,7 +137,7 @@ export default function LivePage() {
                       : "Off: every market in the watchlist is scanned and its entries are shown."}
                     {state.settings.autoTrade && state.mt5 && (state.mt5.trading ? ` It goes to MT5 account ${state.mt5.login} too.` : ` MT5 account ${state.mt5.login} gets none of them: new trades are off on the MT5 page.`)}
                   </p>
-                  {state.user === "fahad" && <Link className="btn small ghost" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>}
+                  {state.user === "fahad" && <Link className="btn small" href="/settings#markets" style={{ marginTop: 10 }}>Edit the watchlist</Link>}
                 </Card>
                 <SignalPanel state={state} onReview={state.user === "fahad" ? review : undefined} />
                 <RiskChecks state={state} />

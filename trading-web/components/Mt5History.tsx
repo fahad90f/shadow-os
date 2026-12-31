@@ -81,7 +81,7 @@ export function Mt5History({ src, account, currency }: { src: string; account: s
         </p>
       </Card>
 
-      <div className="grid grid-4">
+      <div className="stats">
         <Stat label="Net profit" value={signedMoney(s.net)} tone={tone(s.net) as "up" | "down" | ""} sub={`${currency}${s.growthPct !== null ? `, ${signedPct(s.growthPct)} on the balance` : ""}`} />
         <Stat label="Win rate" value={pct(s.winRate, 0)} sub={none ? "no closed trade" : `${s.wins} won, ${s.losses} lost`} />
         <Stat label="Profit factor" value={s.profitFactor === null ? "—" : number(s.profitFactor)} tone={s.profitFactor === null ? "" : s.profitFactor >= 1 ? "up" : "down"} sub={none ? "won against lost" : s.profitFactor === null ? "nothing lost yet" : `${money(s.grossProfit)} won, ${money(s.grossLoss)} lost`} />

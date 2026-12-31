@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The line that runs across every page, right under the navigation (on the
+// The line that runs across every page, right under the header (on the
 // sign-in pages, which have none, at the top). It stands still for whoever
 // asked the system for less motion.
 const TEXT = "This is for educational purposes only. We are not responsible for any type of loss.";

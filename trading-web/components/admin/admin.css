@@ -22,7 +22,7 @@
 .adm-nav a, .adm-nav button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--a-dim); font-size: 13.5px; font-weight: 500; text-align: left; cursor: pointer; transition: background 0.15s, color 0.15s; }
 .adm-nav svg { width: 18px; height: 18px; flex: none; }
 .adm-nav a:hover, .adm-nav button:hover { background: rgba(160, 178, 224, 0.07); color: var(--a-text); }
-.adm-nav a.on { background: rgba(212, 168, 76, 0.13); color: #f2d690; font-weight: 600; }
+.adm-nav a.on { background: var(--raise); color: var(--gold-light); font-weight: 600; }
 .adm-nav em { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: rgba(160, 178, 224, 0.14); color: var(--a-text); font-style: normal; font-size: 12px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ---- the page ---- */
@@ -127,10 +127,10 @@
 .adm-status.bad { color: var(--down); }
 .adm-status.bad::before { background: var(--down); }
 .adm-side { display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 12px; font-weight: 650; }
-.adm-side.buy { background: rgba(46, 230, 168, 0.13); color: var(--up); }
-.adm-side.sell { background: rgba(255, 90, 126, 0.14); color: #ff7c98; }
+.adm-side.buy { background: rgba(46, 189, 133, 0.13); color: var(--up); }
+.adm-side.sell { background: rgba(246, 86, 106, 0.14); color: #ff7c98; }
 .adm-chip { display: inline-block; padding: 2px 9px; border-radius: 5px; background: rgba(160, 178, 224, 0.12); color: var(--a-text); font-size: 12.5px; font-weight: 550; }
-.adm-chip.up { background: rgba(46, 230, 168, 0.13); }
+.adm-chip.up { background: rgba(46, 189, 133, 0.13); }
 .adm-chip.gold { background: rgba(212, 168, 76, 0.18); color: #f2d690; }
 .adm-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .adm-trade { display: inline-flex; align-items: center; gap: 10px; }
@@ -175,7 +175,7 @@
 .adm-text { color: var(--a-dim); line-height: 1.55; }
 .adm-text b { color: var(--a-text); font-weight: 600; }
 .adm-text.small { font-size: 12.5px; }
-.adm-error { padding: 9px 12px; border-radius: 8px; background: rgba(255, 90, 126, 0.11); color: #ff94ab; font-size: 13px; }
+.adm-error { padding: 9px 12px; border-radius: 8px; background: rgba(246, 86, 106, 0.11); color: #ff94ab; font-size: 13px; }
 
 /* ---- changing a stop ---- */
 .adm-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border: 1px solid var(--a-line); border-radius: 10px; }
@@ -240,7 +240,7 @@
 /* ---- how both servers stand ---- */
 .adm { --a-cpu: #338ced; --a-ram: #e76624; }
 .adm-health { padding: 14px 20px; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-panel); }
-.adm-health.bad { border-color: rgba(255, 90, 126, 0.45); }
+.adm-health.bad { border-color: rgba(246, 86, 106, 0.45); }
 .adm-health b { font-weight: 600; }
 .adm-health ul { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 0; padding: 0 0 0 15px; list-style: none; color: var(--a-text); font-size: 13.5px; }
 .adm-metrics.fit { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
@@ -260,7 +260,7 @@
 .adm-legend i, .adm-load-tip i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
 :is(.adm-legend, .adm-load-tip) .cpu { background: var(--a-cpu); }
 :is(.adm-legend, .adm-load-tip) .ram { background: var(--a-ram); }
-.adm-legend .gap { height: 10px; background: rgba(255, 90, 126, 0.3); }
+.adm-legend .gap { height: 10px; background: rgba(246, 86, 106, 0.3); }
 .adm-load-box { position: relative; }
 .adm-load-none { display: grid; place-items: center; height: 100%; color: var(--a-dim); }
 .adm-load svg { display: block; border-radius: 6px; touch-action: pan-y; }
@@ -272,7 +272,7 @@
 .adm-load path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .adm-load path.cpu { stroke: var(--a-cpu); }
 .adm-load path.ram { stroke: var(--a-ram); }
-.adm-load rect.gap { fill: rgba(255, 90, 126, 0.16); }
+.adm-load rect.gap { fill: rgba(246, 86, 106, 0.16); }
 .adm-load circle { stroke: var(--a-panel); stroke-width: 2; }
 .adm-load circle.cpu { fill: var(--a-cpu); }
 .adm-load circle.ram { fill: var(--a-ram); }

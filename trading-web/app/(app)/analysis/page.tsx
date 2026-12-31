@@ -6,7 +6,7 @@ import { useState } from "react";
 import { runReview, type ReviewProgress } from "@/components/review";
 import { RiskChecks, SignalPanel } from "@/components/SignalPanel";
 import { useApp } from "@/components/StateProvider";
-import { Card, Notices, SideBadge, TopBar } from "@/components/ui";
+import { Card, MarketBar, Notices, SideBadge } from "@/components/ui";
 import { clock, number, stamp } from "@/lib/format";
 
 const KIND_TONE: Record<string, string> = { signal: "accent", trade: "up", risk: "warn", error: "down", info: "" };
@@ -23,12 +23,12 @@ export default function AnalysisPage() {
   const review = state?.review && state.sbt && state.review.setupId === state.sbt.id ? state.review : null;
   return (
     <>
-      <TopBar title="AI Analysis" />
       <div className="page">
+        <MarketBar />
         <Notices />
         {state && (
           <>
-            <div className="grid grid-2">
+            <div className="grid grid-2" style={{ alignItems: "start" }}>
               <Card title="AI team review" right={
                 <button className="btn primary" onClick={start} disabled={running || !state.ai.hasKey || !state.sbt}>
                   {running ? <span className="spin" /> : null} Review setup now

@@ -120,7 +120,7 @@ export class MeasureBox implements ISeriesPrimitive<Time> {
       arrow(x1, my, x2, my);
       arrow(mx, y1, mx, y2);
       // The label: under the box when the end is lower, above it when higher (as TradingView).
-      ctx.font = "600 11px Inter, system-ui, sans-serif";
+      ctx.font = "600 11px 'IBM Plex Sans Variable', system-ui, sans-serif";
       const w = Math.max(ctx.measureText(this.lines[0]).width, ctx.measureText(this.lines[1]).width) + 16, h = 36;
       const lx = Math.min(Math.max(2, mx - w / 2), mediaSize.width - w - 2);
       const below = b.price < a.price;

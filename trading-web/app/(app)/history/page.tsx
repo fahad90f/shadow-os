@@ -8,7 +8,7 @@ import { Mt5History } from "@/components/Mt5History";
 import { useApp } from "@/components/StateProvider";
 import { PositionsTable, TradesTable } from "@/components/Tables";
 import { TradeDetails } from "@/components/TradeDetails";
-import { Card, Notices, Stat, TopBar } from "@/components/ui";
+import { Card, Notices, Stat } from "@/components/ui";
 import { money, number, pct, signedMoney } from "@/lib/format";
 import { BASE_PATH } from "@/lib/base";
 import { isWin } from "@/lib/core/win";
@@ -22,9 +22,6 @@ export default function HistoryPage() {
   const won = wins.reduce((a, t) => a + t.pnl, 0), lost = -losses.reduce((a, t) => a + t.pnl, 0);
   return (
     <>
-      <TopBar title="Trade History">
-        {!mt5 && <a className="btn" href={`${BASE_PATH}/api/report`} download onClick={(e) => { e.currentTarget.href = `${BASE_PATH}/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>}
-      </TopBar>
       <div className="page">
         <Notices />
         <AccountStrip />
@@ -35,7 +32,7 @@ export default function HistoryPage() {
           </>
         ) : state && (
           <>
-            <div className="grid grid-4">
+            <div className="stats">
               <Stat label="Closed trades" value={String(state.account.trades)} sub={`${state.account.wins} won · ${state.account.losses} lost`} />
               <Stat label="Win rate" value={state.account.trades ? pct(state.account.winRatePct) : "—"} />
               <Stat label="Net profit" value={signedMoney(state.account.totalPnl)} tone={state.account.totalPnl >= 0 ? "up" : "down"} sub={state.account.currency} />
@@ -45,7 +42,9 @@ export default function HistoryPage() {
             <Card title={`Still open (${state.positions.length})`}>
               <PositionsTable positions={state.positions} onPick={setPicked} />
             </Card>
-            <Card title={`Closed trades (${trades.length})`}>
+            <Card title={`Closed trades (${trades.length})`} right={
+              <a className="btn small" href={`${BASE_PATH}/api/report`} download
+                 onClick={(e) => { e.currentTarget.href = `${BASE_PATH}/api/report?tz=${-new Date().getTimezoneOffset()}`; }}>Export report (CSV)</a>}>
               <TradesTable trades={trades} onPick={setPicked} />
             </Card>
             <p className="small muted">
