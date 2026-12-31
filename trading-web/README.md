@@ -529,6 +529,15 @@ as before.)
   a PD array that starts right where Level 2's wick ended lies beyond the zone.
   Models 2 to 5, 8A, 8B and 9 are the same either way: their condition "the area
   of 2 overlaps the previous structure's area of 1" reads it as with this off.
+- **The order block at the extreme candle** (*Settings → Strategy*, on by
+  default; the website's own, `blockExtreme` in `lib/sbt`): the MCOB of Model 4
+  is the highest bullish candle of a sell (a buy: the lowest bearish one)
+  between Level 1 and the BOS, and the SCOB of Model 5 the highest (lowest) one
+  on the area of 1 after Level 2. Off: the last such candle before the BOS, as
+  the desktop app, which can be a tiny candle in the middle of the move (gold 5m
+  of 31 December 2026: a sell at a candle with a body of 0.3 dollars, 5 dollars
+  under the order block). The MCOB now stands at Level 2, so where a fair value
+  gap follows it the structure is Model 4's, and Model 1 trades those without.
 - **After a trade closes, the next model at once** (*Settings → Strategy*, on
   by default; the website's own, `nextAfterClose` in `lib/sbt`): with the
   order of the models, when the trade on a structure closes, at its target,

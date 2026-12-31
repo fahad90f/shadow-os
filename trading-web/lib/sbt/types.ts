@@ -165,6 +165,12 @@ export interface Settings {
   // Level 2: the last opposite candle at or before it, and out to Level 2's
   // own wick. Unset or false: the C++ rule.
   zoneAtTwo?: boolean;
+  // The website's option (the C++ takes the last opposite candle before the
+  // BOS): the order block of Models 4 (MCOB) and 5 (SCOB) is the lowest bearish
+  // candle, for a sell the highest bullish one, of the same candles: between
+  // Level 1 and the BOS, for the SCOB those on the area of 1 after Level 2.
+  // Unset or false: the C++ rule.
+  blockExtreme?: boolean;
   // The website's option (not in the C++, whose area of 1 is the Level 1
   // candle alone, from its extreme to its body): the area of 1 reaches out
   // to the furthest wick beyond Level 1 before the BOS (a sweep beyond Level

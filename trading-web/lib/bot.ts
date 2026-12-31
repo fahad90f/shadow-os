@@ -230,7 +230,7 @@ export function rateMissing(symbol: string): string {
 export function sbtRules(s: Settings) {
   const pip = pipSize(s.symbol);
   return {
-    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", zoneAtTwo: s.sbt.zone_at_two, stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, stopNearest: s.sbt.sl_nearest_pd, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close, stopEndsStructure: s.sbt.stop_ends_structure, twoCandleShift: s.sbt.two_candle_shift, pdFirstTest: s.sbt.pd_first_test, level3Follows: s.sbt.level3_follows, fiveWaves: s.sbt.five_waves,
+    swingStrength: s.sbt.swing_strength, zoneBody: s.sbt.zone === "body", zoneAtTwo: s.sbt.zone_at_two, blockExtreme: s.sbt.ob_extreme, stopBufferAtr: s.sbt.stop_buffer_atr, stopFarEdge: s.sbt.sl_far_edge, stopNearest: s.sbt.sl_nearest_pd, areaFullWick: s.sbt.area_full_wick, wickTest: s.sbt.wick_test, testAfterLeave: s.sbt.test_after_leave, nextAfterClose: s.sbt.next_after_close, stopEndsStructure: s.sbt.stop_ends_structure, twoCandleShift: s.sbt.two_candle_shift, pdFirstTest: s.sbt.pd_first_test, level3Follows: s.sbt.level3_follows, fiveWaves: s.sbt.five_waves,
     model1: s.sbt.model1, model2: s.sbt.model2, model3: s.sbt.model3, model4: s.sbt.model4, model5: s.sbt.model5,
     model7a: s.sbt.model7a, model7b: s.sbt.model7b, model8a: s.sbt.model8a, model8b: s.sbt.model8b,
     model9: s.sbt.model9, model10: s.sbt.model10, conditions: s.sbt.conditions, modelOrder: s.sbt.model_order,
@@ -270,11 +270,12 @@ export function signalFor(engine: Engine, s: Setup): Signal {
   sig.lead = "sbt";
   const pd = s.confirmations.map((a) => pdName(a.kind, a.bullish)).join(", ");
   const zone = zoneName(s);
+  const block = rules.blockExtreme ? (bull ? "lowest bearish" : "highest bullish") : bull ? "last bearish" : "last bullish"; // Models 4 and 5
   const middle =
     s.model === 2 ? `${bull ? ", a demand candle" : ", a supply candle"} whose body touches the area of 1, `
     : s.model === 3 ? ", a fair value gap overlapping the area of 1, "
-    : s.model === 4 ? `${bull ? ", the last bearish candle before the BOS (the MCOB)" : ", the last bullish candle before the BOS (the MCOB)"} with a fair value gap after it, `
-    : s.model === 5 ? `${bull ? ", the last bearish candle on the area of 1 (the SCOB)" : ", the last bullish candle on the area of 1 (the SCOB)"} with a fair value gap after it, `
+    : s.model === 4 ? `, the ${block} candle before the BOS (the MCOB) with a fair value gap after it, `
+    : s.model === 5 ? `, the ${block} candle on the area of 1 (the SCOB) with a fair value gap after it, `
     : s.model === 71 || s.model === 72
       ? `, the demand at the area of 2 tested before the BOS, ${s.model === 71 ? (bull ? "a support above it" : "a resistance below it") : "an IDM order block above it"} to induce early entries, broken, `
     : s.model === 81 || s.model === 82

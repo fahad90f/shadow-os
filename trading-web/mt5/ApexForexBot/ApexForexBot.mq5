@@ -143,6 +143,7 @@ input bool              InpValidation       = true;  // The shared validation (m
 input bool              InpStrictImpulse    = false; // Strict impulse-correction
 input bool              InpQmlFilter        = true;  // No trade at an opposite QML
 input bool              InpZoneAtTwo        = true;  // Area of 2 at point 2: its own candle, out to its wick
+input bool              InpObExtreme        = true;  // Order block of Models 4 and 5: the highest bullish (lowest bearish) candle
 input bool              InpSlFarEdge        = true;  // Stop beyond the far edge of the previous PD array
 input bool              InpSlNearest        = true;  // Stop beyond the nearest structure (order block, FVG or swing low/high)
 input bool              InpAreaFullWick     = true;  // Area of 1 to the whole wick (sweeps beyond Level 1 included)
@@ -412,6 +413,7 @@ void AfbRules(const string canon, SbtSettings &s)
    s.swingStrength = k;
    s.zoneBody = InpZone == AFB_ZONE_BODY;
    s.zoneAtTwo = InpZoneAtTwo;
+   s.blockExtreme = InpObExtreme;
    s.stopBufferAtr = InpStopBufferAtr;
    s.stopFarEdge = InpSlFarEdge;
    s.stopNearest = InpSlNearest;
@@ -934,6 +936,7 @@ void AfbSignalFor(CSbtEngine &engine, const SbtSetup &s, AfbSignal &sig)
    string pd = AfbPdList(s);
    string zone = SbtZoneName(s);
    string middle = ", ";
+   string block = InpObExtreme ? (bull ? "lowest bearish" : "highest bullish") : (bull ? "last bearish" : "last bullish"); // Models 4 and 5
    if(s.model == 2)
      {
       middle = bull ? ", a demand candle" : ", a supply candle";
@@ -943,12 +946,12 @@ void AfbSignalFor(CSbtEngine &engine, const SbtSetup &s, AfbSignal &sig)
       middle = ", a fair value gap overlapping the area of 1, ";
    else if(s.model == 4)
      {
-      middle = bull ? ", the last bearish candle before the BOS (the MCOB)" : ", the last bullish candle before the BOS (the MCOB)";
+      middle = ", the " + block + " candle before the BOS (the MCOB)";
       middle += " with a fair value gap after it, ";
      }
    else if(s.model == 5)
      {
-      middle = bull ? ", the last bearish candle on the area of 1 (the SCOB)" : ", the last bullish candle on the area of 1 (the SCOB)";
+      middle = ", the " + block + " candle on the area of 1 (the SCOB)";
       middle += " with a fair value gap after it, ";
      }
    else if(s.model == 71 || s.model == 72)

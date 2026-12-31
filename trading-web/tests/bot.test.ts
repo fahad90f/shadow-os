@@ -320,6 +320,7 @@ describe("the bot", () => {
     // Model 4 on as well; NZDUSD is in the watchlist, its chart is not open. With the
     // close rule: on the first touch Model 4 would take the trade before it could be invalidated.
     expect(await settings.changeSetting("sbt", "model4", true)).toBe("");
+    expect(await settings.changeSetting("sbt", "ob_extreme", false)).toBe(""); // this chart's MCOB is the last bearish candle, above the Level 2 zone
     expect(await settings.changeSetting("sbt", "touch_entry", false)).toBe("");
     expect(await settings.changeSetting("market", "add", "NZDUSD")).toBe("");
     expect(await settings.changeSetting("market", "symbol", "XAUUSD")).toBe("");

@@ -51,6 +51,8 @@
 //                           harness prints it only when it was given)
 //   set zoneAtTwo 0|1       the website's option (the area of 2 at Level 2);
 //                           printed only when on
+//   set blockExtreme 0|1    the website's option (the order block of Models 4 and
+//                           5 at the extreme candle); printed only when on
 //   set stopNearest 0|1     the website's option, with stopFarEdge (the stop
 //                           beyond the nearest structure); printed only when
 //                           on, a setup's "previousKind" only when set
@@ -285,6 +287,8 @@ void settings(std::string &o, const SbtSettings &s)
         boolean(j.key("stopFarEdge"), s.stopFarEdge);
     if (s.zoneAtTwo)
         boolean(j.key("zoneAtTwo"), s.zoneAtTwo);
+    if (s.blockExtreme)
+        boolean(j.key("blockExtreme"), s.blockExtreme);
     if (s.stopNearest)
         boolean(j.key("stopNearest"), s.stopNearest);
     if (s.areaFullWick)
@@ -318,6 +322,7 @@ bool setSetting(SbtSettings &s, const std::string &key, const std::string &value
     else if (key == "stopBufferAtr") s.stopBufferAtr = d;
     else if (key == "stopFarEdge") s.stopFarEdge = b;
     else if (key == "zoneAtTwo") s.zoneAtTwo = b;
+    else if (key == "blockExtreme") s.blockExtreme = b;
     else if (key == "stopNearest") s.stopNearest = b;
     else if (key == "areaFullWick") s.areaFullWick = b;
     else if (key == "wickTest") s.wickTest = b;
@@ -417,6 +422,7 @@ std::unique_ptr<CSbtEngine> usedEngine(bool live)
     other.stopBufferAtr = 0.7;
     other.stopFarEdge = true;
     other.zoneAtTwo = true;
+    other.blockExtreme = true;
     other.stopNearest = true;
     other.areaFullWick = true;
     other.wickTest = true;
