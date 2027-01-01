@@ -15,6 +15,7 @@ import { adminAccounts, forManager, openEntries } from "@/lib/adminview";
 import { BUSY, changeStop, closeByHand, loadAccount, placeByHand } from "@/lib/bot";
 import { ctraderSync } from "@/lib/ctrader/sync";
 import { asUser, log, saveNow } from "@/lib/db";
+import { sendDiscord } from "@/lib/discord";
 import { noteManager } from "@/lib/managers";
 import { displayName } from "@/lib/market";
 import { dayStart, POWERS, type Staff } from "@/lib/powers";
@@ -84,6 +85,7 @@ export async function POST(req: Request) {
     if (!error) {
       if (!who.admin) await noteManager(who.name, `opened ${displayName(symbol)} ${interval} on ${user}`);
       await saveNow(); // kept at once
+      void sendDiscord(); // and said in the channel (not waited for)
     }
     return NextResponse.json({ error, ...(await listing(who)) }, { status: error ? 409 : 200 });
   }
@@ -106,7 +108,10 @@ export async function POST(req: Request) {
     }));
     return done.flat();
   });
-  if (results.some((x) => !x.error)) await saveNow(); // kept at once
+  if (results.some((x) => !x.error)) {
+    await saveNow(); // kept at once
+    void sendDiscord(); // and said in the channel (not waited for)
+  }
   const failed = results.filter((x) => x.error);
   const error = failed.length === results.length ? failed[0].error : "";
   return NextResponse.json({ error, results, ...(await listing(who)) }, { status: error ? 409 : 200 });

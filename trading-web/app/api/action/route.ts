@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { closeByHand, placeByHand, resetAccount, resumeTrading } from "@/lib/bot";
 import { databaseStatus, saveNow } from "@/lib/db";
 import { chartOfRequest } from "@/lib/chart";
+import { sendDiscord } from "@/lib/discord";
 import { buildState } from "@/lib/state";
 import { withUser } from "@/lib/session";
 
@@ -25,8 +26,9 @@ async function handlePOST(req: Request) {
     case "save": break; // just save (below)
     default: return NextResponse.json({ error: "Unknown action." }, { status: 400 });
   }
-  // What the user did is kept at once.
+  // What the user did is kept at once, and said in the Discord channel (not waited for).
   await saveNow();
+  void sendDiscord();
   if (body.action === "save") error = databaseStatus().error; // never "Saved." when it was not
   return NextResponse.json({ error, state: await buildState(chart) }, { status: error ? 409 : 200 });
 }

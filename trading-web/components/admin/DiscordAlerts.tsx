@@ -12,6 +12,8 @@ const MESSAGES = [
   ["made", "Setup made", "A new setup, with its testing point, stop and target. Once for a structure, whichever models read it."],
   ["test", "Be ready", "The price is at the setup's testing point."],
   ["executed", "Trade executed", "The bot placed the trade: entry, stop and target."],
+  ["stop", "Stop moved", "Break-even: the stop is at the entry. Trailing stop: each whole R it locks. Also when you move it by hand."],
+  ["closed", "Trade closed", "Take profit, stop loss, break-even, trailing stop, or closed by hand, with the result in R."],
   ["everyone", "Ping @everyone", "Each of these messages notifies the whole server."],
 ] as const;
 
