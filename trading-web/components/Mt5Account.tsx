@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The connected MT5 account on the pages (state.mt5, lib/mt5book.ts): which
-// account a page shows (the MT5, or the website's own), and its tables.
+// account a page shows (the MT5, or the website's own), and its tables
 import { useSyncExternalStore } from "react";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
