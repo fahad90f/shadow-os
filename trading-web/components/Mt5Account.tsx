@@ -8,6 +8,7 @@ import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { Card, SideBadge } from "./ui";
 import { money, price, signedMoney, stamp } from "@/lib/format";
+import { brokerOfServer } from "@/lib/mt5brokers";
 import type { Mt5Book } from "@/lib/mt5book";
 import type { Mt5Position } from "@/lib/mt5host";
 import { REASONS, type Mt5Trade } from "@/lib/mt5trades";
@@ -31,18 +32,19 @@ export function useMt5(): Mt5Book | null {
   return website ? null : state?.mt5 ?? null;
 }
 
-// Above a page's figures: whose they are. Nothing without an MT5 account. Which one
-// it is (number, server, demo or real money) is told on the MT5 page.
+// Above a page's figures: whose they are, by the broker's name. Nothing without an MT5
+// account. Which one it is (number, server, demo or real money) is told on the MT5 page.
 export function AccountStrip() {
   const { state } = useApp();
   const shown = useMt5(), m = state?.mt5;
   if (!m) return null;
+  const broker = brokerOfServer(m.server);
   return (
     <div className="account-strip">
       <span className={`badge ${!shown ? "" : m.live ? "up" : "warn"}`}><span className="dot" /> {!shown ? "Website account" : m.live ? "MT5 connected" : "MT5 not answering"}</span>
       <span className="small muted">
         {!shown ? "The website's own account, on which the bot decides its trades. No real money."
-          : <><Link className="link" href="/mt5">Account details</Link>{m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}{m.reading ? " Its history is still being read." : ""}</>}
+          : <><Link className="link" href="/mt5">{broker ? `${broker.name} MT5` : "Account details"}</Link>{m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}{m.reading ? " Its history is still being read." : ""}</>}
       </span>
       <span className="spacer" />
       <div className="tabs" role="group" aria-label="Which account the page shows">
