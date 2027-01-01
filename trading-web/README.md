@@ -1,6 +1,6 @@
-# Apex Forex Trading
+# Profit Magnet
 
-Apex Forex Trading, the trading assistant of Shadow OS as a website: **Next.js (React +
+Profit Magnet, the trading assistant of Shadow OS as a website: **Next.js (React +
 TypeScript)** with **Supabase** (Postgres) as its database, ready to host on
 **Vercel**, and **accounts**: everyone signs in with a username and a
 password, and each account has its own settings, paper account, trades, log

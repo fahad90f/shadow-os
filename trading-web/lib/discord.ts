@@ -13,7 +13,7 @@
 // The bot's run only notes what happened (lib/bot.ts); it is sent after the
 // run, so that Discord being slow or down never holds a trade up.
 import { accountExists } from "./accounts";
-import { atmText } from "./brand";
+import { atmText, SITE_NAME } from "./brand";
 import { asUser, currentUser, DEFAULT_USER, getJson, log, setJson, withLock } from "./db";
 import { price } from "./format";
 import { displayName, TIMEFRAMES } from "./market";
@@ -264,7 +264,7 @@ const field = (name: string, value: string) => ({ name, value, inline: true });
 const message = (title: string, everyone: boolean, time: number, color: number, fields: { name: string; value: string; inline: boolean }[], note = ""): Record<string, unknown> => ({
   content: `${everyone ? "@everyone " : ""}**${title}**`,
   allowed_mentions: { parse: everyone ? ["everyone"] : [] },
-  embeds: [{ ...(note ? { description: atmText(note) } : {}), fields, timestamp: new Date(time).toISOString(), footer: { text: "Apex Forex trading bot" }, color }],
+  embeds: [{ ...(note ? { description: atmText(note) } : {}), fields, timestamp: new Date(time).toISOString(), footer: { text: `${SITE_NAME} trading bot` }, color }],
 });
 
 // What became of a trade: its stop moved, or it closed. In R, not in money: that is the account's own.

@@ -7,6 +7,7 @@ import { useTurnstile } from "@/components/useTurnstile";
 import { Disclaimer } from "@/components/Disclaimer";
 import { Logo } from "@/components/Shell";
 import { BASE_PATH } from "@/lib/base";
+import { SITE_NAME } from "@/lib/brand";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -49,7 +50,7 @@ export default function LoginPage() {
         <div className="login-brand">
           <Logo height={48} />
           <div>
-            <h1>Apex Forex Trading</h1>
+            <h1>{SITE_NAME}</h1>
             <p className="small muted">Sign in to your account</p>
           </div>
         </div>

@@ -22,6 +22,7 @@ import { IconExit, IconGrid, IconHistory, IconLive, IconServer, IconPulse, IconS
 import { Logo } from "@/components/Shell";
 import { useApp } from "@/components/StateProvider";
 import { BASE_PATH } from "@/lib/base";
+import { SITE_NAME } from "@/lib/brand";
 import { may, type Power, type Staff } from "@/lib/powers";
 import "@/components/admin/admin.css";
 
@@ -106,7 +107,7 @@ export default function AdminDashboard() {
   return (
     <div className="adm adm-frame">
       <aside className="adm-nav">
-        <div className="adm-brand"><Logo height={32} /><span>Apex Forex<small>{me.admin ? "Admin" : me.name}</small></span></div>
+        <div className="adm-brand"><Logo height={32} /><span>{SITE_NAME}<small>{me.admin ? "Admin" : me.name}</small></span></div>
         <nav aria-label="Admin pages">
           {pages.map(({ id, title, icon: Icon }) => (
             <a key={id} href={`#${id}`} className={id === here.id ? "on" : ""} aria-current={id === here.id ? "page" : undefined}>

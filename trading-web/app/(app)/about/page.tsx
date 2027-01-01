@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { BASE_PATH } from "@/lib/base";
+import { SITE_NAME } from "@/lib/brand";
 
 export default function AboutPage() {
   return (
     <>
       <div className="page" style={{ maxWidth: 860 }}>
         <section className="card col" style={{ gap: 12, lineHeight: 1.6 }}>
-          <h2 style={{ fontSize: 18 }}>Apex Forex Trading</h2>
+          <h2 style={{ fontSize: 18 }}>{SITE_NAME}</h2>
           <p className="dim">
             The trading assistant of Shadow OS as a website. The trader&apos;s own strategy, ATM Models 1–5, 7A, 7B, 8A, 8B, 9 and 10
             (each model by its own rules; a shared structure validation can be switched on), reads live forex prices and trades a paper account by its rules alone. The same strategy

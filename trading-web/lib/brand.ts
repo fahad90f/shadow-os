@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The site's own name, wherever a person reads it. The server's files, services
+// and programs (apexforex, ApexMT5, ApexForexBridge) keep theirs.
+export const SITE_NAME = "Profit Magnet";
+
 // The strategy is shown as "ATM" in the interface. Everything inside the
 // program keeps its original name "SBT": the engine and the desktop's code (so
 // parity with the C++/MQL core stays exact), the stored trade reasoning (so
