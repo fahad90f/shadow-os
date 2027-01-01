@@ -3,6 +3,7 @@
 // The connected MT5 account on the pages (state.mt5, lib/mt5book.ts): which
 // account a page shows (the MT5, or the website's own), and its tables.
 import { useSyncExternalStore } from "react";
+import Link from "next/link";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { Card, SideBadge } from "./ui";
@@ -30,9 +31,8 @@ export function useMt5(): Mt5Book | null {
   return website ? null : state?.mt5 ?? null;
 }
 
-const KIND: Record<string, string> = { real: "real money", demo: "demo", contest: "contest" };
-
-// Above a page's figures: whose they are. Nothing without an MT5 account.
+// Above a page's figures: whose they are. Nothing without an MT5 account. Which one
+// it is (number, server, demo or real money) is told on the MT5 page.
 export function AccountStrip() {
   const { state } = useApp();
   const shown = useMt5(), m = state?.mt5;
@@ -42,7 +42,7 @@ export function AccountStrip() {
       <span className={`badge ${!shown ? "" : m.live ? "up" : "warn"}`}><span className="dot" /> {!shown ? "Website account" : m.live ? "MT5 connected" : "MT5 not answering"}</span>
       <span className="small muted">
         {!shown ? "The website's own account, on which the bot decides its trades. No real money."
-          : `${m.login} at ${m.server}${KIND[m.kind] ? `, ${KIND[m.kind]}` : ""}.${m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}${m.reading ? " Its history is still being read." : ""}`}
+          : <><Link className="link" href="/mt5">Account details</Link>{m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}{m.reading ? " Its history is still being read." : ""}</>}
       </span>
       <span className="spacer" />
       <div className="tabs" role="group" aria-label="Which account the page shows">
