@@ -37,7 +37,7 @@ const VIEWS = [
 ] as const;
 type View = (typeof VIEWS)[number]["id"];
 // The pages a manager gets, each for any of these; the others are the admin's.
-const FOR: Partial<Record<View, Power[]>> = { trades: ["trades"], accounts: ["accounts"], settings: ["risk", "pairs", "switch"] };
+const FOR: Partial<Record<View, Power[]>> = { trades: ["trades"], accounts: ["accounts"], mt5: ["mt5"], settings: ["risk", "pairs", "switch"] };
 const pagesOf = (me: Staff) => VIEWS.filter((v) => me.admin || FOR[v.id]?.some((p) => may(me, p)));
 type Phase = { kind: "loading" } | { kind: "login"; note?: string } | { kind: "shut"; note: string } | { kind: "ready" };
 const POLL_MS = 5000;
@@ -129,7 +129,7 @@ export default function AdminDashboard() {
         {here.id === "trades" && <OpenTrades me={me} accounts={accounts} who={who} setWho={setWho} now={now} update={update} expired={expired} toast={toast} />}
         {here.id === "history" && <History accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
         {here.id === "accounts" && <Accounts me={me} accounts={accounts} now={now} expired={expired} changed={() => void load()} openTrades={(u) => go("history", u)} openSettings={(u) => go("settings", u)} toast={toast} />}
-        {here.id === "mt5" && <Mt5Host expired={expired} toast={toast} />}
+        {here.id === "mt5" && <Mt5Host me={me} expired={expired} toast={toast} />}
         {here.id === "vps" && <Vps expired={expired} toast={toast} />}
         {here.id === "settings" && <Settings me={me} accounts={accounts} who={who} setWho={setWho} expired={expired} changed={() => void load()} toast={toast} />}
       </main>
