@@ -22,7 +22,7 @@ param([string]$Do = "", [string]$Who = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-$Version = "1.0"
+$Version = "1.1"
 $Root = "C:\ApexSecure"
 $TaskPath = "\ApexSecure\"
 $Group = "ApexSecure"
@@ -118,9 +118,16 @@ function Get-DesktopPort { [int](Get-ItemProperty -LiteralPath $Rdp).PortNumber 
 function Get-Nla { [int](Get-ItemProperty -LiteralPath $Rdp).UserAuthentication }
 function Get-BootTime { [int64]((Now-Seconds) - [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency) }
 
+# Windows' own reader, newest first. (Get-WinEvent also writes out the text of every
+# event: with thousands of wrong passwords that takes minutes, without a word.)
+function Open-Events([string]$log, [string]$filter) {
+  $query = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($log, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $filter)
+  $query.ReverseDirection = $true
+  New-Object System.Diagnostics.Eventing.Reader.EventLogReader($query)
+}
 function Read-Events([string]$log, [string]$filter, [int]$most) {
-  try { @(Get-WinEvent -LogName $log -FilterXPath $filter -MaxEvents $most -ErrorAction Stop) }
-  catch { if ($_.FullyQualifiedErrorId -notlike "NoMatchingEventsFound*") { throw } }
+  $reader = Open-Events $log $filter
+  try { for ($i = 0; $i -lt $most; $i++) { $e = $reader.ReadEvent(); if ($null -eq $e) { break }; $e } } finally { $reader.Dispose() }
 }
 # Who has come to the desktop (21: signed in, 25: came back to an open one), newest first.
 function Get-Signins([string]$since, [int]$most) {
@@ -131,7 +138,22 @@ function Get-Signins([string]$since, [int]$most) {
     @{ time = $e.TimeCreated.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ"); user = [string]$x.User; from = [string]$x.Address }
   }
 }
-function Get-WrongPasswords([int]$hours, [int]$most) { @(Read-Events "Security" "*[System[(EventID=4625) and TimeCreated[timediff(@SystemTime) <= $($hours * 3600000)]]]" $most).Count }
+function Get-WrongPasswords([int]$hours, [int]$most) {
+  $after = [DateTime]::UtcNow.AddHours(-$hours)
+  $reader = Open-Events "Security" "*[System[(EventID=4625)]]"
+  $n = 0
+  try {
+    while ($n -lt $most) {
+      $e = $reader.ReadEvent()
+      if ($null -eq $e) { break }
+      $time = $e.TimeCreated.ToUniversalTime()
+      $e.Dispose()
+      if ($time -lt $after) { break }
+      $n++
+    }
+  } finally { $reader.Dispose() }
+  return $n
+}
 
 function Get-Admins {
   $name = ((New-Object Security.Principal.SecurityIdentifier("S-1-5-32-544")).Translate([Security.Principal.NTAccount]).Value -split '\\')[-1]
@@ -289,6 +311,7 @@ function Show-Check {
     $fix = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn)[-1]
     if ($fix) { $days = [int]((Get-Date) - $fix.InstalledOn).TotalDays; & $line "Last Windows update" ($days -le 45) "$days days ago" }
   } catch { }
+  Say "  (reading who tried to sign in ...)"
   try {
     $wrong = Get-WrongPasswords 24 5000
     $text = "$wrong"; if ($wrong -ge 5000) { $text = "more than 5000" }
@@ -303,6 +326,7 @@ function Show-Check {
   foreach ($k in $by.Keys | Sort-Object { $by[$_].last } -Descending | Select-Object -First 15) { Say ("  {0,-40} {1,4} times, last {2} as {3}" -f $k, $by[$k].n, $by[$k].last.Substring(0, 16).Replace("T", " "), $by[$k].user) }
   if (-not $by.Count) { Say "  nobody yet" }
   Say "  (LOCAL is the screen of the machine itself. An address you do not know: tell Claude.)"
+  Say "That is everything."
   Say ""
 }
 
@@ -463,7 +487,10 @@ function Invoke-Watch {
 
 function Invoke-Main {
   if (-not (Test-Administrator)) { throw "Open PowerShell with 'Run as administrator' and run the command again." }
-  if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { throw "This is the small PowerShell (x86). Open the ordinary one and run the command again." }
+  if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { # the small PowerShell (x86) does not see all of Windows: the ordinary one does it, in this window
+    & "$env:SystemRoot\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (At "secure.ps1") $Do $Who
+    exit $LASTEXITCODE
+  }
   Protect-Folder
   [IO.File]::WriteAllText((At "secure.cmd"), "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0secure.ps1`" %*`r`n", [Text.Encoding]::ASCII)
   switch ($Do) {

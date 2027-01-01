@@ -175,6 +175,27 @@ $e = @(Get-Signins "2027-01-01T09:00:00.0000000Z" 5)[0]
 Is "who, from where, when" "$($e.user) $($e.from) $($e.time)" "VPS\Administrator 203.0.113.9 2027-01-01T10:00:00.0000000Z"
 Is "only the newer ones are asked for" $script:filter "*[System[(EventID=21 or EventID=25) and TimeCreated[@SystemTime>'2027-01-01T09:00:00.0000000Z']]]"
 
+Write-Host "Reading what Windows writes down"
+foreach ($f in "Read-Events", "Get-WrongPasswords") { . ([scriptblock]::Create(("function $f" + [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot/secure.ps1"), "(?s)function $f(\(.*?\n\})").Groups[1].Value))) }
+$book = @{ ages = @(); asked = ""; read = 0; closed = 0 }
+function Open-Events([string]$log, [string]$filter) { # newest first, 'ages': hours ago
+  $book.asked = "$log $filter"; $book.read = 0
+  $r = [pscustomobject]@{}
+  $r | Add-Member ScriptMethod ReadEvent { if ($book.read -ge $book.ages.Count) { return $null }; $e = [pscustomobject]@{ TimeCreated = (Get-Date).AddHours(-$book.ages[$book.read]) }; $e | Add-Member ScriptMethod Dispose { }; $book.read++; $e }
+  $r | Add-Member ScriptMethod Dispose { $book.closed++ }
+  $r
+}
+Is "no wrong password at all" (Get-WrongPasswords 24 5000) 0
+$book.ages = @(0.1, 0.5, 3, 23, 25, 26, 700)
+Is "those of the last day" (Get-WrongPasswords 24 5000) 4
+Is "and no further back than needed" $book.read 5
+Is "of the last hour" (Get-WrongPasswords 1 20) 2
+Is "no more than asked for" (Get-WrongPasswords 24 3) 3
+Is "only wrong passwords" $book.asked "Security *[System[(EventID=4625)]]"
+Is "the newest events" @(Read-Events "x" "y" 3).Count 3
+Is "or as many as there are" @(Read-Events "x" "y" 500).Count 7
+Is "each reader is closed" $book.closed 6
+
 Write-Host "Two at a time"
 $held = [IO.File]::Open((At "lock"), "OpenOrCreate", "ReadWrite", "None")
 Fails "the other one waits, then says so" { Use-State { } } "Another window*"
