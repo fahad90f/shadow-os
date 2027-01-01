@@ -3,7 +3,6 @@
 // The connected MT5 account on the pages (state.mt5, lib/mt5book.ts): which
 // account a page shows (the MT5, or the website's own), and its tables.
 import { useSyncExternalStore } from "react";
-import Link from "next/link";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
 import { Card, SideBadge } from "./ui";
@@ -44,7 +43,7 @@ export function AccountStrip() {
       <span className={`badge ${!shown ? "" : m.live ? "up" : "warn"}`}><span className="dot" /> {!shown ? "Website account" : m.live ? "MT5 connected" : "MT5 not answering"}</span>
       <span className="small muted">
         {!shown ? "The website's own account, on which the bot decides its trades. No real money."
-          : <><Link className="link" href="/mt5">{broker ? `${broker.name} MT5` : "Account details"}</Link>{m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}{m.reading ? " Its history is still being read." : ""}</>}
+          : `${broker ? `${broker.name}-MT5` : ""}${m.live ? "" : ` These are its figures of ${stamp(m.at)}.`}${m.reading ? " Its history is still being read." : ""}`}
       </span>
       <span className="spacer" />
       <div className="tabs" role="group" aria-label="Which account the page shows">
