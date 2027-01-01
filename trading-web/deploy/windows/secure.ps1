@@ -13,7 +13,8 @@
 #   secure.cmd undo             everything as it was before
 #
 # "on" and "lock" undo themselves after 10 minutes, unless you answer that you can
-# still see the screen. What programs send out is left alone (MetaTrader 5, updates),
+# still see the screen. Before they change anything, they have Windows prove on this very
+# machine that the undoing works. What programs send out is left alone (MetaTrader 5, updates),
 # except for the ports that break-ins use to get to other machines.
 #
 # Written for Windows PowerShell 5.1 (every Windows since 2016 has it).
@@ -50,6 +51,7 @@ function Get-State {
     $had = [IO.File]::ReadAllText((At "state.json")) | ConvertFrom-Json
     foreach ($p in $had.PSObject.Properties) {
       if ($p.Value -is [Management.Automation.PSCustomObject]) { $h = @{}; foreach ($q in $p.Value.PSObject.Properties) { $h[$q.Name] = $q.Value }; $s[$p.Name] = $h }
+      elseif ($p.Value -is [DateTime]) { $s[$p.Name] = $p.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ") } # a newer PowerShell makes dates of them
       elseif ($s[$p.Name] -is [array]) { $s[$p.Name] = @($p.Value | Where-Object { $null -ne $_ }) }
       else { $s[$p.Name] = $p.Value }
     }
@@ -91,7 +93,7 @@ function Read-Rule([string]$id, [string]$text) {
       '^Dir$' { $r.in = $value -eq "In" }
       '^Protocol$' { $r.protocol = $value }
       '^LPort' { $r.ports += $value }
-      '^RA[46]' { $r.from += $value }
+      '^RA[46]' { $r.from += $value -replace '/(255\.255\.255\.255|32|128)$', '' -replace '^(.+)-\1$', '$1' }
       '^Name$' { $r.name = $value }
       '^EmbedCtxt$' { $r.group = $value }
       '^AppPkgId$' { $r.app = $true } # an app in a box of its own, such as the Store
@@ -99,10 +101,8 @@ function Read-Rule([string]$id, [string]$text) {
   }
   return $r
 }
-function Get-Rules {
-  $key = Get-Item -LiteralPath "$Policy\FirewallRules"
-  foreach ($id in $key.GetValueNames()) { Read-Rule $id ([string]$key.GetValue($id)) }
-}
+function Get-RuleTexts { $key = Get-Item -LiteralPath "$Policy\FirewallRules"; $all = @{}; foreach ($id in $key.GetValueNames()) { $all[$id] = [string]$key.GetValue($id) }; $all }
+function Get-Rules { $all = Get-RuleTexts; foreach ($id in @($all.Keys)) { Read-Rule $id $all[$id] } }
 # What lets somebody in from outside, apart from our own door and Windows' own needs.
 function Get-Openings { @(Get-Rules | Where-Object { $_.in -and $_.active -and $_.allow -and -not $_.app -and $_.group -ne $CoreNetworking -and $_.group -ne $Group }) }
 function Get-Door { @(Get-Rules | Where-Object { $_.id -eq "ApexSecure-Desktop" })[0] }
@@ -172,6 +172,31 @@ function Set-Task([string]$name, [string]$words, $triggers) {
 }
 function Remove-Task([string]$name) { Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue }
 
+function Save-Firewall {
+  Remove-Item -LiteralPath (At "before.wfw") -Force -ErrorAction SilentlyContinue
+  & "$env:SystemRoot\System32\netsh.exe" advfirewall export (At "before.wfw") | Out-Null
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (At "before.wfw"))) { throw "The firewall's present settings could not be saved. Nothing was changed." }
+}
+function Restore-Firewall {
+  & "$env:SystemRoot\System32\netsh.exe" advfirewall import (At "before.wfw") | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "The firewall's earlier settings could not be put back." }
+}
+
+# The undoing, done once while there is nothing to undo yet, and exactly as Windows would do
+# it if you were shut out: started by the clock, with nobody at the keyboard.
+function Test-WayBack([string]$words) {
+  Say "Trying out first that Windows can undo it by itself (up to 90 seconds) ..."
+  Remove-Item -LiteralPath (At "done.txt") -Force -ErrorAction SilentlyContinue
+  Set-Task "Undo" $words (New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(10))
+  try {
+    for ($i = 0; $i -lt 90; $i++) {
+      if ((Test-Path -LiteralPath (At "done.txt")) -and [IO.File]::ReadAllText((At "done.txt")) -eq $words) { Say "It can." "Green"; return }
+      Start-Sleep -Seconds 1
+    }
+  } finally { Remove-Task "Undo" }
+  throw "Windows did not do it, so nothing was changed. Tell Claude."
+}
+
 # Makes a change that could shut you out, and takes it back unless you answer.
 function Invoke-Trial([string]$undo, [scriptblock]$change, [scriptblock]$back, [string]$flag) {
   Set-Task "Undo" $undo (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($Minutes))
@@ -187,14 +212,24 @@ function Invoke-Trial([string]$undo, [scriptblock]$change, [scriptblock]$back, [
 
 # The one door: Remote Desktop, from these addresses ("Any": everybody).
 function Set-Door([string[]]$from) {
-  Remove-NetFirewallRule -Name "ApexSecure-Desktop-New" -ErrorAction SilentlyContinue
   if (Get-Door) { Set-NetFirewallRule -Name "ApexSecure-Desktop" -Enabled True -Action Allow -Profile Any -Protocol TCP -LocalPort (Get-DesktopPort) -RemoteAddress $from }
   else { New-NetFirewallRule -Name "ApexSecure-Desktop" -DisplayName "ApexSecure: Remote Desktop" -Group $Group -Direction Inbound -Action Allow -Profile Any -Protocol TCP -LocalPort (Get-DesktopPort) -RemoteAddress $from | Out-Null }
+}
+
+# Whether the rule stands where Windows keeps them, as this program reads it.
+function Test-Door([string[]]$from) {
+  for ($i = 0; $i -lt 25; $i++) {
+    $door = Get-Door
+    if ($door -and $door.active -and $door.allow -and @($door.ports) -contains "$(Get-DesktopPort)" -and (@($door.from | Sort-Object) -join " ") -eq (@($from | Sort-Object) -join " ")) { return }
+    Start-Sleep -Milliseconds 200
+  }
+  throw "The rule for Remote Desktop is not as it should be. It is undone."
 }
 
 function Close-Everything {
   # The door first, so that the connection you are on is never without one.
   Set-Door @("Any")
+  Test-Door @()
   Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True -DefaultInboundAction Block
   $closed = 0
   foreach ($r in Get-Openings) { Disable-NetFirewallRule -Name $r.id -ErrorAction SilentlyContinue; $closed++ }
@@ -217,8 +252,7 @@ function Undo-Everything {
   Use-State {
     param($s)
     if (-not (Test-Path -LiteralPath (At "before.wfw"))) { Say "Nothing to undo."; return }
-    & "$env:SystemRoot\System32\netsh.exe" advfirewall import (At "before.wfw") | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "The firewall's earlier settings could not be put back." }
+    Restore-Firewall
     if ([int]$s.nla -ge 0) { Set-ItemProperty -LiteralPath $Rdp -Name UserAuthentication -Value ([int]$s.nla) -Type DWord }
     if ($s.expiry) { Set-LocalUser -SID $s.expiry -PasswordNeverExpires $false -ErrorAction SilentlyContinue }
     $s.on = $false; $s.locked = $false; $s.nla = -1; $s.expiry = ""
@@ -250,15 +284,16 @@ function Show-Check {
   & $line "Password" ($nla -eq 1) $text
   $d = Get-Defender
   if ($d) { & $line "Microsoft Defender" ($d -eq "on") $d }
-  $admins = @(Get-Admins)
-  & $line "Administrators" $true ($admins -join ", ")
+  try { & $line "Administrators" $true (@(Get-Admins) -join ", ") } catch { & $line "Administrators" $false "could not be read: $($_.Exception.Message)" }
   try {
     $fix = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn)[-1]
     if ($fix) { $days = [int]((Get-Date) - $fix.InstalledOn).TotalDays; & $line "Last Windows update" ($days -le 45) "$days days ago" }
   } catch { }
-  $wrong = Get-WrongPasswords 24 5000
-  $text = "$wrong"; if ($wrong -ge 5000) { $text = "more than 5000" }
-  & $line "Wrong passwords, 24 hours" ($wrong -lt 20) $text
+  try {
+    $wrong = Get-WrongPasswords 24 5000
+    $text = "$wrong"; if ($wrong -ge 5000) { $text = "more than 5000" }
+    & $line "Wrong passwords, 24 hours" ($wrong -lt 20) $text
+  } catch { & $line "Wrong passwords, 24 hours" $false "could not be read: $($_.Exception.Message)" }
   $text = "off"; if (Test-Path -LiteralPath (At "webhook.txt")) { $text = "on" }
   & $line "Messages in Discord" ($text -eq "on") $text
   Say ""
@@ -295,9 +330,8 @@ function Turn-On([string]$address) {
     Show-Next
     return
   }
-  Remove-Item -LiteralPath (At "before.wfw") -Force -ErrorAction SilentlyContinue
-  & "$env:SystemRoot\System32\netsh.exe" advfirewall export (At "before.wfw") | Out-Null
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (At "before.wfw"))) { throw "The firewall's present settings could not be saved. Nothing was changed." }
+  Save-Firewall
+  Test-WayBack "rehearse"
   $me = Get-Me
   Use-State {
     param($s)
@@ -322,7 +356,8 @@ function Lock-Door {
     Say "Sign in through the Linux VPS first and run this again in that window. So it can never shut you out."
     return
   }
-  $change = { Set-Door @((Get-State).door); Use-State { param($s) $s.locked = $true }; Say "Remote Desktop now opens only through the Linux VPS." "Green" }
+  Test-WayBack "open" # it is open still: this changes nothing
+  $change = { Set-Door @((Get-State).door); Test-Door @((Get-State).door); Use-State { param($s) $s.locked = $true }; Say "Remote Desktop now opens only through the Linux VPS." "Green" }
   if (Invoke-Trial "open" $change { Open-Door } "locked") { Write-Log "Locked: Remote Desktop only from $($s.door -join ', ')."; Say "Locked." "Green"; Show-Check }
 }
 
@@ -428,6 +463,7 @@ function Invoke-Watch {
 
 function Invoke-Main {
   if (-not (Test-Administrator)) { throw "Open PowerShell with 'Run as administrator' and run the command again." }
+  if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { throw "This is the small PowerShell (x86). Open the ordinary one and run the command again." }
   Protect-Folder
   [IO.File]::WriteAllText((At "secure.cmd"), "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0secure.ps1`" %*`r`n", [Text.Encoding]::ASCII)
   switch ($Do) {
@@ -435,11 +471,13 @@ function Invoke-Main {
     "on" { Turn-On $Who }
     "lock" { Lock-Door }
     "open" { Open-Door; Say "Remote Desktop is open to everybody again." "Yellow" }
+    "rehearse" { Restore-Firewall } # the same rules once more
     "undo" { Undo-Everything; Say "Everything is as it was before." "Yellow" }
     "alerts" { if ($Who -eq "off") { Remove-Task "Watch"; Remove-Item -LiteralPath (At "webhook.txt") -Force -ErrorAction SilentlyContinue; Say "No more messages." } else { Set-Alerts } }
     "watch" { try { Invoke-Watch } catch { Write-Log "A look failed: $($_.Exception.Message)"; exit 1 } }
-    default { Say "check | on <address of the Linux VPS> | lock | open | alerts [off] | undo   (version $Version)" }
+    default { $Do = ""; Say "check | on <address of the Linux VPS> | lock | open | alerts [off] | undo   (version $Version)" }
   }
+  if ($Do -in "rehearse", "open") { [IO.File]::WriteAllText((At "done.txt"), $Do, $Utf8) }
 }
 
 if ($MyInvocation.InvocationName -eq ".") { return } # read by a test, which calls the functions itself
