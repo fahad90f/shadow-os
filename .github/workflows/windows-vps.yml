@@ -6,6 +6,7 @@ on:
   push:
     branches: [main, "claude/**"]
     paths: ["trading-web/deploy/windows/**", ".github/workflows/windows-vps.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
