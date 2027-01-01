@@ -118,7 +118,7 @@ function ManagerForm({ of, act, onClose }: { of: ManagerView | null; act: (body:
             </label>
           ))}
         </fieldset>
-        <p className="adm-text small">Everything else stays yours: passwords, deleting, trade history, stops, strategy, MT5, the VPS and Discord.</p>
+        <p className="adm-text small">Everything else stays yours: passwords, deleting, trade history, stops, strategy, the VPS and its key, and Discord.</p>
         {error && <p className="adm-error" role="alert">{error}</p>}
         <div className="adm-actions">
           <button type="button" className="adm-btn" onClick={onClose}>Cancel</button>

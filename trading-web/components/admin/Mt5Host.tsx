@@ -1,11 +1,13 @@
 "use client";
 // SPDX-License-Identifier: GPL-3.0-or-later
 // MetaTrader 5 on the Windows VPS (lib/mt5host.ts): connecting the VPS, each
-// account's MT5 login, how its MT5 stands, and how it trades there.
+// account's MT5 login, how its MT5 stands, and how it trades there. A manager
+// (lib/powers.ts) has all of it but the VPS's key and taking an MT5 off.
 import { useCallback, useEffect, useState } from "react";
 import { stamp } from "@/lib/format";
 import { BROKERS } from "@/lib/mt5brokers";
 import type { Mt5Account, Mt5Settings, Mt5View } from "@/lib/mt5host";
+import type { Staff } from "@/lib/powers";
 import { Mt5History } from "@/components/Mt5History";
 import { OTHER, useMt5Login } from "../mt5login";
 import { Switch } from "../ui";
@@ -18,7 +20,7 @@ type Run = (body?: Record<string, unknown>) => Promise<{ error: string; key?: st
 const money = (v: number, currency: string) => `${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
 const LIGHT: Record<Mt5Account["health"], string> = { none: "off", waiting: "off", working: "", running: "ok", problem: "bad" };
 
-export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say }) {
+export function Mt5Host({ me, expired, toast }: { me: Staff; expired: () => void; toast: Say }) {
   const [v, setV] = useState<Mt5View | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,10 +69,10 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
     { label: "Change MT5 login", run: () => setOpen({ what: "login", user: a.user }) },
     ...(a.limits?.why === "halt" ? [{ label: "Resume after its drawdown limit", run: () => void save(a.user, "resume", true, `${a.user}: new trades go to its MT5 again.`) }] : []),
     { label: "Restart MT5", run: () => void save(a.user, "restart", true, `${a.user}: its MT5 is started again.`) },
-    { label: "Remove from VPS", danger: true, run: () => setAsk({
+    ...(me.admin ? [{ label: "Remove from VPS", danger: true, run: () => setAsk({
       title: `Remove ${a.user}'s MT5?`, text: "Its MetaTrader 5 is closed and taken off the VPS, and the login is forgotten here. Trades that are open stay at the broker with their stop loss and take profit, but nothing moves or closes them any more.",
       yes: "Remove", danger: true, run: async () => (await run({ action: "remove", user: a.user })).error,
-    }) },
+    }) }] : []),
   ] : [{ label: "Add MT5 login", run: () => setOpen({ what: "login", user: a.user }) }];
   const at = open && v.accounts.find((a) => a.user === open.user);
   return (
@@ -78,13 +80,13 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
       {!v.ready && <p className="adm-error" role="alert">MT5 passwords cannot be kept yet: SESSION_SECRET is not set on the server.</p>}
       <Panel title="Windows VPS" flush={h.set && !!m}
              sub={!h.set ? "Not connected" : h.online ? `Connected${m ? `: ${m.name}, ${m.os}` : ""}` : h.lastSeen ? `Not answering since ${stamp(h.lastSeen)}` : "Waiting for the VPS: run the setup on it"}
-             right={h.set && (
+             right={h.set && me.admin && (
                <>
                  <button type="button" className="adm-btn" disabled={busy} onClick={() => setAsk({ title: "Make a new key?", text: "The VPS keeps its MetaTraders, but gets no new alerts until you run the setup on it again with the new key.", yes: "New key", run: async () => { await connect(); return ""; } })}>New key</button>
                  <button type="button" className="adm-btn" disabled={busy} onClick={() => setAsk({ title: "Disconnect the VPS?", text: "Its key stops working: no new trades are placed there. The MetaTraders go on looking after their open trades until you uninstall them on the VPS.", yes: "Disconnect", danger: true, run: async () => (await run({ action: "revoke" })).error })}>Disconnect</button>
                </>
              )}>
-        {!h.set ? (
+        {!h.set && !me.admin ? <p className="adm-text">The admin has not connected the VPS yet.</p> : !h.set ? (
           <div className="adm-form">
             <p className="adm-text">Your VPS runs a MetaTrader 5 of its own for every account, with the trading program already in it. Connect the VPS once; after that you only enter an account&apos;s MT5 login here.</p>
             <div><button type="button" className="adm-btn primary" disabled={busy || !v.ready} onClick={() => void connect()}>{busy ? <span className="spin" /> : "Connect the VPS"}</button></div>
@@ -98,7 +100,7 @@ export function Mt5Host({ expired, toast }: { expired: () => void; toast: Say })
           </div>
         )}
       </Panel>
-      {h.set && h.online && h.version !== h.latest && <OldAgent version={h.version} latest={h.latest} toast={toast} />}
+      {me.admin && h.set && h.online && h.version !== h.latest && <OldAgent version={h.version} latest={h.latest} toast={toast} />}
       <Panel flush title="Accounts" sub="Each account trades in a MetaTrader 5 of its own on the VPS">
         {!v.accounts.length ? <Empty title="No accounts yet" /> : (
           <div className="adm-scroll">

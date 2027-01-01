@@ -265,9 +265,11 @@ as before.)
   person the admin lets in to do a few things and nothing else. The admin makes
   the manager with a username and a password and ticks what they may do: make
   accounts; the risk settings; add and remove pairs; open and close today's
-  trades; turn auto-trade on and off (not ticked for a new one). A manager signs
+  trades; each account's MT5 (its login, new trades on and off, settings, restart,
+  balance and history; never the VPS's key, and no MT5 is removed); turn
+  auto-trade on and off (not ticked for a new one). A manager signs
   in on the same page (*Sign in as a manager*), sets up an authenticator of
-  their own, and gets only those pages, without the accounts' balances. The API
+  their own, and gets only those pages, without the balances of the paper accounts. The API
   checks every call again (`staffOf()` in `lib/adminapi.ts`: a route that names
   no power is the admin's alone), so a tick taken away, a new password or a
   removed manager counts at once. What managers do is listed under them.

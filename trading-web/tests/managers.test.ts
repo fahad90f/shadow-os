@@ -154,7 +154,7 @@ describe("a manager's sign-in", () => {
 
 describe("what a manager may do", () => {
   it("with every tick, still none of the admin's own things", async () => {
-    const m = await manager("accounts", "risk", "pairs", "trades", "switch");
+    const m = await manager("accounts", "risk", "pairs", "trades", "switch", "mt5");
     const id = await open("ali-5m", "GBPUSD", Date.now());
     const before = JSON.stringify(await settingsOf("ali-5m"));
     const refused: [string, unknown?][] = [
@@ -162,7 +162,7 @@ describe("what a manager may do", () => {
       ["accounts"], ["accounts", { action: "password", username: "ali-5m", password: "a stolen password" }], ["accounts", { action: "reset-mfa", username: "ali-5m" }],
       ["accounts", { action: "delete", username: "ali-5m", confirm: "ali-5m" }], ["accounts", {}],
       ["trades?user=ali-5m"], ["trades?user=ali-5m", { action: "remove", ids: [1] }], ["trades", { action: "edit", mode: "be", value: 50, trades: [{ user: "ali-5m", id }] }],
-      ["discord"], ["discord", { action: "test" }], ["prices"], ["prices", { action: "switch", on: true }], ["prices", { action: "connect", login: "a", key: "b", password: "c" }], ["mt5"], ["mt5", { action: "key" }], ["mt5", { action: "login", user: "ali-5m" }], ["mt5/history?user=ali-5m"],
+      ["discord"], ["discord", { action: "test" }], ["prices"], ["prices", { action: "switch", on: true }], ["prices", { action: "connect", login: "a", key: "b", password: "c" }], ["mt5", { action: "key" }], ["mt5", { action: "revoke" }], ["mt5", { action: "remove", user: "ali-5m" }], ["mt5", {}],
       ["vps"], ["vps/commands"], ["vps/commands", { action: "unlock", password: process.env.ADMIN_PASSWORD }], ["vps/commands", { action: "run", text: "whoami" }],
       ["positions", { mode: "be", trades: [{ user: "ali-5m", id }] }], ["positions", { mode: "sl", trades: [{ user: "ali-5m", id }] }], ["positions", {}],
       ["settings?user=ali-5m", { group: "sbt", name: "model1", value: false }], ["settings?user=ali-5m", { group: "paper", name: "leverage", value: 5 }],
@@ -179,9 +179,9 @@ describe("what a manager may do", () => {
     expect(both.body.results).toEqual([{ user: "ali-5m", id, error: "" }]);
     expect(spy).not.toHaveBeenCalled();
     expect(await openOn("ali-5m")).not.toContain(id);
-    // Every admin route there is was tried.
+    // Every admin route there is was tried (the MT5 history has no more to it than looking: below).
     const all = fs.readdirSync("app/api/admin", { recursive: true }).map(String).filter((f) => f.endsWith("route.ts")).map((f) => path.dirname(f));
-    expect(new Set([...refused.map(([at]) => at.split("?")[0]), "login"])).toEqual(new Set(all));
+    expect(new Set([...refused.map(([at]) => at.split("?")[0]), "login", "mt5/history"])).toEqual(new Set(all));
   }, 60_000);
 
   it("each tick opens its own thing and no other", async () => {
@@ -225,6 +225,39 @@ describe("what a manager may do", () => {
     expect((await call(admin, "positions")).body.accounts.find((a: { username: string }) => a.username === "ali-5m").balance).toBeGreaterThan(0);
     expect((await call(risk.cookie, "positions", { action: "close", trades: [{ user: "ali-5m", id }] })).status).toBe(403);
     expect((await call(hand.cookie, "positions", { action: "close", trades: [{ user: "ali-5m", id }] })).status).toBe(200);
+  }, 60_000);
+
+  it("the MT5 tick opens the accounts' MT5s, and neither the key nor taking one off", async () => {
+    const m = await manager("mt5"), risk = await manager("risk");
+    const login = { action: "login", user: "ali-5m", login: "50123456", server: "ICMarketsSC-Demo", password: "synthetic-Pw1" };
+    for (const [at, body] of [["mt5"], ["mt5", login], ["mt5", { action: "change", user: "ali-5m", name: "riskPct", value: 1 }], ["mt5/history?user=ali-5m"]] as [string, unknown?][])
+      expect((await call(risk.cookie, at, body)).status).toBe(403);
+    const key = (await call(admin, "mt5", { action: "key" })).body;
+    expect(key.mt5.host.hint).not.toBe("");
+
+    const seen = await call(m.cookie, "mt5");
+    expect(seen.status).toBe(200);
+    expect(seen.body.mt5.host).toMatchObject({ set: true, hint: "", agent: null, usage: {} });
+    expect(seen.body.mt5.accounts.map((a: { user: string }) => a.user)).toContain("ali-5m");
+    const put = await call(m.cookie, "mt5", login);
+    expect(put).toMatchObject({ status: 200, body: { error: "" } });
+    expect(JSON.stringify(put.body)).not.toContain("synthetic-Pw1");
+    const mine = async () => (await call(admin, "mt5")).body.mt5.accounts.find((a: { user: string }) => a.user === "ali-5m");
+    expect(await mine()).toMatchObject({ login: "50123456", server: "ICMarketsSC-Demo", trading: false });
+    expect((await call(m.cookie, "mt5", { action: "change", user: "ali-5m", name: "riskPct", value: 0.5 })).status).toBe(200);
+    expect((await call(m.cookie, "mt5", { action: "change", user: "ali-5m", name: "riskPct", value: 900 })).status).toBe(400); // the limits hold
+    expect((await call(m.cookie, "mt5", { action: "change", user: "ali-5m", name: "trading", value: true })).status).toBe(200);
+    expect(await mine()).toMatchObject({ trading: true, settings: { riskPct: 0.5 } });
+    expect((await call(m.cookie, "mt5/history?user=ali-5m")).status).toBe(200);
+
+    for (const body of [{ action: "key" }, { action: "revoke" }, { action: "remove", user: "ali-5m" }]) expect((await call(m.cookie, "mt5", body)).status).toBe(403);
+    expect(await mine()).toMatchObject({ login: "50123456" });
+    expect((await call(admin, "mt5")).body.mt5.host).toMatchObject({ set: true, hint: key.mt5.host.hint }); // the same key
+    expect((await call(m.cookie, "settings?user=ali-5m")).status).toBe(403);
+    expect((await call(m.cookie, "vps")).status).toBe(403);
+    const acts = (await call(admin, "managers")).body.acts.map((a: { text: string }) => a.text) as string[];
+    expect(acts.slice(0, 3)).toEqual([`${m.name} switched new MT5 trades on for ali-5m`, `${m.name} set MT5 riskPct to 0.5 on ali-5m`, `${m.name} put MT5 account 50123456 at ICMarketsSC-Demo on ali-5m`]);
+    expect((await call(admin, "mt5", { action: "remove", user: "ali-5m" })).status).toBe(200);
   }, 60_000);
 
   it("closes what was opened today, not what was opened before; the admin both; what they did is written down", async () => {
