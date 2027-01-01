@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Shadow.Hands</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.*" />
+    <ProjectReference Include="..\Shadow.Core\Shadow.Core.csproj" />
+  </ItemGroup>
+</Project>

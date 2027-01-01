@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>ShadowSettings</AssemblyName>
+    <ApplicationIcon>..\..\assets\shadow.ico</ApplicationIcon>
+    <RootNamespace>Shadow.Control</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>..\Shadow.Shell\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\assets\fonts\Anek.ttf" Link="Anek.ttf" />
+    <PackageReference Include="QRCoder" Version="1.*" />
+    <ProjectReference Include="..\Shadow.Core\Shadow.Core.csproj" />
+  </ItemGroup>
+</Project>
