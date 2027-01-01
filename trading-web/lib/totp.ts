@@ -4,6 +4,7 @@
 // after accepted for clocks that drift. A code is good once: the step it was
 // made in is remembered and never accepted again (lib/authstore.ts).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { SITE_NAME } from "./brand";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export const STEP_SECONDS = 30;
@@ -75,7 +76,7 @@ export function verifyCode(secret: string, given: unknown, afterStep = -1, now =
 }
 
 // What an authenticator app scans: otpauth://totp/Issuer:account?secret=...
-export function otpauthUri(secret: string, account: string, issuer = "Apex Forex Trading"): string {
+export function otpauthUri(secret: string, account: string, issuer = SITE_NAME): string {
   const label = encodeURIComponent(`${issuer}:${account}`);
   const q = new URLSearchParams({ secret, issuer, algorithm: "SHA1", digits: String(DIGITS), period: String(STEP_SECONDS) });
   return `otpauth://totp/${label}?${q.toString()}`;

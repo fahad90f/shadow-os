@@ -15,6 +15,7 @@ import { cleanUsername } from "@/lib/accounts";
 import { ADMIN_COOKIE, ADMIN_HOURS, ADMIN_UNSET, adminPassword, cookieOf } from "@/lib/admin";
 import { adminTries, unproven } from "@/lib/adminapi";
 import { createAdminSession, endAdminSession, finishMfa, mfaEnabled, mfaRequired, noteFailure, noteSuccess, requestInfo, startMfa } from "@/lib/authstore";
+import { SITE_NAME } from "@/lib/brand";
 import { createManagerSession, endManagerSession } from "@/lib/managers";
 import { otpauthUri } from "@/lib/totp";
 
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
     if (body.setupCode === undefined || body.setupCode === "") {
       // First sign-in with the second step required: set it up now.
       const secret = await startMfa(scope, name);
-      const svg = await QRCode.toString(otpauthUri(secret, name, "Apex Forex Trading (admin)"), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+      const svg = await QRCode.toString(otpauthUri(secret, name, `${SITE_NAME} (admin)`), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
       return answer({ mfaSetup: true, secret, qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` });
     } else {
       const codes = await finishMfa(scope, name, body.setupCode);

@@ -3,9 +3,10 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
+import { SITE_NAME } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "Apex Forex Trading",
+  title: SITE_NAME,
   description: "The ATM strategy on live forex prices, with a paper account and an AI desk.",
 };
 

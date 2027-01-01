@@ -13,6 +13,7 @@ import { Disclaimer } from "./Disclaimer";
 import { useMt5 } from "./Mt5Account";
 import { useApp } from "./StateProvider";
 import { BASE_PATH } from "@/lib/base";
+import { SITE_NAME } from "@/lib/brand";
 import { ago, price, signedPct } from "@/lib/format";
 
 // Only the owner account (fahad) sees the owner-only pages; every other account
@@ -101,7 +102,7 @@ function Side() {
   const pages = pagesFor(state?.user);
   return (
     <aside className="side">
-      <Link href="/" className="brand" aria-label="Apex Forex Trading: Live Trading"><Logo height={32} /><span>Apex Forex</span></Link>
+      <Link href="/" className="brand" aria-label={`${SITE_NAME}: Live Trading`}><Logo height={32} /><span>{SITE_NAME}</span></Link>
       <nav aria-label="Pages">
         {pages.map(({ href, title, long, icon: Icon, group }, i) => (
           <Fragment key={href}>
@@ -122,8 +123,8 @@ function Header() {
   const feed = !state ? "" : state.dataError ? " off" : state.source.demo ? " demo" : "";
   return (
     <header className="head">
-      <Link href="/" className="head-brand" aria-label="Apex Forex Trading: Live Trading"><Logo height={32} /></Link>
-      <h1>{PAGES.find((p) => p.href === path)?.long ?? "Apex Forex Trading"}</h1>
+      <Link href="/" className="head-brand" aria-label={`${SITE_NAME}: Live Trading`}><Logo height={32} /></Link>
+      <h1>{PAGES.find((p) => p.href === path)?.long ?? SITE_NAME}</h1>
       {state && (
         <span className={`feed${feed}`} title={state.dataError || `Prices: ${state.source.label}`}>
           <span className="dot" />{state.dataError ? "No prices" : state.source.demo ? "Demo prices" : "Live prices"}

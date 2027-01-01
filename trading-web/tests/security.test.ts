@@ -64,7 +64,7 @@ describe("authenticator codes (RFC 6238)", () => {
     expect(totp.verifyCode(secret, totp.codeAt(secret, step), step, now)).toBeNull(); // used already
     expect(totp.verifyCode(secret, "12345", -1, now)).toBeNull();
     expect(totp.base32Decode(totp.base32Encode(Buffer.from([1, 2, 3, 250])))).toEqual(Buffer.from([1, 2, 3, 250]));
-    expect(totp.otpauthUri(secret, "bob")).toContain("otpauth://totp/Apex%20Forex%20Trading%3Abob?secret=GEZDGNBV");
+    expect(totp.otpauthUri(secret, "bob")).toContain("otpauth://totp/Profit%20Magnet%3Abob?secret=GEZDGNBV");
   });
 });
 
