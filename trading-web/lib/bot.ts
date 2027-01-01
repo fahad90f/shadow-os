@@ -36,7 +36,7 @@ import {
 import { history, HISTORY_MIN } from "./history";
 import { blockingQml, level2BrokenBefore, qmlText } from "./qml";
 import { pushAlert, usdRateOfSetup } from "./alerts";
-import { discordWants, noteSetup, sendDiscord, sendNoted, type SetupAlert } from "./discord";
+import { discordWants, noteAlert, sendDiscord, sendNoted, type SetupAlert } from "./discord";
 import { alignedName, findQmlSetups, qmlDraw, type QmlSetup } from "./qmlmodel";
 import { editedOf } from "./edited";
 import { dropTrades, minutesBetween, removedText, removeListed, repairCloses, undoClose } from "./repair";
@@ -131,7 +131,19 @@ export async function recordClosed(closed: Trade[]): Promise<void> {
       lots: units / lotUnits(t.symbol), units, entry: t.entry, sl: t.stop, tp: t.takeProfit, riskUsd: 0, riskPct: 0, trailR: 0,
       model: model ? `SBT Model ${model}` : "", interval: t.interval, exit: t.exit, reason: t.reason, pnl: t.pnl,
     }).catch(() => {});
+    await noteTrade("closed", t, t.reason, t.stop, firstStopOf(t.setup) || t.stop, t.closedAt || Date.now(), t.exit);
   }
+}
+
+// What became of a trade, in the Discord channel when it follows this account: it
+// closed, or its stop moved. 'first': the stop it opened with, which R is measured by.
+async function noteTrade(kind: "stop" | "closed", t: { symbol: string; isLong: boolean; interval: string; reasoning: string; entry: number; takeProfit: number },
+                         how: string, stop: number, first: number, time: number, exit = 0): Promise<void> {
+  if (!(await discordWants(t.interval).catch(() => null))?.[kind]) return;
+  const model = modelOfReasoning(t.reasoning), risk = first > 0 ? Math.abs(t.entry - first) : 0;
+  const ends = kind === "closed" ? exit : stop;
+  noteAlert({ kind, how, time, symbol: t.symbol, interval: t.interval, buy: t.isLong, model: !model ? "" : model === "QML" ? "QML model" : `SBT Model ${model}`,
+              entry: t.entry, stop, target: t.takeProfit, exit, r: risk > 0 ? (t.isLong ? ends - t.entry : t.entry - ends) / risk : null });
 }
 
 // After every change of the account: the drawdown halt and the equity curve.
@@ -542,7 +554,7 @@ export async function tickScheduled(): Promise<TickResult & { intervals: string[
     }
   })));
   // After every account has traded, so that Discord never holds an entry up.
-  await sendDiscord().catch((e) => log("error", `Discord: ${(e as Error).message}`));
+  await sendDiscord();
   return { ran, error, intervals: [...all], accounts };
 }
 
@@ -701,6 +713,12 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
       let trail = trails[p.id] ?? startTrail(p);
       if (trail) trails[p.id] = trail;
       let stop = p.stop;
+      // The Discord channel hears where the stop is now, once for this run, however many steps it took.
+      let moved = "";
+      const sayMoved = async () => {
+        if (moved && trail) await noteTrade("stop", p, moved, stop, trail.first, now);
+        moved = "";
+      };
       for (const minute of minutesSince(recent, seen, p.openedAt)) {
         // The minute against the stop as it stood, then its high or low may move the stop.
         const closed = acc.account.onPriceFor(p.id, stopCheckPrice(p.isLong, stop, minute), minute.high, minute.low, now);
@@ -710,6 +728,7 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
             const as = stoppedAs(trail, stop);
             if (t.reason === "stop_loss" && as !== "stop_loss" && relabel(acc.account, t.id, as)) t.reason = as;
           }
+          await sayMoved();
           await recordClosed(closed);
           break;
         }
@@ -724,7 +743,10 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
           if (!moveStop(acc.account, p.id, step.stop, trail.first, now, step.event ? `Trailing stop (set by hand): ${locked}` : "")) { trail.locked = was; continue; }
           stop = step.stop;
           closedAny = true;
-          if (step.event) await log("trade", `Trailing stop: ${name}, set by hand to follow ${trail.r}R behind the price; its stop is now ${+stop.toPrecision(8)}, ${locked}.`);
+          if (step.event) {
+            await log("trade", `Trailing stop: ${name}, set by hand to follow ${trail.r}R behind the price; its stop is now ${+stop.toPrecision(8)}, ${locked}.`);
+            moved = "trailing_stop";
+          }
           continue;
         }
         const note = step.event === "locked" ? `Trailing stop: +${trail.locked}R locked`
@@ -732,6 +754,7 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
         if (!moveStop(acc.account, p.id, step.stop, trail.first, now, note)) { trail.locked = was; continue; }
         stop = step.stop;
         closedAny = true; // saved with the account
+        if (step.event) moved = step.event === "locked" ? "trailing_stop" : "break_even";
         const reached = ((p.isLong ? trail.best - p.entry : p.entry - trail.best) / trail.risk).toFixed(2);
         if (step.event === "break-even")
           await log("trade", `Break-even: ${name} went ${bePct}% of the way to its target (best ${+trail.best.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to the entry, ${+p.entry.toPrecision(8)}.`);
@@ -740,6 +763,7 @@ async function runTick(settings: Settings, market = ""): Promise<TickResult> {
             ? `Trailing stop: ${name} went ${reached}R its way (best ${+trail.best.toPrecision(8)}); its stop moved from ${+trail.first.toPrecision(8)} to ${+stop.toPrecision(8)}, +${trail.locked}R locked (the full ${trailR}:1; the entry was ${+p.entry.toPrecision(8)}). It now follows the best price ${trailR}R behind; the target stays at ${+p.takeProfit.toPrecision(8)}.`
             : `Trailing stop: ${name} reached ${reached}R (best ${+trail.best.toPrecision(8)}); its stop is now ${+stop.toPrecision(8)}, +${trail.locked}R locked.`);
       }
+      await sayMoved();
     } catch {
       /* a market this service does not offer keeps its last price */
     }
@@ -972,7 +996,7 @@ function noteSetups(engine: Engine, settings: Settings, state: MarketState, want
   const alert = (kind: "made" | "test", [s, ...rest]: Setup[], text: string) => {
     const sig = signalFor(engine, s);
     const others = rest.map((x) => ({ model: modelName(x), zone: testZone(x) }));
-    noteSetup({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: s.direction === "bullish", model: modelName(s), zone: testZone(s),
+    noteAlert({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: s.direction === "bullish", model: modelName(s), zone: testZone(s),
                 others, entry: 0, now: newest.close, stop: sig.stop, target: sig.takeProfit, rewardRisk: sig.rewardRisk, note: text });
   };
   const setups = engine.setups();
@@ -1178,7 +1202,7 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
 // A trade was placed: said in the Discord channel, when it follows this account.
 async function noteExecuted(p: Position, model: string, settings: Settings, now: number): Promise<void> {
   if (!(await discordWants(settings.interval).catch(() => null))?.executed) return;
-  noteSetup({ kind: "executed", time: now, symbol: p.symbol, interval: settings.interval, buy: p.isLong, model, zone: null, others: [], entry: p.entry, now: p.entry,
+  noteAlert({ kind: "executed", time: now, symbol: p.symbol, interval: settings.interval, buy: p.isLong, model, zone: null, others: [], entry: p.entry, now: p.entry,
               stop: p.stop, target: p.takeProfit, rewardRisk: rewardRisk(p.isLong ? Action.Buy : Action.Sell, p.entry, p.stop, p.takeProfit), note: "" });
 }
 
@@ -1254,7 +1278,7 @@ function noteQml(q: QmlSetup, settings: Settings, state: MarketState, wants: { m
   if (hoursHold(settings.symbol, settings.hours, now)) return;
   const alert = (kind: "made" | "test", note: string) => {
     const entry = q.aligned ? (q.bullish ? q.aligned.top : q.aligned.bottom) : 0;
-    noteSetup({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: q.bullish, model: "QML model",
+    noteAlert({ kind, time: now, symbol: settings.symbol, interval: settings.interval, buy: q.bullish, model: "QML model",
                 zone: q.aligned ? { bottom: q.aligned.bottom, top: q.aligned.top, label: "Testing point" } : null, others: [], entry: 0, now: newest.close, stop: q.head, target: q.extreme,
                 rewardRisk: entry > 0 ? rewardRisk(q.bullish ? Action.Buy : Action.Sell, entry, q.head, q.extreme) : 0, note });
   };
@@ -2094,7 +2118,7 @@ export async function changeStop(id: number, mode: StopMode, r = 1): Promise<str
     }
     const now = Date.now();
     const newest = recent[recent.length - 1];
-    const price = newest.close;
+    const price = newest.close, was = p.stop;
     if (mode === "auto" && !trail.mode) return "";
     const next = handStop(p, trail, mode, price, r);
     if (next.error) return next.error;
@@ -2119,6 +2143,7 @@ export async function changeStop(id: number, mode: StopMode, r = 1): Promise<str
       entry: p.entry, sl: next.stop, tp: p.takeProfit, riskUsd: 0, riskPct: 0, trailR: mode === "trail" ? r : mode === "auto" ? settings.risk.trail_r : 0,
       bePct: mode === "auto" ? settings.risk.breakeven_pct : 0, model: model ? (model === "QML" ? "QML model" : `SBT Model ${model}`) : "", interval: p.interval, reason: mode,
     }).catch(() => {});
+    if (mode !== "auto" && next.stop !== was) await noteTrade("stop", p, mode === "sl" ? "first_stop" : mode === "be" ? "break_even" : "trailing_stop", next.stop, trail.first, now);
     await log("trade", mode === "auto" ? `Stop: ${tradeName(p)} ${p.interval} follows the account's own rules again; its stop is ${p8(p.stop)}.`
       : `Stop moved by the admin: ${tradeName(p)} ${p.interval}, from ${p8(p.stop)} ${to}. It stays so until it is changed again.`);
     return "";

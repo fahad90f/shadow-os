@@ -277,14 +277,17 @@ as before.)
   bot made and did not take (auto-trade off, as a rule), for two candles each.
   A manager closes only what was opened today (UTC: from 05:00 Pakistan time).
 - **Setup alerts in a Discord channel** (admin dashboard → *Settings* →
-  *Discord alerts*; `lib/discord.ts`, `POST /api/admin/discord`). Three
+  *Discord alerts*; `lib/discord.ts`, `POST /api/admin/discord`). The
   messages, each with an `@everyone` ping and each once: *Setup made* (pair,
   side, timeframe, model, testing point, planned stop and target), *Be ready*
-  when the price is at the testing point, and *Trade executed* with the entry,
-  stop and target. A structure that several models read is said once, with the
-  other models listed. They follow one account (`fahad` at first), all its
-  timeframes or only those chosen; each message and the ping can be switched
-  off. Nothing is posted in the hours the account does not trade, and *Be
+  when the price is at the testing point, *Trade executed* with the entry,
+  stop and target, *Stop moved* (break-even; the trailing stop, at each whole R
+  it locks; by hand) and *Trade closed* (take profit, stop loss, break-even,
+  trailing stop, by hand), with the result in R and never in money. A structure
+  that several models read is said once, with the other models listed. They
+  follow one account (`fahad` at first), all its timeframes or only those
+  chosen; each message and the ping can be switched off. No setup is posted in
+  the hours the account does not trade (its open trades still are), and *Be
   ready* waits while news holds new trades back. The channel is connected with
   a webhook made in Discord (channel settings → Integrations → Webhooks): it
   can only post in that channel. Its address is kept encrypted with

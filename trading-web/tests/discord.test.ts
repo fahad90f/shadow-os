@@ -116,7 +116,7 @@ describe("the setup alerts in Discord", () => {
     expect(await discord.connectDiscord(` ${HOOK} `)).toBe("");
     expect(asked).toEqual([HOOK]);
     const view = await discord.discordView();
-    expect(view).toMatchObject({ connected: true, channel: "222222222222222222", name: "Setups", account: "fahad", made: true, test: true, executed: true, everyone: true });
+    expect(view).toMatchObject({ connected: true, channel: "222222222222222222", name: "Setups", account: "fahad", made: true, test: true, executed: true, stop: true, closed: true, everyone: true });
     // The address is kept encrypted, and never given out.
     await db.saveNow();
     expect(JSON.stringify(view)).not.toContain(TOKEN);
@@ -207,7 +207,7 @@ describe("the setup alerts in Discord", () => {
     expect(await discord.changeDiscord("timeframes", ["15m", "5m"])).toBe("");
     expect((await discord.discordView()).timeframes).toEqual(["5m", "15m"]);
     expect(await discord.discordWants("1m")).toBeNull();
-    expect(await discord.discordWants("5m")).toEqual({ made: true, test: true, executed: true });
+    expect(await discord.discordWants("5m")).toEqual({ made: true, test: true, executed: true, stop: true, closed: true });
     expect(await discord.changeDiscord("timeframes", [])).toBe("");
     expect(await discord.discordWants("1m")).not.toBeNull();
   });
@@ -232,8 +232,8 @@ describe("the setup alerts in Discord", () => {
 
   it("drops what is too old to say", async () => {
     const alert = { kind: "test" as const, symbol: "EURUSD", interval: "5m", buy: false, model: "SBT Model 9", zone: null, others: [], entry: 0, now: 1.1, stop: 1.2, target: 1, rewardRisk: 1, note: "" };
-    discord.noteSetup({ ...alert, time: Date.now() - 10 * 60_000 });
-    discord.noteSetup({ ...alert, time: Date.now() - 60_000 });
+    discord.noteAlert({ ...alert, time: Date.now() - 10 * 60_000 });
+    discord.noteAlert({ ...alert, time: Date.now() - 60_000 });
     await discord.sendNoted();
     expect(posts).toHaveLength(1);
   });
