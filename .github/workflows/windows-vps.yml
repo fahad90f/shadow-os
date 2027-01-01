@@ -1,0 +1,26 @@
+# Runs the script that locks the Windows VPS on a real Windows Server, with the
+# PowerShell that every Windows has (5.1). The machine is thrown away afterwards.
+name: windows-vps
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["trading-web/deploy/windows/**", ".github/workflows/windows-vps.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  secure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: trading-web/deploy/windows
+      - shell: powershell
+        run: .\trading-web\deploy\windows\secure.test.ps1
