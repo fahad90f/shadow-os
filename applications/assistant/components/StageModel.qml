@@ -67,7 +67,25 @@ Item {
     readonly property bool hasPending: pendingInfo.count > 0
     readonly property bool canSend: agent.canSend && !hasPending
     readonly property bool working: phase === "thinking" || phase === "streaming" || busy
-    readonly property bool thinkHard: agent.thinkHard
+    // How much she thinks before she answers ("off" … "high"), and save mode.
+    readonly property var thinkingLevels: ["off", "low", "medium", "high"]
+    readonly property var thinkingNames: ({ off: qsTr("No thinking"), low: qsTr("Low thinking"),
+                                            medium: qsTr("Medium thinking"), high: qsTr("High thinking") })
+    readonly property string thinking: cfg.thinking
+    readonly property string thinkingName: thinkingNames[thinking]
+    readonly property bool thinkHard: thinking === "high" && !localMode
+    readonly property bool saving: cfg.saveMode && !localMode
+    property bool thinkingOpen: false       // the list in the prompt bar
+    function thinkingNote(level: string): string {
+        switch (level) {
+        case "low": return qsTr("A short think first.")
+        case "medium": return qsTr("Takes her time over harder questions.")
+        case "high": return nvidia && !saving && cfg.teamStyle !== "solo"
+                            ? qsTr("Thinks at length, and models of every group help. Slow.")
+                            : qsTr("Thinks at length. The best answers, and the slowest.")
+        default: return qsTr("Answers at once. Costs the least.")
+        }
+    }
     readonly property bool keyConfigured: cfg.apiKeyConfigured
     readonly property var toolLog: agent.toolLog
     readonly property bool localMode: cfg.localMode
@@ -459,13 +477,13 @@ Item {
     // ---- what she is doing, in words ------------------------------------------------------------
     readonly property string modelName: {
         if (nvidia)
-            return cfg.teamMode ? qsTr("Model team") : shortModel(agent.activeModel)
-        const id = localMode ? cfg.localModel : (thinkHard ? cfg.plannerModel : cfg.brainModel)
+            return cfg.teamStyle === "team" && !saving ? qsTr("Model team") : shortModel(agent.activeModel)
+        const id = agent.activeModel
         const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id)
         return m ? "Claude " + m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + "." + m[3] : id
     }
 
-    // ---- the model team (NVIDIA): several models work on a request at the same time -------------
+    // ---- NVIDIA's models: one answers; others contribute before it, or were asked as well -------
     readonly property bool nvidia: cfg.provider === "nvidia" && !localMode
     // Skills added to the current message (empty when none fit or they are off).
     readonly property var activeSkills: working ? agent.activeSkillNames : []
@@ -478,26 +496,33 @@ Item {
     readonly property bool teamGathering: agent.teamGathering
     readonly property string teamKind: agent.teamKind
     readonly property var teamCounts: {
-        let advisors = 0, done = 0
+        let advisors = 0, done = 0, asked = 0
         let lead = ""
         for (let i = 0; i < team.length; ++i) {
-            if (team[i].role === "lead") {
-                lead = team[i].name
-            } else {
+            if (team[i].role === "advisor") {
                 ++advisors
                 if (team[i].state === "done")
                     ++done
+            } else {
+                if (team[i].role === "lead")
+                    lead = team[i].name
+                if (team[i].state === "working")
+                    ++asked
             }
         }
-        return { advisors: advisors, done: done, lead: lead }
+        return { advisors: advisors, done: done, lead: lead, asked: asked }
     }
-    // shown while the team works on the request in front of the user
-    readonly property bool teamVisible: nvidia && team.length > 1 && (phase === "thinking" || phase === "streaming")
-                                        && !hasPending
+    // Shown while others contribute, and when the first model took too long
+    // and more were asked. One quick answer needs no explanation.
+    readonly property bool teamVisible: nvidia && !hasPending
+                                        && ((phase === "thinking" && (teamCounts.advisors > 0 || team.length > 1))
+                                            || (phase === "streaming" && teamCounts.advisors > 0))
     readonly property string teamText: {
         const c = teamCounts
         if (teamGathering)
-            return qsTr("%1 models are working on this · %2 of %3 ready").arg(team.length).arg(c.done).arg(c.advisors)
+            return qsTr("%1 models are thinking about this · %2 ready").arg(c.advisors).arg(c.done)
+        if (c.asked > 1)
+            return qsTr("Asking %1 models — the first answer counts").arg(c.asked)
         if (c.done > 0)
             return qsTr("%1 answers, with the work of %2 others").arg(c.lead).arg(c.done)
         return qsTr("%1 answers").arg(c.lead)
@@ -527,7 +552,7 @@ Item {
         case "speaking": return voice.resolvedTtsEngine === "espeak" ? qsTr("Speaking · Basic voice")
                                                                      : qsTr("Speaking · %1").arg(voiceName)
         case "asking": return qsTr("Waiting for your answer")
-        case "thinking": return teamVisible && teamGathering ? qsTr("%1 models working together…").arg(team.length)
+        case "thinking": return teamVisible && teamGathering ? qsTr("%1 models working together…").arg(teamCounts.advisors + 1)
                               : thinkHard ? qsTr("Thinking hard · %1").arg(modelName) : qsTr("Thinking…")
         case "writing": return qsTr("Writing…")
         case "concerned": return qsTr("Something went wrong")
@@ -551,6 +576,8 @@ Item {
             t.push({ text: qsTr("OFFLINE"), tone: Pe.ok })
         if (role === "pentest")
             t.push({ text: qsTr("PENTEST"), tone: Pe.caution })
+        if (saving)
+            t.push({ text: qsTr("SAVE"), tone: Pe.ok })
         return t
     }
     readonly property string wakeText: micMuted ? qsTr("Microphone off")
@@ -610,6 +637,7 @@ Item {
         case "look_at_image": return qsTr("May I send this picture to the vision models?")
         case "web_search": return qsTr("May I search the web for this?")
         case "read_file": return qsTr("May I read this file?")
+        case "recall_chats": return qsTr("May I look through your earlier chats?")
         case "search_files": return qsTr("May I search your files?")
         case "get_system_info": return qsTr("May I read your system information?")
         default: return qsTr("May I go ahead with this?")
@@ -667,7 +695,8 @@ Item {
         { name: "get_system_info", label: qsTr("Read system info"), changes: false, risky: false },
         { name: "type_text", label: qsTr("Type into focused window"), changes: true, risky: true },
         { name: "take_screenshot", label: qsTr("Take screenshots"), changes: true, risky: false },
-        { name: "look_at_image", label: qsTr("Look at pictures and the screen"), changes: true, risky: false }
+        { name: "look_at_image", label: qsTr("Look at pictures and the screen"), changes: true, risky: false },
+        { name: "recall_chats", label: qsTr("Look through earlier chats"), changes: false, risky: false }
     ]
     function toolLabel(name: string): string {
         for (let i = 0; i < tools.length; ++i)
@@ -722,8 +751,18 @@ Item {
     function confirmAll(run: bool) {
         agent.confirmAll(run)
     }
-    function setThinkHard(on: bool) {
-        agent.thinkHard = on
+    function setThinking(level: string) {
+        cfg.thinking = level
+    }
+    // Ctrl+T: the next level, and from the last one back to the first.
+    function nextThinking() {
+        if (localMode)
+            return
+        setThinking(thinkingLevels[(thinkingLevels.indexOf(thinking) + 1) % thinkingLevels.length])
+        whisper(thinkingName, "info")
+    }
+    function setSaveMode(on: bool) {
+        cfg.saveMode = on
     }
     function newConversation(): bool {
         if (busy) {

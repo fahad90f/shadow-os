@@ -12,17 +12,23 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
+
 namespace {
 // What one earlier message may take of an advisor's prompt, and how many
 // earlier messages it sees: the latest request matters most.
 constexpr int kMaxMessageChars = 6000;
-constexpr int kMaxMessages = 16;
+constexpr int kMaxMessages = 64; // (the conversation comes cut to size, see ContextFit)
 // What one advisor's contribution may take of the lead's prompt.
 constexpr int kMaxNoteChars = 7000;
 constexpr int kMaxToolsListed = 30;
 // After a "too many requests" answer: how small the team is, and for how long.
 constexpr int kThrottledAdvisors = 2;
 constexpr qint64 kThrottleMs = 90 * 1000;
+// The most advisors asked for one request, and how long the rest may still
+// take once half of them are done.
+constexpr int kMaxAdvisors = 8;
+constexpr int kGraceMs = 1500;
 
 QString clip(const QString &text, int max)
 {
@@ -41,14 +47,20 @@ Council::Council(AssistantConfig *config, ModelCatalog *catalog, QObject *parent
 {
     m_deadline = new QTimer(this);
     m_deadline->setSingleShot(true);
-    connect(m_deadline, &QTimer::timeout, this, [this]() {
-        // The wait is over: whoever has not answered is left out.
-        for (int i = 0; i < m_members.size(); ++i) {
-            if (m_members.at(i).state == QLatin1String("working"))
-                finishMember(i, m_generation, QStringLiteral("late"), {}, tr("too slow"));
-        }
-        maybeReady();
-    });
+    connect(m_deadline, &QTimer::timeout, this, &Council::leaveOutTheRest);
+    m_grace = new QTimer(this);
+    m_grace->setSingleShot(true);
+    connect(m_grace, &QTimer::timeout, this, &Council::leaveOutTheRest);
+}
+
+// The wait is over: whoever has not answered is left out.
+void Council::leaveOutTheRest()
+{
+    for (int i = 0; i < m_members.size(); ++i) {
+        if (m_members.at(i).state == QLatin1String("working"))
+            finishMember(i, m_generation, QStringLiteral("late"), {}, tr("left out"));
+    }
+    maybeReady();
 }
 
 Council::~Council()
@@ -124,9 +136,11 @@ Council::Plan Council::plan(const QString &userText, bool thorough) const
     Plan p;
     // In pentest mode every request is work with tools.
     p.kind = m_config->role() == QLatin1String("pentest") ? QStringLiteral("agents") : classify(userText);
-    p.lead = m_catalog->lead(p.kind);
-    if (!m_config->teamMode())
-        return p; // solo: the lead alone
+    p.leads = m_catalog->candidates(p.kind, thorough);
+    const QString mode = m_config->teamStyle();
+    if (p.leads.isEmpty() || m_config->saving() || mode == QLatin1String("solo")
+        || (mode == QLatin1String("fast") && !thorough))
+        return p; // straight to the answer
     QStringList pool = m_catalog->members(p.kind);
     if (thorough) {
         for (const char *other : {"coding", "agents", "chat"})
@@ -135,12 +149,17 @@ Council::Plan Council::plan(const QString &userText, bool thorough) const
                     pool << id;
     }
     for (const QString &id : pool)
-        if (id != p.lead)
+        if (id != p.leads.first() && !m_catalog->resting(id))
             p.advisors << id;
-    int cap = m_config->teamMaxModels() > 0 ? m_config->teamMaxModels() - 1 : -1;
+    // When not all of them can be asked, those known to be quick are.
+    std::stable_sort(p.advisors.begin(), p.advisors.end(), [this](const QString &a, const QString &b) {
+        const int x = m_catalog->answerMs(a), y = m_catalog->answerMs(b);
+        return (x > 0 ? x : 5000) < (y > 0 ? y : 5000);
+    });
+    int cap = m_config->teamMaxModels() > 0 ? m_config->teamMaxModels() - 1 : kMaxAdvisors;
     if (throttled())
-        cap = cap < 0 ? kThrottledAdvisors : qMin(cap, kThrottledAdvisors);
-    if (cap >= 0 && p.advisors.size() > cap)
+        cap = qMin(cap, kThrottledAdvisors);
+    if (p.advisors.size() > cap)
         p.advisors = p.advisors.mid(0, cap);
     return p;
 }
@@ -246,7 +265,6 @@ void Council::begin(const Plan &plan, const QJsonArray &conversation, const QJso
     cancel();
     m_plan = plan;
     m_skills = skills;
-    m_leadState = QStringLiteral("waiting");
     m_members.clear();
     m_working = true;
     m_clock.start();
@@ -258,6 +276,7 @@ void Council::begin(const Plan &plan, const QJsonArray &conversation, const QJso
     if (thorough)
         options.maxTokens = options.maxTokens * 3 / 2;
     options.temperature = 0.5;
+    options.thinking = ChatClient::Thinking::Off; // their time is short
     const int waitMs = m_config->advisorWaitMs(m_plan.kind, voice, thorough);
     options.idleTimeoutMs = waitMs + 5000;
 
@@ -282,6 +301,8 @@ void Council::begin(const Plan &plan, const QJsonArray &conversation, const QJso
         connect(client, &ChatClient::failed, this, [this, i, generation](const QString &code, const QString &message) {
             if (code == QLatin1String("rate_limit"))
                 noteRateLimit();
+            else if (generation == m_generation && code != QLatin1String("network") && code != QLatin1String("auth"))
+                m_catalog->noteFailure(m_members.at(i).id, code);
             finishMember(i, generation, QStringLiteral("failed"), {}, message.section(u'\n', 0, 0));
             maybeReady();
         });
@@ -311,8 +332,10 @@ void Council::finishMember(int index, int generation, const QString &state, cons
     m.text = text;
     m.error = error;
     m.ms = m_clock.elapsed();
-    if (state == QLatin1String("late") && m.client)
+    if (state == QLatin1String("late") && m.client) {
         m.client->cancel();
+        m_catalog->noteSlow(m.id, int(m.ms));
+    }
     Q_EMIT membersChanged();
 }
 
@@ -320,11 +343,19 @@ void Council::maybeReady()
 {
     if (!m_working)
         return;
+    int working = 0;
     for (const Member &m : std::as_const(m_members))
         if (m.state == QLatin1String("working"))
-            return;
+            ++working;
+    if (working > 0) {
+        const int done = contributed();
+        if (done > 0 && done * 2 >= m_members.size() && !m_grace->isActive())
+            m_grace->start(kGraceMs);
+        return;
+    }
     m_working = false;
     m_deadline->stop();
+    m_grace->stop();
     Q_EMIT ready();
 }
 
@@ -332,6 +363,7 @@ void Council::cancel()
 {
     ++m_generation;
     m_deadline->stop();
+    m_grace->stop();
     m_working = false;
     for (Member &m : m_members) {
         if (m.client) {
@@ -348,28 +380,11 @@ void Council::cancel()
 void Council::clear()
 {
     cancel();
-    const bool had = !m_members.isEmpty() || !m_plan.lead.isEmpty();
+    const bool had = !m_members.isEmpty() || !m_plan.kind.isEmpty();
     m_members.clear();
     m_plan = Plan{};
-    m_leadState.clear();
     if (had)
         Q_EMIT membersChanged();
-}
-
-void Council::setLead(const QString &id)
-{
-    if (id == m_plan.lead)
-        return;
-    m_plan.lead = id;
-    Q_EMIT membersChanged();
-}
-
-void Council::setLeadState(const QString &state)
-{
-    if (state == m_leadState)
-        return;
-    m_leadState = state;
-    Q_EMIT membersChanged();
 }
 
 int Council::contributed() const
@@ -408,16 +423,6 @@ QString Council::notes() const
 QVariantList Council::members() const
 {
     QVariantList out;
-    if (!m_plan.lead.isEmpty()) {
-        out.append(QVariantMap{
-            {QStringLiteral("id"), m_plan.lead},
-            {QStringLiteral("name"), ModelCatalog::shortName(m_plan.lead)},
-            {QStringLiteral("publisher"), ModelCatalog::publisher(m_plan.lead)},
-            {QStringLiteral("role"), QStringLiteral("lead")},
-            {QStringLiteral("state"), m_leadState.isEmpty() ? QStringLiteral("waiting") : m_leadState},
-            {QStringLiteral("seconds"), 0.0},
-        });
-    }
     for (const Member &m : m_members) {
         out.append(QVariantMap{
             {QStringLiteral("id"), m.id},

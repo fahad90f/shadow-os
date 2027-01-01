@@ -49,11 +49,24 @@ public:
     // The model of the request in flight (or the last one).
     QString model() const { return m_model; }
 
+    // How much a model thinks before it answers. Every family has its own
+    // words for it; a model that cannot do a level gets the nearest one, and
+    // one that cannot be told at all does as it always does. Default says
+    // nothing to NVIDIA's models and asks Claude for a high effort. A model on
+    // this computer is never told.
+    enum class Thinking { Default, Off, Low, Medium, High };
+
     struct Options
     {
         int maxTokens = 0;         // 0 = the client's default
         double temperature = -1.0; // < 0 = the client's default
         int idleTimeoutMs = 0;     // 0 = the client's default
+        Thinking thinking = Thinking::Default;
+        // Claude: have the service keep the instructions, the tools and the
+        // conversation for some minutes, so that the next request pays a tenth
+        // for reading them again.
+        bool cachePrompt = false;
+        QJsonObject extra;         // further body fields (OpenAI protocol only)
     };
 
     // Start a streaming completion. 'messages' and 'tools' are OpenAI-format
@@ -67,8 +80,13 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void started();
+    // The model sent something, shown or not (a reasoning model streams its
+    // thinking first): it is at work, not stuck.
+    void alive();
     // A chunk of assistant text.
     void delta(const QString &text);
+    // The first piece of a tool call arrived; completed() brings the calls.
+    void toolStarted();
     // The model finished. 'toolCalls' is the assembled OpenAI tool_calls array
     // (empty if none). 'thinking' is the raw Anthropic thinking blocks for this
     // turn (empty in local/OpenAI mode, or when the model did not think), to be
@@ -88,9 +106,11 @@ private:
     void processEvent(const QByteArray &event);          // OpenAI SSE
     void processAnthropicEvent(const QByteArray &event); // Anthropic SSE
     void emitHttpError(QNetworkReply *reply);
+    void post(const QJsonObject &body);
+    bool retryThinking(int status, const QString &apiMessage);
 
     // OpenAI <-> Anthropic translation (used only on the cloud path).
-    static QJsonArray toAnthropicMessages(const QJsonArray &messages, QString *systemOut);
+    static QJsonArray toAnthropicMessages(const QJsonArray &messages, QString *systemOut, bool withThinking);
     static QJsonArray toAnthropicTools(const QJsonArray &tools);
 
     AssistantConfig *m_config;
@@ -99,6 +119,9 @@ private:
     // and may be destroyed before this client (at exit, in mid-request).
     QPointer<QNetworkReply> m_reply;
     QString m_model;
+    QNetworkRequest m_request;  // the request in flight, for sending it again
+    QJsonObject m_body;         // (kept only while m_sentThinking)
+    bool m_sentThinking = false; // it says how much to think (NVIDIA)
     bool m_sentTools = false;   // the request in flight carries tools
     bool m_sentImages = false;  // … or an image
     bool m_sentToolHistory = false; // … or earlier tool calls and their results
@@ -110,6 +133,7 @@ private:
     struct PartialCall { QString id; QString name; QString arguments; };
     QHash<int, PartialCall> m_calls;
     int m_lastCall = -1; // the highest call number seen in this reply
+    bool m_toolSeen = false; // toolStarted() was sent for this reply
 
     // --- Anthropic streaming: content blocks assembled by their index ---
     struct Block {

@@ -95,6 +95,9 @@ class Behaviour:
         self.tool_calls = None       # several calls in one reply: [(tool name, arguments), ...] (instead of tool_call)
         self.no_index = set()        # models whose streamed tool calls carry no "index"
         self.tool_history_errors = {}  # model -> (status, body) for a request that carries tool results
+        self.no_template_args = set()  # models that reject "chat_template_kwargs" (HTTP 400)
+        self.word_delays = {}        # model -> seconds before each piece of its answer (or of its reasoning)
+        self.think_time = {}         # model -> seconds between its first thought (it streams one) and its answer
         self.fail_first = {}         # model -> how many of its first requests answer HTTP 500
 
 
@@ -247,7 +250,11 @@ class MockNvidia:
                       "last_user": question, "notes": notes, "stream": bool(req.get("stream")),
                       "temperature": req.get("temperature"),
                       "tool_result": str(tool_results[-1].get("content", ""))[:6000] if tool_results else "",
-                      "roles": roles, "max_tokens": req.get("max_tokens"), "system_chars": len(system),
+                      "roles": roles, "max_tokens": req.get("max_tokens"), "bytes": length,
+                      "template_args": req.get("chat_template_kwargs"), "last_user_chars": len(str(question)),
+                      "system_chars": len(system), "system": system,
+                      "chars": sum(len(str(m.get("content") or "")) for m in messages if m.get("role") != "system"),
+                      "texts": [(m.get("role"), str(m.get("content", ""))[:300]) for m in messages],
                       "skills": skills, "has_skill_block": SKILL_MARK in system})
 
         def finish(status):
@@ -279,6 +286,10 @@ class MockNvidia:
         if model in b.max_tokens and (req.get("max_tokens") or 0) > b.max_tokens[model]:
             self._send(handler, 400, {"error": {"message": f"max_tokens must be at most {b.max_tokens[model]}, got {req.get('max_tokens')}.",
                                                 "type": "BadRequestError", "code": 400}})
+            return finish(400)
+        if req.get("chat_template_kwargs") is not None and model in b.no_template_args:
+            self._send(handler, 400, {"status": 400, "title": "Bad Request",
+                                      "detail": "Validation: Unsupported parameter(s): `chat_template_kwargs`"})
             return finish(400)
         if tool_results and model in b.tool_history_errors:
             status, body = b.tool_history_errors[model]
@@ -340,16 +351,21 @@ class MockNvidia:
             handler.send_header("Connection", "close")
             handler.end_headers()
 
+            pause = b.word_delays.get(model, 0)
+
             def chunk(delta, finish_reason=None):
+                if pause and (delta.get("content") or delta.get("reasoning_content")):
+                    time.sleep(pause)
                 payload = {"id": "cmpl-mock", "object": "chat.completion.chunk", "model": model,
                            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
                 handler.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
                 handler.wfile.flush()
 
             chunk({"role": "assistant", "content": ""})
-            if model in b.reasoning:
-                for piece in ("Let me think. ", "The user wants an answer. "):
-                    chunk({"reasoning_content": piece})
+            if model in b.reasoning or model in b.think_time:
+                chunk({"reasoning_content": "Let me think. "})
+                time.sleep(b.think_time.get(model, 0))
+                chunk({"reasoning_content": "The user wants an answer. "})
             if call:
                 numbered = model not in b.no_index
                 for n, c in enumerate(calls):

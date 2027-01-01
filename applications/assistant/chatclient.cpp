@@ -7,7 +7,11 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSet>
 #include <QUrl>
+
+#include <utility>
 
 namespace {
 // Inactivity timeout (Qt resets it on every chunk received), not a total-
@@ -16,6 +20,10 @@ namespace {
 // stream keeps bytes flowing well inside it, and only a genuinely stalled
 // connection trips it.
 constexpr int kTimeoutMs = 600000; // 10 min idle budget
+// NVIDIA's models stream from the first moment, their thinking included, and
+// there is always another model to ask: one that sends nothing for this long
+// is stuck.
+constexpr int kNvidiaTimeoutMs = 45000;
 // Streaming, so a generous cap is safe (no HTTP timeout concern); replies are
 // usually short but tool-use turns need headroom.
 constexpr int kMaxTokens = 8192;
@@ -28,6 +36,81 @@ bool supportsRefusalFallback(const QString &model)
         || model.contains(QLatin1String("sonnet-5-5"))
         || model.contains(QLatin1String("fable-5"))
         || model.contains(QLatin1String("mythos-5"));
+}
+} // namespace
+
+namespace {
+using Thinking = ChatClient::Thinking;
+
+QString levelWord(Thinking level)
+{
+    return level == Thinking::Low      ? QStringLiteral("low")
+           : level == Thinking::Medium ? QStringLiteral("medium")
+                                       : QStringLiteral("high");
+}
+
+// Reasoning models think at length before the first word of an answer. This
+// is what tells them how long, or to answer at once, as arguments of the
+// model's chat template: a template ignores the ones it does not know, so the
+// two common spellings go to everybody, and a family with its own word gets
+// that too.
+// (Read from NVIDIA's model pages, 2026-12-26 and 2026-12-29; "off" was also
+// tried against the service. Anywhere else in the body the service rejects a
+// field it does not know.)
+QJsonObject thinkingArguments(const QString &model, Thinking level)
+{
+    const bool on = level != Thinking::Off;
+    QJsonObject o{{QStringLiteral("enable_thinking"), on}, {QStringLiteral("thinking"), on}};
+    const QString name = model.section(u'/', -1);
+    const QString effort = QStringLiteral("reasoning_effort");
+    if (name.startsWith(QLatin1String("glm-5"))) { // cannot be turned off, only kept short
+        o.insert(effort, on ? levelWord(level) : QStringLiteral("low"));
+    } else if (name.startsWith(QLatin1String("inkling"))) {
+        o.insert(effort, on ? levelWord(level) : QStringLiteral("none"));
+    } else if (name.startsWith(QLatin1String("minimax"))) {
+        if (on)
+            o.insert(effort, levelWord(level));
+        else
+            o.insert(QStringLiteral("thinking_mode"), QStringLiteral("disabled"));
+    } else if (name.startsWith(QLatin1String("nemotron-3.5-super"))) { // none, low or all of it
+        if (level == Thinking::Low)
+            o.insert(QStringLiteral("low_effort"), true);
+    } else if (name.startsWith(QLatin1String("nemotron-3-ultra"))) { // none, medium or all of it
+        if (level == Thinking::Low || level == Thinking::Medium)
+            o.insert(QStringLiteral("medium_effort"), true);
+    } else if (on && (name.startsWith(QLatin1String("nemotron-3.5-lightning")) || name.startsWith(QLatin1String("nemotron-3-nano")))) {
+        // These are given a number of tokens to think with.
+        o.insert(QStringLiteral("reasoning_budget"), level == Thinking::Low ? 1024 : level == Thinking::Medium ? 4096 : 8192);
+    }
+    return o;
+}
+
+// Models that rejected a request because of it: not sent to them again.
+QSet<QString> &cannotBeTold()
+{
+    static QSet<QString> models;
+    return models;
+}
+
+// Claude says it in two fields: how much effort goes into the answer, and
+// whether it may think first ("adaptive": when and how much is its own
+// decision). The models before 4.6 know neither. Some can be told not to
+// think; for the others a low effort is the least there is.
+struct ClaudeThinking
+{
+    QString effort; // empty: neither field is sent
+    bool off = false;
+};
+
+ClaudeThinking claudeThinking(const QString &model, Thinking level)
+{
+    static const QRegularExpression older(QStringLiteral("claude-(3|haiku-4|(sonnet|opus)-4-([015]\\b|20))"));
+    static const QRegularExpression canStop(QStringLiteral("claude-(sonnet-4-6|opus-4-[678]|sonnet-5(?!-\\d\\b)|haiku-5-5)"));
+    if (older.match(model).hasMatch())
+        return {};
+    if (level == Thinking::Off)
+        return {QStringLiteral("low"), canStop.match(model).hasMatch()};
+    return {levelWord(level), false};
 }
 } // namespace
 
@@ -160,7 +243,7 @@ QJsonArray ChatClient::toAnthropicTools(const QJsonArray &tools)
     return out;
 }
 
-QJsonArray ChatClient::toAnthropicMessages(const QJsonArray &messages, QString *systemOut)
+QJsonArray ChatClient::toAnthropicMessages(const QJsonArray &messages, QString *systemOut, bool withThinking)
 {
     QJsonArray out;
     QJsonArray pendingToolResults; // consecutive tool results -> one user message
@@ -201,8 +284,10 @@ QJsonArray ChatClient::toAnthropicMessages(const QJsonArray &messages, QString *
             flushToolResults();
             QJsonArray blocks;
             // Preserved thinking: replay the raw thinking blocks first, unchanged.
-            for (const QJsonValue &tv : m.value(QStringLiteral("thinking")).toArray())
-                blocks.append(tv);
+            // (All of them, or, to a model told not to think, none.)
+            if (withThinking)
+                for (const QJsonValue &tv : m.value(QStringLiteral("thinking")).toArray())
+                    blocks.append(tv);
             const QString text = m.value(QStringLiteral("content")).toString();
             if (!text.isEmpty())
                 blocks.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
@@ -254,6 +339,7 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
     m_content.clear();
     m_calls.clear();
     m_lastCall = -1;
+    m_toolSeen = false;
     m_blocks.clear();
     m_finishReason.clear();
     m_sawData = false;
@@ -262,6 +348,7 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
     m_model = model;
     m_sentTools = !tools.isEmpty();
     m_sentToolHistory = false;
+    m_sentThinking = false;
     m_sentImages = !m_anthropic && hasImages(messages);
 
     if (!m_config->apiKeyConfigured()) {
@@ -280,32 +367,49 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "text/event-stream");
-    req.setTransferTimeout(options.idleTimeoutMs > 0 ? options.idleTimeoutMs : kTimeoutMs);
+    req.setTransferTimeout(options.idleTimeoutMs > 0 ? options.idleTimeoutMs
+                           : m_config->nvidia()      ? kNvidiaTimeoutMs
+                                                     : kTimeoutMs);
 
     QJsonObject body;
     if (m_anthropic) {
         // --- native Anthropic Messages API ---
         QString system;
-        const QJsonArray anthropicMessages = toAnthropicMessages(messages, &system);
+        const ClaudeThinking thinking = claudeThinking(model, options.thinking);
+        const QJsonArray anthropicMessages = toAnthropicMessages(messages, &system, !thinking.off);
         body.insert(QStringLiteral("model"), model);
         body.insert(QStringLiteral("max_tokens"), options.maxTokens > 0 ? options.maxTokens : kMaxTokens);
         if (!system.isEmpty())
             body.insert(QStringLiteral("system"), system);
         body.insert(QStringLiteral("messages"), anthropicMessages);
         body.insert(QStringLiteral("stream"), true);
-        // High effort + adaptive thinking: run the model at its most capable
-        // setting for multitasking and tool use. "effort" (GA, no beta header)
-        // controls reasoning depth; "adaptive" thinking lets the model decide
-        // when and how much to think and is required to turn thinking on for
-        // the Sonnet 4.6 default (it is already on by default on Opus). No
-        // temperature / sampling parameter: current Claude models reject those.
-        // tool_choice is left at its "auto" default.
-        body.insert(QStringLiteral("output_config"),
-                    QJsonObject{{QStringLiteral("effort"), QStringLiteral("high")}});
-        body.insert(QStringLiteral("thinking"),
-                    QJsonObject{{QStringLiteral("type"), QStringLiteral("adaptive")}});
-        if (!tools.isEmpty())
-            body.insert(QStringLiteral("tools"), toAnthropicTools(tools));
+        // Unless the user chose a level: high effort + adaptive thinking, the
+        // model at its most capable setting for multitasking and tool use.
+        // "effort" (GA, no beta header) controls reasoning depth; "adaptive"
+        // thinking lets the model decide when and how much to think and is
+        // required to turn thinking on for the Sonnet 4.6 default (it is
+        // already on by default on Opus). No temperature / sampling parameter:
+        // current Claude models reject those. tool_choice is left at its
+        // "auto" default.
+        if (!thinking.effort.isEmpty()) {
+            body.insert(QStringLiteral("output_config"), QJsonObject{{QStringLiteral("effort"), thinking.effort}});
+            body.insert(QStringLiteral("thinking"),
+                        QJsonObject{{QStringLiteral("type"), thinking.off ? QStringLiteral("disabled") : QStringLiteral("adaptive")}});
+        }
+        QJsonArray claudeTools = toAnthropicTools(tools);
+        if (options.cachePrompt) {
+            // Up to the last tool (the same in every request), and up to the
+            // end of the conversation (the same in the next step of a turn).
+            const QJsonObject keep{{QStringLiteral("type"), QStringLiteral("ephemeral")}};
+            body.insert(QStringLiteral("cache_control"), keep);
+            if (!claudeTools.isEmpty()) {
+                QJsonObject last = claudeTools.last().toObject();
+                last.insert(QStringLiteral("cache_control"), keep);
+                claudeTools[claudeTools.size() - 1] = last;
+            }
+        }
+        if (!claudeTools.isEmpty())
+            body.insert(QStringLiteral("tools"), claudeTools);
 
         req.setRawHeader("x-api-key", m_config->apiKey().toUtf8());
         req.setRawHeader("anthropic-version", m_config->anthropicVersion().toUtf8());
@@ -338,15 +442,46 @@ void ChatClient::send(const QString &model, const QJsonArray &messages, const QJ
             body.insert(QStringLiteral("tools"), tools);
             body.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
         }
+        if (options.thinking != Thinking::Default && m_config->nvidia() && !cannotBeTold().contains(model)) {
+            body.insert(QStringLiteral("chat_template_kwargs"), thinkingArguments(model, options.thinking));
+            m_sentThinking = true;
+        }
+        for (auto it = options.extra.constBegin(); it != options.extra.constEnd(); ++it)
+            body.insert(it.key(), it.value());
         // A local server needs no key; a remote OpenAI-compatible one may.
         if (!m_config->apiKey().isEmpty())
             req.setRawHeader("Authorization", "Bearer " + m_config->apiKey().toUtf8());
     }
 
-    m_reply = m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    m_request = req;
+    m_body = m_sentThinking ? body : QJsonObject{};
+    post(body);
+    Q_EMIT started();
+}
+
+void ChatClient::post(const QJsonObject &body)
+{
+    m_reply = m_net->post(m_request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     connect(m_reply.data(), &QNetworkReply::readyRead, this, &ChatClient::onReadyRead);
     connect(m_reply.data(), &QNetworkReply::finished, this, &ChatClient::onFinished);
-    Q_EMIT started();
+}
+
+// Was the request rejected because it told the model how much to think? Then
+// it goes out once more without that.
+bool ChatClient::retryThinking(int status, const QString &apiMessage)
+{
+    if (!m_sentThinking || (status != 400 && status != 422))
+        return false;
+    const QString lower = apiMessage.toLower();
+    if (!lower.contains(QLatin1String("chat_template")) && !lower.contains(QLatin1String("thinking"))
+        && !lower.contains(QLatin1String("reasoning")) && !lower.contains(QLatin1String("unsupported parameter")))
+        return false;
+    cannotBeTold().insert(m_model);
+    m_sentThinking = false;
+    m_body.remove(QStringLiteral("chat_template_kwargs"));
+    m_buffer.clear();
+    post(std::exchange(m_body, QJsonObject{}));
+    return true;
 }
 
 void ChatClient::cancel()
@@ -367,7 +502,9 @@ void ChatClient::onReadyRead()
     if (status != 0 && status != 200)
         return;
 
-    m_buffer += m_reply->readAll();
+    // Events end with an empty line; a server may write its lines with CR LF.
+    // (Inside the JSON a CR is always escaped, so none is lost here.)
+    m_buffer += m_reply->readAll().replace('\r', QByteArray());
     int sep;
     while ((sep = m_buffer.indexOf("\n\n")) != -1) {
         const QByteArray event = m_buffer.left(sep);
@@ -474,6 +611,7 @@ void ChatClient::processEvent(const QByteArray &event)
             continue;
         m_sawData = true;
         const QJsonObject o = doc.object();
+        Q_EMIT alive();
         // A failure reported inside the stream.
         if (o.contains(QStringLiteral("error")) && !o.contains(QStringLiteral("choices"))) {
             const QString msg = errorText(payload);
@@ -499,6 +637,10 @@ void ChatClient::processEvent(const QByteArray &event)
 
         const QJsonArray toolCalls = delta.value(QStringLiteral("tool_calls")).toArray();
         const bool whole = !choice.contains(QStringLiteral("delta")); // a reply in one piece
+        if (!toolCalls.isEmpty() && !m_toolSeen) {
+            m_toolSeen = true;
+            Q_EMIT toolStarted();
+        }
         for (const QJsonValue &tcv : toolCalls) {
             const QJsonObject tc = tcv.toObject();
             // Which call a fragment belongs to. Streams number them ("index").
@@ -535,6 +677,8 @@ void ChatClient::emitHttpError(QNetworkReply *reply)
 {
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QString apiMessage = errorText(reply->readAll());
+    if (retryThinking(status, apiMessage))
+        return;
     const QString service = m_config->localMode() ? tr("The local model server")
                           : m_anthropic ? tr("The Claude API") : tr("NVIDIA");
     const QString name = m_model.section(u'/', -1);

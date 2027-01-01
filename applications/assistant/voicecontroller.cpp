@@ -402,6 +402,8 @@ void VoiceController::onEngineEvent(const QJsonObject &ev)
         handleTimeout(ev);
         updateListenMode();
     } else if (e == QLatin1String("wake")) {
+        if (m_agent)
+            m_agent->warmUp(); // the request comes in a few seconds
         // The helper takes the command itself now (its own listen, id "wake").
         if (!m_listenActive) {
             m_wakeListen = true;
@@ -748,6 +750,8 @@ void VoiceController::startListen(const QString &mode, double timeoutSecs)
                          {QStringLiteral("mode"), mode},
                          {QStringLiteral("timeout"), timeoutSecs}}))
         return;
+    if (m_agent)
+        m_agent->warmUp(); // the request comes in a few seconds
     m_listenActive = true;
     m_listenId = id;
     m_listenMode = mode;

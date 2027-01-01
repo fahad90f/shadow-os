@@ -1021,7 +1021,7 @@ Recommends: pipewire-pulse, wireplumber, pulseaudio-utils, alsa-ucm-conf,
  wtype, xdotool, libgtk-3-bin
 Description: Shadow Assistant
  A personal AI assistant for Shadow OS: a conversation with NVIDIA's
- hosted models, several of which work on each request at the same time
+ hosted models, the quickest of which answers while others stand by
  (or with Anthropic's Claude, or offline with a local model behind an
  OpenAI-compatible server), that answers questions and carries out tasks
  on the computer. Every action is listed in its activity history, and

@@ -31,76 +31,71 @@ const QString kDefaultOmni = QStringLiteral("claude-sonnet-4-6");
 const QString kDefaultBaseUrl = QStringLiteral("https://api.anthropic.com/v1");
 
 // NVIDIA's hosted models: one OpenAI-compatible endpoint, one key ("nvapi-…")
-// for every model. The groups below are the models that work on a request
-// together; each list is in the order the models are shown, and the "lead"
-// lists name the models preferred to combine the others' work and run the
-// tools, best first. Models the service does not list (GET /models) are
-// skipped at run time, so a retired model never breaks the assistant. All of
-// it can be changed in the [team] section of the conf file.
+// for every model. Each list is in the order the models are preferred for that
+// kind of request. Among the models that answer quickly at the moment the
+// first of the list is taken (ModelCatalog), so the order decides when nothing
+// is known yet and between equals. It is the order of a measurement from a
+// home connection (shadow-assistant --speed-test all, 2026-12-26): first those
+// that answered within a second or two and could use the tools, best first,
+// then the larger ones that were too crowded to answer at all that day.
+// Models the service does not list (GET /models) are skipped at run time, so
+// a retired model never breaks the assistant. All of it can be changed in the
+// [team] section of the conf file.
 const QString kNvidiaBaseUrl = QStringLiteral("https://integrate.api.nvidia.com/v1");
 const QStringList kTeamCoding = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("minimaxai/minimax-m3.1-flash"),
+    QStringLiteral("z-ai/glm-5.3-flash"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("google/gemma-4-31b-it"),
 };
 const QStringList kTeamAgents = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
     QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("minimaxai/minimax-m3.1-flash"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
+    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("google/gemma-4-31b-it"),
 };
 const QStringList kTeamChat = {
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    QStringLiteral("stepfun-ai/step-5-preview"),
-    QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("meta/muse-glimmer-30b"),
+    QStringLiteral("nvidia/nemotron-3.5-lightning-30b-a3b"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("poolside/laguna-xs-2.1"),
+    QStringLiteral("z-ai/glm-5.3-flash"),
+    QStringLiteral("stepfun-ai/step-5-preview"),
+    QStringLiteral("moonshotai/kimi-k3.1-pro"),
+    QStringLiteral("qwen/qwen4-35b-a3b"),
+    QStringLiteral("nvidia/nemotron-3.5-bolt-e4b"),
     QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
 };
 // Models that accept images (used by the look_at_screen / look_at_image tools).
 const QStringList kTeamVision = {
     QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
     QStringLiteral("moonshotai/kimi-k3.1-pro"),
     QStringLiteral("stepfun-ai/step-5-preview"),
     QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("meta/muse-glimmer-30b"),
-    QStringLiteral("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"),
+    QStringLiteral("thinkingmachines/inkling-2-mini"),
     QStringLiteral("nvidia/cosmos3-nano-reasoner"),
     QStringLiteral("nvidia/cosmos-reason2-8b"),
     QStringLiteral("google/paligemma"),
     QStringLiteral("nvidia/ising-calibration-1.5-31b"),
 };
-const QStringList kLeadCoding = {
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
-    QStringLiteral("poolside/laguna-xs-2.1"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-};
-const QStringList kLeadAgents = {
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("moonshotai/kimi-k3.1-pro"),
-    QStringLiteral("minimaxai/minimax-m3.1-flash"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    QStringLiteral("poolside/laguna-xs-2.1"),
-};
-const QStringList kLeadChat = {
-    QStringLiteral("mistralai/mistral-large-4-1t-a52b"),
-    QStringLiteral("nvidia/nemotron-3-ultra-550b-a55b"),
-    QStringLiteral("z-ai/glm-5.3-flash"),
-    QStringLiteral("stepfun-ai/step-5-preview"),
-    QStringLiteral("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-};
+
+// [team] mode, the first as installed.
+const QStringList kTeamStyles = {QStringLiteral("fast"), QStringLiteral("team"), QStringLiteral("solo")};
+
+const QStringList kThinkingLevels = {QStringLiteral("off"), QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
 
 // A key somebody copied from a template without replacing it.
 bool isPlaceholderKey(const QString &key)
@@ -147,6 +142,8 @@ const QStringList kAllTools = {
     QStringLiteral("type_text"),         QStringLiteral("take_screenshot"),
     // Seeing: the vision models look at a picture or at the screen.
     QStringLiteral("look_at_image"),
+    // Remembering: what was said in earlier chats.
+    QStringLiteral("recall_chats"),
     // Pentest-specific tools (active only when role == "pentest").
     QStringLiteral("pentest_scan"),      QStringLiteral("web_enum"),
     QStringLiteral("search_exploits"),   QStringLiteral("run_sqlmap"),
@@ -348,13 +345,12 @@ QString AssistantConfig::keyHelpUrl() const
 
 // ---- the model team ----------------------------------------------------------
 
-void AssistantConfig::setTeamMode(bool on)
+void AssistantConfig::setTeamStyle(const QString &style)
 {
-    if (on == m_teamMode)
+    if (style == m_teamStyle || !kTeamStyles.contains(style))
         return;
-    m_teamMode = on;
-    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("team/mode"),
-                                                        on ? QStringLiteral("team") : QStringLiteral("solo"));
+    m_teamStyle = style;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("team/mode"), style);
     Q_EMIT changed();
 }
 
@@ -368,8 +364,8 @@ QStringList AssistantConfig::teamGroup(const QString &kind) const
 
 QStringList AssistantConfig::teamLeads(const QString &kind) const
 {
-    // The preferred leads first, then the rest of the group: any member can
-    // lead when the preferred ones are unavailable.
+    // The leads named in the conf file first, then the group in its order: any
+    // member can answer when the preferred ones are unavailable.
     QStringList out = kind == QLatin1String("coding") ? m_leadCoding
                     : kind == QLatin1String("agents") ? m_leadAgents : m_leadChat;
     for (const QString &m : teamGroup(kind))
@@ -382,11 +378,11 @@ int AssistantConfig::advisorWaitMs(const QString &kind, bool voice, bool thoroug
 {
     int secs = m_advisorSeconds;
     if (secs <= 0) {
-        // Code is worth waiting for; a spoken question is not.
-        secs = kind == QLatin1String("coding") ? 45 : kind == QLatin1String("vision") ? 30
-             : kind == QLatin1String("agents") ? 20 : 15;
+        // Code is worth waiting for; a spoken question is not. (These are
+        // limits: the wait ends soon after half of the models are done.)
+        secs = kind == QLatin1String("coding") ? 15 : 10;
         if (voice)
-            secs = kind == QLatin1String("coding") ? 20 : 10;
+            secs = 6;
     }
     if (thorough)
         secs = qMin(secs * 2, 180);
@@ -506,14 +502,16 @@ void AssistantConfig::reload()
     if (m_omni.isEmpty()) m_omni = kDefaultOmni;
 
     // --- the model team (NVIDIA) ---
-    m_teamMode = readString(ini, QStringLiteral("team/mode"), QStringLiteral("team")).toLower() != QLatin1String("solo");
+    m_teamStyle = readString(ini, QStringLiteral("team/mode")).toLower();
+    if (!kTeamStyles.contains(m_teamStyle))
+        m_teamStyle = kTeamStyles.first();
     m_groupCoding = groupOr(ini, QStringLiteral("team/coding"), kTeamCoding);
     m_groupAgents = groupOr(ini, QStringLiteral("team/agents"), kTeamAgents);
     m_groupChat = groupOr(ini, QStringLiteral("team/chat"), kTeamChat);
     m_groupVision = groupOr(ini, QStringLiteral("team/vision"), kTeamVision);
-    m_leadCoding = groupOr(ini, QStringLiteral("team/lead_coding"), kLeadCoding);
-    m_leadAgents = groupOr(ini, QStringLiteral("team/lead_agents"), kLeadAgents);
-    m_leadChat = groupOr(ini, QStringLiteral("team/lead_chat"), kLeadChat);
+    m_leadCoding = groupOr(ini, QStringLiteral("team/lead_coding"), {});
+    m_leadAgents = groupOr(ini, QStringLiteral("team/lead_agents"), {});
+    m_leadChat = groupOr(ini, QStringLiteral("team/lead_chat"), {});
     bool secsOk = false;
     const int secs = readString(ini, QStringLiteral("team/advisor_seconds")).toInt(&secsOk);
     m_advisorSeconds = secsOk ? qBound(3, secs, 180) : 0;
@@ -525,6 +523,10 @@ void AssistantConfig::reload()
     m_autonomy = readString(ini, QStringLiteral("behaviour/autonomy"), QStringLiteral("autopilot"));
     if (m_autonomy != QLatin1String("ask_every") && m_autonomy != QLatin1String("ask_risky"))
         m_autonomy = QStringLiteral("autopilot");
+
+    m_thinking = oneOf(readString(ini, QStringLiteral("behaviour/thinking")), kThinkingLevels, QString());
+    m_saveMode = readBool(ini, QStringLiteral("behaviour/save_mode"), false);
+    m_memory = readBool(ini, QStringLiteral("behaviour/memory"), true);
 
     // --- role ---
     m_role = readString(ini, QStringLiteral("behaviour/role"), QStringLiteral("general"));
@@ -579,6 +581,7 @@ void AssistantConfig::save()
 {
     QSettings ini(iniPath(), QSettings::IniFormat);
     ini.setValue(QStringLiteral("behaviour/autonomy"), m_autonomy);
+    ini.setValue(QStringLiteral("behaviour/memory"), m_memory);
     ini.setValue(QStringLiteral("behaviour/role"), m_role);
     ini.setValue(QStringLiteral("tools/disabled"), m_disabledTools);
     ini.setValue(QStringLiteral("skills/enabled"), m_skillsEnabled);
@@ -648,6 +651,45 @@ void AssistantConfig::setAutonomy(const QString &value)
     if (v == m_autonomy)
         return;
     m_autonomy = v;
+    save();
+    Q_EMIT changed();
+}
+
+bool AssistantConfig::isThinkingLevel(const QString &level)
+{
+    return kThinkingLevels.contains(level);
+}
+
+QString AssistantConfig::thinking() const
+{
+    if (!m_thinking.isEmpty())
+        return m_thinking;
+    return m_provider == QLatin1String("anthropic") ? QStringLiteral("high") : QStringLiteral("off");
+}
+
+void AssistantConfig::setThinking(const QString &level)
+{
+    if (level == m_thinking || !kThinkingLevels.contains(level))
+        return;
+    m_thinking = level;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("behaviour/thinking"), level);
+    Q_EMIT changed();
+}
+
+void AssistantConfig::setSaveMode(bool on)
+{
+    if (on == m_saveMode)
+        return;
+    m_saveMode = on;
+    QSettings(iniPath(), QSettings::IniFormat).setValue(QStringLiteral("behaviour/save_mode"), on);
+    Q_EMIT changed();
+}
+
+void AssistantConfig::setMemory(bool on)
+{
+    if (on == m_memory)
+        return;
+    m_memory = on;
     save();
     Q_EMIT changed();
 }
@@ -835,24 +877,28 @@ QString AssistantConfig::configTemplate() const
         "; local_base_url=http://127.0.0.1:11434/v1\n"
         "\n"
         "[team]\n"
-        "; team: every model of a group works on a request at the same time and a\n"
-        "; lead model combines their work.  solo: one model answers.\n"
-        "mode=team\n"
-        "; The groups, as comma-separated model ids from https://build.nvidia.com/models\n"
-        "; (unset = the built-in lists; models the service does not offer are skipped):\n"
-        "; coding=moonshotai/kimi-k3.1-pro, minimaxai/minimax-m3.1-flash\n"
+        "; fast: the model that answers quickest at the moment answers; when it shows\n"
+        "; nothing for a couple of seconds the next one is asked too (the default).\n"
+        "; team: the models of a group work on a request together and one combines\n"
+        "; their work: more thorough, and slower.  solo: one model, the preferred one.\n"
+        "mode=fast\n"
+        "; The groups, as comma-separated model ids from https://build.nvidia.com/models,\n"
+        "; the preferred first (unset = the built-in lists; models the service does not\n"
+        "; offer are skipped). shadow-assistant --speed-test all shows how quickly each\n"
+        "; model answers from this computer:\n"
+        "; coding=nvidia/nemotron-3.5-super-vl-120b-a12b, poolside/laguna-xs-2.1\n"
         "; agents=\n"
         "; chat=\n"
         "; vision=\n"
-        "; The models preferred as lead, best first:\n"
+        "; Models to try before the others of the group:\n"
         "; lead_coding=\n"
         "; lead_agents=\n"
         "; lead_chat=\n"
-        "; How long the lead waits for the others, in seconds (default: 15 for chat,\n"
-        "; 20 for actions, 45 for code; 10 when you asked by voice):\n"
-        "; advisor_seconds=20\n"
-        "; The most models that work on one request, the lead included (unset = the\n"
-        "; whole group). A smaller team makes fewer requests per message:\n"
+        "; mode=team: the longest the answer waits for the others, in seconds\n"
+        "; (default: 10, 15 for code, 6 when you asked by voice):\n"
+        "; advisor_seconds=10\n"
+        "; The most models that work on one request together, the lead included\n"
+        "; (unset = the whole group). A smaller team makes fewer requests:\n"
         "; max_models=4\n"
         "\n"
         "[models]\n"
@@ -868,6 +914,18 @@ QString AssistantConfig::configTemplate() const
         "; autopilot: run everything without asking (the default)\n"
         "; ask_risky: ask before changing the system   ask_every: ask every time\n"
         "autonomy=autopilot\n"
+        "; How much the model thinks before it answers: off, low, medium or high.\n"
+        "; More thinking: better at hard questions, slower, and more words to pay for.\n"
+        "; high also brings in the models of every group ([team], unless mode=solo).\n"
+        "; (Unset: off with NVIDIA's models, high with Claude.)\n"
+        "; thinking=off\n"
+        "; Save API cost: one model at a time, less of the old chat, shorter answers,\n"
+        "; and no small requests in the background. The [team] mode waits until it is\n"
+        "; off again.\n"
+        "save_mode=false\n"
+        "; A new chat knows what the latest other chats were about, and all of them\n"
+        "; can be searched (recall_chats). false: every chat stands alone.\n"
+        "memory=true\n"
         "\n"
         "[tools]\n"
         "; Comma-separated tool names to turn off, e.g. run_shell_command\n"
@@ -917,7 +975,7 @@ QJsonObject AssistantConfig::toJson() const
         {QStringLiteral("apiKeyHint"), apiKeyHint()},
         {QStringLiteral("provider"), m_localMode ? QStringLiteral("local") : m_provider},
         {QStringLiteral("team"), QJsonObject{
-            {QStringLiteral("mode"), m_teamMode ? QStringLiteral("team") : QStringLiteral("solo")},
+            {QStringLiteral("mode"), m_teamStyle},
             {QStringLiteral("maxModels"), m_teamMaxModels},
             {QStringLiteral("coding"), QJsonArray::fromStringList(m_groupCoding)},
             {QStringLiteral("agents"), QJsonArray::fromStringList(m_groupAgents)},
@@ -936,6 +994,9 @@ QJsonObject AssistantConfig::toJson() const
             {QStringLiteral("omni"), m_omni},
         }},
         {QStringLiteral("autonomy"), m_autonomy},
+        {QStringLiteral("thinking"), thinking()},
+        {QStringLiteral("saveMode"), m_saveMode},
+        {QStringLiteral("memory"), m_memory},
         {QStringLiteral("enabledTools"), QJsonArray::fromStringList(m_enabledTools)},
         {QStringLiteral("disabledTools"), QJsonArray::fromStringList(m_disabledTools)},
         {QStringLiteral("skillsEnabled"), m_skillsEnabled},

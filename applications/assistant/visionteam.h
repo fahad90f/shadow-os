@@ -2,9 +2,11 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <functional>
 
 class AssistantConfig;
@@ -65,6 +67,8 @@ private:
     };
     // Start the job; false when it ended at once (its 'done' was called).
     bool start(const Job &job);
+    int addMember(const QString &id);
+    void askMember(int index);
     void startNext();
     void endRequests();
     void finishIfComplete(int generation);
@@ -74,6 +78,9 @@ private:
     QList<QNetworkAccessManager *> m_nets; // one connection pool per model, as in Council
     QTimer *m_deadline;
     QList<Member> m_members;
+    // Save mode: one model looks, and only if it cannot, the next of these.
+    QStringList m_spare;
+    QJsonArray m_messages; // what every one of them is asked
     QList<Job> m_queue;      // waiting for the one in progress
     Done m_done;             // of the one in progress
     bool m_running = false;

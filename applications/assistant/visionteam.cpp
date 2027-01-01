@@ -17,7 +17,8 @@
 namespace {
 const int kMaxSide = 1280;          // longest side sent, in pixels
 const int kMaxImageBytes = 180000;  // JPEG bytes sent (before base64)
-const int kWaitMs = 40000;          // how long the slowest model may take
+const int kWaitMs = 25000;          // how long the first answer may take
+const int kGraceMs = 2500;          // ... and the others after it
 const int kMaxAnswerChars = 2500;   // per model, in the tool result
 const int kMaxLookers = 4;          // models that look at one picture
 }
@@ -123,6 +124,8 @@ void VisionTeam::endRequests()
         }
     }
     m_members.clear();
+    m_spare.clear();
+    m_messages = QJsonArray{};
 }
 
 void VisionTeam::cancel()
@@ -159,8 +162,12 @@ bool VisionTeam::start(const Job &job)
 {
     QStringList models;
     for (const QString &id : m_catalog->members(QStringLiteral("vision")))
-        if (m_catalog->supportsImages(id) && models.size() < kMaxLookers)
+        if (m_catalog->supportsImages(id) && !m_catalog->resting(id) && models.size() < kMaxLookers)
             models << id;
+    if (models.isEmpty()) // all of them failed lately: better one of those than none
+        for (const QString &id : m_catalog->members(QStringLiteral("vision")))
+            if (m_catalog->supportsImages(id) && models.size() < kMaxLookers)
+                models << id;
     if (!m_config->nvidia() || m_config->localMode()) {
         job.done(false, tr("Looking at pictures needs the NVIDIA service."));
         return false;
@@ -179,7 +186,7 @@ bool VisionTeam::start(const Job &job)
     const QString ask = job.question.trimmed().isEmpty()
         ? tr("Describe what is in this picture: what it shows, any text in it (quote it), and anything unusual.")
         : job.question.trimmed();
-    const QJsonArray messages{
+    m_messages = QJsonArray{
         QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
                     {QStringLiteral("content"),
                      QStringLiteral("You look at a picture for an assistant that cannot see it. Answer the question from "
@@ -192,48 +199,66 @@ bool VisionTeam::start(const Job &job)
                                             {QStringLiteral("image_url"),
                                              QJsonObject{{QStringLiteral("url"), QString::fromLatin1(url)}}}}}}},
     };
+    m_done = job.done;
+    if (m_config->saving())
+        m_spare = models.mid(1);
+    models = models.mid(0, models.size() - m_spare.size());
+    const int generation = m_generation;
+    for (const QString &id : std::as_const(models))
+        addMember(id);
+    m_deadline->start(kWaitMs);
+    // (One that fails at once can end the whole look from inside askMember().)
+    for (int i = 0; i < models.size() && generation == m_generation; ++i)
+        askMember(i);
+    return m_done != nullptr;
+}
+
+int VisionTeam::addMember(const QString &id)
+{
+    const int index = int(m_members.size());
+    Member member;
+    member.id = id;
+    while (m_nets.size() <= index)
+        m_nets.append(new QNetworkAccessManager(this));
+    member.client = new ChatClient(m_config, this, m_nets.at(index));
+    m_members.append(member);
+    return index;
+}
+
+void VisionTeam::askMember(int i)
+{
     ChatClient::Options options;
     options.maxTokens = 700;
     options.temperature = 0.2;
+    options.thinking = ChatClient::Thinking::Off;
     options.idleTimeoutMs = kWaitMs + 5000;
 
-    m_done = job.done;
     const int generation = m_generation;
-    for (const QString &id : std::as_const(models)) {
-        Member member;
-        member.id = id;
-        while (m_nets.size() <= m_members.size())
-            m_nets.append(new QNetworkAccessManager(this));
-        member.client = new ChatClient(m_config, this, m_nets.at(m_members.size()));
-        m_members.append(member);
-    }
-    for (int i = 0; i < m_members.size(); ++i) {
-        ChatClient *client = m_members.at(i).client;
-        connect(client, &ChatClient::completed, this,
-                [this, i, generation](const QString &content, const QJsonArray &, const QJsonArray &, const QString &) {
-            if (generation != m_generation || i >= m_members.size() || m_members.at(i).state != QLatin1String("working"))
-                return;
-            const QString text = content.trimmed();
-            m_members[i].state = text.isEmpty() ? QStringLiteral("failed") : QStringLiteral("done");
-            m_members[i].text = text.size() > kMaxAnswerChars ? text.left(kMaxAnswerChars) + QStringLiteral(" […]") : text;
-            if (text.isEmpty())
-                m_members[i].error = tr("an empty answer");
-            finishIfComplete(generation);
-        });
-        connect(client, &ChatClient::failed, this, [this, i, generation](const QString &code, const QString &message) {
-            if (generation != m_generation || i >= m_members.size() || m_members.at(i).state != QLatin1String("working"))
-                return;
-            // A model that turns out not to take pictures is not asked again.
-            if (code == QLatin1String("no_images"))
-                m_catalog->learnNoImages(m_members.at(i).id);
-            m_members[i].state = QStringLiteral("failed");
-            m_members[i].error = message.section(u'\n', 0, 0);
-            finishIfComplete(generation);
-        });
-        client->send(m_members.at(i).id, messages, QJsonArray{}, options);
-    }
-    m_deadline->start(kWaitMs);
-    return true;
+    ChatClient *client = m_members.at(i).client;
+    connect(client, &ChatClient::completed, this,
+            [this, i, generation](const QString &content, const QJsonArray &, const QJsonArray &, const QString &) {
+        if (generation != m_generation || i >= m_members.size() || m_members.at(i).state != QLatin1String("working"))
+            return;
+        const QString text = content.trimmed();
+        m_members[i].state = text.isEmpty() ? QStringLiteral("failed") : QStringLiteral("done");
+        m_members[i].text = text.size() > kMaxAnswerChars ? text.left(kMaxAnswerChars) + QStringLiteral(" […]") : text;
+        if (text.isEmpty())
+            m_members[i].error = tr("an empty answer");
+        else if (m_deadline->remainingTime() > kGraceMs)
+            m_deadline->start(kGraceMs); // one has seen it: the others get a moment, not the full wait
+        finishIfComplete(generation);
+    });
+    connect(client, &ChatClient::failed, this, [this, i, generation](const QString &code, const QString &message) {
+        if (generation != m_generation || i >= m_members.size() || m_members.at(i).state != QLatin1String("working"))
+            return;
+        // A model that turns out not to take pictures is not asked again.
+        if (code == QLatin1String("no_images"))
+            m_catalog->learnNoImages(m_members.at(i).id);
+        m_members[i].state = QStringLiteral("failed");
+        m_members[i].error = message.section(u'\n', 0, 0);
+        finishIfComplete(generation);
+    });
+    client->send(m_members.at(i).id, m_messages, QJsonArray{}, options);
 }
 
 void VisionTeam::finishIfComplete(int generation)
@@ -250,6 +275,12 @@ void VisionTeam::finishIfComplete(int generation)
             answers << QStringLiteral("[%1]\n%2").arg(ModelCatalog::shortName(m.id), m.text);
         else
             problems << QStringLiteral("%1: %2").arg(ModelCatalog::shortName(m.id), m.error);
+    }
+    if (answers.isEmpty() && !m_spare.isEmpty()) {
+        const int next = addMember(m_spare.takeFirst());
+        m_deadline->start(kWaitMs);
+        askMember(next);
+        return;
     }
     // This look is over before its caller hears of it: the caller may ask for
     // the next picture from inside the callback.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QHash>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -10,7 +10,7 @@
 #include <QVariantMap>
 
 #include "assistantconfig.h"
-#include "chatclient.h"
+#include "leadrace.h"
 #include "council.h"
 #include "skilllibrary.h"
 #include "visionteam.h"
@@ -43,7 +43,6 @@ class Assistant : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY phaseChanged)
     Q_PROPERTY(bool canSend READ canSend NOTIFY phaseChanged)
     Q_PROPERTY(bool hasPending READ hasPending NOTIFY phaseChanged)
-    Q_PROPERTY(bool thinkHard READ thinkHard WRITE setThinkHard NOTIFY thinkHardChanged)
     Q_PROPERTY(QVariantList toolLog READ toolLog NOTIFY toolLogChanged)
     // The models the service offers and the groups that follow (Settings).
     Q_PROPERTY(ModelCatalog *catalog READ catalog CONSTANT)
@@ -81,19 +80,19 @@ public:
     QString phase() const { return m_phase; }
     QString orbState() const;
     QString activeId() const { return m_activeId; }
-    bool busy() const { return m_client->busy() || m_executing > 0 || m_council->working() || m_restartPending; }
+    bool busy() const { return m_race->busy() || m_executing > 0 || m_council->working() || m_restartPending; }
     ModelCatalog *catalog() { return m_catalog; }
     SkillLibrary *skills() { return m_skills; }
     // The skills chosen for the current turn (names), for the UI and tests.
     QStringList activeSkills() const { return m_turnSkills; }
-    QVariantList team() const { return m_council->members(); }
+    QVariantList team() const;
     QString teamKind() const { return m_council->kind(); }
     bool teamGathering() const { return m_council->working(); }
     QString activeModel() const;
     bool canSend() const { return m_config->apiKeyConfigured() && !busy() && !hasPending(); }
     bool hasPending() const { return m_messages->hasPendingTools(); }
-    bool thinkHard() const { return m_thinkHard; }
-    void setThinkHard(bool v);
+    // A level for this run only (--ask-thinking); nothing is saved.
+    void setThinkingForNow(const QString &level) { m_thinkingForNow = level; }
     QVariantList toolLog() const { return m_log; }
     QString testView() const { return QString::fromUtf8(qgetenv("SHADOW_ASSISTANT_TEST_VIEW")); }
     QString testPrompt() const { return QString::fromUtf8(qgetenv("SHADOW_ASSISTANT_TEST_PROMPT")); }
@@ -124,6 +123,15 @@ public:
     Q_INVOKABLE bool retry();
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
     Q_INVOKABLE void reloadConfig();
+    // The window is there (or the wake word is listened for): connect to the
+    // service and find out which models are quick today, before it is needed.
+    Q_INVOKABLE void prepare();
+    // The user begins to type or speak: have the connection ready.
+    Q_INVOKABLE void warmUp();
+    // The instructions and tools a request carries (the speed test sends the
+    // same, so it measures the same).
+    QString instructions() const { return systemPrompt(); }
+    QJsonArray toolsForRequests() const;
 
     // Action history (file-changing tool calls) and undo.
     Q_INVOKABLE QVariantList actionLog() const;
@@ -132,7 +140,6 @@ public:
 Q_SIGNALS:
     void phaseChanged();
     void activeChanged();
-    void thinkHardChanged();
     void toolLogChanged();
     void teamChanged();
     void actionLogChanged();
@@ -165,13 +172,18 @@ private:
     void beginTurn(const QString &userText, bool spoken);
     // The text of the last user message of the conversation.
     QString lastUserText() const;
-    // The lead could not be used (not offered, cannot use tools, refused):
-    // continue the request with the next one. False when there is none.
-    bool tryNextLead(const QString &code);
     void startCompletion();
     void restartLater(int delayMs);
     void saveActive();
     QString systemPrompt() const;
+    // What the instructions say about the other chats (empty: none, or off).
+    QString memoryNotes() const;
+    // How much the model is asked to think, as the user chose it.
+    ChatClient::Thinking thinking() const;
+    // "High" was chosen: also models of the other groups contribute (NVIDIA),
+    // or the planner model answers (Claude).
+    bool thorough() const { return thinking() == ChatClient::Thinking::High; }
+    void chooseSkills(const QString &userText);
     bool needsConfirmation(const QString &toolName) const;
     void executeCall(int row, const ToolCallEntry &call);
     void maybeContinue(int row);
@@ -184,22 +196,25 @@ private:
     ModelCatalog *m_catalog;
     SkillLibrary *m_skills;
     Council *m_council;
+    ChatMemory *m_memory = nullptr;
     VisionTeam *m_vision;
     QString m_turnLead;        // NVIDIA: the model answering this turn
     QStringList m_turnSkills;  // the skills chosen for this turn
     QString m_turnSkillText;   // ... rendered for the models' instructions
+    // What the earlier chats have on the request, and which request that is.
+    mutable QString m_related;
+    mutable QString m_relatedRequest;
+    mutable int m_relatedTurn = -1;
     // Counts the turns (a new message, Stop, another conversation). Whatever
     // was scheduled for an earlier turn — a retry after a pause, the next
     // lead, the continuation after a tool — finds the number changed and
     // stands down instead of starting a request in the middle of this one.
     int m_turn = 0;
-    // A retry or the next lead is scheduled: still busy, nothing can be sent.
+    // A retry is scheduled: still busy, nothing can be sent.
     bool m_restartPending = false;
-    QStringList m_leadsTried;  // … and the ones already tried for it
-    // NVIDIA: the longest reply a model accepted being asked for, learnt when
-    // it rejects the default ("max_tokens must be at most …").
-    QHash<QString, int> m_replyLimit;
-    ChatClient *m_client;
+    LeadRace *m_race;
+    QElapsedTimer m_requestClock; // since the request was first sent (retries do not reset it)
+    bool m_prepared = false;
     ConversationStore *m_store;
     MessageModel *m_messages;
     ToolRegistry *m_registry;
@@ -207,7 +222,7 @@ private:
     QString m_phase = QStringLiteral("idle");
     QString m_activeId;
     int m_assistantRow = -1;
-    bool m_thinkHard = false;
+    QString m_thinkingForNow;
     int m_executing = 0;   // tool calls currently running
     int m_toolRounds = 0;  // guard against runaway tool loops
     int m_retries = 0;     // transient-failure retries for the current request

@@ -12,6 +12,7 @@
 class AssistantConfig;
 class QNetworkAccessManager;
 class QNetworkReply;
+class QTimer;
 
 // Which models the service offers right now, and what the assistant has
 // learnt about them.
@@ -39,6 +40,8 @@ class ModelCatalog : public QObject
     // A model list has been read from the service (now or in an earlier run).
     Q_PROPERTY(bool known READ known NOTIFY changed)
     Q_PROPERTY(bool refreshing READ refreshing NOTIFY changed)
+    // Every model is being asked for one word, to know who is quick.
+    Q_PROPERTY(bool measuring READ measuring NOTIFY changed)
     // Why the last refresh failed; "" when it worked.
     Q_PROPERTY(QString error READ error NOTIFY changed)
     // How many models the service lists.
@@ -54,11 +57,13 @@ class ModelCatalog : public QObject
 
 public:
     explicit ModelCatalog(AssistantConfig *config, QObject *parent = nullptr);
+    ~ModelCatalog() override;
 
     bool known() const { return m_known; }
     bool refreshing() const { return m_refresh != nullptr; }
     QString error() const { return m_error; }
     int count() const { return int(m_ids.size()); }
+    QStringList ids() const { return m_ids; }
     QVariantList groups() const;
     bool checkingKey() const { return m_check != nullptr; }
     QString keyState() const { return m_keyState; }
@@ -81,11 +86,40 @@ public:
     // A request said something about the key in use: it was accepted, or not.
     void noteKey(bool accepted);
 
+    // --- how quickly each model answers -----------------------------------
+    // The time from the request to the first word (or tool call), learnt from
+    // every request and kept between starts. Hosted models change from quick
+    // to stuck and back within hours, so what counts is how they did lately.
+    void noteAnswer(const QString &id, int ms);
+    // Nothing had come after 'ms', when it was no longer waited for.
+    void noteSlow(const QString &id, int ms);
+    // It failed ('code' as in ChatClient::failed): it rests for a while,
+    // longer each time in a row.
+    void noteFailure(const QString &id, const QString &code);
+    // Its usual time to the first word in ms; 0 = not known.
+    int answerMs(const QString &id) const;
+    // Failed or got stuck a short while ago: asked only when nobody else is left.
+    bool resting(const QString &id) const;
+    // Ask every model for one word, to know who is quick today (a few at a
+    // time, in the background). Does nothing when that was done lately,
+    // unless 'force'.
+    void measure(bool force = false);
+    // Write down what was learnt now, not in a moment.
+    void saveNow();
+    bool measuring() const { return m_measuring > 0 || !m_toMeasure.isEmpty(); }
+
+    // The models that can answer a kind of request ("coding" | "agents" |
+    // "chat"), in the order to ask them. 'thorough': the preferred ones first,
+    // as configured. Otherwise: the preferred ones among those that answer
+    // quickly, then the ones nothing is known about, then the slower ones by
+    // speed. Those that failed or were stuck lately come last either way.
+    QStringList candidates(const QString &kind, bool thorough = false) const;
+
     // The models of a group that can be used now, in the configured order.
     QStringList members(const QString &kind) const;
-    // The model that leads a kind of request: the first preferred lead that is
-    // available, can use tools and is not in 'exclude'. "" when there is none.
-    QString lead(const QString &kind, const QStringList &exclude = {}) const;
+    // The model that leads a kind of request: the first of candidates().
+    // "" when there is none.
+    QString lead(const QString &kind, bool thorough = false) const;
 
     // "moonshotai/kimi-k3.1-pro" -> "kimi-k3.1-pro"; "…" -> "moonshotai".
     static QString shortName(const QString &id);
@@ -98,6 +132,17 @@ Q_SIGNALS:
     void keyChecked(bool ok, const QString &message);
 
 private:
+    struct Pace
+    {
+        int ms = 0;            // usual time to the first word; 0 = not known
+        qint64 at = 0;         // when that was learnt
+        int fails = 0;         // failures in a row
+        qint64 restUntil = 0;  // not asked before that
+    };
+    void rest(Pace &pace, qint64 secs);
+    void measureNext();
+    void saveSoon();
+
     QString cachePath() const;
     void loadCache();
     void saveCache() const;
@@ -117,4 +162,10 @@ private:
     QSet<QString> m_idSet;
     // model id -> when it was learnt (seconds since the epoch)
     QHash<QString, qint64> m_noTools, m_noImages;
+    QHash<QString, Pace> m_pace;
+    qint64 m_measuredAt = 0;
+    QStringList m_toMeasure;
+    int m_measuring = 0;
+    bool m_measureAfterList = false;
+    QTimer *m_saveTimer = nullptr;
 };

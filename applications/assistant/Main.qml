@@ -121,9 +121,10 @@ ApplicationWindow {
             agent.selectConversation(agent.conversations.data(agent.conversations.index(0, 0), 257 /* id */))
         else
             agent.newConversation()
+        agent.prepare()
         // Env-gated screenshot/test hooks (no effect in normal use):
         // SHADOW_ASSISTANT_TEST_VIEW = settings[-voice|-models|-behaviour|-tools|-activity]
-        // | history | conversations | stage | chat
+        // | history | conversations | thinking | stage | chat
         const v = agent.testView
         if (v === "history") {
             stage.view = "history"
@@ -131,6 +132,8 @@ ApplicationWindow {
             stage.openSettings(v === "settings" ? "voice" : v.slice(9))
         } else if (v === "conversations") {
             stage.conversationsOpen = true
+        } else if (v === "thinking") {
+            Qt.callLater(() => { stage.thinkingOpen = true })
         }
         if (agent.testPrompt !== "")
             testPromptTimer.start()
@@ -155,7 +158,9 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         onActivated: {
-            if (stage.capturing)
+            if (stage.thinkingOpen)
+                stage.thinkingOpen = false
+            else if (stage.capturing)
                 stage.cancelTalk()
             else if (stage.conversationsOpen)
                 stage.conversationsOpen = false
@@ -173,7 +178,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+H"; onActivated: stage.view = stage.view === "history" ? "stage" : "history" }
     Shortcut { sequence: "Ctrl+M"; onActivated: stage.setMuted(!stage.micMuted) }
     Shortcut { sequence: "Ctrl+Shift+W"; onActivated: stage.setWake(!stage.wakeEnabled) }
-    Shortcut { sequence: "Ctrl+T"; onActivated: stage.setThinkHard(!stage.thinkHard) }
+    Shortcut { sequence: "Ctrl+T"; onActivated: stage.nextThinking() }
     Shortcut { sequence: "Ctrl+L"; onActivated: stage.focusPrompt() }
     // Run / Deny only answer a question you can see.
     Shortcut {

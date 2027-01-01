@@ -4,8 +4,8 @@ import QtQuick
 import QtQuick.Controls
 import org.shadow.assistant
 
-// The model team at work: one dot per model (the lead first, ringed) and a
-// line saying what is happening. Shown while a request is being worked on.
+// Several models at work: one dot per model (the one that answers first,
+// ringed) and a line saying what is happening.
 Rectangle {
     id: strip
     required property StageModel stage
@@ -27,10 +27,13 @@ Rectangle {
     function wordOf(m: var): string {
         const secs = m.seconds > 0 ? " · " + m.seconds.toFixed(1) + " s" : ""
         if (m.role === "lead")
-            return m.state === "working" ? qsTr("lead · answering") : m.state === "done" ? qsTr("lead · answered")
-                 : m.state === "failed" ? qsTr("lead · failed") : qsTr("lead · waiting for the others")
+            return m.state === "working" ? qsTr("answering") : m.state === "done" ? qsTr("answered")
+                 : m.state === "failed" ? qsTr("no answer") : qsTr("answers next")
+        if (m.role === "runner") // asked as well; somebody else was quicker
+            return m.state === "working" ? qsTr("asked as well") : m.state === "failed" ? qsTr("no answer")
+                 : qsTr("not needed")
         return m.state === "done" ? qsTr("ready") + secs : m.state === "working" ? qsTr("working…")
-             : m.state === "failed" ? qsTr("no answer") : m.state === "late" ? qsTr("too slow, left out") : qsTr("waiting")
+             : m.state === "failed" ? qsTr("no answer") : qsTr("not waited for")
     }
     readonly property string detail: {
         const lines = []

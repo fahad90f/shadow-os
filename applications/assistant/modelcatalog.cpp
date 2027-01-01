@@ -2,9 +2,11 @@
 #include "modelcatalog.h"
 
 #include "assistantconfig.h"
+#include "chatclient.h"
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -19,11 +21,29 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
+#include <memory>
+
 namespace {
 constexpr int kListTimeoutMs = 20000;
 constexpr int kCheckTimeoutMs = 30000;
 // How long a learnt "cannot use tools / pictures" is believed.
 constexpr qint64 kLearntSecs = 7 * 24 * 3600;
+// A first word within this time feels immediate: among the models that manage
+// it the preferred one is chosen, not the quickest.
+constexpr int kQuickMs = 2500;
+// How long a measured speed is believed.
+constexpr qint64 kPaceSecs = 24 * 3600;
+// Silent for this long: stuck, not slow.
+constexpr int kStuckMs = 8000;
+// The rest after a failure, by the number of failures in a row.
+constexpr qint64 kRestSecs[] = {2 * 60, 10 * 60, 30 * 60, 60 * 60};
+// A model the key cannot use will not be usable a minute later.
+constexpr qint64 kRestUnusableSecs = 6 * 3600;
+// Measuring: how often at most, how many at a time, how long one may take.
+constexpr qint64 kMeasureAgainSecs = 3 * 3600;
+constexpr int kMeasureAtOnce = 3;
+constexpr int kMeasureTimeoutMs = 9000;
 
 QString apiMessage(const QByteArray &body)
 {
@@ -52,6 +72,10 @@ ModelCatalog::ModelCatalog(AssistantConfig *config, QObject *parent)
 {
     m_net = new QNetworkAccessManager(this);
     m_net->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    m_saveTimer = new QTimer(this);
+    m_saveTimer->setSingleShot(true);
+    m_saveTimer->setInterval(1000);
+    connect(m_saveTimer, &QTimer::timeout, this, &ModelCatalog::saveCache);
     loadCache();
     m_lastKeyHint = m_config->apiKeyHint();
     connect(m_config, &AssistantConfig::changed, this, &ModelCatalog::onConfigChanged);
@@ -99,6 +123,18 @@ void ModelCatalog::loadCache()
     };
     learnt(QStringLiteral("noTools"), &m_noTools);
     learnt(QStringLiteral("noImages"), &m_noImages);
+    const QJsonObject paces = o.value(QStringLiteral("pace")).toObject();
+    for (auto it = paces.constBegin(); it != paces.constEnd(); ++it) {
+        const QJsonObject e = it.value().toObject();
+        Pace pace;
+        pace.at = qint64(e.value(QStringLiteral("at")).toDouble());
+        pace.ms = pace.at <= now && now - pace.at < kPaceSecs ? e.value(QStringLiteral("ms")).toInt() : 0;
+        pace.fails = e.value(QStringLiteral("fails")).toInt();
+        pace.restUntil = qMin(qint64(e.value(QStringLiteral("restUntil")).toDouble()), now + kRestUnusableSecs);
+        if (pace.ms > 0 || pace.restUntil > now)
+            m_pace.insert(it.key(), pace);
+    }
+    m_measuredAt = qMin(qint64(o.value(QStringLiteral("measuredAt")).toDouble()), now);
     m_ids.clear();
     for (const QJsonValue &v : o.value(QStringLiteral("ids")).toArray())
         m_ids << v.toString();
@@ -117,10 +153,18 @@ void ModelCatalog::saveCache() const
             entries.insert(it.key(), double(it.value()));
         return entries;
     };
+    QJsonObject paces;
+    for (auto it = m_pace.constBegin(); it != m_pace.constEnd(); ++it)
+        paces.insert(it.key(), QJsonObject{{QStringLiteral("ms"), it->ms},
+                                           {QStringLiteral("at"), double(it->at)},
+                                           {QStringLiteral("fails"), it->fails},
+                                           {QStringLiteral("restUntil"), double(it->restUntil)}});
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly))
         return;
     f.write(QJsonDocument(QJsonObject{
+        {QStringLiteral("pace"), paces},
+        {QStringLiteral("measuredAt"), double(m_measuredAt)},
         {QStringLiteral("baseUrl"), m_listUrl.isEmpty() ? m_config->baseUrl() : m_listUrl},
         {QStringLiteral("ids"), QJsonArray::fromStringList(m_ids)},
         {QStringLiteral("noTools"), learnt(m_noTools)},
@@ -143,6 +187,8 @@ void ModelCatalog::onConfigChanged()
         m_idSet.clear();
         m_noTools.clear(); // learnt from the other endpoint's answers
         m_noImages.clear();
+        m_pace.clear();
+        m_measuredAt = 0;
     }
     if (otherEndpoint || otherKey || (!m_known && m_config->nvidia()))
         refresh();
@@ -195,6 +241,10 @@ void ModelCatalog::refresh()
             m_error = tr("The model list could not be read: %1").arg(reply->errorString());
         }
         Q_EMIT changed();
+        if (m_measureAfterList) {
+            m_measureAfterList = false;
+            measure(true);
+        }
     });
 }
 
@@ -238,11 +288,7 @@ void ModelCatalog::checkKey()
     }
     // The model list is public, so it says nothing about the key. One reply
     // of a single token from a small model does.
-    QStringList candidates = members(QStringLiteral("chat"));
-    const QString small = QStringLiteral("nvidia/nemotron-3.5-bolt-e4b");
-    if (candidates.contains(small))
-        candidates.move(candidates.indexOf(small), 0);
-    const QString model = candidates.value(0, small);
+    const QString model = lead(QStringLiteral("chat")); // the quickest known
     QNetworkRequest req(QUrl(m_config->baseUrl() + QStringLiteral("/chat/completions")));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Authorization", "Bearer " + m_config->apiKey().toUtf8());
@@ -341,24 +387,208 @@ QStringList ModelCatalog::members(const QString &kind) const
     return out;
 }
 
-QString ModelCatalog::lead(const QString &kind, const QStringList &exclude) const
+QStringList ModelCatalog::candidates(const QString &kind, bool thorough) const
 {
-    for (const QString &id : m_config->teamLeads(kind)) {
-        if (available(id) && supportsTools(id) && !exclude.contains(id))
-            return id;
-    }
-    // Every candidate is marked as unable to use tools. That mark is a
+    // Models marked as unable to use tools are left out. That mark is a
     // conclusion from an error's wording: it must not leave a kind of request
-    // without a lead, so the candidates are tried again.
+    // without anybody, so when it covers all of them it does not count.
+    QStringList usable, marked;
     for (const QString &id : m_config->teamLeads(kind)) {
-        if (available(id) && !exclude.contains(id))
-            return id;
+        if (available(id))
+            (supportsTools(id) ? usable : marked) << id;
     }
-    return {};
+    if (usable.isEmpty())
+        usable = marked;
+    QStringList quick, unknown, slow, tired;
+    for (const QString &id : std::as_const(usable)) {
+        const int ms = answerMs(id);
+        (resting(id)         ? tired
+         : thorough          ? quick
+         : ms <= 0           ? unknown
+         : ms <= kQuickMs    ? quick
+                             : slow) << id;
+    }
+    std::stable_sort(slow.begin(), slow.end(),
+                     [this](const QString &a, const QString &b) { return answerMs(a) < answerMs(b); });
+    std::stable_sort(tired.begin(), tired.end(), [this](const QString &a, const QString &b) {
+        return m_pace.value(a).restUntil < m_pace.value(b).restUntil;
+    });
+    return quick + unknown + slow + tired;
+}
+
+QString ModelCatalog::lead(const QString &kind, bool thorough) const
+{
+    return candidates(kind, thorough).value(0);
+}
+
+// ---- how quickly each model answers --------------------------------------------
+
+int ModelCatalog::answerMs(const QString &id) const
+{
+    return m_pace.value(id).ms;
+}
+
+bool ModelCatalog::resting(const QString &id) const
+{
+    return m_pace.value(id).restUntil > QDateTime::currentSecsSinceEpoch();
+}
+
+ModelCatalog::~ModelCatalog()
+{
+    if (m_saveTimer->isActive())
+        saveNow();
+}
+
+void ModelCatalog::saveNow()
+{
+    m_saveTimer->stop();
+    saveCache();
+}
+
+void ModelCatalog::saveSoon()
+{
+    if (!m_saveTimer->isActive())
+        m_saveTimer->start();
+}
+
+void ModelCatalog::rest(Pace &pace, qint64 secs)
+{
+    pace.restUntil = QDateTime::currentSecsSinceEpoch() + secs;
+}
+
+void ModelCatalog::noteAnswer(const QString &id, int ms)
+{
+    if (id.isEmpty())
+        return;
+    Pace &pace = m_pace[id];
+    ms = qMax(1, ms);
+    // The latest answers count most; one that is far quicker than what was
+    // remembered means that the model has recovered.
+    pace.ms = pace.ms <= 0 || ms * 3 < pace.ms ? ms : (pace.ms * 3 + ms * 2) / 5;
+    pace.at = QDateTime::currentSecsSinceEpoch();
+    pace.fails = 0;
+    pace.restUntil = 0;
+    saveSoon();
+}
+
+void ModelCatalog::noteSlow(const QString &id, int ms)
+{
+    if (id.isEmpty())
+        return;
+    // It was given less time than it usually takes: nothing was learnt.
+    const int usual = answerMs(id);
+    if (ms <= usual || (usual <= 0 && ms < kQuickMs))
+        return;
+    Pace &pace = m_pace[id];
+    pace.ms = ms;
+    pace.at = QDateTime::currentSecsSinceEpoch();
+    if (ms >= kStuckMs) {
+        rest(pace, kRestSecs[qBound(0, pace.fails, int(std::size(kRestSecs)) - 1)]);
+        ++pace.fails;
+    }
+    saveSoon();
+}
+
+void ModelCatalog::noteFailure(const QString &id, const QString &code)
+{
+    if (id.isEmpty())
+        return;
+    Pace &pace = m_pace[id];
+    if (code == QLatin1String("not_found") || code == QLatin1String("forbidden")) {
+        rest(pace, kRestUnusableSecs);
+    } else if (code == QLatin1String("rate_limit")) {
+        rest(pace, 60);
+    } else {
+        rest(pace, kRestSecs[qBound(0, pace.fails, int(std::size(kRestSecs)) - 1)]);
+        ++pace.fails;
+    }
+    saveSoon();
+}
+
+void ModelCatalog::measure(bool force)
+{
+    if (!m_config->nvidia() || m_config->apiKey().isEmpty() || m_keyState == QLatin1String("rejected") || measuring())
+        return;
+    // A small request to every model: not on its own in save mode.
+    if (!force && m_config->saving())
+        return;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (!force && now - m_measuredAt < kMeasureAgainSecs)
+        return;
+    m_measuredAt = now;
+    // The likely first choices first.
+    for (const char *kind : {"agents", "chat", "coding"})
+        for (const QString &id : candidates(QLatin1String(kind)))
+            if (!m_toMeasure.contains(id))
+                m_toMeasure << id;
+    for (int i = 0; i < kMeasureAtOnce; ++i)
+        measureNext();
+    saveSoon();
+    Q_EMIT changed();
+}
+
+void ModelCatalog::measureNext()
+{
+    if (m_toMeasure.isEmpty()) {
+        if (m_measuring == 0)
+            Q_EMIT changed();
+        return;
+    }
+    const QString id = m_toMeasure.takeFirst();
+    ++m_measuring;
+    auto *client = new ChatClient(m_config, this, m_net);
+    auto *limit = new QTimer(client);
+    limit->setSingleShot(true);
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    auto over = [this, client]() {
+        client->disconnect(this);
+        client->cancel();
+        client->deleteLater();
+        --m_measuring;
+        measureNext();
+    };
+    auto answered = [this, id, clock, over]() {
+        noteAnswer(id, int(clock->elapsed()));
+        over();
+    };
+    connect(client, &ChatClient::delta, this, [answered](const QString &text) {
+        if (!text.trimmed().isEmpty())
+            answered();
+    });
+    connect(client, &ChatClient::completed, this,
+            [this, id, clock, over](const QString &, const QJsonArray &, const QJsonArray &, const QString &) {
+        // Nothing but thinking within the few words it was given.
+        noteSlow(id, qMax(int(clock->elapsed()), kQuickMs + 1));
+        over();
+    });
+    connect(client, &ChatClient::failed, this, [this, id, over](const QString &code, const QString &) {
+        if (code == QLatin1String("auth") || code == QLatin1String("network") || code == QLatin1String("no_key"))
+            m_toMeasure.clear(); // that says nothing about the models
+        else
+            noteFailure(id, code);
+        over();
+    });
+    connect(limit, &QTimer::timeout, this, [this, id, clock, over]() {
+        noteSlow(id, int(clock->elapsed()));
+        over();
+    });
+    limit->start(kMeasureTimeoutMs);
+    ChatClient::Options options;
+    options.maxTokens = 64;
+    options.thinking = ChatClient::Thinking::Off;
+    options.temperature = 0;
+    client->send(id, QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                            {QStringLiteral("content"), QStringLiteral("Say OK.")}}},
+                 QJsonArray{}, options);
 }
 
 void ModelCatalog::readAgain()
 {
+    // Everything learnt about the models is learnt anew.
+    m_pace.clear();
+    m_measuredAt = 0;
+    m_measureAfterList = true;
     if (!m_noTools.isEmpty() || !m_noImages.isEmpty()) {
         m_noTools.clear();
         m_noImages.clear();
@@ -390,6 +620,8 @@ QVariantList ModelCatalog::groups() const
                 {QStringLiteral("publisher"), publisher(id)},
                 {QStringLiteral("available"), usable},
                 {QStringLiteral("lead"), id == leadId},
+                {QStringLiteral("ms"), usable ? answerMs(id) : 0},
+                {QStringLiteral("resting"), usable && resting(id)},
             });
         }
         out.append(QVariantMap{

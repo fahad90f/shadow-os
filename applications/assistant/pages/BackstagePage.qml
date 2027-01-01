@@ -614,7 +614,7 @@ Item {
                 id: secModels
                 number: "02"; title: qsTr("Models")
                 lead: page.stage.localMode ? qsTr("The mind behind her: a model on this computer.")
-                    : page.stage.nvidia ? qsTr("The mind behind her: NVIDIA's hosted models. Several work on each request at the same time, and one combines their work into the answer.")
+                    : page.stage.nvidia ? qsTr("The mind behind her: NVIDIA's hosted models. The quickest one answers, and another takes over when it gets stuck.")
                     : qsTr("The mind behind her: Claude, from Anthropic.")
             }
             SettingRow {
@@ -662,18 +662,67 @@ Item {
                 }
             }
 
+            // ---- how much, and at what cost ----
+            SettingRow {
+                visible: !page.stage.localMode
+                Layout.fillWidth: true
+                divider: content.width >= 640
+                title: qsTr("Thinking")
+                note: page.stage.thinkingNote(page.stage.thinking) + " "
+                      + qsTr("Also in the prompt bar (Ctrl+T).")
+                PeSegmented {
+                    visible: content.width >= 640
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    accessibleName: qsTr("Thinking")
+                    model: page.thinkingChoices
+                    value: page.stage.thinking
+                    onPicked: (v) => page.stage.setThinking(v)
+                }
+            }
+            PeSegmented {
+                visible: !page.stage.localMode && content.width < 640
+                Layout.topMargin: 4
+                Layout.bottomMargin: 8
+                accessibleName: qsTr("Thinking")
+                model: page.thinkingChoices
+                value: page.stage.thinking
+                onPicked: (v) => page.stage.setThinking(v)
+            }
+            SettingRow {
+                visible: !page.stage.localMode
+                Layout.fillWidth: true
+                title: qsTr("Save mode")
+                note: page.stage.saving
+                      ? qsTr("On — saves API cost: one model at a time, less of the old chat with each request, shorter answers, and no small requests in the background.")
+                        + (page.stage.thinking === "off" ? "" : " " + qsTr("“No thinking” saves the most."))
+                      : qsTr("Saves API cost with fewer and smaller requests. Long chats are remembered in less detail.")
+                PeSwitch {
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    text: qsTr("Save mode")
+                    checked: page.stage.saving
+                    onToggled: page.stage.setSaveMode(checked)
+                }
+            }
+
             // ---- NVIDIA: the team ----
             SettingRow {
                 visible: page.stage.nvidia
                 Layout.fillWidth: true
-                title: qsTr("Work as a team")
-                note: page.cfg.teamMode ? qsTr("On — every request goes to several models at once. Each writes its own answer or plan; the lead model combines them, replies, and is the only one that runs tools.")
-                                        : qsTr("Off — one model answers on its own: quicker, less thorough.")
-                PeSwitch {
+                title: qsTr("How she answers")
+                note: page.stage.saving
+                      ? qsTr("Waits while save mode is on: one model answers, and the next is asked only when it fails.")
+                      : page.cfg.teamStyle === "team"
+                      ? qsTr("Several models write down their ideas first, then one of them answers and runs the tools. Thorough, but every answer takes some seconds longer.")
+                      : page.cfg.teamStyle === "solo"
+                        ? qsTr("The first model below answers. Another one is asked only when it fails or is stuck.")
+                        : qsTr("The model that is quickest right now answers at once; when it gets stuck the next one takes over within seconds. “High” thinking still brings in the whole team.")
+                PeSegmented {
                     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                    text: qsTr("Work as a team")
-                    checked: page.cfg.teamMode
-                    onToggled: page.cfg.teamMode = checked
+                    accessibleName: qsTr("How she answers")
+                    model: [{ value: "fast", label: qsTr("Fast") }, { value: "team", label: qsTr("Team") },
+                            { value: "solo", label: qsTr("One model") }]
+                    value: page.cfg.teamStyle
+                    onPicked: (v) => page.cfg.teamStyle = v
                 }
             }
             Repeater {
@@ -682,7 +731,7 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     group: modelData
-                    teamMode: page.cfg.teamMode
+                    solo: page.cfg.teamStyle === "solo" || page.stage.saving
                 }
             }
             SettingRow {
@@ -698,8 +747,8 @@ Item {
                     compact: true
                     kind: "secondary"
                     iconName: "refresh"
-                    text: page.catalog.refreshing ? qsTr("Reading…") : qsTr("Read again")
-                    enabled: !page.catalog.refreshing
+                    text: page.catalog.refreshing || page.catalog.measuring ? qsTr("Checking…") : qsTr("Check again")
+                    enabled: !page.catalog.refreshing && !page.catalog.measuring
                     onClicked: page.catalog.readAgain()
                 }
             }
@@ -708,7 +757,7 @@ Item {
             Repeater {
                 model: page.stage.nvidia || page.stage.localMode ? []
                      : [[qsTr("Brain"), qsTr("chat, tools, vision"), page.cfg.brainModel],
-                        [qsTr("Planner"), qsTr("used by Think hard"), page.cfg.plannerModel],
+                        [qsTr("Planner"), qsTr("used when you choose High thinking"), page.cfg.plannerModel],
                         [qsTr("Fast"), qsTr("background helpers"), page.cfg.fastModel],
                         [qsTr("Omni"), qsTr("voice & image"), page.cfg.omniModel]]
                 delegate: SettingRow {
@@ -762,7 +811,6 @@ Item {
             }
             SettingRow {
                 Layout.fillWidth: true
-                divider: content.width < 640
                 title: qsTr("Autonomy")
                 note: page.stage.autonomy === "autopilot"
                       ? qsTr("Runs every action with no confirmation, however risky. Use with care.")
@@ -786,6 +834,19 @@ Item {
                 model: page.autonomyChoices
                 value: page.stage.autonomy
                 onPicked: (v) => page.cfg.autonomy = v
+            }
+            SettingRow {
+                Layout.fillWidth: true
+                divider: false
+                title: qsTr("Remember earlier chats")
+                note: page.cfg.memory ? qsTr("On — a new chat knows what the latest ones were about, and she can look through all of them. A chat you delete is forgotten.")
+                                      : qsTr("Off — every chat stands alone.")
+                PeSwitch {
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    text: qsTr("Remember earlier chats")
+                    checked: page.cfg.memory
+                    onToggled: page.cfg.memory = checked
+                }
             }
 
             // ================= 04 TOOLS =================
@@ -938,17 +999,20 @@ Item {
         }
     }
 
+    readonly property var thinkingChoices: [{ value: "off", label: qsTr("No") }, { value: "low", label: qsTr("Low") },
+                                             { value: "medium", label: qsTr("Medium") }, { value: "high", label: qsTr("High") }]
     readonly property var autonomyChoices: [
         { value: "ask_every", label: qsTr("Ask every time") }, { value: "ask_risky", label: qsTr("Ask if it changes things") },
         { value: "autopilot", label: qsTr("Autopilot") }
     ]
 
-    // One team: what it is for, and its models. The lead is marked; a model the
-    // service does not offer right now is dimmed.
+    // One group: what it is for, and its models with the time each takes to
+    // begin its answer. The one asked first is marked; one that is not offered,
+    // or did not answer lately, is dimmed.
     component TeamGroup: Item {
         id: tg
         property var group: ({})
-        property bool teamMode: true
+        property bool solo: false
         readonly property var members: group.members !== undefined ? group.members : []
         implicitHeight: tgCol.implicitHeight + 24
         Accessible.role: Accessible.Grouping
@@ -984,8 +1048,11 @@ Item {
                         id: chip
                         required property var modelData
                         readonly property bool lead: modelData.lead === true
-                        // with the team off only the lead works
-                        readonly property bool idle: !modelData.available || (!tg.teamMode && !lead && tg.group.kind !== "vision")
+                        // left alone for now: with "One model" all but the first; one that failed or was stuck lately
+                        readonly property bool idle: !modelData.available || modelData.resting === true
+                                                     || (tg.solo && !lead && tg.group.kind !== "vision")
+                        readonly property string pace: modelData.available && modelData.resting !== true && modelData.ms > 0
+                                                       ? qsTr("%1 s").arg((modelData.ms / 1000).toFixed(1)) : ""
                         height: 24
                         width: chipRow.implicitWidth + 18
                         radius: 12
@@ -994,8 +1061,10 @@ Item {
                         border.color: lead ? Pe.alpha(Pe.violet, 0.55) : Pe.lineStrong
                         opacity: idle ? 0.45 : 1
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: modelData.name + (lead ? qsTr(", leads") : "")
-                                         + (!modelData.available ? qsTr(", not offered right now") : "")
+                        Accessible.name: modelData.name + (lead ? qsTr(", asked first") : "")
+                                         + (pace !== "" ? ", " + pace : "")
+                                         + (!modelData.available ? qsTr(", not offered right now")
+                                            : modelData.resting === true ? qsTr(", not answering lately") : "")
                         Row {
                             id: chipRow
                             anchors.centerIn: parent
@@ -1010,9 +1079,17 @@ Item {
                             }
                             Text {
                                 textFormat: Text.PlainText
+                                visible: chip.pace !== ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: chip.pace
+                                font.family: Pe.sans; font.pixelSize: 11
+                                color: Pe.inkMute
+                            }
+                            Text {
+                                textFormat: Text.PlainText
                                 visible: chip.lead
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("LEADS")
+                                text: qsTr("FIRST")
                                 font.family: Pe.sans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.8
                                 color: Pe.her
                             }
@@ -1021,7 +1098,9 @@ Item {
                         ToolTip.visible: chipHover.hovered
                         ToolTip.delay: 400
                         ToolTip.text: chip.modelData.id + (!chip.modelData.available ? "\n" + qsTr("NVIDIA does not offer this model right now")
-                                                           : chip.lead ? "\n" + qsTr("Combines the team's work, answers, and runs the tools") : "")
+                                                           : chip.modelData.resting === true ? "\n" + qsTr("It did not answer lately; it is tried again in a while")
+                                                           : (chip.lead ? "\n" + qsTr("Asked first") : "")
+                                                             + (chip.pace !== "" ? "\n" + qsTr("Begins to answer after %1").arg(chip.pace) : ""))
                     }
                 }
             }
