@@ -4,7 +4,8 @@
 // The plain MT5 knows only MetaQuotes' own servers: with any other name it does not even try to
 // sign in, and says nothing. The broker's own MT5 knows its servers. Links and server names are
 // from the brokers' own websites (ic.com's web terminal, blackbull.com/en/platforms/metatrader-5,
-// ftmo.com/en/trading-platforms: its link there is on download.terminal.free, the same path here).
+// fxpro.com/trading-platforms/metatrader5: the servers; its own download link is elsewhere, this
+// is the same program at MetaQuotes, "FxPro Markets MT5").
 // The page reads this file too: nothing secret here.
 
 export type Mt5Broker = { id: string; name: string; server: RegExp; link: string; servers: string[] };
@@ -21,9 +22,9 @@ export const BROKERS: Mt5Broker[] = [
     servers: ["BlackBullMarkets-Demo", "BlackBullMarkets-FPDemo", "BlackBullMarkets-Live"],
   },
   {
-    id: "ftmo", name: "FTMO", server: /^FTMO-/i,
-    link: "https://download.mql5.com/cdn/web/ftmo.global.markets/mt5/ftmo5setup.exe",
-    servers: ["FTMO-Demo", "FTMO-Demo2", "FTMO-Server", "FTMO-Server2", "FTMO-Server3", "FTMO-Server4", "FTMO-Server5"],
+    id: "fxpro", name: "FxPro", server: /^FxPro-MT5/i,
+    link: "https://download.mql5.com/cdn/web/fxpro.markets.ltd/mt5/fxpro5setup.exe",
+    servers: ["FxPro-MT5 Demo", "FxPro-MT5", "FxPro-MT5 Live02", "FxPro-MT5 Live03"],
   },
 ];
 
