@@ -40,8 +40,9 @@ const LOST_MS = 45_000; // a VPS (or an EA) silent for this long is not running
 // ---- an account's settings -----------------------------------------------------------
 
 export interface Mt5Settings {
-  sizeBy: "risk" | "fixed" | "site";
+  sizeBy: "risk" | "money" | "fixed" | "site";
   riskPct: number; // % of the MT5 account's equity lost at the stop
+  riskMoney: number; // with "money": this much, in the account's currency, lost at the stop (at most 10 % of its equity)
   fixedLots: number;
   multiplier: number; // with "site": times the website's size
   closeWithSite: boolean;
@@ -55,12 +56,13 @@ export interface Mt5Settings {
 }
 
 export const MT5_DEFAULTS: Mt5Settings = {
-  sizeBy: "risk", riskPct: 1, fixedLots: 0.01, multiplier: 1, closeWithSite: true, manageStops: true, followStops: true,
+  sizeBy: "risk", riskPct: 1, riskMoney: 10, fixedLots: 0.01, multiplier: 1, closeWithSite: true, manageStops: true, followStops: true,
   trailR: 0, maxAge: 120, slippage: 50, suffix: "", names: "",
 };
 
 const RANGES: Partial<Record<keyof Mt5Settings, [string, number, number, boolean]>> = {
   riskPct: ["The risk per trade", 0.01, 10, false],
+  riskMoney: ["The fixed risk per trade", 0.01, 100000, false],
   fixedLots: ["The lots", 0.01, 100, false],
   multiplier: ["The multiplier", 0.01, 100, false],
   trailR: ["The trailing distance", 0, 10, false],
@@ -70,7 +72,7 @@ const RANGES: Partial<Record<keyof Mt5Settings, [string, number, number, boolean
 
 // What a changed setting becomes, or why it is refused.
 function setting(name: string, value: unknown): { value: Mt5Settings[keyof Mt5Settings] } | { error: string } {
-  if (name === "sizeBy") return value === "risk" || value === "fixed" || value === "site" ? { value } : { error: "Choose how the size is worked out." };
+  if (name === "sizeBy") return value === "risk" || value === "money" || value === "fixed" || value === "site" ? { value } : { error: "Choose how the size is worked out." };
   if (name === "closeWithSite" || name === "manageStops" || name === "followStops") return { value: value === true };
   if (name === "suffix") {
     const text = String(value ?? "").trim();
@@ -309,7 +311,7 @@ export function eaTemplate(): string {
   return templateRead.text;
 }
 
-const LOTS = { risk: "APX_LOTS_RISK", fixed: "APX_LOTS_FIXED", site: "APX_LOTS_SITE" } as const;
+const LOTS = { risk: "APX_LOTS_RISK", money: "APX_LOTS_MONEY", fixed: "APX_LOTS_FIXED", site: "APX_LOTS_SITE" } as const;
 
 // The EA of one account: the source everyone gets, with what is asked in its
 // settings window replaced by the account's own values. 'rev' names this very
@@ -327,7 +329,7 @@ export function hostedSource(user: string, k: Made, template = eaTemplate()): { 
 function makeSource(user: string, k: Made, template: string): { source: string; rev: string } {
   const s = { ...MT5_DEFAULTS, ...k.settings };
   const built: Record<string, string> = {
-    SiteUrl: '""', AlertKey: '""', PollSeconds: "1", SizeBy: LOTS[s.sizeBy], RiskPercent: String(s.riskPct), LotMultiplier: String(s.multiplier), FixedLots: String(s.fixedLots),
+    SiteUrl: '""', AlertKey: '""', PollSeconds: "1", SizeBy: LOTS[s.sizeBy], RiskPercent: String(s.riskPct), RiskMoney: String(s.riskMoney), LotMultiplier: String(s.multiplier), FixedLots: String(s.fixedLots),
     CloseWithSite: String(s.closeWithSite), ManageBreakEven: String(s.manageStops), FollowSiteStops: String(s.followStops), TrailROverride: String(s.trailR),
     MaxAlertAgeSec: String(s.maxAge), MaxSlippagePoints: String(s.slippage), SymbolSuffix: JSON.stringify(s.suffix), SymbolMap: JSON.stringify(s.names),
   };

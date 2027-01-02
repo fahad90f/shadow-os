@@ -32,6 +32,7 @@ const MOST_PAIRS = 12;
 // The name of each setting, its unit, and a line on what it does.
 const ABOUT: Record<string, [string, string?, string?]> = {
   risk_per_trade_pct: ["Risk per trade", "%", "Lost when a trade is stopped at its first stop."],
+  risk_per_trade_usd: ["Fixed risk per trade", "$", "This amount in place of the percentage, at most 5 % of the account. 0 is off."],
   max_daily_loss_pct: ["Daily loss limit", "%", "No new trade after losing this much in a day."],
   max_drawdown_pct: ["Max drawdown", "%", "Trading halts this far under the highest equity."],
   min_reward_risk: ["Smallest reward to risk", "", "A setup with less is skipped."],

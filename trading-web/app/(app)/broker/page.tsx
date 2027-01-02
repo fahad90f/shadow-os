@@ -75,10 +75,11 @@ export default function BrokerPage() {
 
   const account = data?.accounts.find((a) => a.id === data.accountId) ?? null;
   const markets = [...new Set(state ? state.settings.watchlist[state.settings.source] ?? [state.settings.symbol] : [])];
-  const riskPct = state?.settings.risk.risk_per_trade_pct ?? 1;
+  const risk = state?.settings.risk, fixed = risk?.risk_per_trade_usd ?? 0;
+  const atRisk = fixed > 0 ? `${fixed} of the account's currency` : `${risk?.risk_per_trade_pct ?? 1} % of the balance`;
 
   const toggleCopy = async (on: boolean) => {
-    if (on && account?.isLive && !window.confirm(`${accountLabel(account)} is a LIVE account: the bot will trade it with real money, ${riskPct} % of the balance at risk on every trade. Copy the bot's trades there?`)) return;
+    if (on && account?.isLive && !window.confirm(`${accountLabel(account)} is a LIVE account: the bot will trade it with real money, ${atRisk} at risk on every trade. Copy the bot's trades there?`)) return;
     await post("copy", { on }, on ? "The bot's next trades will be copied to cTrader." : "Copying turned off.");
   };
 
@@ -158,7 +159,7 @@ export default function BrokerPage() {
             three minutes late is skipped rather than placed at a worse price.
           </p>
           <Setting title="Size" sub={data.sizing === "risk"
-            ? `The Risk per trade (${riskPct} %, Risk Manager) of the cTrader account's balance is lost at the stop, in the account's currency.`
+            ? `The Risk per trade (Risk Manager) is lost at the stop: ${atRisk}${fixed > 0 ? ", at most 5 % of the cTrader account's balance" : " of the cTrader account"}.`
             : "The same lots as the website's paper account (its balance, not the broker's)."}>
             <div className="tabs">
               <button className={data.sizing === "risk" ? "on" : ""} disabled={!!busy} onClick={() => post("sizing", { sizing: "risk" })}>Risk % of cTrader balance</button>

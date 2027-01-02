@@ -8,6 +8,7 @@ import { Card, Notices, NumberField, Setting, Switch, TimeField } from "@/compon
 import { utcOf } from "@/lib/hours";
 import { displayName, dollarPair, offeredTimeframes, pipSize, quoteCurrency, TIMEFRAMES } from "@/lib/market/types";
 import { ago, money, stamp } from "@/lib/format";
+import { riskPctOf } from "@/lib/risksize";
 import type { AppState } from "@/lib/view";
 
 const MODELS: { key: string; title: string; sub: string }[] = [
@@ -73,7 +74,7 @@ export default function SettingsPage() {
   const news = state.settings.news;
   const hours = state.settings.hours;
   const timer = state.bot.timer;
-  const riskPct = state.settings.risk.risk_per_trade_pct;
+  const risk = state.settings.risk, riskPct = riskPctOf(risk, state.account.equity);
   const sw = (key: keyof typeof sbt, label: string) => (
     <Switch label={label} checked={sbt[key] as boolean} onChange={(on) => setSetting("sbt", key, on)} />
   );
@@ -99,7 +100,7 @@ export default function SettingsPage() {
         </Card>
         <Card title="Markets" className="" right={<span className="small muted">{watch.length} of 12</span>}>
           <p className="small muted" style={{ lineHeight: 1.5, marginBottom: 4 }}>
-            Every trade on every market is sized by the risk per trade (Risk Manager): its stop loses {riskPct} % of the account,
+            Every trade on every market is sized by the risk per trade (Risk Manager): its stop loses {risk.risk_per_trade_usd > 0 ? "a fixed amount" : `${riskPct} % of the account`},
             {" "}{money((state.account.equity * riskPct) / 100)} USD now. A near stop gives a bigger position, a far one a smaller one.
           </p>
           <div id="markets" className="col" style={{ gap: 0 }}>

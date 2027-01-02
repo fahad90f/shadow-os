@@ -21,7 +21,7 @@ export interface Mt5Book {
   at: number; // when it last told
   text: string; // how it stands, in words
   trading: boolean; // the bot's new trades go there
-  size: Pick<Mt5Settings, "sizeBy" | "riskPct" | "fixedLots" | "multiplier">;
+  size: Pick<Mt5Settings, "sizeBy" | "riskPct" | "riskMoney" | "fixedLots" | "multiplier">;
   closeWithSite: boolean;
   limits: Mt5Limits; // the Risk page's limits on this account
   balance: number;
@@ -58,7 +58,7 @@ export function bookOf({ ready, online, account: a }: OwnMt5, h: Awaited<ReturnT
   return {
     login: a.login, server: a.server, kind: s.kind, currency: s.currency,
     live: online && now - s.at < LOST_MS && s.stop !== "offline" && s.stop !== "login", at: s.at, text: a.text, trading: a.trading,
-    size: { sizeBy: a.settings.sizeBy, riskPct: a.settings.riskPct, fixedLots: a.settings.fixedLots, multiplier: a.settings.multiplier }, closeWithSite: a.settings.closeWithSite, limits: a.limits,
+    size: { sizeBy: a.settings.sizeBy, riskPct: a.settings.riskPct, riskMoney: a.settings.riskMoney, fixedLots: a.settings.fixedLots, multiplier: a.settings.multiplier }, closeWithSite: a.settings.closeWithSite, limits: a.limits,
     balance: s.balance, equity: s.equity, free: s.freeMargin, floating,
     atRisk: cents(s.positions.reduce((n, p) => n + Math.max(0, -(p.atStop ?? 0)), 0)), noStop: s.positions.filter((p) => !(p.sl > 0)).length, positions: s.positions,
     reading: h.reading,

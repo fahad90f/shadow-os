@@ -113,7 +113,10 @@ function applyOptions(s: Settings, o: NewAccountOptions): Settings {
   s.timeframes = tf;
   s.interval = tf[0];
   if (o.startingBalance !== undefined) s.paper.starting_balance = o.startingBalance;
-  if (o.riskPerTradePct !== undefined) s.risk.risk_per_trade_pct = o.riskPerTradePct;
+  if (o.riskPerTradePct !== undefined) {
+    s.risk.risk_per_trade_pct = o.riskPerTradePct;
+    s.risk.risk_per_trade_usd = 0; // not the fixed amount of the account it is copied from
+  }
   if (o.maxDailyLossPct !== undefined) s.risk.max_daily_loss_pct = o.maxDailyLossPct;
   if (o.maxDrawdownPct !== undefined) s.risk.max_drawdown_pct = o.maxDrawdownPct;
   if (o.autoTrade !== undefined) s.autoTrade = o.autoTrade;

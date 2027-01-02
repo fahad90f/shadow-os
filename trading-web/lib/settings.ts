@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Everything the user can change, with the desktop application's defaults
 // and allowed ranges. Stored in the JSON database (kv "settings").
+import { MOST_RISK_PCT } from "./risksize";
 import { readyCapital } from "./capitalrow";
 import { getJson, saveNow, setJson } from "./db";
 import { HOURS_DEFAULTS, hhmmOf, minutesOf, type HoursSettings } from "./hours";
@@ -67,6 +68,7 @@ export interface SbtSettings {
 
 export interface RiskValues {
   risk_per_trade_pct: number;
+  risk_per_trade_usd: number; // a fixed amount in its place (lib/risksize.ts). 0: the percentage
   max_daily_loss_pct: number;
   max_drawdown_pct: number;
   min_reward_risk: number;
@@ -163,7 +165,7 @@ export const SBT_DEFAULTS: SbtSettings = {
 };
 
 export const RISK_DEFAULTS: RiskValues = {
-  risk_per_trade_pct: 1, max_daily_loss_pct: 3, max_drawdown_pct: 10, min_reward_risk: 1.5,
+  risk_per_trade_pct: 1, risk_per_trade_usd: 0, max_daily_loss_pct: 3, max_drawdown_pct: 10, min_reward_risk: 1.5,
   min_confidence: 60, min_agreeing: 2, max_open_positions: 3, cooldown_minutes: 30, trail_r: 1, breakeven_pct: 0,
 };
 
@@ -195,7 +197,7 @@ export const SBT_RANGES: Record<string, [number, number, boolean]> = {
   tp_pips: [0, 100000, false],
 };
 export const RISK_RANGES: Record<keyof RiskValues, [number, number, boolean]> = {
-  risk_per_trade_pct: [0.1, 5, false], max_daily_loss_pct: [0.5, 20, false], max_drawdown_pct: [1, 50, false],
+  risk_per_trade_pct: [0.1, MOST_RISK_PCT, false], risk_per_trade_usd: [0, 100000, false], max_daily_loss_pct: [0.5, 20, false], max_drawdown_pct: [1, 50, false],
   min_reward_risk: [1, 10, false], min_confidence: [30, 100, false], min_agreeing: [1, 5, true],
   max_open_positions: [1, 10, true], cooldown_minutes: [0, 1440, true], trail_r: [0, 10, false], breakeven_pct: [0, 95, false],
 };

@@ -32,6 +32,7 @@ export interface AdminAccount {
   winRatePct: number;
   drawdownPct: number;
   riskPct: number; // the risk per trade
+  riskFixed: number; // or this fixed amount; 0: the percentage
   trailR: number; // the account's own rules for a stop (0: off)
   bePct: number;
   lastRun: number; // when the bot last ran it
@@ -58,7 +59,7 @@ export async function adminAccounts(now = Date.now()): Promise<AdminAccount[]> {
       realizedToday: accountViewOf(account, settings.symbol, now, { halted }).realizedToday,
       totalPnl: stats.totalPnl, trades: stats.trades, wins: stats.wins, losses: stats.losses, winRatePct: stats.winRatePct,
       drawdownPct: drawdownPct(account.equity(), account.peakEquity()),
-      riskPct: settings.risk.risk_per_trade_pct, trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct,
+      riskPct: settings.risk.risk_per_trade_pct, riskFixed: settings.risk.risk_per_trade_usd, trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct,
       lastRun: Math.max(0, ...runs), positions,
     };
   })));
