@@ -251,6 +251,22 @@ int main()
         check(w.open.size() == 3 && saidIt("less than the broker's smallest lot loses"), "too small an account does not take more than its risk");
     }
 
+    start("home: a fixed amount at risk", false);
+    home::SizeBy = home::APX_LOTS_MONEY;
+    home::RiskMoney = 50;
+    alert("open", 12, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    run(3);
+    check(w.open.size() == 1, "one trade is open");
+    if (w.open.size() == 1) near(w.open[0].lots, 0.25, "lots (50 over 200 points)");
+    w.equity = 200; // 10 % of it is 20
+    alert("open", 13, "GBPUSD", true, 1.1001, 1.0981, 1.1061, 1);
+    w.markets["GBPUSD"] = w.markets["EURUSD"];
+    run(3);
+    check(w.open.size() == 2, "a second one");
+    if (w.open.size() == 2) near(w.open[1].lots, 0.10, "lots (never more than 10 % of the equity)");
+    home::SizeBy = home::APX_LOTS_RISK;
+    home::RiskMoney = 10;
+
     start("VPS: new trades off");
     g_trading = false;
     alert("open", 30, "EURUSD", true, 1.1001, 1.0981, 1.1061, 1);

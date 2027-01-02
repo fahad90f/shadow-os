@@ -105,6 +105,19 @@ describe("every trade's size: the risk per trade", () => {
     expect(weigh(buy(4200, 4180, 4260), account(9500), s, NOW).riskAmount).toBeCloseTo(95, 9);
     expect(weigh(buy(4200, 4180, 4260), account(), { ...s, risk: { ...s.risk, risk_per_trade_pct: 2 } }, NOW).riskAmount).toBeCloseTo(200, 9);
   });
+  it("loses a fixed amount where that is set, never more than 5 % of the account", async () => {
+    const { changeSetting, defaults, loadSettings } = await import("@/lib/settings");
+    const { weigh } = await import("@/lib/bot");
+    const d = defaults(), s = { ...d, risk: { ...d.risk, risk_per_trade_usd: 50 } };
+    const gold = weigh(buy(4200, 4180, 4260), account(), s, NOW);
+    expect([gold.riskAmount, gold.quantity]).toEqual([expect.closeTo(50, 9), expect.closeTo(2.5, 9)]);
+    expect(weigh(buy(4200, 4180, 4260), account(20000), s, NOW).riskAmount).toBeCloseTo(50, 9); // whatever the account is worth
+    expect(weigh(buy(4200, 4180, 4260), account(400), s, NOW).riskAmount).toBeCloseTo(20, 9);
+    expect(await changeSetting("risk", "risk_per_trade_usd", 75)).toBe("");
+    expect((await loadSettings()).risk.risk_per_trade_usd).toBe(75);
+    expect(await changeSetting("risk", "risk_per_trade_usd", -1)).not.toBe("");
+    expect(await changeSetting("risk", "risk_per_trade_usd", 0)).toBe("");
+  });
   it("is cut only when the account's free margin at its leverage cannot carry the position", async () => {
     const { defaults } = await import("@/lib/settings");
     const { weigh } = await import("@/lib/bot");

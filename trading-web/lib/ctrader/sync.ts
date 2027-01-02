@@ -15,6 +15,7 @@
 import { alertBox, type Alert } from "../alerts";
 import { getJson, log, withLock } from "../db";
 import { displayName } from "../market/types";
+import { MOST_RISK_PCT } from "../risksize";
 import { CtraderError, type Connect } from "./client";
 import { appKeys, type AppKeys } from "./oauth";
 import { AccountSession, type Deps } from "./session";
@@ -206,7 +207,9 @@ async function copyOpen(session: AccountSession, s: CtraderState, a: Alert, symb
     units = a.units;
   } else {
     const rate = await session.rate(sym.quoteAssetId, trader.depositAssetId, now);
-    units = (trader.balance * a.riskPct) / 100 / (distance * rate);
+    const share = (trader.balance * a.riskPct) / 100;
+    const money = a.riskFixed ? Math.min(a.riskFixed, (trader.balance * MOST_RISK_PCT) / 100) : share;
+    units = money / (distance * rate);
   }
   const { volume, why } = volumeFor(units, spec);
   if (!volume) return skip(why);

@@ -77,7 +77,10 @@ async function main() {
   settings.timeframes = args.timeframes;
   settings.interval = args.timeframes[0];
   if (args.balance !== null) settings.paper.starting_balance = args.balance;
-  if (args.risk !== null) settings.risk.risk_per_trade_pct = args.risk;
+  if (args.risk !== null) {
+    settings.risk.risk_per_trade_pct = args.risk;
+    settings.risk.risk_per_trade_usd = 0;
+  }
   if (args.maxOpen !== null) settings.risk.max_open_positions = args.maxOpen;
   await asUser(args.user, () => saveSettings(settings));
 

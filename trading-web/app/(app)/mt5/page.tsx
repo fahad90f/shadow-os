@@ -21,7 +21,7 @@ const LIGHT: Record<Mt5Account["health"], string> = { none: "", waiting: "warn",
 const WORD: Record<Mt5Account["health"], string> = { none: "Not connected", waiting: "Waiting", working: "Starting", running: "Connected", problem: "Needs attention" };
 type Post = (body: Record<string, unknown>, done?: string) => Promise<string>;
 
-const sizeText = (s: Mt5Settings) => s.sizeBy === "risk" ? `each loses ${s.riskPct} % of its equity if the stop loss is hit` : s.sizeBy === "fixed" ? `${s.fixedLots} lots each` : `the website's size times ${s.multiplier}`;
+const sizeText = (s: Mt5Settings) => s.sizeBy === "risk" ? `each loses ${s.riskPct} % of its equity if the stop loss is hit` : s.sizeBy === "money" ? `each loses ${s.riskMoney} of its currency if the stop loss is hit` : s.sizeBy === "fixed" ? `${s.fixedLots} lots each` : `the website's size times ${s.multiplier}`;
 
 export default function Mt5Page() {
   const { toast } = useApp();
@@ -189,12 +189,13 @@ function Trading({ a, busy, post }: { a: Mt5Account; busy: boolean; post: Post }
       </p>
       <Setting title="Trade size" sub="A change starts your MT5 again within a minute; your broker keeps the stops meanwhile.">
         <div className="tabs">
-          {([["risk", "Risk %"], ["fixed", "Fixed lots"], ["site", "As the website"]] as const).map(([v, name]) => (
+          {([["risk", "Risk %"], ["money", "Fixed $"], ["fixed", "Fixed lots"], ["site", "As the website"]] as const).map(([v, name]) => (
             <button key={v} className={s.sizeBy === v ? "on" : ""} disabled={busy} onClick={() => s.sizeBy !== v && void save("sizeBy", v)}>{name}</button>
           ))}
         </div>
       </Setting>
       {s.sizeBy === "risk" && <Setting title="Risk per trade" sub="Of this MT5 account's equity, lost when the stop loss is hit."><NumberField label="Risk per trade" value={s.riskPct} step={0.1} min={0.01} max={10} unit="%" onSave={(v) => save("riskPct", v)} /></Setting>}
+      {s.sizeBy === "money" && <Setting title="Fixed risk per trade" sub={`Lost when the stop loss is hit, in this account's own currency${a.status?.currency ? ` (${a.status.currency})` : ""}; on a cent account that is cents. Never more than 10 % of its equity.`}><NumberField label="Fixed risk per trade" value={s.riskMoney} step={1} min={0.01} max={100000} unit={a.status?.currency || "$"} onSave={(v) => save("riskMoney", v)} /></Setting>}
       {s.sizeBy === "fixed" && <Setting title="Lots per trade"><NumberField label="Lots per trade" value={s.fixedLots} step={0.01} min={0.01} max={100} unit="lots" onSave={(v) => save("fixedLots", v)} /></Setting>}
       {s.sizeBy === "site" && <Setting title="Times the website's size" sub="1: the same size as this account on the website."><NumberField label="Times the website's size" value={s.multiplier} step={0.1} min={0.01} max={100} unit="×" onSave={(v) => save("multiplier", v)} /></Setting>}
       <Setting title="Move the stops" sub="Break-even and trailing stop, as on the website."><Switch label="Move the stops" checked={s.manageStops} disabled={busy} onChange={(on) => void save("manageStops", on)} /></Setting>

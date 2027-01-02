@@ -137,7 +137,7 @@ export function Mt5Host({ me, expired, toast }: { me: Staff; expired: () => void
   );
 }
 
-const sizeText = (s: Mt5Settings) => s.sizeBy === "risk" ? `sized to lose ${s.riskPct} % of its equity at the stop` : s.sizeBy === "fixed" ? `${s.fixedLots} lots each` : `the website's size times ${s.multiplier}`;
+const sizeText = (s: Mt5Settings) => s.sizeBy === "risk" ? `sized to lose ${s.riskPct} % of its equity at the stop` : s.sizeBy === "money" ? `sized to lose ${s.riskMoney} of its currency at the stop` : s.sizeBy === "fixed" ? `${s.fixedLots} lots each` : `the website's size times ${s.multiplier}`;
 
 function Connect({ secret, toast, onClose }: { secret: string; toast: Say; onClose: () => void }) {
   return (
@@ -227,8 +227,9 @@ function TradeSettings({ a, busy, save, onClose }: { a: Mt5Account; busy: boolea
     <Dialog wide title={`How ${a.user} trades on MT5`} sub="A change makes the account's program anew: its MT5 restarts within a minute. The broker keeps the stops meanwhile." onClose={onClose}>
       <div>
         <PickLine name="Trade size" value={s.sizeBy} busy={busy} save={(v) => save("sizeBy", v)}
-                  options={[["risk", "Risk % of this MT5 account"], ["fixed", "Fixed lots"], ["site", "The website's size"]]} />
+                  options={[["risk", "Risk % of this MT5 account"], ["money", "Fixed $ at risk"], ["fixed", "Fixed lots"], ["site", "The website's size"]]} />
         {s.sizeBy === "risk" && <NumberLine name="Risk per trade" hint="What a trade loses of this MT5 account's equity when its stop loss is hit." unit="%" value={s.riskPct} busy={busy} save={(v) => save("riskPct", v)} />}
+        {s.sizeBy === "money" && <NumberLine name="Fixed risk per trade" hint="What a trade loses at its stop loss, in the account's own currency (a cent account: cents). Never more than 10 % of its equity." unit={a.status?.currency || "$"} value={s.riskMoney} busy={busy} save={(v) => save("riskMoney", v)} />}
         {s.sizeBy === "fixed" && <NumberLine name="Lots" unit="lots" value={s.fixedLots} busy={busy} save={(v) => save("fixedLots", v)} />}
         {s.sizeBy === "site" && <NumberLine name="Multiplier" hint="1: the same size as the website's paper account." unit="times" value={s.multiplier} busy={busy} save={(v) => save("multiplier", v)} />}
         <SwitchLine name="Move the stops" hint="Break-even, the 1:1 lock and the trailing stop, by the account's own rule on the website." on={s.manageStops} busy={busy} save={(v) => save("manageStops", v)} />
@@ -254,7 +255,7 @@ function Details({ a, onClose }: { a: Mt5Account; onClose: () => void }) {
           <div><dt>Balance</dt><dd>{money(s.balance, s.currency)}</dd></div>
           <div><dt>Equity</dt><dd>{money(s.equity, s.currency)}</dd></div>
           <div><dt>Free margin</dt><dd>{money(s.freeMargin, s.currency)}</dd></div>
-          <div><dt>Size</dt><dd>{a.settings.sizeBy === "risk" ? `${a.settings.riskPct} % risk` : a.settings.sizeBy === "fixed" ? `${a.settings.fixedLots} lots` : `Website × ${a.settings.multiplier}`}</dd></div>
+          <div><dt>Size</dt><dd>{a.settings.sizeBy === "risk" ? `${a.settings.riskPct} % risk` : a.settings.sizeBy === "money" ? `${a.settings.riskMoney} ${s.currency} risk` : a.settings.sizeBy === "fixed" ? `${a.settings.fixedLots} lots` : `Website × ${a.settings.multiplier}`}</dd></div>
         </dl>
       )}
       {!!s?.positions.length && (

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Risk Manager: the account's limits and the paper account's costs; with an MT5
 // account connected, that account's risk (state.mt5).
-import Link from "next/link";
 import { AccountStrip, plusMinus, riskNote, useMt5, useMt5Change } from "@/components/Mt5Account";
 import { useApp } from "@/components/StateProvider";
 import { Card, Notices, NumberField, Setting, Stat } from "@/components/ui";
 import { money, pct, signedMoney, stamp } from "@/lib/format";
 import type { Mt5Book } from "@/lib/mt5book";
+import { MOST_RISK_PCT, riskPctOf } from "@/lib/risksize";
 import type { AppState } from "@/lib/view";
 
 export default function RiskPage() {
@@ -63,9 +63,7 @@ export default function RiskPage() {
               stop-distance limits and no cooldown after a loss. What still applies is what an order needs (a stop and target on the right
               sides, a size) and these limits of the account:
             </p>
-            {mt5 ? <Mt5Risk m={mt5} /> : <Setting title="Risk per trade" sub={`${r.risk_per_trade_pct} % of the account value: ${money((state.account.equity * r.risk_per_trade_pct) / 100)} USD now (of ${money(state.account.equity)}). Every trade on every market is sized so that its stop loses this: a near stop gives a bigger position, a far one a smaller one. Less only when the account's free margin at its leverage cannot carry the position.`}>
-              <NumberField label="Risk per trade" value={r.risk_per_trade_pct} onSave={set("risk_per_trade_pct")} step={0.1} min={0.1} max={5} unit="%" />
-            </Setting>}
+            {mt5 ? <Mt5Risk m={mt5} /> : <SiteRisk state={state} set={set} />}
             <Setting title="Daily loss limit" sub={`Of the day's starting value; then no new trades today.${mt5 ? " For your MT5 and for the website's account, each on its own." : ""}`}>
               <NumberField label="Daily loss limit" value={r.max_daily_loss_pct} onSave={set("max_daily_loss_pct")} step={0.5} min={0.5} max={20} unit="%" />
             </Setting>
@@ -119,21 +117,51 @@ export default function RiskPage() {
   );
 }
 
+// What a new trade of the website's account loses at its stop: a share of the account, or a fixed amount.
+function SiteRisk({ state, set }: { state: AppState; set: (name: string) => (v: number) => Promise<string> }) {
+  const r = state.settings.risk, equity = state.account.equity, fixed = r.risk_per_trade_usd > 0;
+  const now = (equity * riskPctOf(r, equity)) / 100;
+  const pick = (money: boolean) => { if (money !== fixed) void set("risk_per_trade_usd")(money ? Math.max(0.01, Math.round(now * 100) / 100) : 0); };
+  return (
+    <>
+      <Setting title="Risk per trade" sub={`${fixed ? `${money(r.risk_per_trade_usd)} USD on every trade${now < r.risk_per_trade_usd - 0.005 ? `; ${money(now)} now, as it is never more than ${MOST_RISK_PCT} % of the account` : `, never more than ${MOST_RISK_PCT} % of the account`}.`
+        : `${r.risk_per_trade_pct} % of the account value: ${money(now)} USD now (of ${money(equity)}).`} Every trade on every market is sized so that its stop loses this: a near stop gives a bigger position, a far one a smaller one. Less only when the account's free margin at its leverage cannot carry the position.`}>
+        <RiskTabs money={fixed} pick={pick} />
+      </Setting>
+      <Setting title={fixed ? "Fixed amount" : "Percentage"}>
+        {fixed ? <NumberField label="Fixed risk per trade" value={r.risk_per_trade_usd} onSave={(v) => (v > 0 ? set("risk_per_trade_usd")(v) : "0")} step={1} min={0.01} max={100000} unit="$" />
+          : <NumberField label="Risk per trade" value={r.risk_per_trade_pct} onSave={set("risk_per_trade_pct")} step={0.1} min={0.1} max={MOST_RISK_PCT} unit="%" />}
+      </Setting>
+    </>
+  );
+}
+
+function RiskTabs({ money, pick }: { money: boolean | null; pick: (money: boolean) => void }) {
+  return (
+    <div className="tabs" role="group" aria-label="How the risk per trade is set">
+      <button className={money === false ? "on" : ""} aria-pressed={money === false} onClick={() => pick(false)}>Risk %</button>
+      <button className={money ? "on" : ""} aria-pressed={money === true} onClick={() => pick(true)}>Fixed $</button>
+    </div>
+  );
+}
+
 // What a new trade risks on the MT5 account: its own setting (the same as on the MT5 page), in its own money.
 function Mt5Risk({ m }: { m: Mt5Book }) {
   const change = useMt5Change();
-  const { sizeBy, riskPct, fixedLots, multiplier } = m.size;
-  if (sizeBy !== "risk") return (
-    <Setting title="Trade size on MT5" sub={sizeBy === "fixed" ? `${fixedLots} lots each, whatever the stop loses. To risk a percentage of the MT5 account instead, choose Risk % on the MT5 page.`
-      : `The website's size times ${multiplier}. To risk a percentage of the MT5 account instead, choose Risk % on the MT5 page.`}>
-      <Link className="btn small" href="/mt5">MT5 page</Link>
-    </Setting>
-  );
-  const save = (value: number) => change("riskPct", value, "Saved. Your MT5 starts again with it within a minute.");
+  const { sizeBy, riskPct, riskMoney, fixedLots, multiplier } = m.size, fixed = sizeBy === "money", byRisk = fixed || sizeBy === "risk";
+  const save = (name: string) => (value: unknown) => change(name, value, "Saved. Your MT5 starts again with it within a minute.");
+  const most = m.equity / 10, now = fixed ? Math.min(riskMoney, most) : (m.equity * riskPct) / 100;
   return (
-    <Setting title="Risk per trade on MT5" sub={`${riskPct} % of the MT5 account's equity: ${money((m.equity * riskPct) / 100)} ${m.currency} now (of ${money(m.equity)}). Every new trade there is sized so that its stop loses this. A change starts your MT5 again within a minute; your broker keeps the stops meanwhile.`}>
-      <NumberField label="Risk per trade on MT5" value={riskPct} onSave={save} step={0.1} min={0.01} max={10} unit="%" />
-    </Setting>
+    <>
+      <Setting title="Risk per trade on MT5" sub={!byRisk ? `Now ${sizeBy === "fixed" ? `${fixedLots} lots each, whatever the stop loses` : `the website's size times ${multiplier}`}. Choose one of these to size every trade by what its stop loses.`
+        : `${fixed ? `${money(riskMoney)} ${m.currency} on every trade${riskMoney > most ? `; ${money(now)} now, as it is never more than 10 % of the equity` : ", never more than 10 % of the equity"}.` : `${riskPct} % of the MT5 account's equity: ${money(now)} ${m.currency} now (of ${money(m.equity)}).`} Every new trade there is sized so that its stop loses this. A change starts your MT5 again within a minute; your broker keeps the stops meanwhile.`}>
+        <RiskTabs money={byRisk ? fixed : null} pick={(v) => { if (!byRisk || v !== fixed) void save("sizeBy")(v ? "money" : "risk"); }} />
+      </Setting>
+      {byRisk && <Setting title={fixed ? "Fixed amount" : "Percentage"}>
+        {fixed ? <NumberField label="Fixed risk per trade on MT5" value={riskMoney} onSave={save("riskMoney")} step={1} min={0.01} max={100000} unit={m.currency} />
+          : <NumberField label="Risk per trade on MT5" value={riskPct} onSave={save("riskPct")} step={0.1} min={0.01} max={10} unit="%" />}
+      </Setting>}
+    </>
   );
 }
 

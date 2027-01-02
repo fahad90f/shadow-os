@@ -56,28 +56,33 @@
 // then the trade is smaller, as on the website. A trade whose risk is less
 // than the broker's smallest lot would lose is not placed, and an alert
 // without a stop loss cannot be sized by risk. The Experts tab says, for
-// every trade, what it risks. The two other choices: the same size as the
+// every trade, what it risks. The risk can also be a fixed amount, RiskMoney
+// in this account's currency (on a cent account: cents), never more than 10 %
+// of its equity. The two other choices: the same size as the
 // website (its units over the broker's contract size, times LotMultiplier),
 // or fixed lots.
 // Try it on a demo account first.
 #property copyright "Apex Forex Trading"
-#property version   "1.07"
+#property version   "1.08"
 #property description "Places the trades of an Apex Forex Trading account on MT5, sized by this MT5 account's own risk per trade, with the 1:1 lock and the trailing stop."
 
 #include <Trade\Trade.mqh>
 
-#define APX_VERSION "1.07"
+#define APX_VERSION "1.08"
 //@APX-HOSTED@ (the website writes the account's own values here for the Windows VPS)
 
 enum ENUM_APX_LOTS
   {
    APX_LOTS_SITE = 0,    // Same size as the website (units / contract size)
    APX_LOTS_RISK = 1,    // Risk per trade of this MT5 account (RiskPercent, from the stop loss)
-   APX_LOTS_FIXED = 2    // Fixed lots
+   APX_LOTS_FIXED = 2,   // Fixed lots
+   APX_LOTS_MONEY = 3    // Fixed amount at risk (RiskMoney, from the stop loss)
   };
 
 // The share of the free margin a trade sized by risk may use.
 #define APX_MARGIN_SHARE 0.95
+// The most of the equity a fixed amount at risk may be, in percent.
+#define APX_RISK_MOST 10.0
 
 enum ENUM_APX_STOPS
   {
@@ -92,6 +97,7 @@ input int            PollSeconds          = 3;         // Read the alerts every 
 // already on a chart takes the new default too, instead of keeping the old one.)
 input ENUM_APX_LOTS  SizeBy               = APX_LOTS_RISK; // Position size
 input double         RiskPercent          = 1.0;       // Risk per trade: % of this MT5 account's equity
+input double         RiskMoney            = 10.0;      // Risk per trade in the account's currency (only: fixed amount)
 input double         LotMultiplier        = 1.0;       // Multiplier (only: same size as the website)
 input double         FixedLots            = 0.01;      // Lots (only: fixed lots)
 input ENUM_APX_STOPS StopsMode            = APX_STOPS_PRICES; // Stop loss and take profit
@@ -179,6 +185,8 @@ int OnInit()
 #endif
    if(SizeBy == APX_LOTS_RISK && RiskPercent <= 0)
       Say("RiskPercent is 0: no trade can be sized. Set the risk per trade (for example 1 for 1 %).");
+   if(SizeBy == APX_LOTS_MONEY && RiskMoney <= 0)
+      Say("RiskMoney is 0: no trade can be sized. Set the amount a trade may lose.");
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
       Say("algorithmic trading is off: turn on Algo Trading (and allow it in the EA's settings).");
    return(INIT_SUCCEEDED);
@@ -899,6 +907,9 @@ string SizeText()
       return("fixed, " + DoubleToString(FixedLots, 2) + " lots a trade");
    if(SizeBy == APX_LOTS_SITE)
       return("the same size as the website" + (LotMultiplier != 1.0 ? ", times " + DoubleToString(LotMultiplier, 2) : ""));
+   if(SizeBy == APX_LOTS_MONEY)
+      return("a fixed risk per trade, " + DoubleToString(RiskMoney, 2) + " " + AccountInfoString(ACCOUNT_CURRENCY)
+             + " (at most " + DoubleToString(APX_RISK_MOST, 0) + " % of the equity), lost when the stop loss is hit");
    return("this MT5 account's own risk per trade, " + DoubleToString(RiskPercent, 2) + " % of its equity (now "
           + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + " " + AccountInfoString(ACCOUNT_CURRENCY) + "), lost when the stop loss is hit");
   }
@@ -972,9 +983,10 @@ double Lots(const string sym, const bool buy, const double units, const double s
       note = "the alert has no stop loss, so the risk per trade cannot size it";
       return(0);
      }
-   if(RiskPercent <= 0 || equity <= 0)
+   bool fixedRisk = (SizeBy == APX_LOTS_MONEY);
+   if((fixedRisk ? RiskMoney : RiskPercent) <= 0 || equity <= 0)
      {
-      note = "RiskPercent is 0 or the account has no equity";
+      note = (fixedRisk ? "RiskMoney is 0 or the account has no equity" : "RiskPercent is 0 or the account has no equity");
       return(0);
      }
    double perLot = LossPerLot(sym, buy, price, sl);
@@ -983,12 +995,12 @@ double Lots(const string sym, const bool buy, const double units, const double s
       note = "the broker gives no value for a price move of " + sym + ", so the risk per trade cannot size it";
       return(0);
      }
-   double money = equity * RiskPercent / 100.0;
+   double money = fixedRisk ? MathMin(RiskMoney, equity * APX_RISK_MOST / 100.0) : equity * RiskPercent / 100.0;
    double lots = StepLots(sym, money / perLot);
    if(lots <= 0)
      {
       double mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
-      note = "the risk per trade (" + DoubleToString(money, 2) + " " + ccy + ": " + DoubleToString(RiskPercent, 2) + " % of " + DoubleToString(equity, 2)
+      note = "the risk per trade (" + DoubleToString(money, 2) + " " + ccy + ": " + DoubleToString(money / equity * 100.0, 2) + " % of " + DoubleToString(equity, 2)
              + ") is less than the broker's smallest lot loses at this stop (" + DoubleToString(mn, 2) + " lot: " + DoubleToString(mn * perLot, 2) + " " + ccy + ")";
       return(0);
      }

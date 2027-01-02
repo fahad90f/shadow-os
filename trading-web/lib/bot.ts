@@ -45,6 +45,7 @@ import { modelOfReasoning } from "./report";
 import { heldText, loadCalendar, newsNear, type Calendar, type NewsEvent } from "./news";
 import { hoursHold } from "./hours";
 import { sameEntry, samePrices, sharedLately, withSharedPrices } from "./sameprices";
+import { riskPctOf, riskWords } from "./risksize";
 import { loadSettings, type Settings } from "./settings";
 import type { QmlDraw, ReviewView, SetupView, SignalView, ValidationView } from "./view";
 
@@ -166,9 +167,10 @@ export async function afterAccountChange(acc: { account: PaperAccount; halted: b
   await saveAccount(acc.account, acc.halted, acc.lastCurve);
 }
 
-export function riskSettings(s: Settings) {
+// 'equity': what the account is worth, for a fixed amount at risk.
+export function riskSettings(s: Settings, equity = 0) {
   return makeRiskSettings({
-    riskPerTradePct: s.risk.risk_per_trade_pct, maxDailyLossPct: s.risk.max_daily_loss_pct, maxDrawdownPct: s.risk.max_drawdown_pct,
+    riskPerTradePct: riskPctOf(s.risk, equity), maxDailyLossPct: s.risk.max_daily_loss_pct, maxDrawdownPct: s.risk.max_drawdown_pct,
     minRewardRisk: s.risk.min_reward_risk, minConfidence: s.risk.min_confidence, minAgreeing: s.risk.min_agreeing,
     maxOpenPositions: s.risk.max_open_positions, cooldownMinutes: s.risk.cooldown_minutes,
     // The paper account's leverage (1:100 by default): a trade is sized so that
@@ -179,12 +181,17 @@ export function riskSettings(s: Settings) {
   });
 }
 
+// The risk per trade as an alert says it, for the accounts that copy it.
+const riskOf = (s: Settings, account: PaperAccount) => ({
+  riskPct: +riskPctOf(s.risk, account.equity()).toFixed(2), ...(s.risk.risk_per_trade_usd > 0 ? { riskFixed: s.risk.risk_per_trade_usd } : {}),
+});
+
 // The risk rules on a trade of the strategy, on the market of 'settings'. Every
 // trade is sized by the risk per trade: its stop loses that share of the
-// account (in the account's dollars, also on a market priced in another
+// account, or the fixed amount (lib/risksize.ts; in the account's dollars, also on a market priced in another
 // currency, XAU/GBP: the position is held in dollar terms, lib/lots.ts).
 export function weigh(signal: Signal, view: AccountView, settings: Settings, now: number): RiskDecision {
-  return evaluate(signal, view, sbtRisk(riskSettings(settings)), now);
+  return evaluate(signal, view, sbtRisk(riskSettings(settings, view.equity)), now);
 }
 
 // One trade per chart: one position per market, as in the C++, whichever
@@ -1188,12 +1195,12 @@ export async function placeOrder(engine: Engine, s: Setup, signal: Signal, decis
   // The alert: the MT5 bridge places the same trade (lib/alerts.ts).
   await pushAlert({
     time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
-    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, ...riskOf(settings, acc.account),
     trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: modelName(s), interval: settings.interval,
   }).catch(() => {});
   await noteExecuted(p, modelName(s), settings, now);
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
-    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
+    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${riskWords(settings.risk)}`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${+p.entry.toPrecision(8)}, stop ${+p.stop.toPrecision(8)}, target ${+p.takeProfit.toPrecision(8)} (paper).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
@@ -1354,12 +1361,12 @@ async function openQml(q: QmlSetup, signal: Signal, decision: RiskDecision, sett
   const lots = p.quantity / usdRate / lotUnits(symbol);
   await pushAlert({
     time: now, type: "open", ref: p.id, symbol, side: p.isLong ? "buy" : "sell", lots, units: p.quantity / usdRate,
-    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+    entry: p.entry, sl: p.stop, tp: p.takeProfit, riskUsd: decision.riskAmount, ...riskOf(settings, acc.account),
     trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: "QML model", interval: settings.interval,
   }).catch(() => {});
   await noteExecuted(p, "QML model", settings, now);
   await log("trade", `Opened ${p.isLong ? "long" : "short"} ${displayName(p.symbol)}: ${lotText(symbol, lots)}, `
-    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${settings.risk.risk_per_trade_pct} % of the account`
+    + `${decision.riskAmount.toFixed(2)} at risk at the stop (${riskWords(settings.risk)}`
     + `${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), at ${p8(p.entry)}, stop ${p8(p.stop)}, target ${p8(p.takeProfit)} (paper, QML model).`);
   await afterAccountChange(acc, settings, true, now);
   return "";
@@ -1836,7 +1843,7 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     const lines = [
       `Opened ${buy ? "long" : "short"} ${displayName(symbol)} afterwards: ${what}, an entry the bot saw too late and recorded as missed. It is the trade the bot would have made, `
       + `not one at the price now: at its own entry ${p8(p.entry)} (${utcText(at)}), ${lotText(symbol, lots)}, ${decision.riskAmount.toFixed(2)} at risk at the stop `
-      + `(${settings.risk.risk_per_trade_pct} % of the account${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), stop ${p8(s.stop)}, target ${p8(target)} (paper). `
+      + `(${riskWords(settings.risk)}${decision.reducedByBalance ? ", the size limited by the account's free margin" : ""}), stop ${p8(s.stop)}, target ${p8(target)} (paper). `
       + `Followed on the one-minute prices from its entry. ${how}`,
       ...moves,
     ];
@@ -1870,7 +1877,7 @@ export async function takeMissed(symbol: string, strategy?: string, setupId = ""
     await saveMarketState(settings, state);
     await pushAlert({
       time: at, type: "open", ref: p.id, symbol, side: buy ? "buy" : "sell", lots, units: p.quantity / usdRate,
-      entry: p.entry, sl: s.stop, tp: target, riskUsd: decision.riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+      entry: p.entry, sl: s.stop, tp: target, riskUsd: decision.riskAmount, ...riskOf(settings, acc.account),
       trailR, bePct, model: modelName(s), interval: settings.interval,
     }).catch(() => {});
     for (const line of lines) await log("trade", line);
@@ -2039,7 +2046,7 @@ export async function reopenStopped(symbol: string, strategy: string | undefined
     }
     await pushAlert({
       time: t.openedAt, type: "open", ref: p.id, symbol, side: buy ? "buy" : "sell", lots, units: p.quantity / usdRate,
-      entry: t.entry, sl: newStop, tp: t.takeProfit, riskUsd: riskAmount, riskPct: settings.risk.risk_per_trade_pct,
+      entry: t.entry, sl: newStop, tp: t.takeProfit, riskUsd: riskAmount, ...riskOf(settings, acc.account),
       trailR: settings.risk.trail_r, bePct: settings.risk.breakeven_pct, model: model ? `SBT Model ${model}` : "", interval: settings.interval,
     }).catch(() => {});
     for (const line of lines) await log("trade", line);

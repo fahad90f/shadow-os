@@ -187,8 +187,17 @@ describe("the program made for an account", () => {
     expect(await rev("ann")).not.toBe(second.rev);
   });
 
+  it("risks a fixed amount when that is chosen", async () => {
+    expect(await mt5.changeMt5("ann", "sizeBy", "money")).toBe("");
+    expect(await mt5.changeMt5("ann", "riskMoney", 25)).toBe("");
+    const { source } = (await mt5.starting("ann"))!;
+    expect(source).toMatch(/^const ENUM_APX_LOTS +SizeBy += APX_LOTS_MONEY;/m);
+    expect(source).toMatch(/^const double +RiskMoney += 25;/m);
+    expect(await mt5.changeMt5("ann", "sizeBy", "risk")).toBe("");
+  });
+
   it("takes only values that mean something, and nothing that could become code", async () => {
-    for (const [name, value] of [["riskPct", 0], ["riskPct", 200], ["riskPct", "x"], ["sizeBy", "all"], ["suffix", '";bad'], ["names", 'A="x"'], ["nothing", 1]] as const)
+    for (const [name, value] of [["riskPct", 0], ["riskPct", 200], ["riskPct", "x"], ["sizeBy", "all"], ["riskMoney", 0], ["riskMoney", 1e6], ["suffix", '";bad'], ["names", 'A="x"'], ["nothing", 1]] as const)
       expect(await mt5.changeMt5("ann", name, value), `${name}=${value}`).not.toBe("");
     expect(await mt5.changeMt5("ann", "suffix", ".r")).toBe("");
     expect(await mt5.changeMt5("ann", "names", "NAS100=USTEC,US30=DJ30")).toBe("");

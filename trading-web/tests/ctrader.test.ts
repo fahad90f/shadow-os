@@ -244,6 +244,16 @@ describe("cTrader: copying the bot's trades", () => {
     expect(server.urls).toEqual([]);
   });
 
+  it("risks the fixed amount where the account has one, at most 5 % of the cTrader balance", async () => {
+    await connected();
+    await open({ riskPct: 0.4, riskFixed: 50 });
+    await sync.ctraderSync(deps());
+    expect(server.of(2106)[0]).toMatchObject({ volume: 300 }); // 50 at a 15.575 stop = 3.2 oz
+    await open({ ref: 99, riskPct: 5, riskFixed: 5000 });
+    await sync.ctraderSync(deps());
+    expect(server.of(2106)[1]).toMatchObject({ volume: 3200 }); // 500 = 32.1 oz
+  });
+
   it("copies an open, sized by the risk per trade of the cTrader balance, then its trailing stop and its close", async () => {
     await connected();
     const a = await open();

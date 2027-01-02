@@ -75,7 +75,7 @@ export function Accounts({ me, accounts, now, expired, changed, openTrades, open
                       <td data-label="Account"><strong>{a.username}</strong></td>
                       <td data-label="Status"><span className={`adm-status ${s.kind}`}>{s.text}</span></td>
                       <td data-label="Timeframes">{a.timeframes.join(", ") || "any"}</td>
-                      <td data-label="Risk per trade" className="num">{a.riskPct} %</td>
+                      <td data-label="Risk per trade" className="num">{a.riskFixed ? `$${a.riskFixed}` : `${a.riskPct} %`}</td>
                       <td data-label="Two-step sign-in">{a.mfa ? "On" : <span className="dim">Not set up</span>}</td>
                       <td data-label="Last sign-in" className="dim">{a.lastLogin ? stamp(a.lastLogin) : "Never"}</td>
                       <td data-label="Created" className="dim">{a.createdAt ? stamp(a.createdAt) : "—"}</td>
