@@ -34,6 +34,9 @@ export async function GET(req: Request) {
 // What the list of a manager's doings says of it.
 function told(user: string, body: Record<string, unknown>): string {
   const name = String(body.name ?? "");
+  if (body.action === "key") return "made a new VPS key (the old one stops working)";
+  if (body.action === "revoke") return "took the VPS key away";
+  if (body.action === "remove") return `took the MT5 off ${user}`;
   if (body.action === "login") return `put MT5 account ${String(body.login ?? "").trim()} at ${String(body.server ?? "").trim()} on ${user}`;
   if (name === "trading") return `switched new MT5 trades ${body.value === true ? "on" : "off"} for ${user}`;
   if (name === "restart") return `restarted the MT5 of ${user}`;
@@ -56,7 +59,7 @@ export async function POST(req: Request) {
   else if (body.action === "change") error = await changeMt5(user, String(body.name ?? ""), body.value);
   else if (body.action === "remove") await forgetMt5(user);
   else error = "Unknown action.";
-  if (!error && !who.admin) await noteManager(who.name, told(user, body));
+  if (!error && who.name !== "admin") await noteManager(who.name, told(user, body));
   await saveNow();
   return answer(who, error, more);
 }

@@ -67,7 +67,7 @@ const closed = (who: Staff, user: string, id: number) => asAccount(user, async (
   if (!p) return "This trade is no longer open.";
   if (!who.admin && p.openedAt < dayStart(Date.now())) return "This trade was not opened today: only the admin can close it.";
   const error = await closeByHand(id);
-  if (!error && !who.admin) await noteManager(who.name, `closed ${p.isLong ? "BUY" : "SELL"} ${displayName(p.symbol)} on ${user} (trade ${id})`);
+  if (!error && who.name !== "admin") await noteManager(who.name, `closed ${p.isLong ? "BUY" : "SELL"} ${displayName(p.symbol)} on ${user} (trade ${id})`);
   return error;
 });
 
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
     if (!setup) return NextResponse.json({ error: "Choose an entry first." }, { status: 400 });
     const error = await asAccount(user, () => placeByHand(symbol, interval, setup));
     if (!error) {
-      if (!who.admin) await noteManager(who.name, `opened ${displayName(symbol)} ${interval} on ${user}`);
+      if (who.name !== "admin") await noteManager(who.name, `opened ${displayName(symbol)} ${interval} on ${user}`);
       await saveNow(); // kept at once
       void sendDiscord(); // and said in the channel (not waited for)
     }

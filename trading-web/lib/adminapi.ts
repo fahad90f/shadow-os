@@ -12,13 +12,15 @@ const refused = (error: string, status: number) => NextResponse.json({ error }, 
 const NOT_YOURS = "Your sign-in does not include this. Ask the admin.";
 
 // Who is signed in; otherwise the answer that refuses the call. 'needs': one of these a manager must be
-// allowed to do; without it the call is the admin's alone.
+// allowed to do; without it the call is the admin's alone. A co-admin (lib/managers.ts, its own sign-in
+// made a full admin) passes every check here exactly as the one true admin password does.
 export async function staffOf(req: Request, ...needs: Power[]): Promise<Staff | NextResponse> {
   if (!adminPassword()) return refused(ADMIN_UNSET, 503);
   const sid = cookieOf(req, ADMIN_COOKIE);
   if (await isAdmin(sid)) return { admin: true, name: "admin", can: [...POWERS] };
   const manager = await managerOf(sid);
   if (!manager) return refused("Sign in to the admin dashboard first.", 401);
+  if (manager.admin) return manager;
   return needs.some((p) => may(manager, p)) ? manager : refused(NOT_YOURS, 403);
 }
 

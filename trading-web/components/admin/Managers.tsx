@@ -38,6 +38,15 @@ export function Managers({ expired, toast }: { expired: () => void; toast: Say }
       title: `Reset two-step sign-in of ${m.username}?`, text: "For a lost phone. The manager is signed out everywhere and sets the second step up again at the next sign-in.", yes: "Reset",
       run: () => act({ action: "reset-mfa", username: m.username }, `The two-step sign-in of ${m.username} was reset.`),
     }) }] : []),
+    m.isAdmin
+      ? { label: "Take away co-admin", danger: true, run: () => setAsk({
+          title: `Take co-admin away from ${m.username}?`, text: "It goes back to only what is ticked below (May do). It keeps its password and its sign-in; nothing it already did is undone.", yes: "Take it away", danger: true,
+          run: () => act({ action: "admin", username: m.username, admin: false }, `${m.username} is a manager again, not a co-admin.`),
+        }) }
+      : { label: "Make co-admin", run: () => setAsk({
+          title: `Make ${m.username} a co-admin?`, text: "It may then do everything you can here: the VPS and its key, every account's password, deleting, trade history, other managers — the ticks below stop mattering. It signs in with its own password and authenticator, never yours. What it changes is written down by its name below, the same as a manager's; a few things were never written down for anyone, even you (deleting an account, managing other managers, a VPS command).", yes: "Make co-admin",
+          run: () => act({ action: "admin", username: m.username, admin: true }, `${m.username} is a co-admin now.`),
+        }) },
     { label: "Remove manager", danger: true, run: () => setAsk({
       title: `Remove ${m.username}?`, text: "The manager is signed out at once and cannot sign in any more. The trading accounts are not touched.", yes: "Remove manager", danger: true,
       run: () => act({ action: "remove", username: m.username }, `The manager ${m.username} was removed.`),
@@ -55,8 +64,8 @@ export function Managers({ expired, toast }: { expired: () => void; toast: Say }
                 <tbody>
                   {data.managers.map((m) => (
                     <tr key={m.username}>
-                      <td data-label="Manager"><strong>{m.username}</strong></td>
-                      <td data-label="May do"><span className="adm-chips">{m.can.map((p) => <span key={p} className="adm-chip">{POWER_NAME[p]}</span>)}</span></td>
+                      <td data-label="Manager"><strong>{m.username}</strong>{m.isAdmin && <span className="adm-chip gold" style={{ marginLeft: 8 }}>Co-admin</span>}</td>
+                      <td data-label="May do">{m.isAdmin ? <span className="dim">Everything</span> : <span className="adm-chips">{m.can.map((p) => <span key={p} className="adm-chip">{POWER_NAME[p]}</span>)}</span>}</td>
                       <td data-label="Two-step sign-in">{m.mfa ? "On" : <span className="dim">Not set up</span>}</td>
                       <td data-label="Last sign-in" className="dim">{m.lastLogin ? stamp(m.lastLogin) : "Never"}</td>
                       <td className="end"><RowMenu label={`Actions for ${m.username}`} items={menu(m)} /></td>
@@ -118,7 +127,7 @@ function ManagerForm({ of, act, onClose }: { of: ManagerView | null; act: (body:
             </label>
           ))}
         </fieldset>
-        <p className="adm-text small">Everything else stays yours: passwords, deleting, trade history, stops, strategy, the VPS and its key, and Discord.</p>
+        <p className="adm-text small">Everything else stays yours: passwords, deleting, trade history, stops, strategy, the VPS and its key, and Discord. (A manager can be made a co-admin instead, with everything: Make co-admin, in its own menu.)</p>
         {error && <p className="adm-error" role="alert">{error}</p>}
         <div className="adm-actions">
           <button type="button" className="adm-btn" onClick={onClose}>Cancel</button>

@@ -7,6 +7,12 @@
 // asks for the admin can take one for the admin's. What the manager may do is
 // read again at every call: a tick taken away, a new password or a removed
 // manager counts at once. What managers do is written down for the admin.
+//
+// A manager can also be made a co-admin (isAdmin below): then the tick list no
+// longer matters, this sign-in may do everything the admin password may,
+// under its own username, password and authenticator. What it does is still
+// written down here by its own name, unlike the one true admin sign-in, which
+// is not a manager row at all and is never named in this log.
 import { cleanUsername, hashPassword, PASSWORD_MIN, passwordMatches, USERNAME_RULE } from "./accounts";
 import { ADMIN_SESSION_MS, mfaEnabled, newSessionId, removeMfa, sessionIdHash, type RequestInfo } from "./authstore";
 import { activity, asUser, deleteKey, getJson, listJson, log, setJson } from "./db";
@@ -16,12 +22,13 @@ interface Manager {
   username: string;
   passwordHash: string;
   can: Power[];
+  isAdmin: boolean; // a co-admin: every power, and the admin-only actions too
   createdAt: number;
   since: number; // sessions made before this have ended (a new password, a reset second step)
 }
 interface ManagerSession { manager: string; created: number; expires: number; ip: string }
 
-export interface ManagerView { username: string; can: Power[]; createdAt: number; lastLogin: number; mfa: boolean }
+export interface ManagerView { username: string; can: Power[]; isAdmin: boolean; createdAt: number; lastLogin: number; mfa: boolean }
 
 const shared = <T>(work: () => Promise<T>) => asUser("", work);
 const rowKey = (name: string) => `auth:manager:${name}`;
@@ -37,7 +44,7 @@ const passwordError = (pw: string) => (pw.length < PASSWORD_MIN ? `A password ha
 export async function listManagers(): Promise<ManagerView[]> {
   const all = await shared(() => listJson<Manager>("auth:manager:"));
   return Promise.all(all.sort((a, b) => a.username.localeCompare(b.username)).map(async (m) => ({
-    username: m.username, can: powersOf(m.can), createdAt: m.createdAt,
+    username: m.username, can: powersOf(m.can), isAdmin: m.isAdmin === true, createdAt: m.createdAt,
     lastLogin: await shared(() => getJson<number>(seenKey(m.username), 0)), mfa: await mfaEnabled("manager", m.username) })));
 }
 
@@ -45,12 +52,13 @@ export async function listManagers(): Promise<ManagerView[]> {
 export async function createManager(username: unknown, password: unknown, can: unknown): Promise<string> {
   const name = cleanUsername(username), pw = String(password ?? ""), powers = powersOf(can);
   if (!name) return `A username is ${USERNAME_RULE}.`;
+  if (name === "admin") return "That name is the one true admin's; choose another for a manager or co-admin.";
   if (passwordError(pw)) return passwordError(pw);
   if (!powers.length) return "Tick at least one thing the manager may do.";
   if (await rowOf(name)) return `There is a manager named ${name} already.`;
   const now = Date.now();
   await removeMfa("manager", name); // nothing of an earlier one of that name
-  await keep({ username: name, passwordHash: await hashPassword(pw), can: powers, createdAt: now, since: now });
+  await keep({ username: name, passwordHash: await hashPassword(pw), can: powers, isAdmin: false, createdAt: now, since: now });
   return "";
 }
 
@@ -59,6 +67,24 @@ export async function setManagerPowers(username: unknown, can: unknown): Promise
   if (!m) return NOBODY;
   if (!powers.length) return "Tick at least one thing the manager may do.";
   await keep({ ...m, can: powers });
+  return "";
+}
+
+// A co-admin may do everything the admin password may (lib/adminapi.ts:
+// staffOf), under its own username, password and authenticator; it counts at
+// once, also where the manager is signed in now (like every other change
+// here). Taking it away only narrows the manager to its ticked powers again:
+// nothing it did is undone.
+//
+// Whatever a ticked power already writes down (settings, MT5, a trade opened
+// or closed by hand, a new account) is written down by a co-admin's name the
+// same way. A few things were never written down for anybody, even the one
+// true admin (deleting an account, managing other managers, a VPS command):
+// those stay that way for a co-admin too.
+export async function setManagerAdmin(username: unknown, isAdmin: boolean): Promise<string> {
+  const m = await rowOf(cleanUsername(username));
+  if (!m) return NOBODY;
+  await keep({ ...m, isAdmin });
   return "";
 }
 
@@ -113,7 +139,7 @@ export async function managerOf(sid: string | undefined, now = Date.now()): Prom
   const s = await shared(() => getJson<ManagerSession | null>(sessionKey(sid), null));
   if (!s) return null;
   const m = await rowOf(s.manager);
-  if (m && now < s.expires && s.created > m.since) return { admin: false, name: m.username, can: powersOf(m.can) };
+  if (m && now < s.expires && s.created > m.since) return { admin: m.isAdmin === true, name: m.username, can: powersOf(m.can) };
   await endManagerSession(sid);
   return null;
 }
