@@ -284,3 +284,39 @@ describe("what a manager may do", () => {
     expect((await db.asUser("ali-5m", () => db.activity(500))).some((a) => a.kind === "manager")).toBe(false);
   }, 60_000);
 });
+
+describe("a co-admin", () => {
+  it("may do everything, under its own name, at once and without signing in again", async () => {
+    const m = await manager("risk"); // barely anything, to start
+    expect((await call(m.cookie, "mt5", { action: "key" })).status).toBe(403);
+    expect((await call(admin, "managers")).body.managers.find((x: { username: string }) => x.username === m.name)).toMatchObject({ isAdmin: false });
+
+    expect((await call(admin, "managers", { action: "admin", username: m.name, admin: true })).body.error).toBe("");
+    // The same session, no new sign-in: every admin-only thing opens at once.
+    expect((await call(m.cookie, "positions")).body.me).toEqual({ admin: true, name: m.name, can: ["risk"] });
+    const key = (await call(m.cookie, "mt5", { action: "key" })).body;
+    expect(key.mt5.host.hint).not.toBe("");
+    expect((await call(m.cookie, "managers", { action: "create", username: "co2", password: PASSWORD, can: ["risk"] })).status).toBe(200);
+    expect((await call(m.cookie, "managers", { action: "admin", username: "co2", admin: true })).status).toBe(200);
+    expect((await call(admin, "managers")).body.managers.find((x: { username: string }) => x.username === m.name)).toMatchObject({ isAdmin: true });
+    expect((await call(m.cookie, "vps")).status).not.toBe(403);
+    expect((await call(m.cookie, "accounts", { action: "delete", username: "new-one", confirm: "new-one" })).status).toBe(200);
+    // What a ticked power already writes down, a co-admin's name is on too
+    // (unlike the one true admin); managing managers and a VPS command are
+    // not written down for anyone, the co-admin included.
+    expect((await call(m.cookie, "mt5", { action: "revoke" })).status).toBe(200);
+    const acts = (await call(admin, "managers")).body.acts.map((a: { text: string }) => a.text) as string[];
+    expect(acts[0]).toBe(`${m.name} took the VPS key away`);
+
+    // Taking it away narrows it back to the tick alone, again without a new sign-in.
+    expect((await call(admin, "managers", { action: "admin", username: m.name, admin: false })).body.error).toBe("");
+    expect((await call(m.cookie, "positions")).body.me).toEqual({ admin: false, name: m.name, can: ["risk"] });
+    expect((await call(m.cookie, "mt5", { action: "key" })).status).toBe(403);
+    expect((await call(m.cookie, "vps")).status).toBe(403);
+  }, 60_000);
+
+  it("does not reach from a manager without the power to grant co-admin, either", async () => {
+    const m = await manager("accounts"); // every other power, never admin's own
+    expect((await call(m.cookie, "managers", { action: "admin", username: m.name, admin: true })).status).toBe(403);
+  });
+});

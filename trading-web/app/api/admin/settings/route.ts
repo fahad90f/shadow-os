@@ -70,7 +70,7 @@ export async function POST(req: Request) {
       error = "That value is not accepted.";
     }
     if (!error) {
-      if (!who.admin) await noteManager(who.name, `${group === "market" ? (name === "add" ? "added" : "removed") : `set ${name} to`} ${String(body.value).slice(0, 40)} on ${user}`);
+      if (who.name !== "admin") await noteManager(who.name, `${group === "market" ? (name === "add" ? "added" : "removed") : `set ${name} to`} ${String(body.value).slice(0, 40)} on ${user}`);
       await saveNow(); // kept at once
     }
     return NextResponse.json({ error, ...shown(who, user, await loadSettings()) }, { status: error ? 400 : 200 });
