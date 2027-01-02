@@ -400,9 +400,11 @@ as before.)
   the setup raises that (the third number of `SharedSection`; `uninstall`
   puts it back), which counts after one restart of the VPS; until then the
   terminals run on the screen of who is signed in. The broker
-  is chosen with the login: IC Markets, BlackBull Markets and FTMO are known
+  is chosen with the login: IC Markets, BlackBull Markets and FxPro are known
   (`lib/mt5brokers.ts`: their own MT5 and server names); for another broker
-  the download link of its MT5 is entered. `npm run parity:mql-bridge` runs
+  the download link of its MT5 is entered. An account connects its MT5 itself;
+  once that has signed in, or when the admin entered it, only the admin
+  dashboard changes the login or takes it off. `npm run parity:mql-bridge` runs
   the program, home and VPS version, in a simulated MT5 (g++ needed).
   Below that the *MT5* page has the history of the MT5 account with its
   figures (`components/Mt5History.tsx`, `/api/mt5account/history`; for the

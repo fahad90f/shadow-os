@@ -67,6 +67,7 @@ export default function Mt5Page() {
             <p className="small muted" style={{ lineHeight: 1.6, maxWidth: 720 }}>
               Sign in with your own MetaTrader 5 account. The site then runs MetaTrader 5 for it, day and night: your computer does not
               have to be on, and there is nothing to install. Start with a demo account until you have seen it trade.
+              Once it is connected, only the site&apos;s admin can change or disconnect it.
             </p>
             <LoginForm a={a} post={post} off={!data.ready} />
           </Card>
@@ -76,7 +77,7 @@ export default function Mt5Page() {
               <Account a={a} online={data.online} busy={busy} post={post} edit={() => setEditing(!editing)} />
               <Trading a={a} busy={busy} post={post} />
             </div>
-            {editing && (
+            {editing && !a.locked && (
               <Card title="Change the MT5 login">
                 {a.status?.positions.some((p) => p.bot) && <p className="small down" style={{ lineHeight: 1.6 }}>The bot&apos;s trades are open on {a.login}. With another MT5 account they stay at your broker with their stop loss and take profit, but nothing moves or closes them any more.</p>}
                 <LoginForm key={`${a.login} ${a.server}`} a={a} post={post} off={!data.ready} close={() => setEditing(false)} />
@@ -163,12 +164,13 @@ function Account({ a, online, busy, post, edit }: { a: Mt5Account; online: boole
         </>}
       </dl>
       <div className="row wrap" style={{ marginTop: 14 }}>
-        <button className="btn" disabled={busy} onClick={edit}>Change login</button>
+        {!a.locked && <button className="btn" disabled={busy} onClick={edit}>Change login</button>}
         <button className="btn" disabled={busy} onClick={() => void post({ action: "change", name: "restart", value: true }, "Your MetaTrader 5 is started again.")}>Restart MT5</button>
-        <button className="btn danger" disabled={busy} onClick={() => {
+        {!a.locked && <button className="btn danger" disabled={busy} onClick={() => {
           if (window.confirm(`Disconnect MT5 account ${a.login}? The bot stops trading it and the site forgets the login.${open ? ` The bot's ${open} open trade${open === 1 ? " stays" : "s stay"} at your broker with the stop loss and take profit, but nothing moves or closes ${open === 1 ? "it" : "them"} any more.` : ""}`)) void post({ action: "remove" }, "Disconnected.");
-        }}>Disconnect</button>
+        }}>Disconnect</button>}
       </div>
+      {a.locked && <p className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>To change this login or disconnect it, ask the site&apos;s admin.</p>}
     </Card>
   );
 }

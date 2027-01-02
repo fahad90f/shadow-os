@@ -102,6 +102,7 @@ interface Kept {
   restarts: number;
   since: number;
   settings: Mt5Settings;
+  byAdmin?: boolean; // entered on the admin dashboard
 }
 // What one account's MetaTrader 5 takes of the VPS; null: not known (a program older than 1.3 does not say it).
 export interface Mt5Usage { ramMb: number | null; cpuPct: number | null; since: number | null; screen: boolean | null }
@@ -210,6 +211,12 @@ const INSTALLER = /^https:\/\/download\.mql5\.com\/cdn\/web\/[a-z0-9._-]+\/mt5\/
 // The broker's own MT5: the link kept with the login, or that of a broker known here (mt5brokers.ts).
 export const installerOf = (k: Pick<Kept, "server" | "installer">): string => k.installer || (brokerOfServer(k.server)?.link ?? "");
 
+// Connected: from then on the account itself can neither change the login nor take it
+// off, only the admin dashboard can. Until its MT5 has signed in once it may correct
+// what it typed, unless the admin entered it.
+export const LOCKED = "Your MT5 account is connected: only the site's admin can change or disconnect it.";
+const isLocked = (k: Kept | undefined, s: Mt5Status | undefined) => !!k && (k.byAdmin === true || !!s?.currency);
+
 // "" when saved. A login kept already is changed with an empty password: the old one stays.
 // 'own': asked for by the account itself, which is not told about the other accounts.
 export async function setLogin(user: string, given: { login?: unknown; server?: unknown; password?: unknown; installer?: unknown }, now = Date.now(), own = false): Promise<string> {
@@ -228,12 +235,14 @@ export async function setLogin(user: string, given: { login?: unknown; server?: 
     const twin = Object.entries(all).find(([u, k]) => u !== user && k.login === login && k.server.toLowerCase() === server.toLowerCase());
     if (twin) return `This MT5 account is already used by ${own ? "another account of this site" : twin[0]}: each account needs an MT5 account of its own.`;
     const old = all[user];
+    if (own && isLocked(old, (await statuses())[user])) return LOCKED;
     if (!password && !old) return "Enter the MT5 password.";
     const same = old && old.login === login && old.server === server;
     if (!password && !same) return "Another MT5 account needs its own password.";
     all[user] = {
       login, server, installer, password: password ? seal(password, PURPOSE) : old.password,
       trading: same ? old.trading : false, restarts: old?.restarts ?? 0, since: old?.since ?? now, settings: { ...MT5_DEFAULTS, ...old?.settings },
+      ...(own ? {} : { byAdmin: true }),
     };
     await setJson(ACCOUNTS, all);
     if (!same) await dropStatus(user);
@@ -242,13 +251,16 @@ export async function setLogin(user: string, given: { login?: unknown; server?: 
 }
 
 // The account's MT5 is closed and removed from the VPS. Its open trades stay at the broker.
-export async function forgetMt5(user: string): Promise<void> {
-  await changing(async () => {
+// "" when done; 'own' as for setLogin().
+export async function forgetMt5(user: string, own = false): Promise<string> {
+  return changing(async () => {
     const all = await kept();
-    if (!(user in all)) return;
+    if (!(user in all)) return "";
+    if (own && isLocked(all[user], (await statuses())[user])) return LOCKED;
     delete all[user];
     await setJson(ACCOUNTS, all);
     await dropStatus(user);
+    return "";
   });
 }
 
@@ -470,6 +482,7 @@ export interface Mt5Account {
   health: "none" | "waiting" | "working" | "running" | "problem";
   text: string; // how it stands, in words
   status: Mt5Status | null;
+  locked: boolean; // only the admin changes or removes the login
   limits: Mt5Limits | null; // the account's limits on this MT5; null: it has not told its figures yet
 }
 export interface Mt5View {
@@ -514,7 +527,7 @@ async function accountView(user: string, k: Kept | undefined, s: Mt5Status | und
   const limits = k && s?.currency ? await limitsView(user, k.login, k.server, s, now) : null;
   return {
     user, login: k?.login ?? "", server: k?.server ?? "", installer: k?.installer ?? "", trading: k?.trading ?? false, settings: { ...MT5_DEFAULTS, ...k?.settings },
-    ...health(k, s, limits, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null, limits,
+    ...health(k, s, limits, online, k ? hostedSource(user, k).rev : "", now), status: k && s ? s : null, locked: isLocked(k, s), limits,
   };
 }
 

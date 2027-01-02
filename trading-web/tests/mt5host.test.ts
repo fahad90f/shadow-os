@@ -326,6 +326,27 @@ describe("the dashboard's calls and deleting an account", () => {
     expect(await of("ann")).toEqual(untouched);
   });
 
+  it("once it is connected, only the admin changes the login or takes it off", async () => {
+    const own = { login: "901", server: "FxPro-MT5 Demo", password: "first1" };
+    expect(await mt5.setLogin("bob", own, NOW, true)).toBe("");
+    expect((await of("bob")).locked).toBe(false); // not signed in yet: a mistake can be corrected
+    expect(await mt5.setLogin("bob", { ...own, login: "902" }, NOW, true)).toBe("");
+    const line = `S|${await rev("bob")}|1.08|${NOW / 1000}|902|FxPro-MT5 Demo|FxPro Markets Ltd|demo|USD|1000.00|1000.00|1000.00||1|3|0|1|EURUSD\n`;
+    await mt5.hear({ now: NOW, accounts: { bob: { state: "running", status: line } } } as never, NOW);
+    expect((await of("bob")).locked).toBe(true);
+    expect(await mt5.setLogin("bob", { ...own, login: "903" }, NOW, true)).toBe(mt5.LOCKED);
+    expect(await mt5.setLogin("bob", { login: "902", server: own.server, password: "wrong" }, NOW, true)).toBe(mt5.LOCKED);
+    expect(await mt5.forgetMt5("bob", true)).toBe(mt5.LOCKED);
+    expect(await of("bob")).toMatchObject({ login: "902" });
+    expect(await mt5.changeMt5("bob", "trading", false)).toBe(""); // stopping the trades is still its own to do
+    // The admin changes it, and it stays the admin's before the new one has signed in.
+    expect(await mt5.setLogin("bob", { ...own, login: "904" })).toBe("");
+    expect(await mt5.forgetMt5("bob", true)).toBe(mt5.LOCKED);
+    expect(await mt5.forgetMt5("bob")).toBe("");
+    expect(await mt5.setLogin("bob", own, NOW, true)).toBe(""); // free again
+    expect(await mt5.forgetMt5("bob", true)).toBe("");
+  });
+
   it("a deleted account is no longer run on the VPS", async () => {
     expect(await mt5.setLogin("cat", { login: "700", server: "Demo-Server", password: "x1" })).toBe("");
     expect((await mt5.hear({ now: NOW }, NOW)).accounts.map((a) => a.id)).toContain("cat");

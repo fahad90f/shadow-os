@@ -4,6 +4,7 @@
 // password, installer } | { action: "change", name, value } | { action:
 // "remove" }. Whose MT5 it is comes from the session only: nothing a call says
 // can reach another account's. The password is taken in and never given out.
+// Once it is connected, its login is the admin's to change or remove.
 import { NextResponse } from "next/server";
 import { minutes } from "@/lib/authstore";
 import { currentUser, log, saveNow } from "@/lib/db";
@@ -24,7 +25,7 @@ async function handlePOST(req: Request) {
   const user = currentUser(), action = body.action;
   if (action !== "login" && action !== "change" && action !== "remove") return answer("Unknown action.");
   if (!(await ownMt5(user)).ready) return answer("MetaTrader 5 cannot be connected here yet: the site's owner has to set up its server first.");
-  // Switching new trades off, removing the MT5 and going on after a drawdown halt are always possible.
+  // Switching new trades off, removing an MT5 that is not connected yet and going on after a drawdown halt are always possible.
   const always = action === "remove" || (action === "change" && ((body.name === "trading" && body.value === false) || body.name === "resume"));
   const turn = always ? null : action === "login" ? hourly("mt5login", user, LOGINS) : hourly("mt5change", user, CHANGES);
   if (turn?.wait) return answer(`Too many changes in an hour. Try again in ${minutes(turn.wait)} minutes.`, 429);
@@ -32,7 +33,7 @@ async function handlePOST(req: Request) {
   let error = "";
   if (action === "login") error = await setLogin(user, body, Date.now(), true);
   else if (action === "change") error = await changeMt5(user, String(body.name ?? ""), body.value);
-  else await forgetMt5(user);
+  else error = await forgetMt5(user, true);
   if (error) turn?.undo();
   else {
     const { account } = await ownMt5(user);
